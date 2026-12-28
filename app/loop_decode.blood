@@ -1,0 +1,657 @@
+namespace agent_workspace
+
+// Pure decoders: owner stdout in, typed data or an explicit failure out. Nothing here looks at an exit code to
+// decide success. A document counts only when it parses, carries the schema version this app reads and has
+// the expected shape; a field of an unexpected type fails the whole source with its path instead of being
+// dropped, because a silently missing value would read as "nothing there".
+
+/// What running one owner command produced.
+priv struct AwRunObs { stdout: str, stderr: str, exit: AwExit, elapsed_ms: u64 }
+
+/// A shape violation, with the path of the offending value.
+priv struct AwShape { message: str }
+
+priv const AW_KANBAN_SCHEMA: u64 = 1u64
+priv const AW_WORKFLOW_SCHEMA: str = "1.0"
+priv const AW_STDERR_KEEP_BYTES: u64 = 2000u64
+
+priv fn awd_kind_name(n: std.json.DocNode) -> str {
+    match n.kind() {
+        .Null => "null",
+        .Bool => "a boolean",
+        .Number => "a number",
+        .Str => "a string",
+        .Array => "an array",
+        .Object => "an object",
+    }
+}
+
+priv fn awd_bad(ctx: str, key: str, want: str, n: std.json.DocNode) -> AwShape {
+    AwShape { message: "${ctx}.${key}: expected ${want}, found ${awd_kind_name(n)}" }
+}
+
+priv fn awd_missing(ctx: str, key: str, want: str) -> AwShape {
+    AwShape { message: "${ctx}.${key}: expected ${want}, but the key is missing" }
+}
+
+priv fn awd_raw(n: std.json.DocNode) -> str {
+    std.text.from_utf8_lossy(n.raw_bytes())
+}
+
+/// A string that must be present.
+priv fn awd_req_str(n: std.json.DocNode, ctx: str, key: str) -> str fails { AwShape } {
+    match n.get(key) {
+        .None => fail awd_missing(ctx, key, "a string"),
+        .Some(v) => match v.as_str() {
+            .Some(s) => s,
+            .None => fail awd_bad(ctx, key, "a string", v),
+        },
+    }
+}
+
+/// A string, or `None` when the key is absent or null.
+priv fn awd_opt_str(n: std.json.DocNode, ctx: str, key: str) -> Option<str> fails { AwShape } {
+    match n.get(key) {
+        .None => .None,
+        .Some(v) => {
+            if v.is_null() { return .None }
+            match v.as_str() {
+                .Some(s) => .Some(s),
+                .None => fail awd_bad(ctx, key, "a string or null", v),
+            }
+        },
+    }
+}
+
+/// A string the owner leaves empty when unset; an absent or null value reads as empty too.
+priv fn awd_str_or_empty(n: std.json.DocNode, ctx: str, key: str) -> str fails { AwShape } {
+    awd_opt_str(n, ctx, key)? ?? ""
+}
+
+priv fn awd_opt_u64(n: std.json.DocNode, ctx: str, key: str) -> Option<u64> fails { AwShape } {
+    match n.get(key) {
+        .None => .None,
+        .Some(v) => {
+            if v.is_null() { return .None }
+            match v.as_u64() {
+                .Some(x) => .Some(x),
+                .None => fail awd_bad(ctx, key, "a non-negative integer or null", v),
+            }
+        },
+    }
+}
+
+priv fn awd_opt_i64(n: std.json.DocNode, ctx: str, key: str) -> Option<i64> fails { AwShape } {
+    match n.get(key) {
+        .None => .None,
+        .Some(v) => {
+            if v.is_null() { return .None }
+            match v.as_i64() {
+                .Some(x) => .Some(x),
+                .None => fail awd_bad(ctx, key, "an integer or null", v),
+            }
+        },
+    }
+}
+
+priv fn awd_opt_bool(n: std.json.DocNode, ctx: str, key: str) -> Option<bool> fails { AwShape } {
+    match n.get(key) {
+        .None => .None,
+        .Some(v) => {
+            if v.is_null() { return .None }
+            match v.as_bool() {
+                .Some(x) => .Some(x),
+                .None => fail awd_bad(ctx, key, "a boolean or null", v),
+            }
+        },
+    }
+}
+
+/// Fails unless `n[key]` is an array, absent or null. Returns whether there is an array to walk.
+priv fn awd_has_array(n: std.json.DocNode, ctx: str, key: str) -> bool fails { AwShape } {
+    match n.get(key) {
+        .None => false,
+        .Some(v) => {
+            if v.is_null() { return false }
+            if !v.is_array() { fail awd_bad(ctx, key, "an array", v) }
+            true
+        },
+    }
+}
+
+/// Fails unless `n[key]` is an object, absent or null. Returns whether there is an object to read.
+priv fn awd_has_object(n: std.json.DocNode, ctx: str, key: str) -> bool fails { AwShape } {
+    match n.get(key) {
+        .None => false,
+        .Some(v) => {
+            if v.is_null() { return false }
+            if !v.is_object() { fail awd_bad(ctx, key, "an object or null", v) }
+            true
+        },
+    }
+}
+
+/// Fails unless `n[key]` is a map. PHP encodes an empty map as `[]`, so an empty array counts as an empty
+/// map; returns whether there are fields to walk.
+priv fn awd_has_map(n: std.json.DocNode, ctx: str, key: str, required: bool) -> bool fails { AwShape } {
+    match n.get(key) {
+        .None => {
+            if required { fail awd_missing(ctx, key, "an object") }
+            false
+        },
+        .Some(v) => {
+            if v.is_object() { return true }
+            if v.is_array() && v.len() == 0u64 { return false }
+            if v.is_null() && !required { return false }
+            fail awd_bad(ctx, key, "an object", v)
+        },
+    }
+}
+
+priv fn awd_claim(c: std.json.DocNode, ctx: str, snake: bool) -> AwClaim fails { AwShape } {
+    if snake {
+        return AwClaim {
+            actor: awd_str_or_empty(c, ctx, "actor")?,
+            claimed_at: awd_str_or_empty(c, ctx, "claimed_at")?,
+            expires_at: awd_opt_str(c, ctx, "expires_at")?,
+            revision_at_claim: awd_str_or_empty(c, ctx, "revision_at_claim")?,
+            expired: awd_opt_bool(c, ctx, "expired")?,
+        }
+    }
+    AwClaim {
+        actor: awd_str_or_empty(c, ctx, "actor")?,
+        claimed_at: awd_str_or_empty(c, ctx, "claimedAt")?,
+        expires_at: awd_opt_str(c, ctx, "expiresAt")?,
+        revision_at_claim: awd_str_or_empty(c, ctx, "revisionAtClaim")?,
+        expired: .None,
+    }
+}
+
+priv fn awd_card(c: std.json.DocNode, ctx: str) -> AwCard fails { AwShape } {
+    if !c.is_object() { fail AwShape { message: "${ctx}: expected an object, found ${awd_kind_name(c)}" } }
+    let claim: Option<AwClaim> = .None
+    if awd_has_object(c, ctx, "claim")? {
+        if c.get("claim") is .Some(cl) { claim = .Some(awd_claim(cl, "${ctx}.claim", false)?) }
+    }
+    let external_system: Option<str> = .None
+    let external_key: Option<str> = .None
+    if awd_has_object(c, ctx, "externalIssue")? {
+        if c.get("externalIssue") is .Some(ext) {
+            external_system = awd_opt_str(ext, "${ctx}.externalIssue", "system")?
+            external_key = awd_opt_str(ext, "${ctx}.externalIssue", "key")?
+        }
+    }
+    let extension_fields: Vec<AwKeyValue> = []
+    if awd_has_map(c, ctx, "extensionFields", false)? {
+        if c.get("extensionFields") is .Some(map) {
+            let it = map.fields()
+            while it.next(map) is .Some(f) {
+                // Values are documented as strings; anything else is kept as its JSON text.
+                let value: str = f.value.as_str() ?? awd_raw(f.value)
+                extension_fields.push(AwKeyValue { key: f.key_str(), value })
+            }
+        }
+    }
+    AwCard {
+        id: awd_req_str(c, ctx, "id")?,
+        title: awd_req_str(c, ctx, "title")?,
+        lane: awd_req_str(c, ctx, "lane")?,
+        status: awd_str_or_empty(c, ctx, "status")?,
+        domain: awd_opt_str(c, ctx, "domain")?,
+        assignee: awd_opt_str(c, ctx, "assignee")?,
+        created_at: awd_opt_str(c, ctx, "createdAt")?,
+        updated_at: awd_opt_str(c, ctx, "updatedAt")?,
+        summary: awd_str_or_empty(c, ctx, "summary")?,
+        next_action: awd_str_or_empty(c, ctx, "nextAction")?,
+        validation: awd_str_or_empty(c, ctx, "validation")?,
+        priority: awd_opt_i64(c, ctx, "priority")?,
+        wave: awd_str_or_empty(c, ctx, "wave")?,
+        task_brief: awd_str_or_empty(c, ctx, "taskBrief")?,
+        handoff_notes: awd_str_or_empty(c, ctx, "handoffNotes")?,
+        claim,
+        external_system,
+        external_key,
+        extension_fields,
+        revision: awd_str_or_empty(c, ctx, "revision")?,
+        source_file: awd_str_or_empty(c, ctx, "sourceFile")?,
+    }
+}
+
+priv fn awd_findings(t: std.json.DocNode, ctx: str, key: str) -> Vec<AwFinding> fails { AwShape } {
+    let out: Vec<AwFinding> = []
+    if !awd_has_array(t, ctx, key)? { return out }
+    if t.get(key) is .Some(list) {
+        let it = list.elems()
+        let i: u64 = 0u64
+        while it.next(list) is .Some(f) {
+            let fctx: str = "${ctx}.${key}[${i}]"
+            if !f.is_object() { fail AwShape { message: "${fctx}: expected an object, found ${awd_kind_name(f)}" } }
+            out.push(AwFinding {
+                code: awd_req_str(f, fctx, "code")?,
+                message: awd_req_str(f, fctx, "message")?,
+                owner: awd_str_or_empty(f, fctx, "owner")?,
+            })
+            i += 1u64
+        }
+    }
+    out
+}
+
+priv fn awd_sessions(t: std.json.DocNode, ctx: str) -> Vec<AwSession> fails { AwShape } {
+    let out: Vec<AwSession> = []
+    if !awd_has_array(t, ctx, "sessions")? { return out }
+    if t.get("sessions") is .Some(list) {
+        let it = list.elems()
+        let i: u64 = 0u64
+        while it.next(list) is .Some(s) {
+            let sctx: str = "${ctx}.sessions[${i}]"
+            if !s.is_object() { fail AwShape { message: "${sctx}: expected an object, found ${awd_kind_name(s)}" } }
+            out.push(AwSession {
+                session_id: awd_req_str(s, sctx, "session_id")?,
+                status: awd_str_or_empty(s, sctx, "status")?,
+                ephemeral: awd_opt_bool(s, sctx, "ephemeral")?,
+                claimed_by: awd_opt_str(s, sctx, "claimed_by")?,
+                updated_at: awd_str_or_empty(s, sctx, "updated_at")?,
+            })
+            i += 1u64
+        }
+    }
+    out
+}
+
+priv fn awd_decision_body(d: std.json.DocNode, mut into: AwDecision) fails { AwShape } {
+    let ctx: str = "human_decision"
+    into.kind = awd_req_str(d, ctx, "type")?
+    into.action = awd_str_or_empty(d, ctx, "action")?
+    let .Some(brief) = d.get("brief") else { fail awd_missing(ctx, "brief", "an object") }
+    if !brief.is_object() { fail awd_bad(ctx, "brief", "an object", brief) }
+    let bctx: str = "human_decision.brief"
+    let .Some(lines) = brief.get("lines") else { fail awd_missing(bctx, "lines", "an array") }
+    if !lines.is_array() { fail awd_bad(bctx, "lines", "an array", lines) }
+    let lit = lines.elems()
+    while lit.next(lines) is .Some(line) {
+        match line.as_str() {
+            .Some(s) => into.lines.push(s),
+            .None => fail awd_bad(bctx, "lines[]", "a string", line),
+        }
+    }
+    let .Some(choices) = brief.get("choices") else { fail awd_missing(bctx, "choices", "an array") }
+    if !choices.is_array() { fail awd_bad(bctx, "choices", "an array", choices) }
+    let cit = choices.elems()
+    while cit.next(choices) is .Some(ch) {
+        let cctx: str = "human_decision.brief.choices[]"
+        if !ch.is_object() { fail AwShape { message: "${cctx}: expected an object, found ${awd_kind_name(ch)}" } }
+        into.choices.push(AwChoice {
+            id: awd_req_str(ch, cctx, "id")?,
+            label: awd_req_str(ch, cctx, "label")?,
+            effect: awd_str_or_empty(ch, cctx, "effect")?,
+        })
+    }
+}
+
+/// A pending decision never fails the whole source: one this app cannot read is kept as present but
+/// `unreadable`, with no lines or choices, because a decision shown in part would misstate it.
+priv fn awd_decision(d: std.json.DocNode) -> AwDecision {
+    let out: AwDecision = AwDecision {
+        schema_version: "",
+        kind: "",
+        action: "",
+        lines: [],
+        choices: [],
+        unreadable: .None,
+    }
+    if !d.is_object() {
+        out.unreadable = .Some("The pending decision is ${awd_kind_name(d)}, not an object.")
+        return out
+    }
+    let version: Option<str> = match d.get("schema_version") {
+        .Some(v) => v.as_str(),
+        .None => .None,
+    }
+    if d.get("type") is .Some(kind_node) { out.kind = kind_node.as_str() ?? "" }
+    match version {
+        .Some(v) => {
+            out.schema_version = v.clone()
+            if !v.starts_with("1.") {
+                out.unreadable = .Some("Decision schema ${v} is not supported; this app reads decision schema 1.x.")
+                return out
+            }
+        },
+        .None => {
+            out.unreadable = .Some("The decision declares no schema version; this app reads decision schema 1.x.")
+            return out
+        },
+    }
+    let failed: Option<str> = try {
+        awd_decision_body(d, mut out)?
+        .None
+    } catch {
+        AwShape { message } => .Some(message),
+    }
+    if failed is .Some(message) {
+        out.lines = []
+        out.choices = []
+        out.unreadable = .Some("The decision has a shape this app does not read (${message}).")
+    }
+    out
+}
+
+priv fn awd_task(t: std.json.DocNode, ctx: str) -> AwTask fails { AwShape } {
+    if !t.is_object() { fail AwShape { message: "${ctx}: expected an object, found ${awd_kind_name(t)}" } }
+    let task_id: str = match t.get("task_id") {
+        .None => fail awd_missing(ctx, "task_id", "a string"),
+        .Some(v) => {
+            if v.is_number() {
+                awd_raw(v)
+            } else {
+                match v.as_str() {
+                    .Some(s) => s,
+                    .None => fail awd_bad(ctx, "task_id", "a string", v),
+                }
+            }
+        },
+    }
+    let board: Option<AwBoardRef> = .None
+    if awd_has_object(t, ctx, "board")? {
+        if t.get("board") is .Some(b) {
+            let bctx: str = "${ctx}.board"
+            board = .Some(AwBoardRef {
+                card_id: awd_req_str(b, bctx, "card_id")?,
+                lane: awd_req_str(b, bctx, "lane")?,
+                revision: awd_str_or_empty(b, bctx, "revision")?,
+            })
+        }
+    }
+    let claim: Option<AwClaim> = .None
+    if awd_has_object(t, ctx, "claim")? {
+        if t.get("claim") is .Some(cl) { claim = .Some(awd_claim(cl, "${ctx}.claim", true)?) }
+    }
+    let human_decision: Option<AwDecision> = match t.get("human_decision") {
+        .None => .None,
+        .Some(d) => if d.is_null() { .None } else { .Some(awd_decision(d)) },
+    }
+    AwTask {
+        task_id,
+        run_id: awd_opt_str(t, ctx, "run_id")?,
+        contract_revision: awd_opt_i64(t, ctx, "contract_revision")?,
+        board,
+        claim,
+        sessions: awd_sessions(t, ctx)?,
+        state: awd_opt_str(t, ctx, "state")?,
+        next_action_kind: awd_opt_str(t, ctx, "next_action_kind")?,
+        next_action: awd_opt_str(t, ctx, "next_action")?,
+        blockers: awd_findings(t, ctx, "blockers")?,
+        disagreements: awd_findings(t, ctx, "disagreements")?,
+        human_decision,
+        error: awd_opt_str(t, ctx, "error")?,
+    }
+}
+
+priv fn awd_summary_body(root: std.json.DocNode) -> AwBoardSummary fails { AwShape } {
+    let ctx: str = "board-summary"
+    let lanes: Vec<AwLaneCount> = []
+    if awd_has_map(root, ctx, "laneCounts", true)? {
+        if root.get("laneCounts") is .Some(map) {
+            let it = map.fields()
+            while it.next(map) is .Some(f) {
+                let lane: str = f.key_str()
+                match f.value.as_u64() {
+                    .Some(count) => lanes.push(AwLaneCount { lane, count }),
+                    .None => fail awd_bad("board-summary.laneCounts", lane, "a non-negative integer", f.value),
+                }
+            }
+        }
+    }
+    AwBoardSummary {
+        generated_at: awd_str_or_empty(root, ctx, "generatedAt")?,
+        project_prefix: awd_str_or_empty(root, ctx, "projectPrefix")?,
+        lanes,
+        total_cards: awd_opt_u64(root, ctx, "totalCards")?,
+        done_count: awd_opt_u64(root, ctx, "doneCount")?,
+    }
+}
+
+priv fn awd_cards_body(root: std.json.DocNode) -> AwCardList fails { AwShape } {
+    let ctx: str = "card-list"
+    let .Some(list) = root.get("cards") else { fail awd_missing(ctx, "cards", "an array") }
+    if !list.is_array() { fail awd_bad(ctx, "cards", "an array", list) }
+    let cards: Vec<AwCard> = []
+    let it = list.elems()
+    let i: u64 = 0u64
+    while it.next(list) is .Some(c) {
+        cards.push(awd_card(c, "cards[${i}]")?)
+        i += 1u64
+    }
+    AwCardList {
+        generated_at: awd_str_or_empty(root, ctx, "generatedAt")?,
+        count: awd_opt_u64(root, ctx, "count")?,
+        cards,
+    }
+}
+
+priv fn awd_workflow_body(root: std.json.DocNode) -> AwWorkflow fails { AwShape } {
+    let ctx: str = "workflow status"
+    if root.get("command") is .Some(cmd) {
+        let name: str = cmd.as_str() ?? awd_raw(cmd)
+        if name != "workflow status" {
+            fail AwShape { message: "workflow status.command: expected \"workflow status\", found \"${name}\"" }
+        }
+    }
+    let groups: Vec<AwGroup> = []
+    if awd_has_map(root, ctx, "groups", true)? {
+        let has_counts: bool = awd_has_map(root, ctx, "counts", false)?
+        if root.get("groups") is .Some(map) {
+            let it = map.fields()
+            while it.next(map) is .Some(f) {
+                let key: str = f.key_str()
+                if !f.value.is_array() { fail awd_bad("groups", key, "an array", f.value) }
+                let tasks: Vec<AwTask> = []
+                let tit = f.value.elems()
+                let ti: u64 = 0u64
+                while tit.next(f.value) is .Some(t) {
+                    tasks.push(awd_task(t, "groups.${key}[${ti}]")?)
+                    ti += 1u64
+                }
+                let owner_count: Option<u64> = .None
+                if has_counts {
+                    if root.get("counts") is .Some(counts) { owner_count = awd_opt_u64(counts, "counts", key)? }
+                }
+                groups.push(AwGroup { key, owner_count, tasks })
+            }
+        }
+    }
+    let unreadable_sources: Vec<AwUnreadable> = []
+    if awd_has_array(root, ctx, "unreadable_sources")? {
+        if root.get("unreadable_sources") is .Some(list) {
+            let uit = list.elems()
+            let ui_: u64 = 0u64
+            while uit.next(list) is .Some(u) {
+                let uctx: str = "unreadable_sources[${ui_}]"
+                if !u.is_object() { fail AwShape { message: "${uctx}: expected an object, found ${awd_kind_name(u)}" } }
+                unreadable_sources.push(AwUnreadable {
+                    source: awd_req_str(u, uctx, "source")?,
+                    error: awd_req_str(u, uctx, "error")?,
+                })
+                ui_ += 1u64
+            }
+        }
+    }
+    AwWorkflow {
+        observed_at: awd_str_or_empty(root, ctx, "observed_at")?,
+        groups,
+        unreadable_sources,
+    }
+}
+
+/// Parses owner stdout, or says why it is not a JSON document. Truncated output and text around the
+/// document land here.
+priv fn awd_parse(source: str, stdout: str) -> Result<std.json.Doc, AwFailure> {
+    if stdout.trim().is_empty() {
+        return .Err(aw_failure(.InvalidJson, "${source} printed no JSON."))
+    }
+    let parsed = try std.json.Doc.parse(stdout)
+    match parsed {
+        .Ok(doc) => .Ok(doc),
+        .Err(e) => .Err(aw_failure(.InvalidJson, "${source} did not print valid JSON: ${e.format_in(stdout)}.")),
+    }
+}
+
+/// The kanban envelope checks shared by `board summary` and `board render`: schema version first, then an
+/// owner error object, then the expected `type`.
+priv fn awd_kanban_envelope(source: str, root: std.json.DocNode, want_type: str) -> Option<AwFailure> {
+    if !root.is_object() {
+        return .Some(aw_failure(.UnexpectedShape, "${source} printed ${awd_kind_name(root)}, not a JSON object."))
+    }
+    match root.get("schemaVersion") {
+        .None => return .Some(aw_failure(
+            .UnsupportedSchema,
+            "${source} declares no schemaVersion; this app reads schemaVersion ${AW_KANBAN_SCHEMA}.",
+        )),
+        .Some(v) => {
+            let ok: bool = v.is_number() && (v.as_u64() ?? 0u64) == AW_KANBAN_SCHEMA
+            if !ok {
+                return .Some(aw_failure(
+                    .UnsupportedSchema,
+                    "${source} reports schemaVersion ${awd_raw(v)}; this app reads schemaVersion ${AW_KANBAN_SCHEMA}.",
+                ))
+            }
+        },
+    }
+    let kind: str = match root.get("type") {
+        .Some(t) => t.as_str() ?? awd_raw(t),
+        .None => "",
+    }
+    if kind == "error" || kind == "conflict-error" {
+        let exception: str = match root.get("exception") {
+            .Some(x) => x.as_str() ?? awd_raw(x),
+            .None => "",
+        }
+        let message: str = match root.get("message") {
+            .Some(m) => m.as_str() ?? awd_raw(m),
+            .None => "",
+        }
+        let shown: str = if exception.is_empty() { "an error" } else { exception.clone() }
+        return .Some(AwFailure {
+            kind: .OwnerError,
+            message: "agent-kanban reported ${shown}: ${message}",
+            owner_exception: exception,
+            owner_message: message,
+        })
+    }
+    if kind != want_type {
+        let found: str = if kind.is_empty() { "no type" } else { "type \"${kind}\"" }
+        return .Some(aw_failure(.UnexpectedShape, "${source} printed ${found}; expected type \"${want_type}\"."))
+    }
+    .None
+}
+
+/// Decodes the stdout of `board summary --format=json`.
+priv fn aw_decode_summary(stdout: str) -> Result<AwBoardSummary, AwFailure> {
+    let doc: std.json.Doc = match awd_parse(AW_SRC_SUMMARY, stdout) {
+        .Ok(d) => d,
+        .Err(f) => return .Err(f),
+    }
+    let root = doc.root()
+    if awd_kanban_envelope(AW_SRC_SUMMARY, root, "board-summary") is .Some(f) { return .Err(f) }
+    try { .Ok(awd_summary_body(root)?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "board summary has an unexpected shape: ${message}.")),
+    }
+}
+
+/// Decodes the stdout of `board render --format=json`.
+priv fn aw_decode_cards(stdout: str) -> Result<AwCardList, AwFailure> {
+    let doc: std.json.Doc = match awd_parse(AW_SRC_CARDS, stdout) {
+        .Ok(d) => d,
+        .Err(f) => return .Err(f),
+    }
+    let root = doc.root()
+    if awd_kanban_envelope(AW_SRC_CARDS, root, "card-list") is .Some(f) { return .Err(f) }
+    try { .Ok(awd_cards_body(root)?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "board render has an unexpected shape: ${message}.")),
+    }
+}
+
+/// Decodes the stdout of `workflow status --all --format=json`.
+priv fn aw_decode_workflow(stdout: str) -> Result<AwWorkflow, AwFailure> {
+    let doc: std.json.Doc = match awd_parse(AW_SRC_WORKFLOW, stdout) {
+        .Ok(d) => d,
+        .Err(f) => return .Err(f),
+    }
+    let root = doc.root()
+    if !root.is_object() {
+        return .Err(aw_failure(.UnexpectedShape, "workflow status printed ${awd_kind_name(root)}, not a JSON object."))
+    }
+    match root.get("schema_version") {
+        .None => return .Err(aw_failure(
+            .UnsupportedSchema,
+            "workflow status declares no schema_version; this app reads schema_version \"${AW_WORKFLOW_SCHEMA}\".",
+        )),
+        .Some(v) => {
+            let ok: bool = (v.as_str() ?? "") == AW_WORKFLOW_SCHEMA
+            if !ok {
+                return .Err(aw_failure(
+                    .UnsupportedSchema,
+                    "workflow status reports schema_version ${awd_raw(v)}; this app reads schema_version \"${AW_WORKFLOW_SCHEMA}\".",
+                ))
+            }
+        },
+    }
+    if root.get("status") is .Some(status) {
+        let word: str = status.as_str() ?? awd_raw(status)
+        if word == "error" {
+            let text: str = match root.get("error") {
+                .Some(e) => e.as_str() ?? awd_raw(e),
+                .None => "",
+            }
+            return .Err(AwFailure {
+                kind: .OwnerError,
+                message: "agent-loop reported an error: ${text}",
+                owner_exception: "",
+                owner_message: text,
+            })
+        }
+        return .Err(aw_failure(.UnexpectedShape, "workflow status printed status \"${word}\" instead of a coordination view."))
+    }
+    try { .Ok(awd_workflow_body(root)?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "workflow status has an unexpected shape: ${message}.")),
+    }
+}
+
+priv fn awd_keep_stderr(stderr: str) -> str {
+    let text: str = stderr.trim().clone()
+    if text.len() <= AW_STDERR_KEEP_BYTES { return text }
+    let cut: u64 = std.text.floor_char_boundary(text, AW_STDERR_KEEP_BYTES)
+    text[0u64..cut].clone()
+}
+
+priv fn aw_summary_source(obs: AwRunObs) -> AwSource<AwBoardSummary> {
+    AwSource {
+        exit: obs.exit,
+        elapsed_ms: obs.elapsed_ms,
+        stderr: awd_keep_stderr(obs.stderr),
+        result: aw_decode_summary(obs.stdout),
+    }
+}
+
+priv fn aw_cards_source(obs: AwRunObs) -> AwSource<AwCardList> {
+    AwSource {
+        exit: obs.exit,
+        elapsed_ms: obs.elapsed_ms,
+        stderr: awd_keep_stderr(obs.stderr),
+        result: aw_decode_cards(obs.stdout),
+    }
+}
+
+priv fn aw_workflow_source(obs: AwRunObs) -> AwSource<AwWorkflow> {
+    AwSource {
+        exit: obs.exit,
+        elapsed_ms: obs.elapsed_ms,
+        stderr: awd_keep_stderr(obs.stderr),
+        result: aw_decode_workflow(obs.stdout),
+    }
+}
+
+/// A source whose command produced no observation at all (it could not be started, or it timed out).
+priv fn aw_failed_source<T>(failure: AwFailure) -> AwSource<T> {
+    AwSource { exit: .NotObserved, elapsed_ms: 0u64, stderr: "", result: .Err(failure.clone()) }
+}

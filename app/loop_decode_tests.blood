@@ -1,0 +1,692 @@
+namespace agent_workspace
+
+priv fn awt_summary(text: str) -> AwBoardSummary fails { AwFailure } {
+    match aw_decode_summary(text) {
+        .Ok(v) => v,
+        .Err(f) => fail f,
+    }
+}
+
+priv fn awt_cards(text: str) -> AwCardList fails { AwFailure } {
+    match aw_decode_cards(text) {
+        .Ok(v) => v,
+        .Err(f) => fail f,
+    }
+}
+
+priv fn awt_workflow(text: str) -> AwWorkflow fails { AwFailure } {
+    match aw_decode_workflow(text) {
+        .Ok(v) => v,
+        .Err(f) => fail f,
+    }
+}
+
+priv fn awt_decoded_ok() -> AwFailure {
+    aw_failure(.NotRun, "decoded without a failure")
+}
+
+priv fn awt_summary_fail(text: str) -> AwFailure {
+    match aw_decode_summary(text) {
+        .Ok(_) => awt_decoded_ok(),
+        .Err(f) => f,
+    }
+}
+
+priv fn awt_cards_fail(text: str) -> AwFailure {
+    match aw_decode_cards(text) {
+        .Ok(_) => awt_decoded_ok(),
+        .Err(f) => f,
+    }
+}
+
+priv fn awt_workflow_fail(text: str) -> AwFailure {
+    match aw_decode_workflow(text) {
+        .Ok(_) => awt_decoded_ok(),
+        .Err(f) => f,
+    }
+}
+
+priv fn awt_obs(stdout: str, code: u8) -> AwRunObs {
+    AwRunObs { stdout: stdout.clone(), stderr: "", exit: .Code(code), elapsed_ms: 7u64 }
+}
+
+priv fn awt_snapshot(summary: str, cards: str, workflow: str) -> AwSnapshot {
+    AwSnapshot {
+        project_root: "/work/demo",
+        executable: "agent-loop",
+        fetched_at_ns: 1u64,
+        summary: aw_summary_source(awt_obs(summary, 0u8)),
+        cards: aw_cards_source(awt_obs(cards, 0u8)),
+        workflow: aw_workflow_source(awt_obs(workflow, 0u8)),
+    }
+}
+
+priv fn awt_lane_names(s: AwBoardSummary) -> str {
+    let names: Vec<str> = []
+    let i: u64 = 0u64
+    while i < s.lanes.len() {
+        names.push("${s.lanes[i].lane}=${s.lanes[i].count}")
+        i += 1u64
+    }
+    std.text.join(names, " ")
+}
+
+priv fn awt_group_keys(wf: AwWorkflow) -> str {
+    let keys: Vec<str> = []
+    let i: u64 = 0u64
+    while i < wf.groups.len() {
+        keys.push("${wf.groups[i].key}:${wf.groups[i].tasks.len()}")
+        i += 1u64
+    }
+    std.text.join(keys, " ")
+}
+
+/// Columns as `LANE[id,id]`, with `?` after a lane the summary did not list.
+priv fn awt_columns(summary: Option<AwBoardSummary>, cards: Option<AwCardList>) -> str {
+    let cols: Vec<AwColumn> = aw_board_columns(summary, cards)
+    let parts: Vec<str> = []
+    let i: u64 = 0u64
+    while i < cols.len() {
+        let ids: Vec<str> = []
+        if cards is .Some(list) {
+            let c: u64 = 0u64
+            while c < cols[i].cards.len() {
+                ids.push(list.cards[cols[i].cards[c]].id.clone())
+                c += 1u64
+            }
+        }
+        let mark: str = if cols[i].configured { "" } else { "?" }
+        parts.push("${cols[i].lane}${mark}[${std.text.join(ids, ",")}]")
+        i += 1u64
+    }
+    std.text.join(parts, " ")
+}
+
+priv fn awt_task(wf: AwWorkflow, id: str) -> AwTask fails { NotFound } {
+    match aw_task_ref(wf, id) {
+        .Some(at) => wf.groups[at.group].tasks[at.index].clone(),
+        .None => fail NotFound {},
+    }
+}
+
+priv fn awt_group_of(wf: AwWorkflow, id: str) -> str {
+    match aw_task_ref(wf, id) {
+        .Some(at) => wf.groups[at.group].key.clone(),
+        .None => "",
+    }
+}
+
+priv fn awt_decision(wf: AwWorkflow, id: str) -> AwDecision fails { NotFound } {
+    match awt_task(wf, id)?.human_decision {
+        .Some(d) => d.clone(),
+        .None => fail NotFound {},
+    }
+}
+
+priv fn awt_card(list: AwCardList, id: str) -> AwCard fails { NotFound } {
+    match aw_card_index(list, id) {
+        .Some(i) => list.cards[i].clone(),
+        .None => fail NotFound {},
+    }
+}
+
+priv fn awt_node(n: std.json.DocNode, key: str) -> std.json.DocNode fails { NotFound } {
+    match n.get(key) {
+        .Some(v) => v,
+        .None => fail NotFound {},
+    }
+}
+
+priv fn awt_at(n: std.json.DocNode, i: u64) -> std.json.DocNode fails { NotFound } {
+    match n.at(i) {
+        .Some(v) => v,
+        .None => fail NotFound {},
+    }
+}
+
+priv fn awt_text(n: std.json.DocNode, key: str) -> str {
+    match n.get(key) {
+        .Some(v) => v.as_str() ?? "<not a string>",
+        .None => "<missing>",
+    }
+}
+
+test "aw decode: an empty board has the configured lanes, no cards and five empty groups" {
+    let s = awt_summary(awfx_empty_summary())?
+    assert awt_lane_names(s) == "BACKLOG=0 READY=0 DOING=0 VERIFY=0 BLOCKED=0"
+    assert s.project_prefix == "DEMO"
+    assert s.total_cards == .Some(0u64) && s.done_count == .Some(0u64)
+    assert s.generated_at.starts_with("2026-12-28T")
+
+    let c = awt_cards(awfx_empty_cards())?
+    assert c.cards.len() == 0u64 && c.count == .Some(0u64)
+
+    let w = awt_workflow(awfx_empty_workflow())?
+    assert awt_group_keys(w) == "blocked:0 completed:0 human_decision:0 runnable_or_repairable:0 unknown:0"
+    assert w.groups[0].owner_count == .Some(0u64)
+    assert w.unreadable_sources.len() == 0u64
+    assert w.observed_at.starts_with("2026-12-28T")
+    assert aw_task_count(w) == 0u64
+
+    assert awt_columns(.Some(s.clone()), .Some(c.clone())) == "BACKLOG[] READY[] DOING[] VERIFY[] BLOCKED[]"
+}
+
+test "aw decode: cards land in their lanes in owner order with every card field" {
+    let s = awt_summary(awfx_lanes_summary())?
+    assert awt_lane_names(s) == "BACKLOG=1 READY=1 DOING=1 VERIFY=1 BLOCKED=1"
+    assert s.total_cards == .Some(5u64) && s.done_count == .Some(1u64)
+
+    let c = awt_cards(awfx_lanes_cards())?
+    assert c.cards.len() == 5u64 && c.count == .Some(5u64)
+    assert awt_columns(.Some(s.clone()), .Some(c.clone())) == "BACKLOG[DEMO-1] READY[DEMO-2] DOING[DEMO-3] VERIFY[DEMO-4] BLOCKED[DEMO-5]"
+
+    let c3 = awt_card(c, "DEMO-3")?
+    assert c3.title == "Add bye.txt" && c3.lane == "DOING" && c3.status == ""
+    assert c3.domain == .Some("Docs") && c3.assignee == .Some("Demo Dev")
+    assert c3.priority == .Some(1i64) && c3.wave == "Wave 1"
+    assert c3.summary == "Farewell file" && c3.task_brief == "Add a farewell file."
+    assert c3.handoff_notes == "Context for the next agent."
+    assert c3.source_file == "todo/cards/DEMO-3.md" && c3.revision.len() == 64u64
+    assert c3.created_at is .Some(_) && c3.external_system is .None
+    let claim: AwClaim = c3.claim ?? AwClaim { actor: "", claimed_at: "", expires_at: .None, revision_at_claim: "", expired: .None }
+    assert claim.actor == "codex" && claim.expires_at == .Some("2030-01-01T00:00:00+00:00")
+    assert claim.revision_at_claim.len() == 64u64 && claim.expired is .None
+    assert c3.extension_fields.len() == 2u64
+    assert c3.extension_fields[0].key == "Moved by" && c3.extension_fields[0].value == "codex"
+    assert c3.extension_fields[1].key == "Moved from" && c3.extension_fields[1].value == "READY"
+
+    // PHP prints the empty extension-field map as `[]`.
+    let c1 = awt_card(c, "DEMO-1")?
+    assert c1.extension_fields.len() == 0u64
+    assert c1.assignee is .None && c1.domain is .None && c1.priority is .None && c1.claim is .None
+    let c2 = awt_card(c, "DEMO-2")?
+    assert c2.status == "Selected" && c2.next_action == "Plan it" && c2.validation == "test -f hello.txt"
+}
+
+test "aw decode: workflow groups keep owner order and join to cards by id" {
+    let w = awt_workflow(awfx_lanes_workflow())?
+    assert awt_group_keys(w) == "blocked:1 completed:0 human_decision:1 runnable_or_repairable:3 unknown:0"
+    assert w.groups[3].owner_count == .Some(3u64)
+    assert aw_task_count(w) == 5u64
+    assert awt_group_of(w, "DEMO-3") == "blocked"
+    assert awt_group_of(w, "DEMO-4") == "human_decision"
+    assert awt_group_of(w, "DEMO-1") == "runnable_or_repairable"
+    assert aw_task_ref(w, "DEMO-99") is .None
+
+    let t3 = awt_task(w, "DEMO-3")?
+    assert t3.state == .Some("blocked") && t3.next_action_kind == .Some("host_work")
+    assert t3.run_id == .Some("task:DEMO-3:unplanned") && t3.contract_revision is .None
+    assert t3.blockers.len() == 1u64
+    assert t3.blockers[0].code == "board.active_without_governed_lifecycle" && t3.blockers[0].owner == "agent-loop"
+    assert t3.error is .None && t3.human_decision is .None
+    let lane: str = match t3.board {
+        .Some(b) => b.lane.clone(),
+        .None => "",
+    }
+    assert lane == "DOING"
+    let claim_expired: Option<bool> = match t3.claim {
+        .Some(c) => c.expired,
+        .None => .None,
+    }
+    assert claim_expired == .Some(false)
+
+    let t1 = awt_task(w, "DEMO-1")?
+    assert t1.next_action_kind == .Some("command_template")
+    assert t1.next_action == .Some("agent-loop workflow plan DEMO-1 --by <actor> --file <path> --goal <goal> --validation <validation>")
+
+    assert aw_task_ref_flat(w, 0u64) == .Some(AwTaskRef { group: 0u64, index: 0u64 })
+    assert aw_task_ref_flat(w, 1u64) == .Some(AwTaskRef { group: 2u64, index: 0u64 })
+    assert aw_task_ref_flat(w, 4u64) == .Some(AwTaskRef { group: 3u64, index: 2u64 })
+    assert aw_task_ref_flat(w, 5u64) is .None
+    assert aw_task_at(w, AwTaskRef { group: 3u64, index: 2u64 }) is .Some(_)
+    assert aw_task_at(w, AwTaskRef { group: 9u64, index: 0u64 }) is .None
+    assert aw_task_at(w, AwTaskRef { group: 1u64, index: 0u64 }) is .None
+}
+
+test "aw decode: a human decision keeps type, action, brief lines and choices, never the commands" {
+    let w = awt_workflow(awfx_approval_workflow())?
+    assert awt_group_keys(w) == "blocked:1 completed:0 human_decision:2 runnable_or_repairable:2 unknown:0"
+
+    let d = awt_decision(w, "DEMO-2")?
+    assert d.unreadable is .None && d.schema_version == "1.0"
+    assert d.kind == "contract_approval"
+    assert d.action.starts_with("agent-loop workflow approve DEMO-2 --revision 1 --by <named-actor>")
+    assert d.lines.len() == 19u64
+    assert d.lines[0] == "Decision: Approve Contract DEMO-2 revision 1?"
+    assert d.lines[2] == ""
+    assert d.lines[12] == "Choices: Approve · Approve and continue autonomously · Request changes · Pause · Reject ·"
+    assert d.lines[13] == "  Abandon"
+    let ids: Vec<str> = []
+    let i: u64 = 0u64
+    while i < d.choices.len() {
+        ids.push(d.choices[i].id.clone())
+        i += 1u64
+    }
+    assert std.text.join(ids, ",") == "approve,approve_and_continue,request_changes,pause,reject,abandon"
+    assert d.choices[3].label == "Pause"
+    assert d.choices[3].effect == "Leave it open; nothing is recorded. agent-loop enter DEMO-2 shows it again later."
+
+    let d4 = awt_decision(w, "DEMO-4")?
+    assert d4.kind == "human_authority" && d4.choices.len() == 2u64
+    assert d4.choices[0].id == "keep_completed" && d4.choices[1].label == "Reopen"
+    assert d4.lines[0] == "Decision: Keep the earlier work on DEMO-4 as completed, or reopen it?"
+    let t4 = awt_task(w, "DEMO-4")?
+    assert t4.state == .Some("blocked") && t4.next_action_kind == .Some("decision_required")
+    assert t4.disagreements.len() == 1u64
+
+    // The fixture does carry the owner's commands; the encoded snapshot must not.
+    assert awfx_approval_workflow().contains("--continue-autonomously")
+    let json = aw_snapshot_json(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_approval_workflow()))
+    assert !json.contains("--continue-autonomously")
+    assert !json.contains("\"command\"")
+    assert json.contains("Approve and continue autonomously")
+}
+
+test "aw decode: a decision with another schema or shape is kept as unreadable, not shown in part" {
+    let newer = awfx_approval_workflow().replace(
+        "                    \"schema_version\": \"1.0\"",
+        "                    \"schema_version\": \"2.0\"",
+    )
+    assert newer != awfx_approval_workflow()
+    let w = awt_workflow(newer)?
+    let d = awt_decision(w, "DEMO-2")?
+    assert d.unreadable == .Some("Decision schema 2.0 is not supported; this app reads decision schema 1.x.")
+    assert d.kind == "contract_approval" && d.lines.len() == 0u64 && d.choices.len() == 0u64
+    assert awt_group_of(w, "DEMO-2") == "human_decision"
+
+    let odd = awfx_approval_workflow().replace("\"lines\": [", "\"lines_v2\": [")
+    let w2 = awt_workflow(odd)?
+    let d2 = awt_decision(w2, "DEMO-2")?
+    assert d2.unreadable == .Some("The decision has a shape this app does not read (human_decision.brief.lines: expected an array, but the key is missing).")
+    assert d2.lines.len() == 0u64 && d2.choices.len() == 0u64
+
+    let bad_choice = awfx_approval_workflow().replace("\"label\": \"Pause\"", "\"label\": 7")
+    let d3 = awt_decision(awt_workflow(bad_choice)?, "DEMO-2")?
+    assert d3.unreadable is .Some(_) && d3.choices.len() == 0u64 && d3.lines.len() == 0u64
+}
+
+test "aw decode: an invalid card is an owner error for the board and unknown tasks plus unreadable sources for the workflow" {
+    let source = aw_cards_source(awt_obs(awfx_invalid_card_cards(), 1u8))
+    assert source.exit == .Code(1u8) && source.elapsed_ms == 7u64
+    let f = awt_cards_fail(awfx_invalid_card_cards())
+    assert f.kind == .OwnerError
+    assert f.owner_exception == "ValidationException"
+    assert f.owner_message == "Card is missing required field \"Lane\"."
+    assert f.message == "agent-kanban reported ValidationException: Card is missing required field \"Lane\"."
+    // The same error object answers `board summary`: it is an owner error there too, not a shape problem.
+    assert awt_summary_fail(awfx_invalid_card_cards()).kind == .OwnerError
+
+    let w = awt_workflow(awfx_invalid_card_workflow())?
+    assert awt_group_keys(w) == "blocked:0 completed:0 human_decision:2 runnable_or_repairable:3 unknown:2"
+    let t7 = awt_task(w, "DEMO-7")?
+    assert t7.state is .None && t7.run_id is .None && t7.next_action is .None && t7.next_action_kind is .None
+    assert t7.board is .None
+    assert t7.error == .Some("The card of this task could not be read: Card is missing required field \"Lane\".")
+    assert awt_group_of(w, "DEMO-8") == "unknown"
+    assert w.unreadable_sources.len() == 3u64
+    assert w.unreadable_sources[0].source == "board:DEMO"
+    assert w.unreadable_sources[0].error == "todo/cards/DEMO-7.md: Card is missing required field \"Lane\"."
+    assert w.unreadable_sources[2].error == "todo/cards/notes.md: Card has no \"Ticket\" field and no identifiable filename."
+
+    let t3 = awt_task(w, "DEMO-3")?
+    assert t3.sessions.len() == 1u64
+    assert t3.sessions[0].status == "active" && t3.sessions[0].claimed_by == .Some("Demo Dev")
+    assert t3.sessions[0].ephemeral == .Some(false)
+    assert t3.run_id == .Some("run:DEMO-3:8b229316d0a5e1c5") && t3.contract_revision == .Some(1i64)
+
+    // One failing source does not hide the other: the workflow is still there without any board data.
+    let snap = awt_snapshot(awfx_invalid_card_cards(), awfx_invalid_card_cards(), awfx_invalid_card_workflow())
+    assert aw_summary_failure(snap) is .Some(_) && aw_cards_failure(snap) is .Some(_)
+    assert aw_workflow_failure(snap) is .None
+    assert aw_snapshot_columns(snap).len() == 0u64
+    assert aw_workflow_data(snap) is .Some(_)
+}
+
+test "aw decode: a broken contract shows as an unknown task with the owner's error" {
+    let w = awt_workflow(awfx_broken_contract_workflow())?
+    assert awt_group_of(w, "DEMO-2") == "unknown"
+    let t = awt_task(w, "DEMO-2")?
+    assert t.error == .Some("Invalid Contract JSON in /work/demo/.agent-loop/contracts/DEMO-2/contract.json: Syntax error")
+    assert t.state is .None
+    let lane: str = match t.board {
+        .Some(b) => b.lane.clone(),
+        .None => "",
+    }
+    assert lane == "READY"
+    assert w.unreadable_sources.len() == 0u64
+    assert awt_decision(w, "DEMO-4")?.kind == "contract_rejection"
+}
+
+test "aw decode: an invalid board config is an owner error for the board and an unreadable source for the workflow" {
+    let f = awt_cards_fail(awfx_bad_config_cards())
+    assert f.kind == .OwnerError && f.owner_exception == "ConfigurationException"
+    assert f.owner_message == "Invalid JSON in config file /work/demo/.agent-loop/todo/kanban.config.json: Syntax error"
+
+    let w = awt_workflow(awfx_bad_config_workflow())?
+    assert awt_group_keys(w) == "blocked:3 completed:0 human_decision:0 runnable_or_repairable:0 unknown:0"
+    assert w.unreadable_sources.len() == 1u64 && w.unreadable_sources[0].source == "board"
+    let t = awt_task(w, "DEMO-2")?
+    assert t.board is .None && t.blockers.len() == 1u64
+    assert t.blockers[0].code == "board.unreadable" && t.blockers[0].owner == "agent-kanban"
+    assert t.next_action_kind == .Some("host_work")
+}
+
+test "aw decode: a directory that is not a project is an owner configuration error with its exit code kept" {
+    let source = aw_summary_source(awt_obs(awfx_no_project_summary(), 5u8))
+    assert source.exit == .Code(5u8)
+    let f = awt_summary_fail(awfx_no_project_summary())
+    assert f.kind == .OwnerError && f.owner_exception == "ConfigurationException"
+    assert f.owner_message.starts_with("Could not determine the project prefix.")
+}
+
+test "aw decode: the workflow error object is an owner error with its text verbatim" {
+    let f = awt_workflow_fail(awfx_details_error_workflow())
+    assert f.kind == .OwnerError && f.owner_exception == ""
+    assert f.owner_message == "--details shows one task's manifest; it cannot be combined with --all."
+    assert f.message == "agent-loop reported an error: --details shows one task's manifest; it cannot be combined with --all."
+
+    let odd = awfx_details_error_workflow().replace("\"status\": \"error\"", "\"status\": \"partial\"")
+    let f2 = awt_workflow_fail(odd)
+    assert f2.kind == .UnexpectedShape && f2.message.contains("\"partial\"")
+}
+
+test "aw decode: an unsupported kanban schemaVersion is refused, whatever else the document says" {
+    let two = awfx_lanes_summary().replace("\"schemaVersion\": 1,", "\"schemaVersion\": 2,")
+    assert two != awfx_lanes_summary()
+    let f = awt_summary_fail(two)
+    assert f.kind == .UnsupportedSchema
+    assert f.message == "board summary reports schemaVersion 2; this app reads schemaVersion 1."
+
+    let text = awfx_lanes_cards().replace("\"schemaVersion\": 1,", "\"schemaVersion\": \"1\",")
+    let f2 = awt_cards_fail(text)
+    assert f2.kind == .UnsupportedSchema
+    assert f2.message == "board render reports schemaVersion \"1\"; this app reads schemaVersion 1."
+
+    let missing = awfx_lanes_cards().replace("\"schemaVersion\": 1,", "\"schema\": 1,")
+    let f3 = awt_cards_fail(missing)
+    assert f3.kind == .UnsupportedSchema && f3.message.contains("declares no schemaVersion")
+
+    assert awt_cards_fail(awfx_lanes_cards().replace("\"schemaVersion\": 1,", "\"schemaVersion\": 1.5,")).kind == .UnsupportedSchema
+    // The version is checked before the error object: an error in a newer schema is not interpreted.
+    let newer_error = awfx_invalid_card_cards().replace("\"schemaVersion\": 1,", "\"schemaVersion\": 3,")
+    assert awt_cards_fail(newer_error).kind == .UnsupportedSchema
+}
+
+test "aw decode: an unsupported workflow schema_version is refused" {
+    // The top-level key is indented by four spaces; decisions carry their own, deeper one.
+    let top: str = "\n    \"schema_version\": \"1.0\","
+    assert awfx_lanes_workflow().contains(top)
+    let f = awt_workflow_fail(awfx_lanes_workflow().replace(top, "\n    \"schema_version\": \"1.1\","))
+    assert f.kind == .UnsupportedSchema
+    assert f.message == "workflow status reports schema_version \"1.1\"; this app reads schema_version \"1.0\"."
+
+    assert awt_workflow_fail(awfx_lanes_workflow().replace(top, "\n    \"schema_version\": \"2.0\",")).kind == .UnsupportedSchema
+    assert awt_workflow_fail(awfx_lanes_workflow().replace(top, "\n    \"schema_version\": 1.0,")).kind == .UnsupportedSchema
+    let f2 = awt_workflow_fail(awfx_lanes_workflow().replace(top, "\n    \"schema\": \"1.0\","))
+    assert f2.kind == .UnsupportedSchema && f2.message.contains("declares no schema_version")
+}
+
+test "aw decode: invalid JSON, empty output and text around the document are explicit failures" {
+    assert awt_summary_fail("not json").kind == .InvalidJson
+    assert awt_cards_fail("").kind == .InvalidJson
+    assert awt_cards_fail("").message == "board render printed no JSON."
+    assert awt_workflow_fail("  \n").kind == .InvalidJson
+    assert awt_workflow_fail("<html><body>502</body></html>").kind == .InvalidJson
+
+    let warned: str = "PHP Deprecated:  something in /x.php on line 3\n"
+    warned.push(awfx_lanes_summary())
+    assert awt_summary_fail(warned).kind == .InvalidJson
+    let trailing: str = awfx_lanes_summary()
+    trailing.push("Warning: late output\n")
+    assert awt_summary_fail(trailing).kind == .InvalidJson
+
+    assert awt_summary_fail("[1, 2]").kind == .UnexpectedShape
+    assert awt_workflow_fail("\"1.0\"").kind == .UnexpectedShape
+    assert awt_cards_fail("null").kind == .UnexpectedShape
+}
+
+test "aw decode: exit code 0 with garbage on stdout is not a usable source" {
+    let s = aw_summary_source(awt_obs("OK\n", 0u8))
+    assert s.exit == .Code(0u8)
+    let kind: AwFailKind = match s.result {
+        .Ok(_) => .NotRun,
+        .Err(f) => f.kind,
+    }
+    assert kind == .InvalidJson
+    let w = aw_workflow_source(awt_obs("{}", 0u8))
+    let wkind: AwFailKind = match w.result {
+        .Ok(_) => .NotRun,
+        .Err(f) => f.kind,
+    }
+    assert wkind == .UnsupportedSchema
+
+    // And the reverse: a valid document stays usable when the exit code is not 0; the code is only kept.
+    let odd = aw_summary_source(awt_obs(awfx_lanes_summary(), 3u8))
+    assert odd.exit == .Code(3u8) && odd.result is .Ok(_)
+}
+
+test "aw decode: truncated output is invalid JSON at every cut" {
+    let full: str = awfx_lanes_cards()
+    let cuts: Vec<u64> = [1u64, 40u64, full.len() / 3u64, full.len() / 2u64, full.len() - 3u64]
+    let i: u64 = 0u64
+    while i < cuts.len() {
+        let cut: u64 = std.text.floor_char_boundary(full, cuts[i])
+        let part: str = full[0u64..cut].clone()
+        assert awt_cards_fail(part).kind == .InvalidJson
+        i += 1u64
+    }
+    let wf: str = awfx_approval_workflow()
+    let wcut: u64 = std.text.floor_char_boundary(wf, wf.len() / 2u64)
+    assert awt_workflow_fail(wf[0u64..wcut].clone()).kind == .InvalidJson
+}
+
+test "aw decode: kanban unicode escapes, including surrogate pairs, decode to text" {
+    let text: str = r#"{"schemaVersion": 1, "type": "card-list", "generatedAt": "t", "count": 1, "cards": [
+        {"id": "UNI-483893896997413694", "title": "Gr\u00fc\u00dfe \ud83d\ude00 \"q\" \\ \/", "lane": "\u00dcBER",
+         "status": "", "assignee": "\u65e5\u672c", "priority": null, "claim": null, "extensionFields": {"Sch\u00f6n": "\ud83d\ude80"}}
+    ]}"#
+    let c = awt_cards(text)?
+    assert c.cards[0].title == "Grüße 😀 \"q\" \\ /"
+    assert c.cards[0].lane == "ÜBER"
+    assert c.cards[0].assignee == .Some("日本")
+    assert c.cards[0].id == "UNI-483893896997413694"
+    assert c.cards[0].extension_fields[0].key == "Schön" && c.cards[0].extension_fields[0].value == "🚀"
+    // workflow status prints the same characters raw.
+    assert awt_decision(awt_workflow(awfx_approval_workflow())?, "DEMO-2")?.lines[12].contains("·")
+}
+
+test "aw decode: an empty PHP map printed as [] reads as empty, a non-empty list does not" {
+    let s = awt_summary(r#"{"schemaVersion": 1, "type": "board-summary", "laneCounts": []}"#)?
+    assert s.lanes.len() == 0u64 && s.total_cards is .None && s.generated_at == ""
+    let f = awt_summary_fail(r#"{"schemaVersion": 1, "type": "board-summary", "laneCounts": [1]}"#)
+    assert f.kind == .UnexpectedShape
+    assert f.message == "board summary has an unexpected shape: board-summary.laneCounts: expected an object, found an array."
+    assert awt_summary_fail(r#"{"schemaVersion": 1, "type": "board-summary"}"#).kind == .UnexpectedShape
+
+    let w = awt_workflow(r#"{"schema_version": "1.0", "groups": [], "counts": [], "unreadable_sources": []}"#)?
+    assert w.groups.len() == 0u64
+    assert awt_workflow_fail(r#"{"schema_version": "1.0", "unreadable_sources": []}"#).kind == .UnexpectedShape
+}
+
+test "aw decode: a card in a lane the summary does not list gets its own trailing column" {
+    let s = awt_summary(awfx_lanes_summary())?
+    let moved = awfx_lanes_cards().replace("\"lane\": \"VERIFY\"", "\"lane\": \"In Review\"")
+    assert moved != awfx_lanes_cards()
+    let c = awt_cards(moved)?
+    assert awt_columns(.Some(s.clone()), .Some(c.clone())) == "BACKLOG[DEMO-1] READY[DEMO-2] DOING[DEMO-3] VERIFY[] BLOCKED[DEMO-5] In Review?[DEMO-4]"
+    let cols = aw_board_columns(.Some(s.clone()), .Some(c.clone()))
+    assert cols[3].owner_count == .Some(1u64) && cols[3].cards.len() == 0u64
+    assert cols[5].owner_count is .None && !cols[5].configured
+
+    // Without a summary the cards still show, in the lanes they name.
+    assert awt_columns(.None, .Some(c.clone())) == "BACKLOG?[DEMO-1] READY?[DEMO-2] DOING?[DEMO-3] In Review?[DEMO-4] BLOCKED?[DEMO-5]"
+    // Without cards the lanes and the owner's counts still show.
+    assert awt_columns(.Some(s.clone()), .None) == "BACKLOG[] READY[] DOING[] VERIFY[] BLOCKED[]"
+    assert awt_columns(.None, .None) == ""
+}
+
+test "aw decode: unknown group keys, states and action kinds are kept verbatim" {
+    let renamed = awfx_lanes_workflow().replace("\"runnable_or_repairable\"", "\"waiting_for_review\"")
+    let w = awt_workflow(renamed)?
+    assert awt_group_keys(w) == "blocked:1 completed:0 human_decision:1 waiting_for_review:3 unknown:0"
+    assert w.groups[3].owner_count == .Some(3u64)
+    assert aw_group_label(w.groups[3].key) == "waiting_for_review"
+    assert aw_group_label("human_decision") == "Needs you"
+    assert aw_group_label("runnable_or_repairable") == "Agent can continue"
+    assert aw_group_label("blocked") == "Blocked"
+    assert aw_group_label("completed") == "Completed"
+    assert aw_group_label("unknown") == "Unknown"
+    assert aw_group_label("Blocked") == "Blocked" && aw_group_label("") == ""
+
+    let odd = awfx_lanes_workflow()
+        .replace("\"state\": \"incomplete\"", "\"state\": \"paused_by_owner\"")
+        .replace("\"next_action_kind\": \"command_template\"", "\"next_action_kind\": \"ask_the_oracle\"")
+    let t = awt_task(awt_workflow(odd)?, "DEMO-1")?
+    assert t.state == .Some("paused_by_owner") && t.next_action_kind == .Some("ask_the_oracle")
+}
+
+test "aw decode: a value of an unexpected type fails the source and names its path" {
+    let f = awt_cards_fail(awfx_lanes_cards().replace("\"lane\": \"DOING\"", "\"lane\": 3"))
+    assert f.kind == .UnexpectedShape
+    assert f.message == "board render has an unexpected shape: cards[2].lane: expected a string, found a number."
+
+    let no_id = awt_cards_fail(awfx_lanes_cards().replace("\"id\": \"DEMO-1\",", ""))
+    assert no_id.message == "board render has an unexpected shape: cards[0].id: expected a string, but the key is missing."
+
+    let f2 = awt_cards_fail(awfx_lanes_summary())
+    assert f2.kind == .UnexpectedShape
+    assert f2.message == "board render printed type \"board-summary\"; expected type \"card-list\"."
+    assert awt_summary_fail(awfx_lanes_cards()).kind == .UnexpectedShape
+
+    let f3 = awt_workflow_fail(awfx_lanes_workflow().replace("\"blockers\": []", "\"blockers\": \"none\""))
+    assert f3.kind == .UnexpectedShape && f3.message.contains("groups.runnable_or_repairable[0].blockers: expected an array, found a string")
+
+    let f4 = awt_workflow_fail(awfx_empty_workflow().replace("\"blocked\": [],", "\"blocked\": {},"))
+    assert f4.kind == .UnexpectedShape && f4.message.contains("groups.blocked: expected an array, found an object")
+
+    let f5 = awt_workflow_fail(awfx_empty_workflow().replace("\"command\": \"workflow status\"", "\"command\": \"workflow report\""))
+    assert f5.kind == .UnexpectedShape && f5.message.contains("workflow report")
+
+    let f6 = awt_summary_fail(awfx_lanes_summary().replace("\"READY\": 1", "\"READY\": \"one\""))
+    assert f6.message == "board summary has an unexpected shape: board-summary.laneCounts.READY: expected a non-negative integer, found a string."
+}
+
+test "aw decode: stderr is kept trimmed and bounded" {
+    let long: str = "\n"
+    let i: u64 = 0u64
+    while i < 400u64 {
+        long.push("Grüße! ")
+        i += 1u64
+    }
+    let obs = AwRunObs { stdout: awfx_empty_summary(), stderr: long.clone(), exit: .Code(0u8), elapsed_ms: 0u64 }
+    let s = aw_summary_source(obs)
+    assert s.stderr.len() <= AW_STDERR_KEEP_BYTES && s.stderr.len() > AW_STDERR_KEEP_BYTES - 4u64
+    assert s.stderr.starts_with("Grüße! ")
+    let short = aw_summary_source(AwRunObs { stdout: "", stderr: "  boom\n", exit: .Signal(9u8), elapsed_ms: 0u64 })
+    assert short.stderr == "boom" && short.exit == .Signal(9u8)
+}
+
+test "aw model: the snapshot JSON lists lanes, cards, groups and per-source results in owner order" {
+    let snap = awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_approval_workflow())
+    let json: str = aw_snapshot_json(snap)
+    assert json == aw_snapshot_json(snap)
+    assert json.ends_with("}\n")
+    let doc = std.json.Doc.parse(json)?
+    let root = doc.root()
+    assert awt_text(root, "format") == "agent-workspace-snapshot"
+    assert (awt_node(root, "format_version")?.as_u64() ?? 0u64) == 1u64
+    assert awt_text(root, "project_root") == "/work/demo" && awt_text(root, "executable") == "agent-loop"
+
+    let sources = awt_node(root, "sources")?
+    let names: Vec<str> = []
+    let sit = sources.fields()
+    while sit.next(sources) is .Some(f) {
+        names.push(f.key_str())
+        assert (awt_node(f.value, "ok")?.as_bool() ?? false)
+        assert awt_text(f.value, "exit") == "code"
+        assert (awt_node(f.value, "exit_value")?.as_u64() ?? 9u64) == 0u64
+        assert awt_node(f.value, "failure")?.is_null()
+    }
+    assert std.text.join(names, ",") == "board_summary,board_render,workflow_status"
+
+    let board = awt_node(root, "board")?
+    assert awt_text(board, "project_prefix") == "DEMO"
+    assert (awt_node(board, "total_cards")?.as_u64() ?? 0u64) == 5u64
+    let lanes = awt_node(board, "lanes")?
+    assert lanes.len() == 5u64
+    let doing = awt_at(lanes, 2u64)?
+    assert awt_text(doing, "lane") == "DOING"
+    assert (awt_node(doing, "count")?.as_u64() ?? 0u64) == 1u64
+    assert (awt_node(doing, "configured")?.as_bool() ?? false)
+    let card = awt_at(awt_node(doing, "cards")?, 0u64)?
+    assert awt_text(card, "id") == "DEMO-3" && awt_text(card, "title") == "Add bye.txt"
+    assert awt_text(card, "assignee") == "Demo Dev" && awt_text(card, "claim_actor") == "codex"
+    assert awt_text(card, "workflow_group") == "blocked"
+    assert (awt_node(card, "priority")?.as_i64() ?? 0i64) == 1i64
+    let ready_card = awt_at(awt_node(awt_at(lanes, 1u64)?, "cards")?, 0u64)?
+    assert awt_text(ready_card, "id") == "DEMO-2" && awt_text(ready_card, "workflow_group") == "human_decision"
+    assert awt_node(ready_card, "assignee")?.is_null()
+
+    let wf = awt_node(root, "workflow")?
+    let groups = awt_node(wf, "groups")?
+    assert groups.len() == 5u64
+    let needs_you = awt_at(groups, 2u64)?
+    assert awt_text(needs_you, "key") == "human_decision" && awt_text(needs_you, "label") == "Needs you"
+    assert (awt_node(needs_you, "count")?.as_u64() ?? 0u64) == 2u64
+    let task = awt_at(awt_node(needs_you, "tasks")?, 0u64)?
+    assert awt_text(task, "task_id") == "DEMO-2" && awt_text(task, "state") == "incomplete"
+    assert awt_text(task, "lane") == "READY" && awt_text(task, "next_action_kind") == "decision_required"
+    let decision = awt_node(task, "human_decision")?
+    assert awt_text(decision, "type") == "contract_approval"
+    assert awt_node(decision, "lines")?.len() == 19u64 && awt_node(decision, "choices")?.len() == 6u64
+    assert awt_node(decision, "unreadable")?.is_null()
+    assert awt_node(wf, "unreadable_sources")?.len() == 0u64
+}
+
+test "aw model: the snapshot JSON carries failures inside the document" {
+    let never = aw_snapshot_not_run("/p", "agent-loop")
+    assert never.fetched_at_ns == 0u64
+    let doc = std.json.Doc.parse(aw_snapshot_json(never))?
+    let root = doc.root()
+    let s = awt_node(awt_node(root, "sources")?, "board_summary")?
+    assert !(awt_node(s, "ok")?.as_bool() ?? true)
+    assert awt_text(s, "exit") == "not_observed" && awt_node(s, "exit_value")?.is_null()
+    assert awt_text(awt_node(s, "failure")?, "kind") == "not_run"
+    assert awt_node(root, "workflow")?.is_null()
+    assert awt_node(awt_node(root, "board")?, "lanes")?.len() == 0u64
+    assert awt_node(awt_node(root, "board")?, "generated_at")?.is_null()
+
+    let snap = AwSnapshot {
+        project_root: "/work/demo",
+        executable: "agent-loop",
+        fetched_at_ns: 2u64,
+        summary: aw_summary_source(awt_obs(awfx_invalid_card_cards(), 1u8)),
+        cards: aw_cards_source(awt_obs(awfx_invalid_card_cards(), 1u8)),
+        workflow: aw_workflow_source(awt_obs(awfx_invalid_card_workflow(), 0u8)),
+    }
+    let doc2 = std.json.Doc.parse(aw_snapshot_json(snap))?
+    let root2 = doc2.root()
+    let render = awt_node(awt_node(root2, "sources")?, "board_render")?
+    assert !(awt_node(render, "ok")?.as_bool() ?? true)
+    assert (awt_node(render, "exit_value")?.as_u64() ?? 0u64) == 1u64
+    let failure = awt_node(render, "failure")?
+    assert awt_text(failure, "kind") == "owner_error"
+    assert awt_text(failure, "owner_exception") == "ValidationException"
+    assert awt_text(failure, "owner_message") == "Card is missing required field \"Lane\"."
+    let wf = awt_node(root2, "workflow")?
+    assert awt_node(wf, "unreadable_sources")?.len() == 3u64
+    let unknown = awt_at(awt_node(wf, "groups")?, 4u64)?
+    assert awt_text(unknown, "key") == "unknown" && awt_node(unknown, "tasks")?.len() == 2u64
+    let t7 = awt_at(awt_node(unknown, "tasks")?, 0u64)?
+    assert awt_node(t7, "state")?.is_null() && awt_text(t7, "error").starts_with("The card of this task could not be read")
+}
+
+test "aw model: failure kinds and exits have stable names" {
+    assert aw_fail_kind_id(.NotRun) == "not_run" && aw_fail_kind_id(.LaunchFailed) == "launch_failed"
+    assert aw_fail_kind_id(.TimedOut) == "timed_out" && aw_fail_kind_id(.InvalidJson) == "invalid_json"
+    assert aw_fail_kind_id(.UnsupportedSchema) == "unsupported_schema" && aw_fail_kind_id(.OwnerError) == "owner_error"
+    assert aw_fail_kind_id(.UnexpectedShape) == "unexpected_shape"
+    assert aw_fail_kind_label(.UnsupportedSchema) == "Unsupported schema"
+    assert aw_exit_text(.Code(5u8)) == "exit code 5" && aw_exit_text(.Signal(9u8)) == "killed by signal 9"
+    assert aw_exit_text(.NotObserved) == "no exit observed" && aw_exit_text(.Unknown) == "unknown exit"
+}

@@ -1,0 +1,1610 @@
+namespace agent_workspace
+
+// Real owner output captured from the agent-loop CLI (agent-loop 0.24.14, agent-kanban at bd99b73), one function
+// per captured command. Board output is byte-for-byte. `workflow status --all` output is re-serialised with the
+// same key order after dropping, from each `human_decision`, the bulky members no decoder reads (`card`,
+// `subject`, `brief.blocks`, `brief.human`, `brief.markdown`, `brief.rewrite`, `brief.render`). The capture
+// directory is rewritten to `/work/demo` and the host session id to zeros.
+
+/// `agent-loop board summary --format=json` in sample stage `00-no-project`; exit code 5.
+priv fn awfx_no_project_summary() -> str {
+    r#"{
+    "schemaVersion": 1,
+    "type": "error",
+    "generatedAt": "2026-12-28T23:02:03+00:00",
+    "exception": "ConfigurationException",
+    "message": "Could not determine the project prefix. Provide --config=<path>, add \"- **Project prefix:** X\" to todo/board.md or board.md, or add a kanban.config.json with a \"projectPrefix\" key."
+}
+"#
+}
+
+/// `agent-loop board summary --format=json` in sample stage `01-empty-board`; exit code 0.
+priv fn awfx_empty_summary() -> str {
+    r#"{
+    "schemaVersion": 1,
+    "type": "board-summary",
+    "generatedAt": "2026-12-28T23:02:03+00:00",
+    "projectPrefix": "DEMO",
+    "laneCounts": {
+        "BACKLOG": 0,
+        "READY": 0,
+        "DOING": 0,
+        "VERIFY": 0,
+        "BLOCKED": 0
+    },
+    "totalCards": 0,
+    "doneCount": 0,
+    "formatVersion": 1
+}
+"#
+}
+
+/// `agent-loop board render --format=json` in sample stage `01-empty-board`; exit code 0.
+priv fn awfx_empty_cards() -> str {
+    r#"{
+    "schemaVersion": 1,
+    "type": "card-list",
+    "generatedAt": "2026-12-28T23:02:03+00:00",
+    "count": 0,
+    "cards": []
+}
+"#
+}
+
+/// `agent-loop workflow status --all --format=json` in sample stage `01-empty-board`; exit code 0.
+priv fn awfx_empty_workflow() -> str {
+    r#"{
+    "command": "workflow status",
+    "counts": {
+        "blocked": 0,
+        "completed": 0,
+        "human_decision": 0,
+        "runnable_or_repairable": 0,
+        "unknown": 0
+    },
+    "groups": {
+        "blocked": [],
+        "completed": [],
+        "human_decision": [],
+        "runnable_or_repairable": [],
+        "unknown": []
+    },
+    "host_runtime": "unknown",
+    "note": "Advisory coordination view; it grants no authority. Before asking a human, explain that task's decision as its human_decision.brief.rewrite says, with the brief (for a Contract approval its human part) as context; this view carries it, and no other field of this list is enough to ask from. Whether an agent is running, and in which checkout, is not observable from owner state. A live claim or an open Session is not proof of a running agent, and an expired claim is not proof that it stopped.",
+    "observed_at": "2026-12-28T23:02:03+00:00",
+    "schema_version": "1.0",
+    "scope": "project",
+    "unreadable_sources": [],
+    "workspace_attribution": "unknown"
+}
+"#
+}
+
+/// `agent-loop board summary --format=json` in sample stage `02-cards-in-lanes`; exit code 0.
+priv fn awfx_lanes_summary() -> str {
+    r#"{
+    "schemaVersion": 1,
+    "type": "board-summary",
+    "generatedAt": "2026-12-28T23:02:04+00:00",
+    "projectPrefix": "DEMO",
+    "laneCounts": {
+        "BACKLOG": 1,
+        "READY": 1,
+        "DOING": 1,
+        "VERIFY": 1,
+        "BLOCKED": 1
+    },
+    "totalCards": 5,
+    "doneCount": 1,
+    "formatVersion": 1
+}
+"#
+}
+
+/// `agent-loop board render --format=json` in sample stage `02-cards-in-lanes`; exit code 0.
+priv fn awfx_lanes_cards() -> str {
+    r#"{
+    "schemaVersion": 1,
+    "type": "card-list",
+    "generatedAt": "2026-12-28T23:02:04+00:00",
+    "count": 5,
+    "cards": [
+        {
+            "id": "DEMO-1",
+            "title": "Backlog idea",
+            "lane": "BACKLOG",
+            "status": "",
+            "domain": null,
+            "assignee": null,
+            "createdAt": "2026-12-28T23:02:03+00:00",
+            "updatedAt": "2026-12-28T23:02:03+00:00",
+            "summary": "Just an idea",
+            "nextAction": "",
+            "validation": "",
+            "priority": null,
+            "wave": "",
+            "taskBrief": "",
+            "handoffNotes": "",
+            "claim": null,
+            "externalIssue": null,
+            "formatVersion": 1,
+            "extensionFields": [],
+            "revision": "2b188edb958908113a385acb69cc9a495290cea3d8a466975c00e112e57fd3ed",
+            "sourceFile": "todo/cards/DEMO-1.md"
+        },
+        {
+            "id": "DEMO-2",
+            "title": "Add hello.txt",
+            "lane": "READY",
+            "status": "Selected",
+            "domain": null,
+            "assignee": null,
+            "createdAt": "2026-12-28T23:02:03+00:00",
+            "updatedAt": "2026-12-28T23:02:03+00:00",
+            "summary": "",
+            "nextAction": "Plan it",
+            "validation": "test -f hello.txt",
+            "priority": null,
+            "wave": "",
+            "taskBrief": "Add a greeting file.",
+            "handoffNotes": "",
+            "claim": null,
+            "externalIssue": null,
+            "formatVersion": 1,
+            "extensionFields": [],
+            "revision": "25f25c74859340f06e2374857f7eb84c967d82d384dfa8876cf48f58572a9e7a",
+            "sourceFile": "todo/cards/DEMO-2.md"
+        },
+        {
+            "id": "DEMO-3",
+            "title": "Add bye.txt",
+            "lane": "DOING",
+            "status": "",
+            "domain": "Docs",
+            "assignee": "Demo Dev",
+            "createdAt": "2026-12-28T23:02:03+00:00",
+            "updatedAt": "2026-12-28T23:02:04+00:00",
+            "summary": "Farewell file",
+            "nextAction": "",
+            "validation": "",
+            "priority": 1,
+            "wave": "Wave 1",
+            "taskBrief": "Add a farewell file.",
+            "handoffNotes": "Context for the next agent.",
+            "claim": {
+                "actor": "codex",
+                "claimedAt": "2026-12-28T23:02:04+00:00",
+                "expiresAt": "2030-01-01T00:00:00+00:00",
+                "revisionAtClaim": "1af815f991b6f3eee20247e07e2fd5f62d5e55d4d349c6398cb55aab8ec49e00"
+            },
+            "externalIssue": null,
+            "formatVersion": 1,
+            "extensionFields": {
+                "Moved by": "codex",
+                "Moved from": "READY"
+            },
+            "revision": "55b640024216bbb15d061da3e06a29b5a9ee226e58412b93c0216161fcd0ddec",
+            "sourceFile": "todo/cards/DEMO-3.md"
+        },
+        {
+            "id": "DEMO-4",
+            "title": "In verification",
+            "lane": "VERIFY",
+            "status": "",
+            "domain": null,
+            "assignee": null,
+            "createdAt": "2026-12-28T23:02:04+00:00",
+            "updatedAt": "2026-12-28T23:02:04+00:00",
+            "summary": "",
+            "nextAction": "",
+            "validation": "",
+            "priority": null,
+            "wave": "",
+            "taskBrief": "Verify me.",
+            "handoffNotes": "",
+            "claim": null,
+            "externalIssue": null,
+            "formatVersion": 1,
+            "extensionFields": {
+                "Moved by": "Demo Dev",
+                "Moved from": "DOING"
+            },
+            "revision": "669b00643e22353c427b717fabdb062ce985123a3b34bc335923aa48ab9a6cc9",
+            "sourceFile": "todo/cards/DEMO-4.md"
+        },
+        {
+            "id": "DEMO-5",
+            "title": "Blocked work",
+            "lane": "BLOCKED",
+            "status": "",
+            "domain": null,
+            "assignee": null,
+            "createdAt": "2026-12-28T23:02:04+00:00",
+            "updatedAt": "2026-12-28T23:02:04+00:00",
+            "summary": "",
+            "nextAction": "",
+            "validation": "",
+            "priority": 2,
+            "wave": "",
+            "taskBrief": "Blocked.",
+            "handoffNotes": "",
+            "claim": null,
+            "externalIssue": null,
+            "formatVersion": 1,
+            "extensionFields": [],
+            "revision": "8cdd415a8d27bfa3a5c1e5e9ea54639d9cfafac8dff9005e5f2db9f9e042dcf4",
+            "sourceFile": "todo/cards/DEMO-5.md"
+        }
+    ]
+}
+"#
+}
+
+/// `agent-loop workflow status --all --format=json` in sample stage `02-cards-in-lanes`; exit code 0.
+priv fn awfx_lanes_workflow() -> str {
+    r#"{
+    "command": "workflow status",
+    "counts": {
+        "blocked": 1,
+        "completed": 0,
+        "human_decision": 1,
+        "runnable_or_repairable": 3,
+        "unknown": 0
+    },
+    "groups": {
+        "blocked": [
+            {
+                "blockers": [
+                    {
+                        "code": "board.active_without_governed_lifecycle",
+                        "message": "Default Kanban card DEMO-3 is in DOING while agent-loop has no Contract or governed Run. Create and approve a Contract and enter a governed Run before keeping the card in DOING, or move the card to a non-active lane.",
+                        "owner": "agent-loop"
+                    }
+                ],
+                "board": {
+                    "card_id": "DEMO-3",
+                    "lane": "DOING",
+                    "revision": "55b640024216bbb15d061da3e06a29b5a9ee226e58412b93c0216161fcd0ddec"
+                },
+                "claim": {
+                    "actor": "codex",
+                    "claimed_at": "2026-12-28T23:02:04+00:00",
+                    "expired": false,
+                    "expires_at": "2030-01-01T00:00:00+00:00",
+                    "revision_at_claim": "1af815f991b6f3eee20247e07e2fd5f62d5e55d4d349c6398cb55aab8ec49e00"
+                },
+                "contract_revision": null,
+                "disagreements": [
+                    {
+                        "code": "board.active_without_governed_lifecycle",
+                        "message": "Default Kanban card DEMO-3 is in DOING while agent-loop has no Contract or governed Run. Create and approve a Contract and enter a governed Run before keeping the card in DOING, or move the card to a non-active lane.",
+                        "owner": "agent-loop"
+                    }
+                ],
+                "error": null,
+                "human_decision": null,
+                "next_action": "repair the agent-loop artifact this task depends on (board.active_without_governed_lifecycle): Default Kanban card DEMO-3 is in DOING while agent-loop has no Contract or governed Run. Create and approve a Contract and enter a governed Run before keeping the card in DOING, or move the card to a non-active lane.",
+                "next_action_invocation": null,
+                "next_action_kind": "host_work",
+                "run_id": "task:DEMO-3:unplanned",
+                "sessions": [],
+                "state": "blocked",
+                "task_id": "DEMO-3"
+            }
+        ],
+        "completed": [],
+        "human_decision": [
+            {
+                "blockers": [
+                    {
+                        "code": "board.completed_without_governance_evidence",
+                        "message": "Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no Contract, governed Run or verification receipt for it. That historical governance evidence is unavailable and is not reconstructed. A human decides: keep the card as completed work by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no Contract, Run or receipt is created), or reopen it explicitly by moving the card back to DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with agent-loop workflow plan DEMO-4, which needs its own approval.",
+                        "owner": "agent-loop"
+                    }
+                ],
+                "board": {
+                    "card_id": "DEMO-4",
+                    "lane": "VERIFY",
+                    "revision": "669b00643e22353c427b717fabdb062ce985123a3b34bc335923aa48ab9a6cc9"
+                },
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [
+                    {
+                        "code": "board.completed_without_governance_evidence",
+                        "message": "Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no Contract, governed Run or verification receipt for it. That historical governance evidence is unavailable and is not reconstructed. A human decides: keep the card as completed work by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no Contract, Run or receipt is created), or reopen it explicitly by moving the card back to DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with agent-loop workflow plan DEMO-4, which needs its own approval.",
+                        "owner": "agent-loop"
+                    }
+                ],
+                "error": null,
+                "human_decision": {
+                    "action": "Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no Contract, governed Run or verification receipt for it. That historical governance evidence is unavailable and is not reconstructed. A human decides: keep the card as completed work by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no Contract, Run or receipt is created), or reopen it explicitly by moving the card back to DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with agent-loop workflow plan DEMO-4, which needs its own approval.",
+                    "authority": "human_required",
+                    "brief": {
+                        "choices": [
+                            {
+                                "command": "agent-loop board card archive DEMO-4 --disposition=completed",
+                                "effect": "Archive the card as completed work; agent-loop stops asking about it. Restoring the card reopens the question.",
+                                "id": "keep_completed",
+                                "label": "Keep as completed"
+                            },
+                            {
+                                "command": "agent-loop board card move DEMO-4 --to=DOING",
+                                "effect": "Move the card back to DOING, then plan a new Contract with agent-loop workflow plan; it needs its own approval.",
+                                "id": "reopen",
+                                "label": "Reopen"
+                            }
+                        ],
+                        "language": "en",
+                        "lines": [
+                            "Decision: Keep the earlier work on DEMO-4 as completed, or reopen it?",
+                            "Why now: The owner reports blockers that only a human may resolve.",
+                            "Blockers: Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no",
+                            "  Contract, governed Run or verification receipt for it. That historical governance evidence",
+                            "  is unavailable and is not reconstructed. A human decides: keep the card as completed work",
+                            "  by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no",
+                            "  Contract, Run or receipt is created), or reopen it explicitly by moving the card back to",
+                            "  DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with",
+                            "  agent-loop workflow plan DEMO-4, which needs its own approval.",
+                            "",
+                            "Out of scope: Reconstructing a Contract, Run or verification receipt for the earlier work.",
+                            "",
+                            "Proof: validation pending_close · review missing",
+                            "Blocked: Further work on DEMO-4 waits for this decision.",
+                            "Keeping archives the card as completed work; reopening moves it back to DOING. Neither",
+                            "  approves any implementation.",
+                            "",
+                            "Choices:",
+                            "  Keep as completed: Archive the card as completed work; agent-loop stops asking about it.",
+                            "    Restoring the card reopens the question.",
+                            "  Reopen: Move the card back to DOING, then plan a new Contract with",
+                            "    agent-loop workflow plan; it needs its own approval.",
+                            "Next: a human answers. Full card: agent-loop enter DEMO-4 --details"
+                        ],
+                        "translate_to": null,
+                        "width": 92
+                    },
+                    "schema_version": "1.0",
+                    "task_id": "DEMO-4",
+                    "type": "human_authority"
+                },
+                "next_action": "Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no Contract, governed Run or verification receipt for it. That historical governance evidence is unavailable and is not reconstructed. A human decides: keep the card as completed work by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no Contract, Run or receipt is created), or reopen it explicitly by moving the card back to DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with agent-loop workflow plan DEMO-4, which needs its own approval.",
+                "next_action_invocation": null,
+                "next_action_kind": "decision_required",
+                "run_id": "task:DEMO-4:unplanned",
+                "sessions": [],
+                "state": "blocked",
+                "task_id": "DEMO-4"
+            }
+        ],
+        "runnable_or_repairable": [
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-1",
+                    "lane": "BACKLOG",
+                    "revision": "2b188edb958908113a385acb69cc9a495290cea3d8a466975c00e112e57fd3ed"
+                },
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [],
+                "error": null,
+                "human_decision": null,
+                "next_action": "agent-loop workflow plan DEMO-1 --by <actor> --file <path> --goal <goal> --validation <validation>",
+                "next_action_invocation": {
+                    "arguments": [
+                        "workflow",
+                        "plan",
+                        "DEMO-1",
+                        "--by",
+                        "<actor>",
+                        "--file",
+                        "<path>",
+                        "--goal",
+                        "<goal>",
+                        "--validation",
+                        "<validation>"
+                    ],
+                    "executable": "agent-loop",
+                    "template": true
+                },
+                "next_action_kind": "command_template",
+                "run_id": "task:DEMO-1:unplanned",
+                "sessions": [],
+                "state": "incomplete",
+                "task_id": "DEMO-1"
+            },
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-2",
+                    "lane": "READY",
+                    "revision": "25f25c74859340f06e2374857f7eb84c967d82d384dfa8876cf48f58572a9e7a"
+                },
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [],
+                "error": null,
+                "human_decision": null,
+                "next_action": "agent-loop workflow plan DEMO-2 --by <actor> --file <path> --goal <goal> --validation <validation>",
+                "next_action_invocation": {
+                    "arguments": [
+                        "workflow",
+                        "plan",
+                        "DEMO-2",
+                        "--by",
+                        "<actor>",
+                        "--file",
+                        "<path>",
+                        "--goal",
+                        "<goal>",
+                        "--validation",
+                        "<validation>"
+                    ],
+                    "executable": "agent-loop",
+                    "template": true
+                },
+                "next_action_kind": "command_template",
+                "run_id": "task:DEMO-2:unplanned",
+                "sessions": [],
+                "state": "incomplete",
+                "task_id": "DEMO-2"
+            },
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-5",
+                    "lane": "BLOCKED",
+                    "revision": "8cdd415a8d27bfa3a5c1e5e9ea54639d9cfafac8dff9005e5f2db9f9e042dcf4"
+                },
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [],
+                "error": null,
+                "human_decision": null,
+                "next_action": "agent-loop workflow plan DEMO-5 --by <actor> --file <path> --goal <goal> --validation <validation>",
+                "next_action_invocation": {
+                    "arguments": [
+                        "workflow",
+                        "plan",
+                        "DEMO-5",
+                        "--by",
+                        "<actor>",
+                        "--file",
+                        "<path>",
+                        "--goal",
+                        "<goal>",
+                        "--validation",
+                        "<validation>"
+                    ],
+                    "executable": "agent-loop",
+                    "template": true
+                },
+                "next_action_kind": "command_template",
+                "run_id": "task:DEMO-5:unplanned",
+                "sessions": [],
+                "state": "incomplete",
+                "task_id": "DEMO-5"
+            }
+        ],
+        "unknown": []
+    },
+    "host_runtime": "unknown",
+    "note": "Advisory coordination view; it grants no authority. Before asking a human, explain that task's decision as its human_decision.brief.rewrite says, with the brief (for a Contract approval its human part) as context; this view carries it, and no other field of this list is enough to ask from. Whether an agent is running, and in which checkout, is not observable from owner state. A live claim or an open Session is not proof of a running agent, and an expired claim is not proof that it stopped.",
+    "observed_at": "2026-12-28T23:02:04+00:00",
+    "schema_version": "1.0",
+    "scope": "project",
+    "unreadable_sources": [],
+    "workspace_attribution": "unknown"
+}
+"#
+}
+
+/// `agent-loop workflow status --all --format=json` in sample stage `03-human-approval`; exit code 0.
+priv fn awfx_approval_workflow() -> str {
+    r#"{
+    "command": "workflow status",
+    "counts": {
+        "blocked": 1,
+        "completed": 0,
+        "human_decision": 2,
+        "runnable_or_repairable": 2,
+        "unknown": 0
+    },
+    "groups": {
+        "blocked": [
+            {
+                "blockers": [
+                    {
+                        "code": "board.active_without_governed_lifecycle",
+                        "message": "Default Kanban card DEMO-3 is in DOING while agent-loop has no Contract or governed Run. Create and approve a Contract and enter a governed Run before keeping the card in DOING, or move the card to a non-active lane.",
+                        "owner": "agent-loop"
+                    }
+                ],
+                "board": {
+                    "card_id": "DEMO-3",
+                    "lane": "DOING",
+                    "revision": "55b640024216bbb15d061da3e06a29b5a9ee226e58412b93c0216161fcd0ddec"
+                },
+                "claim": {
+                    "actor": "codex",
+                    "claimed_at": "2026-12-28T23:02:04+00:00",
+                    "expired": false,
+                    "expires_at": "2030-01-01T00:00:00+00:00",
+                    "revision_at_claim": "1af815f991b6f3eee20247e07e2fd5f62d5e55d4d349c6398cb55aab8ec49e00"
+                },
+                "contract_revision": null,
+                "disagreements": [
+                    {
+                        "code": "board.active_without_governed_lifecycle",
+                        "message": "Default Kanban card DEMO-3 is in DOING while agent-loop has no Contract or governed Run. Create and approve a Contract and enter a governed Run before keeping the card in DOING, or move the card to a non-active lane.",
+                        "owner": "agent-loop"
+                    }
+                ],
+                "error": null,
+                "human_decision": null,
+                "next_action": "repair the agent-loop artifact this task depends on (board.active_without_governed_lifecycle): Default Kanban card DEMO-3 is in DOING while agent-loop has no Contract or governed Run. Create and approve a Contract and enter a governed Run before keeping the card in DOING, or move the card to a non-active lane.",
+                "next_action_invocation": null,
+                "next_action_kind": "host_work",
+                "run_id": "task:DEMO-3:unplanned",
+                "sessions": [],
+                "state": "blocked",
+                "task_id": "DEMO-3"
+            }
+        ],
+        "completed": [],
+        "human_decision": [
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-2",
+                    "lane": "READY",
+                    "revision": "25f25c74859340f06e2374857f7eb84c967d82d384dfa8876cf48f58572a9e7a"
+                },
+                "claim": null,
+                "contract_revision": 1,
+                "disagreements": [],
+                "error": null,
+                "human_decision": {
+                    "action": "agent-loop workflow approve DEMO-2 --revision 1 --by <named-actor> --contract-sha256 sha256:f7ad845550b5a30855849005a339c07b2c3024aa8d9ab13b927fc7eb601f5f12",
+                    "authority": "human_required",
+                    "brief": {
+                        "choices": [
+                            {
+                                "command": "agent-loop workflow approve DEMO-2 --revision 1 --by <named-actor> --contract-sha256 sha256:f7ad845550b5a30855849005a339c07b2c3024aa8d9ab13b927fc7eb601f5f12",
+                                "effect": "Work may begin within the described scope. The review profile is standard (independent correctness and blindspot reviews; surgical has one fresh review) unless another is selected with `agent-loop workflow execution-profile` before the first enter.",
+                                "id": "approve",
+                                "label": "Approve"
+                            },
+                            {
+                                "command": "agent-loop workflow approve DEMO-2 --revision 1 --by <named-actor> --contract-sha256 sha256:f7ad845550b5a30855849005a339c07b2c3024aa8d9ab13b927fc7eb601f5f12 --continue-autonomously 00000000-0000-0000-0000-000000000000",
+                                "effect": "Approve, then continue without further questions through build, review, verification and in-scope repair. Interview, attention, repair authorization, accepted risk and scope changes still ask you. Later Contracts still need a human approval (committed policy: human).",
+                                "id": "approve_and_continue",
+                                "label": "Approve and continue autonomously"
+                            },
+                            {
+                                "command": "agent-loop workflow request-changes DEMO-2 --revision 1 --by <actor> --reason <reason>",
+                                "effect": "Describe what must change. The Contract remains unapproved until a revised version is presented and explicitly approved.",
+                                "id": "request_changes",
+                                "label": "Request changes"
+                            },
+                            {
+                                "command": null,
+                                "effect": "Leave it open; nothing is recorded. agent-loop enter DEMO-2 shows it again later.",
+                                "id": "pause",
+                                "label": "Pause"
+                            },
+                            {
+                                "command": "agent-loop workflow reject DEMO-2 --revision 1 --by <actor> --reason <reason>",
+                                "effect": "Record a rejection and reason. The task stays blocked; only a human may decide to re-plan it.",
+                                "id": "reject",
+                                "label": "Reject"
+                            },
+                            {
+                                "command": "agent-loop workflow retire DEMO-2 --revision 1 --status abandoned --reason <reason> --by <named-human>",
+                                "effect": "Reject and retire revision 1; the task ends. Code, Git, records and board stay.",
+                                "id": "abandon",
+                                "label": "Abandon"
+                            }
+                        ],
+                        "language": "en",
+                        "lines": [
+                            "Decision: Approve Contract DEMO-2 revision 1?",
+                            "Goal: Add hello.txt with a greeting.",
+                            "",
+                            "May change: hello.txt",
+                            "Out of scope: none stated",
+                            "",
+                            "Acceptance criteria: hello.txt exists and contains Hello.",
+                            "Validation: test -f hello.txt",
+                            "",
+                            "What approval authorizes: work only within the Contract scope. It does not approve the",
+                            "  implementation, validation results, or Learning.",
+                            "",
+                            "Choices: Approve · Approve and continue autonomously · Request changes · Pause · Reject ·",
+                            "  Abandon",
+                            "Approve and continue autonomously: Approve, then continue without further questions through",
+                            "  build, review, verification and in-scope repair. Interview, attention, repair",
+                            "  authorization, accepted risk and scope changes still ask you. Later Contracts still need a",
+                            "  human approval (committed policy: human).",
+                            "Full card: agent-loop enter DEMO-2 --details"
+                        ],
+                        "translate_to": null,
+                        "width": 92
+                    },
+                    "schema_version": "1.0",
+                    "task_id": "DEMO-2",
+                    "type": "contract_approval"
+                },
+                "next_action": "agent-loop workflow approve DEMO-2 --revision 1 --by <named-actor> --contract-sha256 sha256:f7ad845550b5a30855849005a339c07b2c3024aa8d9ab13b927fc7eb601f5f12",
+                "next_action_invocation": {
+                    "arguments": [
+                        "workflow",
+                        "approve",
+                        "DEMO-2",
+                        "--revision",
+                        "1",
+                        "--by",
+                        "<named-actor>",
+                        "--contract-sha256",
+                        "sha256:f7ad845550b5a30855849005a339c07b2c3024aa8d9ab13b927fc7eb601f5f12"
+                    ],
+                    "executable": "agent-loop",
+                    "template": true
+                },
+                "next_action_kind": "decision_required",
+                "run_id": "task:DEMO-2:planned",
+                "sessions": [],
+                "state": "incomplete",
+                "task_id": "DEMO-2"
+            },
+            {
+                "blockers": [
+                    {
+                        "code": "board.completed_without_governance_evidence",
+                        "message": "Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no Contract, governed Run or verification receipt for it. That historical governance evidence is unavailable and is not reconstructed. A human decides: keep the card as completed work by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no Contract, Run or receipt is created), or reopen it explicitly by moving the card back to DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with agent-loop workflow plan DEMO-4, which needs its own approval.",
+                        "owner": "agent-loop"
+                    }
+                ],
+                "board": {
+                    "card_id": "DEMO-4",
+                    "lane": "VERIFY",
+                    "revision": "669b00643e22353c427b717fabdb062ce985123a3b34bc335923aa48ab9a6cc9"
+                },
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [
+                    {
+                        "code": "board.completed_without_governance_evidence",
+                        "message": "Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no Contract, governed Run or verification receipt for it. That historical governance evidence is unavailable and is not reconstructed. A human decides: keep the card as completed work by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no Contract, Run or receipt is created), or reopen it explicitly by moving the card back to DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with agent-loop workflow plan DEMO-4, which needs its own approval.",
+                        "owner": "agent-loop"
+                    }
+                ],
+                "error": null,
+                "human_decision": {
+                    "action": "Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no Contract, governed Run or verification receipt for it. That historical governance evidence is unavailable and is not reconstructed. A human decides: keep the card as completed work by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no Contract, Run or receipt is created), or reopen it explicitly by moving the card back to DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with agent-loop workflow plan DEMO-4, which needs its own approval.",
+                    "authority": "human_required",
+                    "brief": {
+                        "choices": [
+                            {
+                                "command": "agent-loop board card archive DEMO-4 --disposition=completed",
+                                "effect": "Archive the card as completed work; agent-loop stops asking about it. Restoring the card reopens the question.",
+                                "id": "keep_completed",
+                                "label": "Keep as completed"
+                            },
+                            {
+                                "command": "agent-loop board card move DEMO-4 --to=DOING",
+                                "effect": "Move the card back to DOING, then plan a new Contract with agent-loop workflow plan; it needs its own approval.",
+                                "id": "reopen",
+                                "label": "Reopen"
+                            }
+                        ],
+                        "language": "en",
+                        "lines": [
+                            "Decision: Keep the earlier work on DEMO-4 as completed, or reopen it?",
+                            "Why now: The owner reports blockers that only a human may resolve.",
+                            "Blockers: Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no",
+                            "  Contract, governed Run or verification receipt for it. That historical governance evidence",
+                            "  is unavailable and is not reconstructed. A human decides: keep the card as completed work",
+                            "  by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no",
+                            "  Contract, Run or receipt is created), or reopen it explicitly by moving the card back to",
+                            "  DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with",
+                            "  agent-loop workflow plan DEMO-4, which needs its own approval.",
+                            "",
+                            "Out of scope: Reconstructing a Contract, Run or verification receipt for the earlier work.",
+                            "",
+                            "Proof: validation pending_close · review missing",
+                            "Blocked: Further work on DEMO-4 waits for this decision.",
+                            "Keeping archives the card as completed work; reopening moves it back to DOING. Neither",
+                            "  approves any implementation.",
+                            "",
+                            "Choices:",
+                            "  Keep as completed: Archive the card as completed work; agent-loop stops asking about it.",
+                            "    Restoring the card reopens the question.",
+                            "  Reopen: Move the card back to DOING, then plan a new Contract with",
+                            "    agent-loop workflow plan; it needs its own approval.",
+                            "Next: a human answers. Full card: agent-loop enter DEMO-4 --details"
+                        ],
+                        "translate_to": null,
+                        "width": 92
+                    },
+                    "schema_version": "1.0",
+                    "task_id": "DEMO-4",
+                    "type": "human_authority"
+                },
+                "next_action": "Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no Contract, governed Run or verification receipt for it. That historical governance evidence is unavailable and is not reconstructed. A human decides: keep the card as completed work by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no Contract, Run or receipt is created), or reopen it explicitly by moving the card back to DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with agent-loop workflow plan DEMO-4, which needs its own approval.",
+                "next_action_invocation": null,
+                "next_action_kind": "decision_required",
+                "run_id": "task:DEMO-4:unplanned",
+                "sessions": [],
+                "state": "blocked",
+                "task_id": "DEMO-4"
+            }
+        ],
+        "runnable_or_repairable": [
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-1",
+                    "lane": "BACKLOG",
+                    "revision": "2b188edb958908113a385acb69cc9a495290cea3d8a466975c00e112e57fd3ed"
+                },
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [],
+                "error": null,
+                "human_decision": null,
+                "next_action": "agent-loop workflow plan DEMO-1 --by <actor> --file <path> --goal <goal> --validation <validation>",
+                "next_action_invocation": {
+                    "arguments": [
+                        "workflow",
+                        "plan",
+                        "DEMO-1",
+                        "--by",
+                        "<actor>",
+                        "--file",
+                        "<path>",
+                        "--goal",
+                        "<goal>",
+                        "--validation",
+                        "<validation>"
+                    ],
+                    "executable": "agent-loop",
+                    "template": true
+                },
+                "next_action_kind": "command_template",
+                "run_id": "task:DEMO-1:unplanned",
+                "sessions": [],
+                "state": "incomplete",
+                "task_id": "DEMO-1"
+            },
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-5",
+                    "lane": "BLOCKED",
+                    "revision": "8cdd415a8d27bfa3a5c1e5e9ea54639d9cfafac8dff9005e5f2db9f9e042dcf4"
+                },
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [],
+                "error": null,
+                "human_decision": null,
+                "next_action": "agent-loop workflow plan DEMO-5 --by <actor> --file <path> --goal <goal> --validation <validation>",
+                "next_action_invocation": {
+                    "arguments": [
+                        "workflow",
+                        "plan",
+                        "DEMO-5",
+                        "--by",
+                        "<actor>",
+                        "--file",
+                        "<path>",
+                        "--goal",
+                        "<goal>",
+                        "--validation",
+                        "<validation>"
+                    ],
+                    "executable": "agent-loop",
+                    "template": true
+                },
+                "next_action_kind": "command_template",
+                "run_id": "task:DEMO-5:unplanned",
+                "sessions": [],
+                "state": "incomplete",
+                "task_id": "DEMO-5"
+            }
+        ],
+        "unknown": []
+    },
+    "host_runtime": "unknown",
+    "note": "Advisory coordination view; it grants no authority. Before asking a human, explain that task's decision as its human_decision.brief.rewrite says, with the brief (for a Contract approval its human part) as context; this view carries it, and no other field of this list is enough to ask from. Whether an agent is running, and in which checkout, is not observable from owner state. A live claim or an open Session is not proof of a running agent, and an expired claim is not proof that it stopped.",
+    "observed_at": "2026-12-28T23:02:06+00:00",
+    "schema_version": "1.0",
+    "scope": "project",
+    "unreadable_sources": [],
+    "workspace_attribution": "unknown"
+}
+"#
+}
+
+/// `agent-loop board render --format=json` in sample stage `06-invalid-card`; exit code 1.
+priv fn awfx_invalid_card_cards() -> str {
+    r#"{
+    "schemaVersion": 1,
+    "type": "error",
+    "generatedAt": "2026-12-28T23:02:08+00:00",
+    "exception": "ValidationException",
+    "message": "Card is missing required field \"Lane\".",
+    "cardId": null,
+    "field": "Lane"
+}
+"#
+}
+
+/// `agent-loop workflow status --all --format=json` in sample stage `06-invalid-card`; exit code 0.
+priv fn awfx_invalid_card_workflow() -> str {
+    r#"{
+    "command": "workflow status",
+    "counts": {
+        "blocked": 0,
+        "completed": 0,
+        "human_decision": 2,
+        "runnable_or_repairable": 3,
+        "unknown": 2
+    },
+    "groups": {
+        "blocked": [],
+        "completed": [],
+        "human_decision": [
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-2",
+                    "lane": "READY",
+                    "revision": "25f25c74859340f06e2374857f7eb84c967d82d384dfa8876cf48f58572a9e7a"
+                },
+                "claim": null,
+                "contract_revision": 1,
+                "disagreements": [],
+                "error": null,
+                "human_decision": {
+                    "action": "agent-loop workflow approve DEMO-2 --revision 1 --by <named-actor> --contract-sha256 sha256:f7ad845550b5a30855849005a339c07b2c3024aa8d9ab13b927fc7eb601f5f12",
+                    "authority": "human_required",
+                    "brief": {
+                        "choices": [
+                            {
+                                "command": "agent-loop workflow approve DEMO-2 --revision 1 --by <named-actor> --contract-sha256 sha256:f7ad845550b5a30855849005a339c07b2c3024aa8d9ab13b927fc7eb601f5f12",
+                                "effect": "Work may begin within the described scope. The review profile is standard (independent correctness and blindspot reviews; surgical has one fresh review) unless another is selected with `agent-loop workflow execution-profile` before the first enter.",
+                                "id": "approve",
+                                "label": "Approve"
+                            },
+                            {
+                                "command": "agent-loop workflow approve DEMO-2 --revision 1 --by <named-actor> --contract-sha256 sha256:f7ad845550b5a30855849005a339c07b2c3024aa8d9ab13b927fc7eb601f5f12 --continue-autonomously 00000000-0000-0000-0000-000000000000",
+                                "effect": "Approve, then continue without further questions through build, review, verification and in-scope repair. Interview, attention, repair authorization, accepted risk and scope changes still ask you. Later Contracts still need a human approval (committed policy: human).",
+                                "id": "approve_and_continue",
+                                "label": "Approve and continue autonomously"
+                            },
+                            {
+                                "command": "agent-loop workflow request-changes DEMO-2 --revision 1 --by <actor> --reason <reason>",
+                                "effect": "Describe what must change. The Contract remains unapproved until a revised version is presented and explicitly approved.",
+                                "id": "request_changes",
+                                "label": "Request changes"
+                            },
+                            {
+                                "command": null,
+                                "effect": "Leave it open; nothing is recorded. agent-loop enter DEMO-2 shows it again later.",
+                                "id": "pause",
+                                "label": "Pause"
+                            },
+                            {
+                                "command": "agent-loop workflow reject DEMO-2 --revision 1 --by <actor> --reason <reason>",
+                                "effect": "Record a rejection and reason. The task stays blocked; only a human may decide to re-plan it.",
+                                "id": "reject",
+                                "label": "Reject"
+                            },
+                            {
+                                "command": "agent-loop workflow retire DEMO-2 --revision 1 --status abandoned --reason <reason> --by <named-human>",
+                                "effect": "Reject and retire revision 1; the task ends. Code, Git, records and board stay.",
+                                "id": "abandon",
+                                "label": "Abandon"
+                            }
+                        ],
+                        "language": "en",
+                        "lines": [
+                            "Decision: Approve Contract DEMO-2 revision 1?",
+                            "Goal: Add hello.txt with a greeting.",
+                            "",
+                            "May change: hello.txt",
+                            "Out of scope: none stated",
+                            "",
+                            "Acceptance criteria: hello.txt exists and contains Hello.",
+                            "Validation: test -f hello.txt",
+                            "",
+                            "What approval authorizes: work only within the Contract scope. It does not approve the",
+                            "  implementation, validation results, or Learning.",
+                            "",
+                            "Choices: Approve · Approve and continue autonomously · Request changes · Pause · Reject ·",
+                            "  Abandon",
+                            "Approve and continue autonomously: Approve, then continue without further questions through",
+                            "  build, review, verification and in-scope repair. Interview, attention, repair",
+                            "  authorization, accepted risk and scope changes still ask you. Later Contracts still need a",
+                            "  human approval (committed policy: human).",
+                            "Full card: agent-loop enter DEMO-2 --details"
+                        ],
+                        "translate_to": null,
+                        "width": 92
+                    },
+                    "schema_version": "1.0",
+                    "task_id": "DEMO-2",
+                    "type": "contract_approval"
+                },
+                "next_action": "agent-loop workflow approve DEMO-2 --revision 1 --by <named-actor> --contract-sha256 sha256:f7ad845550b5a30855849005a339c07b2c3024aa8d9ab13b927fc7eb601f5f12",
+                "next_action_invocation": {
+                    "arguments": [
+                        "workflow",
+                        "approve",
+                        "DEMO-2",
+                        "--revision",
+                        "1",
+                        "--by",
+                        "<named-actor>",
+                        "--contract-sha256",
+                        "sha256:f7ad845550b5a30855849005a339c07b2c3024aa8d9ab13b927fc7eb601f5f12"
+                    ],
+                    "executable": "agent-loop",
+                    "template": true
+                },
+                "next_action_kind": "decision_required",
+                "run_id": "task:DEMO-2:planned",
+                "sessions": [],
+                "state": "incomplete",
+                "task_id": "DEMO-2"
+            },
+            {
+                "blockers": [
+                    {
+                        "code": "board.completed_without_governance_evidence",
+                        "message": "Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no Contract, governed Run or verification receipt for it. That historical governance evidence is unavailable and is not reconstructed. A human decides: keep the card as completed work by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no Contract, Run or receipt is created), or reopen it explicitly by moving the card back to DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with agent-loop workflow plan DEMO-4, which needs its own approval.",
+                        "owner": "agent-loop"
+                    }
+                ],
+                "board": {
+                    "card_id": "DEMO-4",
+                    "lane": "VERIFY",
+                    "revision": "669b00643e22353c427b717fabdb062ce985123a3b34bc335923aa48ab9a6cc9"
+                },
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [
+                    {
+                        "code": "board.completed_without_governance_evidence",
+                        "message": "Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no Contract, governed Run or verification receipt for it. That historical governance evidence is unavailable and is not reconstructed. A human decides: keep the card as completed work by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no Contract, Run or receipt is created), or reopen it explicitly by moving the card back to DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with agent-loop workflow plan DEMO-4, which needs its own approval.",
+                        "owner": "agent-loop"
+                    }
+                ],
+                "error": null,
+                "human_decision": {
+                    "action": "Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no Contract, governed Run or verification receipt for it. That historical governance evidence is unavailable and is not reconstructed. A human decides: keep the card as completed work by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no Contract, Run or receipt is created), or reopen it explicitly by moving the card back to DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with agent-loop workflow plan DEMO-4, which needs its own approval.",
+                    "authority": "human_required",
+                    "brief": {
+                        "choices": [
+                            {
+                                "command": "agent-loop board card archive DEMO-4 --disposition=completed",
+                                "effect": "Archive the card as completed work; agent-loop stops asking about it. Restoring the card reopens the question.",
+                                "id": "keep_completed",
+                                "label": "Keep as completed"
+                            },
+                            {
+                                "command": "agent-loop board card move DEMO-4 --to=DOING",
+                                "effect": "Move the card back to DOING, then plan a new Contract with agent-loop workflow plan; it needs its own approval.",
+                                "id": "reopen",
+                                "label": "Reopen"
+                            }
+                        ],
+                        "language": "en",
+                        "lines": [
+                            "Decision: Keep the earlier work on DEMO-4 as completed, or reopen it?",
+                            "Why now: The owner reports blockers that only a human may resolve.",
+                            "Blockers: Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no",
+                            "  Contract, governed Run or verification receipt for it. That historical governance evidence",
+                            "  is unavailable and is not reconstructed. A human decides: keep the card as completed work",
+                            "  by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no",
+                            "  Contract, Run or receipt is created), or reopen it explicitly by moving the card back to",
+                            "  DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with",
+                            "  agent-loop workflow plan DEMO-4, which needs its own approval.",
+                            "",
+                            "Out of scope: Reconstructing a Contract, Run or verification receipt for the earlier work.",
+                            "",
+                            "Proof: validation pending_close · review missing",
+                            "Blocked: Further work on DEMO-4 waits for this decision.",
+                            "Keeping archives the card as completed work; reopening moves it back to DOING. Neither",
+                            "  approves any implementation.",
+                            "",
+                            "Choices:",
+                            "  Keep as completed: Archive the card as completed work; agent-loop stops asking about it.",
+                            "    Restoring the card reopens the question.",
+                            "  Reopen: Move the card back to DOING, then plan a new Contract with",
+                            "    agent-loop workflow plan; it needs its own approval.",
+                            "Next: a human answers. Full card: agent-loop enter DEMO-4 --details"
+                        ],
+                        "translate_to": null,
+                        "width": 92
+                    },
+                    "schema_version": "1.0",
+                    "task_id": "DEMO-4",
+                    "type": "human_authority"
+                },
+                "next_action": "Default Kanban card DEMO-4 is in VERIFY (status: ), but agent-loop has no Contract, governed Run or verification receipt for it. That historical governance evidence is unavailable and is not reconstructed. A human decides: keep the card as completed work by archiving it (agent-loop board card archive DEMO-4 --disposition=completed; no Contract, Run or receipt is created), or reopen it explicitly by moving the card back to DOING (agent-loop board card move DEMO-4 --to=DOING) and planning a new Contract with agent-loop workflow plan DEMO-4, which needs its own approval.",
+                "next_action_invocation": null,
+                "next_action_kind": "decision_required",
+                "run_id": "task:DEMO-4:unplanned",
+                "sessions": [],
+                "state": "blocked",
+                "task_id": "DEMO-4"
+            }
+        ],
+        "runnable_or_repairable": [
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-1",
+                    "lane": "BACKLOG",
+                    "revision": "2b188edb958908113a385acb69cc9a495290cea3d8a466975c00e112e57fd3ed"
+                },
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [],
+                "error": null,
+                "human_decision": null,
+                "next_action": "agent-loop workflow plan DEMO-1 --by <actor> --file <path> --goal <goal> --validation <validation>",
+                "next_action_invocation": {
+                    "arguments": [
+                        "workflow",
+                        "plan",
+                        "DEMO-1",
+                        "--by",
+                        "<actor>",
+                        "--file",
+                        "<path>",
+                        "--goal",
+                        "<goal>",
+                        "--validation",
+                        "<validation>"
+                    ],
+                    "executable": "agent-loop",
+                    "template": true
+                },
+                "next_action_kind": "command_template",
+                "run_id": "task:DEMO-1:unplanned",
+                "sessions": [],
+                "state": "incomplete",
+                "task_id": "DEMO-1"
+            },
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-3",
+                    "lane": "DOING",
+                    "revision": "55b640024216bbb15d061da3e06a29b5a9ee226e58412b93c0216161fcd0ddec"
+                },
+                "claim": {
+                    "actor": "codex",
+                    "claimed_at": "2026-12-28T23:02:04+00:00",
+                    "expired": false,
+                    "expires_at": "2030-01-01T00:00:00+00:00",
+                    "revision_at_claim": "1af815f991b6f3eee20247e07e2fd5f62d5e55d4d349c6398cb55aab8ec49e00"
+                },
+                "contract_revision": 1,
+                "disagreements": [],
+                "error": null,
+                "human_decision": null,
+                "next_action": "agent-loop pipeline stage DEMO-3",
+                "next_action_invocation": {
+                    "arguments": [
+                        "pipeline",
+                        "stage",
+                        "DEMO-3"
+                    ],
+                    "executable": "agent-loop",
+                    "template": false
+                },
+                "next_action_kind": "command",
+                "run_id": "run:DEMO-3:8b229316d0a5e1c5",
+                "sessions": [
+                    {
+                        "claimed_by": "Demo Dev",
+                        "ephemeral": false,
+                        "session_id": "2026-12-28-demo-3-r1-cd6609b8",
+                        "status": "active",
+                        "updated_at": "2026-12-28T23:02:07+00:00"
+                    }
+                ],
+                "state": "incomplete",
+                "task_id": "DEMO-3"
+            },
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-5",
+                    "lane": "BLOCKED",
+                    "revision": "8cdd415a8d27bfa3a5c1e5e9ea54639d9cfafac8dff9005e5f2db9f9e042dcf4"
+                },
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [],
+                "error": null,
+                "human_decision": null,
+                "next_action": "agent-loop workflow plan DEMO-5 --by <actor> --file <path> --goal <goal> --validation <validation>",
+                "next_action_invocation": {
+                    "arguments": [
+                        "workflow",
+                        "plan",
+                        "DEMO-5",
+                        "--by",
+                        "<actor>",
+                        "--file",
+                        "<path>",
+                        "--goal",
+                        "<goal>",
+                        "--validation",
+                        "<validation>"
+                    ],
+                    "executable": "agent-loop",
+                    "template": true
+                },
+                "next_action_kind": "command_template",
+                "run_id": "task:DEMO-5:unplanned",
+                "sessions": [],
+                "state": "incomplete",
+                "task_id": "DEMO-5"
+            }
+        ],
+        "unknown": [
+            {
+                "blockers": [],
+                "board": null,
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [],
+                "error": "The card of this task could not be read: Card is missing required field \"Lane\".",
+                "human_decision": null,
+                "next_action": null,
+                "next_action_invocation": null,
+                "next_action_kind": null,
+                "run_id": null,
+                "sessions": [],
+                "state": null,
+                "task_id": "DEMO-7"
+            },
+            {
+                "blockers": [],
+                "board": null,
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [],
+                "error": "The card of this task could not be read: Unresolved merge conflict markers in card file: resolve the merge, or indent the line if it is a quoted example.",
+                "human_decision": null,
+                "next_action": null,
+                "next_action_invocation": null,
+                "next_action_kind": null,
+                "run_id": null,
+                "sessions": [],
+                "state": null,
+                "task_id": "DEMO-8"
+            }
+        ]
+    },
+    "host_runtime": "unknown",
+    "note": "Advisory coordination view; it grants no authority. Before asking a human, explain that task's decision as its human_decision.brief.rewrite says, with the brief (for a Contract approval its human part) as context; this view carries it, and no other field of this list is enough to ask from. Whether an agent is running, and in which checkout, is not observable from owner state. A live claim or an open Session is not proof of a running agent, and an expired claim is not proof that it stopped.",
+    "observed_at": "2026-12-28T23:02:08+00:00",
+    "schema_version": "1.0",
+    "scope": "project",
+    "unreadable_sources": [
+        {
+            "error": "todo/cards/DEMO-7.md: Card is missing required field \"Lane\".",
+            "source": "board:DEMO"
+        },
+        {
+            "error": "todo/cards/DEMO-8.md: Unresolved merge conflict markers in card file: resolve the merge, or indent the line if it is a quoted example.",
+            "source": "board:DEMO"
+        },
+        {
+            "error": "todo/cards/notes.md: Card has no \"Ticket\" field and no identifiable filename.",
+            "source": "board:DEMO"
+        }
+    ],
+    "workspace_attribution": "unknown"
+}
+"#
+}
+
+/// `agent-loop workflow status --all --details --format=json` in sample stage `07-rejected`; exit code 1.
+priv fn awfx_details_error_workflow() -> str {
+    r#"{
+    "schema_version": "1.0",
+    "command": "workflow status",
+    "scope": "project",
+    "status": "error",
+    "error": "--details shows one task's manifest; it cannot be combined with --all."
+}
+"#
+}
+
+/// `agent-loop workflow status --all --format=json` in sample stage `08-broken-contract`; exit code 0.
+priv fn awfx_broken_contract_workflow() -> str {
+    r#"{
+    "command": "workflow status",
+    "counts": {
+        "blocked": 0,
+        "completed": 0,
+        "human_decision": 1,
+        "runnable_or_repairable": 3,
+        "unknown": 1
+    },
+    "groups": {
+        "blocked": [],
+        "completed": [],
+        "human_decision": [
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-4",
+                    "lane": "VERIFY",
+                    "revision": "669b00643e22353c427b717fabdb062ce985123a3b34bc335923aa48ab9a6cc9"
+                },
+                "claim": null,
+                "contract_revision": 1,
+                "disagreements": [],
+                "error": null,
+                "human_decision": {
+                    "action": "a human (Demo Dev) rejected Contract revision 1 of DEMO-4; the task stays blocked until a human decides to re-plan it with agent-loop workflow plan DEMO-4 --supersede --replan-rejected 1 --by <named-human> ... (the new revision still needs its own approval)",
+                    "authority": "human_required",
+                    "brief": {
+                        "choices": [
+                            {
+                                "command": "agent-loop workflow plan DEMO-4 --supersede --replan-rejected 1 --by <named-human> --file <path> --goal <goal> --validation <validation>",
+                                "effect": "Plan a new candidate revision bound to the rejected revision; nothing is approved.",
+                                "id": "replan",
+                                "label": "Re-plan"
+                            },
+                            {
+                                "command": null,
+                                "effect": "Record nothing; the task stays blocked and no agent continues it.",
+                                "id": "keep_blocked",
+                                "label": "Keep it blocked"
+                            },
+                            {
+                                "command": "agent-loop workflow retire DEMO-4 --revision 1 --status abandoned --reason <reason> --by <named-human>",
+                                "effect": "Retire the rejected revision as abandoned; the task ends here and cannot be re-planned.",
+                                "id": "retire",
+                                "label": "Retire the task"
+                            }
+                        ],
+                        "language": "en",
+                        "lines": [
+                            "Decision: Contract DEMO-4 was rejected: how should the task continue?",
+                            "Goal: Add v.txt.",
+                            "Why now: Demo Dev rejected revision 1: Not now.",
+                            "",
+                            "Out of scope (2):",
+                            "  Any implementation: the rejected revision authorizes no work.",
+                            "  Approving a new revision: re-planning only creates a candidate.",
+                            "",
+                            "Proof: validation pending_close · review missing",
+                            "Blocked: All work on DEMO-4 stays blocked until a human decides.",
+                            "Re-planning records that a human chose to continue after the rejection; it creates an",
+                            "  unapproved candidate revision that still needs its own approval.",
+                            "",
+                            "Choices:",
+                            "  Re-plan: Plan a new candidate revision bound to the rejected revision; nothing is",
+                            "    approved.",
+                            "  Keep it blocked: Record nothing; the task stays blocked and no agent continues it.",
+                            "  Retire the task: Retire the rejected revision as abandoned; the task ends here and cannot",
+                            "    be re-planned.",
+                            "Next: a human answers. Full card: agent-loop enter DEMO-4 --details"
+                        ],
+                        "translate_to": null,
+                        "width": 92
+                    },
+                    "schema_version": "1.0",
+                    "task_id": "DEMO-4",
+                    "type": "contract_rejection"
+                },
+                "next_action": "a human (Demo Dev) rejected Contract revision 1 of DEMO-4; the task stays blocked until a human decides to re-plan it with agent-loop workflow plan DEMO-4 --supersede --replan-rejected 1 --by <named-human> ... (the new revision still needs its own approval)",
+                "next_action_invocation": null,
+                "next_action_kind": "decision_required",
+                "run_id": "task:DEMO-4:planned",
+                "sessions": [],
+                "state": "incomplete",
+                "task_id": "DEMO-4"
+            }
+        ],
+        "runnable_or_repairable": [
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-1",
+                    "lane": "BACKLOG",
+                    "revision": "2b188edb958908113a385acb69cc9a495290cea3d8a466975c00e112e57fd3ed"
+                },
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [],
+                "error": null,
+                "human_decision": null,
+                "next_action": "agent-loop workflow plan DEMO-1 --by <actor> --file <path> --goal <goal> --validation <validation>",
+                "next_action_invocation": {
+                    "arguments": [
+                        "workflow",
+                        "plan",
+                        "DEMO-1",
+                        "--by",
+                        "<actor>",
+                        "--file",
+                        "<path>",
+                        "--goal",
+                        "<goal>",
+                        "--validation",
+                        "<validation>"
+                    ],
+                    "executable": "agent-loop",
+                    "template": true
+                },
+                "next_action_kind": "command_template",
+                "run_id": "task:DEMO-1:unplanned",
+                "sessions": [],
+                "state": "incomplete",
+                "task_id": "DEMO-1"
+            },
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-3",
+                    "lane": "DOING",
+                    "revision": "55b640024216bbb15d061da3e06a29b5a9ee226e58412b93c0216161fcd0ddec"
+                },
+                "claim": {
+                    "actor": "codex",
+                    "claimed_at": "2026-12-28T23:02:04+00:00",
+                    "expired": false,
+                    "expires_at": "2030-01-01T00:00:00+00:00",
+                    "revision_at_claim": "1af815f991b6f3eee20247e07e2fd5f62d5e55d4d349c6398cb55aab8ec49e00"
+                },
+                "contract_revision": 1,
+                "disagreements": [],
+                "error": null,
+                "human_decision": null,
+                "next_action": "agent-loop pipeline stage DEMO-3",
+                "next_action_invocation": {
+                    "arguments": [
+                        "pipeline",
+                        "stage",
+                        "DEMO-3"
+                    ],
+                    "executable": "agent-loop",
+                    "template": false
+                },
+                "next_action_kind": "command",
+                "run_id": "run:DEMO-3:8b229316d0a5e1c5",
+                "sessions": [
+                    {
+                        "claimed_by": "Demo Dev",
+                        "ephemeral": false,
+                        "session_id": "2026-12-28-demo-3-r1-cd6609b8",
+                        "status": "active",
+                        "updated_at": "2026-12-28T23:02:07+00:00"
+                    }
+                ],
+                "state": "incomplete",
+                "task_id": "DEMO-3"
+            },
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-5",
+                    "lane": "BLOCKED",
+                    "revision": "8cdd415a8d27bfa3a5c1e5e9ea54639d9cfafac8dff9005e5f2db9f9e042dcf4"
+                },
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [],
+                "error": null,
+                "human_decision": null,
+                "next_action": "agent-loop workflow plan DEMO-5 --by <actor> --file <path> --goal <goal> --validation <validation>",
+                "next_action_invocation": {
+                    "arguments": [
+                        "workflow",
+                        "plan",
+                        "DEMO-5",
+                        "--by",
+                        "<actor>",
+                        "--file",
+                        "<path>",
+                        "--goal",
+                        "<goal>",
+                        "--validation",
+                        "<validation>"
+                    ],
+                    "executable": "agent-loop",
+                    "template": true
+                },
+                "next_action_kind": "command_template",
+                "run_id": "task:DEMO-5:unplanned",
+                "sessions": [],
+                "state": "incomplete",
+                "task_id": "DEMO-5"
+            }
+        ],
+        "unknown": [
+            {
+                "blockers": [],
+                "board": {
+                    "card_id": "DEMO-2",
+                    "lane": "READY",
+                    "revision": "25f25c74859340f06e2374857f7eb84c967d82d384dfa8876cf48f58572a9e7a"
+                },
+                "claim": null,
+                "contract_revision": null,
+                "disagreements": [],
+                "error": "Invalid Contract JSON in /work/demo/.agent-loop/contracts/DEMO-2/contract.json: Syntax error",
+                "human_decision": null,
+                "next_action": null,
+                "next_action_invocation": null,
+                "next_action_kind": null,
+                "run_id": null,
+                "sessions": [],
+                "state": null,
+                "task_id": "DEMO-2"
+            }
+        ]
+    },
+    "host_runtime": "unknown",
+    "note": "Advisory coordination view; it grants no authority. Before asking a human, explain that task's decision as its human_decision.brief.rewrite says, with the brief (for a Contract approval its human part) as context; this view carries it, and no other field of this list is enough to ask from. Whether an agent is running, and in which checkout, is not observable from owner state. A live claim or an open Session is not proof of a running agent, and an expired claim is not proof that it stopped.",
+    "observed_at": "2026-12-28T23:02:10+00:00",
+    "schema_version": "1.0",
+    "scope": "project",
+    "unreadable_sources": [],
+    "workspace_attribution": "unknown"
+}
+"#
+}
+
+/// `agent-loop board render --format=json` in sample stage `09-invalid-board-config`; exit code 5.
+priv fn awfx_bad_config_cards() -> str {
+    r#"{
+    "schemaVersion": 1,
+    "type": "error",
+    "generatedAt": "2026-12-28T23:02:10+00:00",
+    "exception": "ConfigurationException",
+    "message": "Invalid JSON in config file /work/demo/.agent-loop/todo/kanban.config.json: Syntax error"
+}
+"#
+}
+
+/// `agent-loop workflow status --all --format=json` in sample stage `09-invalid-board-config`; exit code 0.
+priv fn awfx_bad_config_workflow() -> str {
+    r#"{
+    "command": "workflow status",
+    "counts": {
+        "blocked": 3,
+        "completed": 0,
+        "human_decision": 0,
+        "runnable_or_repairable": 0,
+        "unknown": 0
+    },
+    "groups": {
+        "blocked": [
+            {
+                "blockers": [
+                    {
+                        "code": "board.unreadable",
+                        "message": "Invalid JSON in config file /work/demo/.agent-loop/todo/kanban.config.json: Syntax error",
+                        "owner": "agent-kanban"
+                    }
+                ],
+                "board": null,
+                "claim": null,
+                "contract_revision": 1,
+                "disagreements": [
+                    {
+                        "code": "board.unreadable",
+                        "message": "Invalid JSON in config file /work/demo/.agent-loop/todo/kanban.config.json: Syntax error",
+                        "owner": "agent-kanban"
+                    }
+                ],
+                "error": null,
+                "human_decision": null,
+                "next_action": "repair the agent-kanban artifact this task depends on (board.unreadable): Invalid JSON in config file /work/demo/.agent-loop/todo/kanban.config.json: Syntax error",
+                "next_action_invocation": null,
+                "next_action_kind": "host_work",
+                "run_id": "task:DEMO-2:planned",
+                "sessions": [],
+                "state": "blocked",
+                "task_id": "DEMO-2"
+            },
+            {
+                "blockers": [
+                    {
+                        "code": "board.unreadable",
+                        "message": "Invalid JSON in config file /work/demo/.agent-loop/todo/kanban.config.json: Syntax error",
+                        "owner": "agent-kanban"
+                    }
+                ],
+                "board": null,
+                "claim": null,
+                "contract_revision": 1,
+                "disagreements": [
+                    {
+                        "code": "board.unreadable",
+                        "message": "Invalid JSON in config file /work/demo/.agent-loop/todo/kanban.config.json: Syntax error",
+                        "owner": "agent-kanban"
+                    }
+                ],
+                "error": null,
+                "human_decision": null,
+                "next_action": "repair the agent-kanban artifact this task depends on (board.unreadable): Invalid JSON in config file /work/demo/.agent-loop/todo/kanban.config.json: Syntax error",
+                "next_action_invocation": null,
+                "next_action_kind": "host_work",
+                "run_id": "run:DEMO-3:8b229316d0a5e1c5",
+                "sessions": [
+                    {
+                        "claimed_by": "Demo Dev",
+                        "ephemeral": false,
+                        "session_id": "2026-12-28-demo-3-r1-cd6609b8",
+                        "status": "active",
+                        "updated_at": "2026-12-28T23:02:07+00:00"
+                    }
+                ],
+                "state": "blocked",
+                "task_id": "DEMO-3"
+            },
+            {
+                "blockers": [
+                    {
+                        "code": "board.unreadable",
+                        "message": "Invalid JSON in config file /work/demo/.agent-loop/todo/kanban.config.json: Syntax error",
+                        "owner": "agent-kanban"
+                    }
+                ],
+                "board": null,
+                "claim": null,
+                "contract_revision": 1,
+                "disagreements": [
+                    {
+                        "code": "board.unreadable",
+                        "message": "Invalid JSON in config file /work/demo/.agent-loop/todo/kanban.config.json: Syntax error",
+                        "owner": "agent-kanban"
+                    }
+                ],
+                "error": null,
+                "human_decision": null,
+                "next_action": "repair the agent-kanban artifact this task depends on (board.unreadable): Invalid JSON in config file /work/demo/.agent-loop/todo/kanban.config.json: Syntax error",
+                "next_action_invocation": null,
+                "next_action_kind": "host_work",
+                "run_id": "task:DEMO-4:planned",
+                "sessions": [],
+                "state": "blocked",
+                "task_id": "DEMO-4"
+            }
+        ],
+        "completed": [],
+        "human_decision": [],
+        "runnable_or_repairable": [],
+        "unknown": []
+    },
+    "host_runtime": "unknown",
+    "note": "Advisory coordination view; it grants no authority. Before asking a human, explain that task's decision as its human_decision.brief.rewrite says, with the brief (for a Contract approval its human part) as context; this view carries it, and no other field of this list is enough to ask from. Whether an agent is running, and in which checkout, is not observable from owner state. A live claim or an open Session is not proof of a running agent, and an expired claim is not proof that it stopped.",
+    "observed_at": "2026-12-28T23:02:11+00:00",
+    "schema_version": "1.0",
+    "scope": "project",
+    "unreadable_sources": [
+        {
+            "error": "Invalid JSON in config file /work/demo/.agent-loop/todo/kanban.config.json: Syntax error",
+            "source": "board"
+        }
+    ],
+    "workspace_attribution": "unknown"
+}
+"#
+}

@@ -1,0 +1,44 @@
+#!/usr/bin/env php
+<?php
+// bin/check [--affected] [--only=test|phpstan] [--jobs=N] [package...]
+// Runs PHPStan and tests against the local checkouts, several packages at a time.
+declare(strict_types=1);
+require __DIR__ . '/lib.php';
+
+$opt = getopt('', ['affected', 'only:', 'jobs:'], $rest);
+$names = array_slice($argv, $rest) ?: topoOrder();
+if (isset($opt['affected'])) {
+    $names = affected($names);
+}
+$kinds = isset($opt['only']) ? [$opt['only']] : ['phpstan', 'test'];
+$jobs = max(1, (int) ($opt['jobs'] ?? 3));
+@mkdir(ROOT . '/.logs');
+
+$queue = [];
+foreach ($kinds as $kind) {
+    foreach ($names as $name) {
+        if (isset(manifest($name)['scripts'][$kind])) {
+            $queue[] = [$name, $kind];
+        }
+    }
+}
+$running = [];
+$failed = [];
+while ($queue || $running) {
+    while ($queue && count($running) < $jobs) {
+        [$name, $kind] = array_shift($queue);
+        $log = realpath(ROOT) . "/.logs/$name.$kind.log";
+        $p = proc_open(['composer', 'run-script', '--timeout=0', $kind], [['file', '/dev/null', 'r'], ['file', $log, 'w'], ['file', $log, 'a']], $pipes, packageDir($name));
+        $running[] = [$p, $name, $kind, $log, microtime(true)];
+    }
+    usleep(200_000);
+    foreach ($running as $i => [$p, $name, $kind, $log, $t]) {
+        $s = proc_get_status($p);
+        if (!$s['running']) {
+            unset($running[$i]);
+            printf("%-4s %-22s %-8s %4ds%s\n", $s['exitcode'] === 0 ? 'ok' : 'FAIL', $name, $kind, microtime(true) - $t, $s['exitcode'] === 0 ? '' : "  $log");
+            $s['exitcode'] === 0 || $failed[] = "$name:$kind";
+        }
+    }
+}
+exit($failed ? 1 : 0);

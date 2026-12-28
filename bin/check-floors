@@ -1,0 +1,47 @@
+#!/usr/bin/env php
+<?php
+// bin/check-floors [package...]: PHPStan against the LOWEST published sibling versions each constraint
+// allows, in throwaway copies. Fails when a package uses an API its constraint does not guarantee.
+declare(strict_types=1);
+require __DIR__ . '/lib.php';
+
+$work = ROOT . '/.floors';
+@mkdir($work);
+$procs = [];
+foreach (array_slice($argv, 1) ?: topoOrder() as $name) {
+    $pins = array_map(static fn (string $d): string => "voku/$d", array_keys(localRequires($name)));
+    if ($pins === [] || !isset(manifest($name)['scripts']['phpstan'])) {
+        continue;
+    }
+    $copy = realpath($work) . "/$name";
+    shell_exec('rm -rf ' . escapeshellarg($copy) . ' && git clone -q ' . escapeshellarg(packageDir($name)) . ' ' . escapeshellarg($copy));
+    copy(packageDir($name) . '/composer.json', "$copy/composer.json"); // include uncommitted constraint edits
+    @unlink("$copy/composer.lock");
+    // Everything else stays current; only the workspace siblings go to their lowest installable versions.
+    $cmd = 'composer update -n -q --no-progress && composer update ' . implode(' ', $pins)
+        . ' voku/agent-graph --prefer-lowest --prefer-stable -n -q --no-progress && composer run-script --timeout=0 phpstan';
+    $procs[$name] = [proc_open($cmd, [['file', '/dev/null', 'r'], ['file', "$copy.log", 'w'], ['file', "$copy.log", 'a']], $pipes, $copy), $pins];
+    if (count($procs) % 2 === 0) {
+        foreach ($procs as [$p]) {
+            while (is_resource($p) && proc_get_status($p)['running']) {
+                usleep(200_000);
+            }
+        }
+    }
+}
+$bad = 0;
+foreach ($procs as $name => [$p, $pins]) {
+    while (($s = proc_get_status($p))['running']) {
+        usleep(200_000);
+    }
+    $ok = $s['exitcode'] === 0;
+    $bad += $ok ? 0 : 1;
+    $got = [];
+    foreach (json_decode((string) @file_get_contents(realpath($work) . "/$name/composer.lock"), true) ?: [] as $key => $list) {
+        foreach (in_array($key, ['packages', 'packages-dev'], true) ? $list : [] as $locked) {
+            in_array($locked['name'], $pins, true) && $got[] = substr($locked['name'], 5) . ' ' . $locked['version'];
+        }
+    }
+    printf("%-4s %-22s %s%s\n", $ok ? 'ok' : 'FAIL', $name, implode(', ', $got), $ok ? '' : "  .floors/$name.log");
+}
+exit($bad ? 1 : 0);

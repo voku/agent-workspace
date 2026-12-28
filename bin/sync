@@ -1,0 +1,27 @@
+#!/usr/bin/env php
+<?php
+// Clone missing packages; fast-forward clean checkouts that are on their default branch. Never discards work.
+declare(strict_types=1);
+require __DIR__ . '/lib.php';
+
+@mkdir(ROOT . '/packages');
+$failed = 0;
+foreach (array_keys(packages()) as $name) {
+    if (!is_dir(packageDir($name) . '/.git')) {
+        passthru('git clone -q https://github.com/voku/' . escapeshellarg($name) . ' ' . escapeshellarg(packageDir($name)), $rc);
+        echo ($rc === 0 ? 'cloned  ' : 'FAILED  ') . "$name\n";
+        $failed += $rc === 0 ? 0 : 1;
+        continue;
+    }
+    $branch = git($name, 'branch --show-current');
+    $default = substr(git($name, 'rev-parse --abbrev-ref origin/HEAD'), 7);
+    if ($branch !== $default || git($name, 'status --porcelain') !== '') {
+        passthru('git -C ' . escapeshellarg(packageDir($name)) . ' fetch -q --tags origin', $rc);
+        echo ($rc === 0 ? 'fetched ' : 'FAILED  ') . "$name (work in progress on $branch, left as is)\n";
+    } else {
+        passthru('git -C ' . escapeshellarg(packageDir($name)) . ' pull -q --ff-only --tags', $rc);
+        echo ($rc === 0 ? 'updated ' : 'FAILED  ') . "$name\n";
+    }
+    $failed += $rc === 0 ? 0 : 1;
+}
+exit($failed ? 1 : 0);

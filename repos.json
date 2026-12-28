@@ -1,0 +1,7 @@
+{
+    "packages": {
+        "agent-graph": {}, "agent-kanban": {}, "agent-session": {}, "agent-skills": {},
+        "agent-map": {}, "agent-learning": {}, "agent-edit": {}, "agent-recall-compiler": {},
+        "agent-loop": {}, "agent-loop-runner": {}, "agent-ui": {}
+    }
+}

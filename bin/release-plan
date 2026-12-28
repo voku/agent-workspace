@@ -1,0 +1,29 @@
+#!/usr/bin/env php
+<?php
+// Lists changed packages in release order, and constraints that do not accept a sibling's current version.
+declare(strict_types=1);
+require __DIR__ . '/lib.php';
+if (!is_file(ROOT . '/packages/agent-loop/vendor/composer/semver/src/Semver.php')) {
+    fwrite(STDERR, "Run bin/link first.\n");
+    exit(1);
+}
+require ROOT . '/packages/agent-loop/vendor/autoload.php';
+
+$step = 0;
+$bad = 0;
+foreach (topoOrder() as $name) {
+    $tag = latestTag($name);
+    $files = array_filter(explode("\n", git($name, 'diff --name-only ' . escapeshellarg($tag))), static fn (string $f): bool
+        => (bool) preg_match('#^(src|bin|resources|skills|templates|public)/|^composer\.json$#', $f));
+    if ($files) {
+        printf("%d. release %s (after %s): %s\n", ++$step, $name, $tag, implode(', ', array_slice($files, 0, 4)) . (count($files) > 4 ? ' +' . (count($files) - 4) : ''));
+    }
+    foreach (localRequires($name) as $dep => $constraint) {
+        if (!Composer\Semver\Semver::satisfies(localVersion($dep), $constraint)) {
+            $bad++;
+            printf("   ! %s requires %s %s, but the workspace has %s\n", $name, $dep, $constraint, localVersion($dep));
+        }
+    }
+}
+echo $step === 0 ? "Nothing to release.\n" : '';
+exit($bad ? 1 : 0);

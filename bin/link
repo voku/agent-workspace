@@ -1,0 +1,32 @@
+#!/usr/bin/env php
+<?php
+// Install every package against the local checkouts. Committed composer files are never touched.
+declare(strict_types=1);
+require __DIR__ . '/lib.php';
+
+$failed = [];
+foreach (array_slice($argv, 1) ?: topoOrder() as $name) {
+    $m = manifest($name);
+    if (empty($m['require'])) {
+        continue;
+    }
+    $repos = [];
+    foreach (array_keys(packages()) as $other) {
+        if ($other !== $name) {
+            $repos[] = ['type' => 'path', 'url' => '../' . $other, 'options' => ['symlink' => true, 'versions' => ['voku/' . $other => localVersion($other)]]];
+        }
+    }
+    $m['repositories'] = [...$repos, ...($m['repositories'] ?? [])];
+    file_put_contents(packageDir($name) . '/composer.workspace.json', json_encode($m, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+    $exclude = packageDir($name) . '/.git/info/exclude';
+    if (!str_contains((string) @file_get_contents($exclude), 'composer.workspace')) {
+        file_put_contents($exclude, "\ncomposer.workspace.json\ncomposer.workspace.lock\n", FILE_APPEND);
+    }
+    echo "== link $name (as " . localVersion($name) . ")\n";
+    passthru('cd ' . escapeshellarg(packageDir($name)) . ' && COMPOSER=composer.workspace.json composer update --no-interaction --no-progress --quiet 2>&1', $rc);
+    $rc === 0 || $failed[] = $name;
+}
+if ($failed) {
+    echo 'FAILED: ' . implode(', ', $failed) . "\n";
+    exit(1);
+}

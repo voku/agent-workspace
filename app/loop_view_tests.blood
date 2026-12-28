@@ -1,0 +1,584 @@
+namespace agent_workspace
+
+// The Board and Workflow views rendered without a window or GPU, from snapshots decoded out of real owner output.
+
+priv fn awv_model(w: f32, h: f32) -> BtWinModel {
+    let m = cht_model()
+    m.win_w = w
+    m.win_h = h
+    m.loop_now_ns = 13_000_000_001u64
+    m
+}
+
+priv fn awv_demo() -> AwSnapshot {
+    awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_approval_workflow())
+}
+
+/// The demo board at the smallest supported window (100x30 cells) under a 52 pt bar.
+priv fn awv_demo_model() -> BtWinModel {
+    let m = awv_model(876.0, 516.0)
+    aw_set_snapshot(mut m, .Some(awv_demo()))
+    m
+}
+
+priv fn awv_pal(m: BtWinModel) -> ChPalette {
+    ChPalette { bg: m.theme.bg, is_dark: m.is_dark, focused: m.is_focused }
+}
+
+priv fn awv_draw_board(m: BtWinModel, mut v: ui.View<BtMsg>) {
+    aw_draw_board(m, awv_pal(m), m.win_w, m.win_h, mut v)
+}
+
+priv fn awv_draw_workflow(m: BtWinModel, mut v: ui.View<BtMsg>) {
+    aw_draw_workflow(m, awv_pal(m), m.win_w, m.win_h, mut v)
+}
+
+priv fn awv_draw(m: BtWinModel, mut v: ui.View<BtMsg>) {
+    if m.view == .Workflow { awv_draw_workflow(m, mut v) } else { awv_draw_board(m, mut v) }
+}
+
+/// Everything the view exposes as text, in tree order.
+priv fn awv_spoken(m: BtWinModel) -> str {
+    let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, awv_draw)
+    let nodes = Vec.new<ui.engine.A11yNode>()
+    let removed = Vec.new<u64>()
+    let bytes = Vec.new<u8>()
+    let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    std.text.from_utf8_slice(bytes.view_of()) ?? ""
+}
+
+priv fn awv_board_spoken(m: BtWinModel) -> str {
+    let b = m.clone()
+    b.view = .Board
+    awv_spoken(b)
+}
+
+priv fn awv_workflow_spoken(m: BtWinModel) -> str {
+    let b = m.clone()
+    b.view = .Workflow
+    awv_spoken(b)
+}
+
+priv fn awv_lanes() -> ui.Id {
+    ui.key("aw_board").child("body").child("main").child("lanes")
+}
+
+priv fn awv_lane(col: u64) -> ui.Id {
+    awv_lanes().child("lane").index(col)
+}
+
+priv fn awv_card(col: u64, card: u64) -> ui.Id {
+    awv_lane(col).child("cards").index(card)
+}
+
+priv fn awv_groups() -> ui.Id {
+    ui.key("aw_workflow").child("body").child("main").child("groups")
+}
+
+priv fn awv_group(g: u64) -> ui.Id {
+    awv_groups().child("group").index(g)
+}
+
+priv fn awv_inside(inner: ui.Rect, outer: ui.Rect) -> bool {
+    inner.x >= outer.x - 0.01 && inner.y >= outer.y - 0.01
+        && inner.x + inner.w <= outer.x + outer.w + 0.01 && inner.y + inner.h <= outer.y + outer.h + 0.01
+}
+
+/// The position of `needle` in `hay`, or the length of `hay` when it is absent.
+priv fn awv_at(hay: str, needle: str) -> u64 {
+    hay.find(needle) ?? hay.len()
+}
+
+test "aw view: the board has one column per lane in owner order, each with its count and its cards" {
+    let m = awv_demo_model()
+    let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, awv_draw_board)
+
+    let lanes: [str; 5] = ["BACKLOG", "READY", "DOING", "VERIFY", "BLOCKED"]
+    let titles: [str; 5] = ["Backlog idea", "Add hello.txt", "Add bye.txt", "In verification", "Blocked work"]
+    let .Some(board) = scene.rect_of(ui.key("aw_board")) else { assert false; return }
+    let last_x: f32 = -1.0
+    for c in 0u64..5u64 {
+        assert node_text_equals(scene, awv_lane(c).child("head").child("name"), lanes[c])
+        assert node_text_equals(scene, awv_lane(c).child("head").child("count"), "1")
+        let .Some(col) = scene.rect_of(awv_lane(c)) else { assert false; return }
+        assert col.x > last_x
+        assert awv_inside(col, board)
+        last_x = col.x
+        // The fixture has one card per lane, so card `c` sits in column `c`.
+        assert node_text_equals(scene, awv_card(c, c).child("top").child("id"), "DEMO-${c + 1u64}")
+        assert node_text_equals(scene, awv_card(c, c).child("title"), titles[c])
+        let .Some(card) = scene.rect_of(awv_card(c, c)) else { assert false; return }
+        assert awv_inside(card, col)
+    }
+    assert scene.rect_of(awv_lane(5u64)) is .None
+
+    // Priority, claim actor before assignee, status, and the group of the task with the card's id.
+    assert node_text_equals(scene, awv_card(2u64, 2u64).child("top").child("prio"), "P1")
+    assert node_text_equals(scene, awv_card(2u64, 2u64).child("top").child("who"), "codex")
+    assert node_text_equals(scene, awv_card(1u64, 1u64).child("status"), "Selected")
+    assert node_text_equals(scene, awv_card(1u64, 1u64).child("group").child("t"), "Needs you")
+    assert node_text_equals(scene, awv_card(2u64, 2u64).child("group").child("t"), "Blocked")
+    assert scene.rect_of(awv_card(0u64, 0u64).child("group")) is .Some(_)
+    assert scene.rect_of(awv_card(0u64, 0u64).child("top").child("prio")) is .None
+
+    let spoken = awv_board_spoken(m)
+    assert spoken.contains("DEMO · total 5 · done 1")
+    assert spoken.contains("/work/demo")
+    assert spoken.contains("board as of 2026-12-28T23:02:04+00:00")
+    assert spoken.contains("fetched 13 s ago")
+    assert !spoken.contains("refreshing")
+    // The fixed test metrics are wider than real fonts, so the longest group label is checked with more room.
+    let roomy = awv_model(1400.0, 800.0)
+    aw_set_snapshot(mut roomy, .Some(awv_demo()))
+    assert awv_board_spoken(roomy).contains("Agent can continue")
+}
+
+test "aw view: cards keep the owner's order inside a lane and a lane outside the summary trails with its own name" {
+    let m = awv_model(1200.0, 700.0)
+    // Two lanes of the summary are renamed, so two cards sit in lanes the summary does not list.
+    let summary = awfx_lanes_summary().replace("\"DOING\"", "\"LATER\"").replace("\"BLOCKED\"", "\"ZZZ\"")
+    let cards = awfx_lanes_cards().replace("\"lane\": \"READY\"", "\"lane\": \"BACKLOG\"")
+    aw_set_snapshot(mut m, .Some(awt_snapshot(summary, cards, awfx_approval_workflow())))
+    assert m.loop_cols.len() == 7u64
+    let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, awv_draw_board)
+
+    let names: [str; 7] = ["BACKLOG", "READY", "LATER", "VERIFY", "ZZZ", "DOING", "BLOCKED"]
+    let counts: [str; 7] = ["1 · 2 listed", "1 · 0 listed", "1 · 0 listed", "1", "1 · 0 listed", "1 listed", "1 listed"]
+    for c in 0u64..7u64 {
+        assert node_text_equals(scene, awv_lane(c).child("head").child("name"), names[c])
+        assert node_text_equals(scene, awv_lane(c).child("head").child("count"), counts[c])
+        assert (scene.rect_of(awv_lane(c).child("head").child("extra")) is .Some(_)) == (c >= 5u64)
+    }
+    let .Some(first) = scene.rect_of(awv_card(0u64, 0u64)) else { assert false; return }
+    let .Some(second) = scene.rect_of(awv_card(0u64, 1u64)) else { assert false; return }
+    assert second.y > first.y
+    assert node_text_equals(scene, awv_card(0u64, 1u64).child("top").child("id"), "DEMO-2")
+    assert node_text_equals(scene, awv_lane(1u64).child("cards").child("empty"), "No cards")
+    assert node_text_equals(scene, awv_card(5u64, 2u64).child("top").child("id"), "DEMO-3")
+}
+
+test "aw view: the workflow lists the owner's groups in the owner's order with their tasks" {
+    let m = awv_demo_model()
+    m.view = .Workflow
+    let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, awv_draw_workflow)
+
+    let labels: [str; 5] = ["Blocked", "Completed", "Needs you", "Agent can continue", "Unknown"]
+    let counts: [str; 5] = ["1", "0", "2", "2", "0"]
+    let last_y: f32 = -1.0
+    for g in 0u64..5u64 {
+        assert node_text_equals(scene, awv_group(g).child("head").child("name"), labels[g])
+        assert node_text_equals(scene, awv_group(g).child("head").child("count"), counts[g])
+        let .Some(r) = scene.rect_of(awv_group(g)) else { assert false; return }
+        assert r.y > last_y
+        last_y = r.y
+    }
+    assert node_text_equals(scene, awv_group(0u64).index(0u64).child("top").child("id"), "DEMO-3")
+    assert node_text_equals(scene, awv_group(0u64).index(0u64).child("top").child("state").child("t"), "blocked")
+    assert node_text_equals(scene, awv_group(2u64).index(0u64).child("top").child("id"), "DEMO-2")
+    assert node_text_equals(scene, awv_group(2u64).index(1u64).child("top").child("id"), "DEMO-4")
+    assert node_text_equals(scene, awv_group(2u64).index(0u64).child("facts"), "run task:DEMO-2:planned · revision 1 · card READY")
+    assert scene.rect_of(awv_group(1u64).index(0u64)) is .None
+
+    let spoken = awv_workflow_spoken(m)
+    assert spoken.contains("5 tasks")
+    assert spoken.contains("next [host_work]: repair the agent-loop artifact this task depends on")
+    assert spoken.contains("blocker · Default Kanban card DEMO-3 is in DOING")
+    assert spoken.contains("claim codex since 2026-12-28T23:02:04+00:00")
+    assert spoken.contains("observed 2026-12-28T23:02:06+00:00")
+    // A pending decision shows the kind and its hint, never the command of one of its choices.
+    assert spoken.contains("next [decision_required]: A human decision is required before this can run.")
+    assert !spoken.contains("workflow approve")
+}
+
+test "aw view: group keys, states and action kinds this app does not know are shown verbatim" {
+    let m = awv_model(1000.0, 600.0)
+    let wf = awfx_approval_workflow()
+        .replace("\"runnable_or_repairable\"", "\"on_hold_by_owner\"")
+        .replace("\"state\": \"blocked\"", "\"state\": \"Quarantined\"")
+        .replace("\"next_action_kind\": \"host_work\"", "\"next_action_kind\": \"ritual\"")
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), wf)))
+    let flow = awv_workflow_spoken(m)
+    assert flow.contains("on_hold_by_owner")
+    assert flow.contains("Quarantined")
+    assert flow.contains("next [ritual]: repair the agent-loop artifact")
+    assert !flow.contains("Agent can continue")
+    assert awv_board_spoken(m).contains("on_hold_by_owner")
+    assert aw_tone("Quarantined") == .Neutral
+    assert aw_group_tone("on_hold_by_owner") == .Neutral
+}
+
+test "aw view: unreadable sources and a failed board source are shown next to what could be read" {
+    let m = awv_model(876.0, 516.0)
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_invalid_card_cards(), awfx_invalid_card_workflow())))
+    let board = awv_board_spoken(m)
+    assert board.contains("board render · Owner reported an error · exit code 0")
+    assert board.contains("agent-kanban reported ValidationException: Card is missing required field \"Lane\".")
+    assert board.contains("agent-loop could not read everything; this board may be incomplete.")
+    assert board.contains("board:DEMO: todo/cards/DEMO-7.md: Card is missing required field \"Lane\".")
+    assert board.contains("board:DEMO: todo/cards/notes.md: Card has no \"Ticket\" field and no identifiable filename.")
+    // The summary was read, so the lanes and the owner's counts stay visible without cards.
+    assert board.contains("BACKLOG")
+    assert board.contains("1 · 0 listed")
+    assert board.contains("Cards not available")
+    assert !board.contains("No board to show")
+
+    let flow = awv_workflow_spoken(m)
+    assert flow.contains("agent-loop could not read everything; this list may be incomplete.")
+    assert flow.contains("board:DEMO: todo/cards/DEMO-8.md: Unresolved merge conflict markers in card file")
+    assert flow.contains("board render · Owner reported an error")
+    assert flow.contains("7 tasks")
+}
+
+test "aw view: no project, not fetched, refreshing and an empty board are each said in words" {
+    let m = awv_model(876.0, 516.0)
+    let none = awv_board_spoken(m)
+    assert none.contains("No Agent Loop project here")
+    assert none.contains("pass --project <dir>")
+    assert none.contains("no Agent Loop project")
+    assert !none.contains("Refresh")
+    assert awv_workflow_spoken(m).contains("No Agent Loop project here")
+
+    aw_set_snapshot(mut m, .Some(aw_snapshot_not_run("/work/demo", "agent-loop")))
+    let idle = awv_board_spoken(m)
+    assert idle.contains("Not fetched yet")
+    assert idle.contains("not fetched yet")
+    assert idle.contains("Refresh")
+    assert !idle.contains("No board to show")
+    assert awv_workflow_spoken(m).contains("The workflow status has not been read from agent-loop in this window.")
+    m.loop_refreshing = true
+    let busy = awv_board_spoken(m)
+    assert busy.contains("Reading board from agent-loop…")
+    assert busy.contains("refreshing…")
+    assert awv_workflow_spoken(m).contains("Reading workflow status from agent-loop…")
+
+    m.loop_refreshing = false
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_empty_summary(), awfx_empty_cards(), awfx_empty_workflow())))
+    let empty = awv_board_spoken(m)
+    assert empty.contains("This board has no cards yet.")
+    assert empty.contains("DEMO · total 0 · done 0")
+    let lanes: [str; 5] = ["BACKLOG", "READY", "DOING", "VERIFY", "BLOCKED"]
+    let at: u64 = 0u64
+    for i in 0u64..5u64 {
+        let found = awv_at(empty, lanes[i])
+        assert found < empty.len() && found >= at
+        at = found
+    }
+    assert empty.contains("No cards")
+    assert !empty.contains("no workflow projection")
+    let flow = awv_workflow_spoken(m)
+    assert flow.contains("0 tasks")
+    assert flow.contains("Needs you")
+}
+
+test "aw view: each kind of failed source shows its kind, its exit and the owner's words" {
+    let m = awv_model(876.0, 516.0)
+    let snap = awt_snapshot(awfx_no_project_summary(), "{\"schemaVersion\": 2, \"type\": \"card-list\"}", "not json at all")
+    snap.summary.exit = .Code(5u8)
+    snap.summary.stderr = "PHP Warning: something on stderr"
+    aw_set_snapshot(mut m, .Some(snap))
+    let board = awv_board_spoken(m)
+    assert board.contains("No board to show")
+    assert board.contains("board summary · Owner reported an error · exit code 5")
+    assert board.contains("agent-kanban reported ConfigurationException: Could not determine the project prefix.")
+    assert board.contains("stderr: PHP Warning: something on stderr")
+    assert board.contains("board render · Unsupported schema · exit code 0")
+    assert board.contains("board render reports schemaVersion 2; this app reads schemaVersion 1.")
+    assert board.contains("workflow status · Invalid JSON · exit code 0")
+    assert !board.contains("BACKLOG")
+
+    let flow = awv_workflow_spoken(m)
+    assert flow.contains("No workflow status to show")
+    assert flow.contains("workflow status · Invalid JSON · exit code 0")
+    assert flow.contains("workflow status did not print valid JSON")
+    assert flow.contains("board summary · Owner reported an error · exit code 5")
+
+    // A failed workflow source leaves the board usable and makes no claim about the cards' tasks.
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), "{\"schema_version\": \"2.0\"}")))
+    let partial = awv_board_spoken(m)
+    assert partial.contains("workflow status · Unsupported schema · exit code 0")
+    assert partial.contains("this app reads schema_version \"1.0\"")
+    assert partial.contains("Add hello.txt")
+    assert !partial.contains("no workflow projection")
+    assert !partial.contains("Needs you")
+
+    let launch = aw_snapshot_not_run("/work/demo", "/nope/agent-loop")
+    launch.cards = aw_failed_source<AwCardList>(aw_failure(.LaunchFailed, "Could not start /nope/agent-loop: No such file or directory"))
+    launch.summary = aw_failed_source<AwBoardSummary>(aw_failure(.TimedOut, "board summary did not finish within 20 s."))
+    aw_set_snapshot(mut m, .Some(launch))
+    let failed = awv_board_spoken(m)
+    assert failed.contains("board render · Could not start · no exit observed")
+    assert failed.contains("Could not start /nope/agent-loop: No such file or directory")
+    assert failed.contains("board summary · Timed out · no exit observed")
+}
+
+test "aw view: the detail panel of a human decision shows the brief and the choices, and no command" {
+    let m = awv_demo_model()
+    m.loop_selected = .Some("DEMO-2")
+    let spoken = awv_board_spoken(m)
+    let wf = awt_workflow(awfx_approval_workflow())?
+    let decision = awt_decision(wf, "DEMO-2")?
+    assert decision.lines.len() == 19u64
+    let at: u64 = 0u64
+    for i in 0..decision.lines.len() {
+        if !decision.lines[i].trim().is_empty() {
+            let found = awv_at(spoken, decision.lines[i])
+            assert found < spoken.len() && found >= at
+            at = found
+        }
+    }
+    assert decision.choices.len() == 6u64
+    for i in 0..decision.choices.len() {
+        assert spoken.contains(decision.choices[i].label)
+        assert spoken.contains(decision.choices[i].effect)
+    }
+    assert spoken.contains("agent-loop · contract_approval")
+    assert spoken.contains(AW_READ_ONLY_NOTE)
+    assert spoken.contains("A human decision is required before this can run.")
+    assert !spoken.contains("workflow approve")
+    assert !spoken.contains("--contract-sha256")
+    assert !spoken.contains("--continue-autonomously")
+    assert !spoken.contains("workflow request-changes")
+    assert !spoken.contains("workflow reject")
+    assert !spoken.contains("workflow retire")
+    assert !spoken.contains("<named-actor>")
+
+    // The card of the same id, from its own owner.
+    assert spoken.contains("agent-kanban")
+    assert spoken.contains("Add a greeting file.")
+    assert spoken.contains("test -f hello.txt")
+    assert spoken.contains("todo/cards/DEMO-2.md")
+    assert spoken.contains("DEMO-2 in READY")
+    assert spoken.contains("revision 1")
+    assert spoken.contains("Close")
+
+    // The same panel opens from the Workflow view.
+    let flow = awv_workflow_spoken(m)
+    assert flow.contains("Approve and continue autonomously")
+    assert flow.contains("Add a greeting file.")
+    assert !flow.contains("workflow approve")
+}
+
+test "aw view: the detail panel shows blockers, disagreements, claim and next action of a blocked task" {
+    let m = awv_demo_model()
+    m.loop_selected = .Some("DEMO-3")
+    let spoken = awv_board_spoken(m)
+    assert spoken.contains("Blockers (1)")
+    assert spoken.contains("Board ≠ workflow (1)")
+    assert spoken.contains("agent-loop: Default Kanban card DEMO-3 is in DOING while agent-loop has no Contract or governed Run.")
+    assert spoken.contains("board.active_without_governed_lifecycle")
+    assert spoken.contains("Irreducible implementation work. This is a description, not a command.")
+    assert spoken.contains("repair the agent-loop artifact this task depends on")
+    assert spoken.contains("codex since 2026-12-28T23:02:04+00:00, expires 2030-01-01T00:00:00+00:00 (not expired)")
+    assert spoken.contains(AW_CLAIM_NOTE)
+    assert spoken.contains("Demo Dev")
+    assert spoken.contains("Farewell file")
+    assert !spoken.contains(AW_READ_ONLY_NOTE)
+}
+
+test "aw view: a decision this app cannot read is announced, not shown in part" {
+    let m = awv_model(876.0, 516.0)
+    let wf = awfx_approval_workflow().replace("\"schema_version\": \"1.0\",\n                    \"task_id\": \"DEMO-2\"", "\"schema_version\": \"9.0\",\n                    \"task_id\": \"DEMO-2\"")
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), wf)))
+    m.loop_selected = .Some("DEMO-2")
+    let decoded = awt_workflow(wf)?
+    assert awt_decision(decoded, "DEMO-2")?.unreadable is .Some(_)
+    let spoken = awv_board_spoken(m)
+    assert spoken.contains("agent-loop reports a pending decision that this app cannot read.")
+    assert spoken.contains("9.0")
+    assert !spoken.contains("Decision: Approve Contract DEMO-2 revision 1?")
+    assert !spoken.contains("Approve and continue autonomously")
+    assert spoken.contains(AW_READ_ONLY_NOTE)
+}
+
+test "aw view: clicking a card, a task, Close and Refresh emits the message, and the message updates the model" {
+    let m = awv_demo_model()
+    let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let _ = scene.step_with(m, mut shell, text, awv_draw)
+    let .Some(card) = scene.rect_of(awv_card(1u64, 1u64)) else { assert false; return }
+    scene.input_with(mut m, .Down { x: card.x + 8.0, y: card.y + 8.0 }, awv_draw, bt_on_msg)
+    scene.input_with(mut m, .Up { x: card.x + 8.0, y: card.y + 8.0 }, awv_draw, bt_on_msg)
+    assert m.pending_msgs.len() == 1u64
+    assert m.pending_msgs[0u64] == BtMsg.AwSelectCard(1u64)
+    aw_apply_msg(mut m, m.pending_msgs[0u64])
+    assert m.loop_selected == .Some("DEMO-2")
+    assert m.dirty
+
+    scene.invalidate()
+    let _ = scene.step_with(m, mut shell, text, awv_draw)
+    let detail = ui.key("aw_board").child("body").child("detail")
+    let .Some(panel) = scene.rect_of(detail) else { assert false; return }
+    let .Some(board) = scene.rect_of(ui.key("aw_board")) else { assert false; return }
+    assert awv_inside(panel, board)
+    assert panel.x + panel.w == board.x + board.w
+    // The selected card's lane stays on screen beside the panel, and the lanes left out are named.
+    let .Some(still) = scene.rect_of(awv_card(1u64, 1u64)) else { assert false; return }
+    assert still.x + still.w <= panel.x
+    assert node_text_equals(scene, ui.key("aw_board").child("header").child("note"), "lanes 1–2 of 5")
+    assert scene.rect_of(ui.key("aw_board").child("body").child("main").child("hidden_lanes").child("t")) is .Some(_)
+    assert aw_hidden_lanes_note(m.loop_cols, aw_board_window(m, awv_demo(), 400.0)) == "Not shown, widen the window: DOING 1, VERIFY 1, BLOCKED 1"
+    assert aw_hidden_lanes_note(m.loop_cols, aw_col_window(5u64, 852.0, .None)) == ""
+
+    scene.input_with(mut m, .Activate { id: detail.child("panel").child("head").child("Close") }, awv_draw, bt_on_msg)
+    scene.input_with(mut m, .Activate { id: ui.key("aw_board").child("header").child("Refresh") }, awv_draw, bt_on_msg)
+    assert m.pending_msgs.len() == 3u64
+    assert m.pending_msgs[1u64] == BtMsg.AwCloseDetail
+    assert m.pending_msgs[2u64] == BtMsg.AwRefresh
+    aw_apply_msg(mut m, .AwCloseDetail)
+    assert m.loop_selected is .None
+    assert !m.loop_refresh_requested
+    aw_apply_msg(mut m, .AwRefresh)
+    assert m.loop_refresh_requested
+
+    m.pending_msgs = []
+    m.view = .Workflow
+    scene.invalidate()
+    let _ = scene.step_with(m, mut shell, text, awv_draw)
+    let .Some(row) = scene.rect_of(awv_group(2u64).index(1u64)) else { assert false; return }
+    scene.input_with(mut m, .Down { x: row.x + 8.0, y: row.y + 8.0 }, awv_draw, bt_on_msg)
+    scene.input_with(mut m, .Up { x: row.x + 8.0, y: row.y + 8.0 }, awv_draw, bt_on_msg)
+    assert m.pending_msgs.len() == 1u64
+    assert m.pending_msgs[0u64] == BtMsg.AwSelectTask(AwTaskRef { group: 2u64, index: 1u64 })
+    aw_apply_msg(mut m, m.pending_msgs[0u64])
+    assert m.loop_selected == .Some("DEMO-4")
+
+    // An index that no longer exists changes nothing.
+    aw_apply_msg(mut m, .AwSelectCard(99u64))
+    aw_apply_msg(mut m, .AwSelectTask(AwTaskRef { group: 9u64, index: 0u64 }))
+    assert m.loop_selected == .Some("DEMO-4")
+    aw_apply_msg(mut m, .SetView(.Board))
+    assert m.view == .Board
+    m.dirty = false
+    aw_apply_msg(mut m, .NewTab)
+    assert !m.dirty
+}
+
+test "aw view: a selection is kept by id across a refresh and says so when the id is gone" {
+    let m = awv_demo_model()
+    m.loop_selected = .Some("DEMO-5")
+    assert awv_board_spoken(m).contains("Blocked.")
+    // After a refresh the same id is at another index; the panel still shows that card.
+    let cards = awfx_lanes_cards().replace("\"count\": 5", "\"count\": 5 ")
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), cards, awfx_empty_workflow())))
+    assert m.loop_selected == .Some("DEMO-5")
+    let kept = awv_board_spoken(m)
+    assert kept.contains("Blocked.")
+    assert kept.contains("no workflow projection")
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_empty_summary(), awfx_empty_cards(), awfx_empty_workflow())))
+    let gone = awv_board_spoken(m)
+    assert gone.contains("DEMO-5 is not in what agent-loop reported last.")
+    assert gone.contains("Close")
+}
+
+test "aw view: long titles, ids and names stay inside their card and column" {
+    let m = awv_model(876.0, 516.0)
+    let long_title = std.text.with_capacity(600u64)
+    for _ in 0..40 { long_title.push("migrate the importer ") }
+    let unbroken = std.text.with_capacity(300u64)
+    for _ in 0..60 { unbroken.push("Wörter") }
+    let cards = awfx_lanes_cards()
+        .replace("Backlog idea", long_title)
+        .replace("Add hello.txt", unbroken)
+        .replace("\"assignee\": \"Demo Dev\"", "\"assignee\": \"A very long assignee name that cannot fit\"")
+        .replace("\"actor\": \"codex\"", "\"actor\": \"an-agent-with-a-remarkably-long-actor-name\"")
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), cards, awfx_approval_workflow())))
+    let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, awv_draw_board)
+    for c in 0u64..5u64 {
+        let .Some(col) = scene.rect_of(awv_lane(c)) else { assert false; return }
+        let .Some(card) = scene.rect_of(awv_card(c, c)) else { assert false; return }
+        let .Some(title) = scene.rect_of(awv_card(c, c).child("title")) else { assert false; return }
+        let .Some(top) = scene.rect_of(awv_card(c, c).child("top")) else { assert false; return }
+        assert card.x >= col.x && card.x + card.w <= col.x + col.w
+        assert title.x >= card.x && title.x + title.w <= card.x + card.w + 0.01
+        assert top.x >= card.x && top.x + top.w <= card.x + card.w + 0.01
+        // A tile stays a tile: a very long title is cut, the full text is in the detail panel.
+        assert card.h < 200.0
+    }
+    let .Some(who) = scene.rect_of(awv_card(2u64, 2u64).child("top").child("who")) else { assert false; return }
+    let .Some(card) = scene.rect_of(awv_card(2u64, 2u64)) else { assert false; return }
+    assert who.x + who.w <= card.x + card.w
+    m.loop_selected = .Some("DEMO-1")
+    assert awv_board_spoken(m).contains(long_title.trim())
+}
+
+test "aw view: the lane window shows what fits and keeps the selected lane in view" {
+    assert aw_col_window(0u64, 800.0, .None) == AwColWindow { first: 0u64, count: 0u64, col_w: 0.0 }
+    let all = aw_col_window(5u64, 852.0, .None)
+    assert all.first == 0u64 && all.count == 5u64 && all.col_w == 164.0
+    let wide = aw_col_window(2u64, 2000.0, .None)
+    assert wide.count == 2u64 && wide.col_w == AW_COL_MAX_W
+    let tight = aw_col_window(5u64, 480.0, .None)
+    assert tight.first == 0u64 && tight.count == 3u64
+    assert aw_col_window(5u64, 480.0, .Some(1u64)).first == 0u64
+    assert aw_col_window(5u64, 480.0, .Some(3u64)).first == 1u64
+    assert aw_col_window(5u64, 480.0, .Some(4u64)).first == 2u64
+    let tiny = aw_col_window(5u64, 20.0, .Some(4u64))
+    assert tiny.first == 4u64 && tiny.count == 1u64 && tiny.col_w == AW_COL_MIN_W
+    assert aw_col_window(3u64, -1.0, .None).count == 1u64
+}
+
+test "aw view: tones follow agent-ui's table and everything else is neutral" {
+    assert aw_tone("approved") == .Ok
+    assert aw_tone("COMPLETED") == .Ok
+    assert aw_tone("incomplete") == .Attention
+    assert aw_tone("decision_required") == .Attention
+    assert aw_tone("blocked") == .Blocked
+    assert aw_tone("superseded") == .Blocked
+    assert aw_tone("planned") == .Neutral
+    assert aw_tone("") == .Neutral
+    assert aw_tone("human_decision") == .Neutral
+    assert aw_group_tone("human_decision") == .Attention
+    assert aw_group_tone("blocked") == .Blocked
+    assert aw_group_tone("completed") == .Ok
+    assert aw_group_tone("runnable_or_repairable") == .Neutral
+    assert aw_group_tone("unknown") == .Neutral
+    assert aw_kind_hint("command") == "Run this exactly as written."
+    assert aw_kind_hint("something_new") == "See agent-loop for how to treat this action."
+}
+
+test "aw view: ages and counts are worded without guessing" {
+    assert aw_age_text(0u64, 5_000_000_000u64) == "not fetched yet"
+    assert aw_age_text(9u64, 3u64) == "fetched just now"
+    assert aw_age_text(1u64, 1_500_000_001u64) == "fetched just now"
+    assert aw_age_text(1u64, 59_000_000_001u64) == "fetched 59 s ago"
+    assert aw_age_text(1u64, 600_000_000_001u64) == "fetched 10 min ago"
+    assert aw_age_text(1u64, 10_800_000_000_001u64) == "fetched 3 h ago"
+    assert aw_count_text(.Some(2u64), 2u64) == "2"
+    assert aw_count_text(.Some(1u64), 0u64) == "1 · 0 listed"
+    assert aw_count_text(.None, 3u64) == "3 listed"
+}
+
+test "aw view: the window draws the selected view in place of the terminal" {
+    let m = awv_demo_model()
+    let (_, terminal) = cht_render_a11y(m)
+    assert !terminal.contains("BACKLOG")
+    m.view = .Board
+    let (_, board) = cht_render_a11y(m)
+    assert board.contains("BACKLOG") && board.contains("Add hello.txt")
+    m.view = .Workflow
+    let (_, flow) = cht_render_a11y(m)
+    assert flow.contains("Needs you") && flow.contains("5 tasks")
+}

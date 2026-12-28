@@ -4739,6 +4739,11 @@ priv fn bt_handle_msg(
     now_ns: u64,
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     match msg {
+        .SetView(_) | .AwSelectCard(_) | .AwSelectTask(_) | .AwCloseDetail | .AwRefresh => {
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+                aw_apply_msg(mut app.wins[wi].model, msg)
+            }
+        }
         .SelectTab(idx) => bt_exec_action(mut app, win_id, BtAction.SelectTab(idx), mux, now_ns),
         .CloseTab(idx) => bt_request_close_tab(mut app, win_id, idx, mux, now_ns),
         .NewTab => bt_exec_action(mut app, win_id, BtAction.NewTab, mux, now_ns),

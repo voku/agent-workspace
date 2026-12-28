@@ -202,6 +202,11 @@ priv enum BtMsg {
     PalettePick(u64),
     ConfirmAccept,
     ConfirmCancel,
+    SetView(AwView),
+    AwSelectCard(u64),
+    AwSelectTask(AwTaskRef),
+    AwCloseDetail,
+    AwRefresh,
 }
 
 /// Active `OSC 9;4` progress bar state retained per pane.
@@ -255,6 +260,19 @@ priv struct BtWinModel {
     pending_msgs: Vec<BtMsg>,
     /// Trailing width in logical points reserved for host-drawn Windows 11 caption buttons (`0.0` elsewhere).
     priv caption_right_inset: f32 = 0.0,
+    /// What the area under the bar shows. Terminal panes keep running behind the other views.
+    priv view: AwView = .Terminal,
+    /// Last Agent Loop snapshot; `.None` means no project was found. Set it with `aw_set_snapshot`.
+    priv loop_snap: Option<AwSnapshot> = .None,
+    /// Board columns of `loop_snap`, computed once per snapshot instead of on every draw.
+    priv loop_cols: Vec<AwColumn> = [],
+    /// Id of the card or task in the detail panel. Kept as an id so that it survives a refresh.
+    priv loop_selected: Option<str> = .None,
+    priv loop_refreshing: bool = false,
+    /// Set by the Refresh control and cleared by whoever starts the fetch.
+    priv loop_refresh_requested: bool = false,
+    /// Monotonic clock reading used for the "fetched … ago" text; drawing itself reads no clock.
+    priv loop_now_ns: u64 = 0u64,
 }
 
 /// Compact theme snapshot carried across chrome draw helpers.
@@ -3507,7 +3525,11 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                 bt_draw_tab_bar(m, pal, bar_h, mut v)
             }
             v.stack("bt_ws_stack", ui.Box.fill()) { mut v =>
-                bt_draw_workspace(m, pal, avail_w, avail_h, mut v)
+                match m.view {
+                    .Terminal => bt_draw_workspace(m, pal, avail_w, avail_h, mut v),
+                    .Board => aw_draw_board(m, pal, avail_w, avail_h, mut v),
+                    .Workflow => aw_draw_workflow(m, pal, avail_w, avail_h, mut v),
+                }
                 if bar_h <= 0.0 && m.ws.tabs.len() == 1 {
                     if tab_progress(m, m.ws.tabs[0]) is .Some(prog) {
                         draw_progress_bar(mut v, "bt_top_prog", ui.Color.clear(), progress_color(pal, prog.state), prog, avail_w)

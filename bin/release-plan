@@ -1,6 +1,7 @@
 #!/usr/bin/env php
 <?php
-// Lists changed packages in release order, and constraints that do not accept a sibling's current version.
+// Lists changed packages in release order with a suggested version, and constraints that reject a sibling's
+// current version. Run bin/sync first: it only sees what is checked out.
 declare(strict_types=1);
 require __DIR__ . '/lib.php';
 if (!is_file(ROOT . '/packages/agent-loop/vendor/composer/semver/src/Semver.php')) {
@@ -9,6 +10,18 @@ if (!is_file(ROOT . '/packages/agent-loop/vendor/composer/semver/src/Semver.php'
 }
 require ROOT . '/packages/agent-loop/vendor/autoload.php';
 
+/** @return array{string, string} 0.x rule of these packages: a breaking entry raises the minor, everything else the patch */
+function nextVersion(string $name, string $tag): array
+{
+    preg_match('/^## \[?Unreleased\]?\s*$(.*?)(?=^## |\z)/msi', (string) @file_get_contents(packageDir($name) . '/CHANGELOG.md'), $m);
+    $notes = trim($m[1] ?? '');
+    $breaking = (bool) preg_match('/\*\*Breaking|breaking change|^### Removed/mi', $notes);
+    [$major, $minor, $patch] = array_map(intval(...), explode('.', ltrim($tag, 'v')));
+    $next = $breaking ? ($major === 0 ? "0." . ($minor + 1) . '.0' : ($major + 1) . '.0.0') : "$major.$minor." . ($patch + 1);
+
+    return [$next, $notes === '' ? 'NO CHANGELOG ENTRY' : ($breaking ? 'breaking' : 'not breaking')];
+}
+
 $step = 0;
 $bad = 0;
 foreach (topoOrder() as $name) {
@@ -16,7 +29,8 @@ foreach (topoOrder() as $name) {
     $files = array_filter(explode("\n", git($name, 'diff --name-only ' . escapeshellarg($tag))), static fn (string $f): bool
         => (bool) preg_match('#^(src|bin|resources|skills|templates|public)/|^composer\.json$#', $f));
     if ($files) {
-        printf("%d. release %s (after %s): %s\n", ++$step, $name, $tag, implode(', ', array_slice($files, 0, 4)) . (count($files) > 4 ? ' +' . (count($files) - 4) : ''));
+        [$next, $reason] = nextVersion($name, $tag);
+        printf("%d. release %s %s (after %s, %s): %s\n", ++$step, $name, $next, $tag, $reason, implode(', ', array_slice($files, 0, 4)) . (count($files) > 4 ? ' +' . (count($files) - 4) : ''));
     }
     foreach (localRequires($name) as $dep => $constraint) {
         if (!Composer\Semver\Semver::satisfies(localVersion($dep), $constraint)) {

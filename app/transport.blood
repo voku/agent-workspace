@@ -1,6 +1,6 @@
 /// PTY and remote WebSocket transport lifecycle, shell-integration staging, and OSC 7/9;9
-/// working-directory decoding for `bterm` (`namespace bterm`).
-namespace bterm
+/// working-directory decoding for `agent-workspace` (`namespace agent_workspace`).
+namespace agent_workspace
 
 priv enum DmPollOutcome {
     Running,
@@ -450,9 +450,9 @@ priv fn bt_write_str_file(path: str, content: str) -> bool needs { std.sys.Fs, s
 priv fn bt_shell_integration_root() -> Option<str> needs { std.sys.Env } {
     if std.sys.Env.var("HOME") is .Some(home) && home.len() > 0u64 {
         if std.os.target_os() == 1u8 {
-            return .Some(std.text.concat(home, "/Library/Caches/bterm/shell-integration"))
+            return .Some(std.text.concat(home, "/Library/Caches/agent-workspace/shell-integration"))
         }
-        return .Some(std.text.concat(home, "/.cache/bterm/shell-integration"))
+        return .Some(std.text.concat(home, "/.cache/agent-workspace/shell-integration"))
     }
     .None
 }
@@ -559,7 +559,7 @@ unset BTERM_LOGIN BTERM_BASH_HOOK
             let vdir: str = std.text.concat(froot, "/fish/vendor_conf.d")
             let made: bool = try { std.sys.Fs.make_dir_all(vdir)?; true } catch { _ => false }
             if !made { return (move env, .None) }
-            let hook_path: str = std.text.concat(vdir, "/bterm-shell-integration.fish")
+            let hook_path: str = std.text.concat(vdir, "/agent-workspace-shell-integration.fish")
             if bt_write_str_file(hook_path, ui.terminal.shell_integration_script(.Fish)) {
                 let prev: str = match std.sys.Env.var("XDG_DATA_DIRS") {
                     .Some(v) => if v.len() > 0u64 { v } else { "/usr/local/share:/usr/share" },
@@ -580,7 +580,7 @@ unset BTERM_LOGIN BTERM_BASH_HOOK
 /// user's shell. Mirrors `AGENT_ENV_PRESENCE` in `compiler/drive/scalpel_cli.blood` plus the
 /// session-only markers `AI_AGENT`, `OPENCODE_SESSION_ID`, and `OPENCODE_TERMINAL` (never blanket
 /// `OPENCODE_*` / `CODEX_*` prefixes, which would wipe user config/credential variables such as
-/// `OPENCODE_RG_BIN` or `CODEX_HOME`). Kept local across the `compiler` / `apps/bterm` package wall
+/// `OPENCODE_RG_BIN` or `CODEX_HOME`). Kept local across the `compiler` / `app` package wall
 /// without putting vendor harness names in `std` (upstream-gap #6546).
 priv const BT_AGENT_ENV_KEYS: [str; 15] = [
     "CLAUDECODE",
@@ -679,7 +679,7 @@ priv fn bt_resolve_shadowed_kept(
 ///   last-wins shells cannot promote a shadowed duplicate; under `.AsciiFold` (Windows),
 ///   `win_merge_env_lines` deduplicates inherited entries first-wins.
 /// - `NO_COLOR` is stripped at most once, only when the inherited environment counts as an active
-///   agent, so an intentional `NO_COLOR=1 bterm` outside an agent session is preserved (and login
+///   agent, so an intentional `NO_COLOR=1 agent-workspace` outside an agent session is preserved (and login
 ///   shells still re-apply any `NO_COLOR` exported from the user's startup files).
 priv fn bt_scrub_shell_env(env: std.sys.EnvMap) -> BtEnvScrub {
     let scrub: BtEnvScrub = BtEnvScrub { unset: Vec.new<str>(), pin: Vec.new<(str, str)>() }
@@ -819,7 +819,7 @@ priv fn dm_open_transport_in(
                 .Ok(local) => .Ok(move local),
                 .Err(err) => {
                     if defaulted_cwd && (err.kind is (.Denied | .NotPermitted | .NotFound | .NotDir)) {
-                        std.Log.log(.Warn, "bterm", "failed to enter HOME; retrying in inherited cwd", [.Str("error", std.text.show(err))])
+                        std.Log.log(.Warn, "agent-workspace", "failed to enter HOME; retrying in inherited cwd", [.Str("error", std.text.show(err))])
                         try {
                             ui.terminal.LocalSession.spawn_with_env(
                                 shell_cmd.program,

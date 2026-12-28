@@ -1,7 +1,7 @@
 /// Pure Terminal Inspector snapshot model, formatting helpers, and floating right-docked
-/// macOS inspector drawer (`namespace bterm`). Kept free of `WindowHost` and I/O calls so
+/// macOS inspector drawer (`namespace agent_workspace`). Kept free of `WindowHost` and I/O calls so
 /// snapshots and rendering stay deterministic and unit-testable without a native window.
-namespace bterm
+namespace agent_workspace
 
 priv const BT_INSP_WIDTH_PT: f32 = 348.0
 priv const BT_INSP_INSET_PT: f32 = 12.0

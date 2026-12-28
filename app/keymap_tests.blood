@@ -1,7 +1,7 @@
 /// Unit tests for `keymap.blood`: chord parsing, action parsing, default keymaps and overrides,
 /// host-key normalization, event matching with repeat gating, macOS hotkey mapping, and palette
 /// generation/filtering.
-namespace bterm
+namespace agent_workspace
 
 priv const KMT_MOD_PRIMARY: u32 = 1u32
 priv const KMT_MOD_SHIFT: u32 = 2u32

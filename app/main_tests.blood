@@ -2,7 +2,7 @@
 /// poll-outcome banners, accessibility overlay announcements, worker action queueing and overflow
 /// draining, PTY poll watch synchronization, elapsed-time saturation, TX buffer consumption, and
 /// burst frame pacing.
-namespace bterm
+namespace agent_workspace
 
 priv fn dmtm_host_event(kind: u32, mods: u32, a: i32, b: i32) -> ui.engine.HostEvent {
     ui.engine.HostEvent { kind, mods, a, b, t_ns: 1u64 }
@@ -1021,7 +1021,7 @@ priv fn tick_safe_paste(
     std.test.assert_msg(paste_open, "$label: SafePaste open got $paste_open, want true")
 }
 
-test "bterm mouse button helpers gate non-left chrome actions and clear held pane buttons" {
+test "agent-workspace mouse button helpers gate non-left chrome actions and clear held pane buttons" {
     let right: u32 = 1u32 << ui.engine.BUTTON_SHIFT
     let middle: u32 = 2u32 << ui.engine.BUTTON_SHIFT
     assert bt_is_left_button(0u32)
@@ -1396,7 +1396,7 @@ priv fn assert_pane_captured(
     }
 }
 
-test "bterm multi-pane mouse routing isolates non-left presses and clears chorded pane pointer state" {
+test "agent-workspace multi-pane mouse routing isolates non-left presses and clears chorded pane pointer state" {
     let right: u32 = 1u32 << ui.engine.BUTTON_SHIFT
     let middle: u32 = 2u32 << ui.engine.BUTTON_SHIFT
     provide { MultiPaneLayers } {
@@ -1481,7 +1481,7 @@ test "bterm multi-pane mouse routing isolates non-left presses and clears chorde
     }
 }
 
-test "bterm multi-pane focus change and SafePaste blur flush captured drag state" {
+test "agent-workspace multi-pane focus change and SafePaste blur flush captured drag state" {
     let right: u32 = 1u32 << ui.engine.BUTTON_SHIFT
     provide { MultiPaneLayers } {
         let mux: BtMux = BtMux.None
@@ -1544,7 +1544,7 @@ test "bterm multi-pane focus change and SafePaste blur flush captured drag state
     }
 }
 
-test "bterm multi-pane duplicate presses chorded releases and overlay routing keep capture state clean" {
+test "agent-workspace multi-pane duplicate presses chorded releases and overlay routing keep capture state clean" {
     let right: u32 = 1u32 << ui.engine.BUTTON_SHIFT
     provide { MultiPaneLayers } {
         let mux: BtMux = BtMux.None
@@ -1678,7 +1678,7 @@ test "bterm multi-pane duplicate presses chorded releases and overlay routing ke
     }
 }
 
-test "bterm multi-pane SafePaste captures fresh presses and palette clears stranded drag" {
+test "agent-workspace multi-pane SafePaste captures fresh presses and palette clears stranded drag" {
     let right: u32 = 1u32 << ui.engine.BUTTON_SHIFT
     provide { MultiPaneLayers } {
         let mux: BtMux = BtMux.None
@@ -1969,7 +1969,7 @@ test "fatal startup stderr attaches parent console before writing and surfaces t
                 assert dm_run_single(parsed) == 2u8
                 assert BtConsoleHost.TestControl.stats() == (1u64, 42u64, 0u64)
                 let err = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of())
-                assert err == "[attached]bterm: environment variable for --auth-env is unset\n"
+                assert err == "[attached]agent-workspace: environment variable for --auth-env is unset\n"
             }
         }
         // Already-redirected stderr skips AttachConsole even when stdout is unset.
@@ -1980,7 +1980,7 @@ test "fatal startup stderr attaches parent console before writing and surfaces t
                 assert dm_run_single(parsed) == 2u8
                 assert BtConsoleHost.TestControl.stats() == (0u64, 0u64, 0u64)
                 let err = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of())
-                assert err == "bterm: environment variable for --auth-env is unset\n"
+                assert err == "agent-workspace: environment variable for --auth-env is unset\n"
             }
         }
         // Invalid --ws URL fails before showing a window and reports a redacted error after attach.
@@ -2004,7 +2004,7 @@ test "fatal startup stderr attaches parent console before writing and surfaces t
         // Missing explicit --dir returns the PTY spawn failure instead of swallowing it into std.Log.
         let pty_res = dm_open_transport_in(
             DmMode.Local { command: "" }, .None, vt.GridSize { rows: 4u64, cols: 20u64 },
-            "/nonexistent-bterm-startup-dir", false, false, mut pane, 0u64, mut actions,
+            "/nonexistent-agent-workspace-startup-dir", false, false, mut pane, 0u64, mut actions,
         )
         match move pty_res {
             .Ok(t) => { dm_close_transport(move t); assert false }
@@ -2016,9 +2016,9 @@ test "fatal startup stderr attaches parent console before writing and surfaces t
         provide { std.sys.Stdio.Capture } {
             provide { BtConsoleHost.Test } {
                 BtConsoleHost.TestControl.reset(0u64, 0u64, 0u64)
-                bt_write_fatal_stderr("bterm: bad \x1b[31mred\x1b[0m\x07\x7f\u{0085}\u{202E}\u{2028}a\nb\n")
+                bt_write_fatal_stderr("agent-workspace: bad \x1b[31mred\x1b[0m\x07\x7f\u{0085}\u{202E}\u{2028}a\nb\n")
                 let err = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of())
-                assert err == "[attached]bterm: bad  [31mred [0m    a b\n"
+                assert err == "[attached]agent-workspace: bad  [31mred [0m    a b\n"
             }
         }
         for (err_h, want_attach, prefix) in [(0u64, 1u64, "[attached]"), (77u64, 0u64, "")] {
@@ -2029,7 +2029,7 @@ test "fatal startup stderr attaches parent console before writing and surfaces t
                     assert dm_run(bad_arg) == 2u8
                     assert BtConsoleHost.TestControl.stats() == (want_attach, 0u64, 0u64)
                     let err = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of())
-                    assert err == "${prefix}bterm: unknown option: --bad- [2J  opt\n"
+                    assert err == "${prefix}agent-workspace: unknown option: --bad- [2J  opt\n"
                 }
             }
         }
@@ -2055,10 +2055,10 @@ test "fatal startup stderr attaches parent console before writing and surfaces t
                 assert BtConsoleHost.TestControl.stats().0 == 1u64
                 let err = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of())
                 if has_host {
-                    assert err.starts_with("[attached]bterm: failed to connect WebSocket: ")
+                    assert err.starts_with("[attached]agent-workspace: failed to connect WebSocket: ")
                     assert err.contains("example.com/p q") && !err.contains("\u{0085}") && !err.contains("\u{202E}") && err.ends_with("\n")
                 } else {
-                    assert err == "[attached]bterm: failed to open window\n"
+                    assert err == "[attached]agent-workspace: failed to open window\n"
                 }
             }
         }

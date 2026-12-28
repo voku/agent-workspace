@@ -1,7 +1,7 @@
-/// Pure binary-tree split layout and tab workspace state machine for `bterm` (`namespace bterm`).
+/// Pure binary-tree split layout and tab workspace state machine for `agent-workspace` (`namespace agent_workspace`).
 /// Zero I/O and zero `WindowHost` coupling so `layout_tests.blood` exercises all transitions,
 /// geometry, arena compaction, and directional focus navigation deterministically.
-namespace bterm
+namespace agent_workspace
 
 priv const LY_MIN_RATIO: f32 = 0.1
 priv const LY_MAX_RATIO: f32 = 0.9

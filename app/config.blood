@@ -1,7 +1,7 @@
 /// Pure canonical TOML configuration parser, comment-preserving edit helper, Ghostty importer,
-/// keybind text unescaper, and canonical TOML renderer for `bterm` (`namespace bterm`).
+/// keybind text unescaper, and canonical TOML renderer for `agent-workspace` (`namespace agent_workspace`).
 /// Kept free of I/O and `WindowHost` so `config_tests.blood` runs without host service layers.
-namespace bterm
+namespace agent_workspace
 
 priv const CFG_MAX_FONT_FEATURES: u64 = 16u64
 priv const CFG_MAX_SCROLLBACK_LINES: u64 = 10_000_000u64
@@ -56,7 +56,7 @@ priv struct BtConfigLoad {
     priv warnings: Vec<str>,
 }
 
-/// Returns the default `bterm` configuration.
+/// Returns the default `agent-workspace` configuration.
 priv fn cfg_default() -> BtConfig {
     BtConfig {
         font_features: Vec.new<str>(),
@@ -304,7 +304,7 @@ priv fn cfg_decode_doc(doc: toml.Value) -> BtConfigLoad {
     BtConfigLoad { config: cfg, warnings }
 }
 
-/// Parses a canonical `bterm` TOML document into a validated `BtConfig` and non-fatal warnings.
+/// Parses a canonical `agent-workspace` TOML document into a validated `BtConfig` and non-fatal warnings.
 /// Returns `.Err` on syntactically invalid TOML; silently ignores unknown top-level keys.
 priv fn cfg_parse_toml(src: str) -> Result<BtConfigLoad, str> {
     let parsed: Result<toml.Value, str> = try {

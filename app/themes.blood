@@ -1,7 +1,7 @@
-/// Built-in terminal colour theme catalog and spec resolver for `bterm` (`namespace bterm`).
+/// Built-in terminal colour theme catalog and spec resolver for `agent-workspace` (`namespace agent_workspace`).
 /// Kept separate from `main.blood` so config parsing and unit tests can resolve palettes without
 /// pulling in the GUI host loop.
-namespace bterm
+namespace agent_workspace
 
 /// Canonical display names for the 42 built-in terminal themes.
 priv const BT_THEME_NAMES: [str; 42] = [

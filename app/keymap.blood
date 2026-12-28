@@ -1,7 +1,7 @@
 /// Pure keymap parsing, default platform bindings, override resolution, `HostEvent` matching,
-/// macOS Carbon hotkey translation, and command-palette indexing for `bterm` (`namespace bterm`).
+/// macOS Carbon hotkey translation, and command-palette indexing for `agent-workspace` (`namespace agent_workspace`).
 /// Kept free of I/O and `WindowHost` so `keymap_tests.blood` runs without host service layers.
-namespace bterm
+namespace agent_workspace
 
 /// Semantic action dispatched by a keybinding or command-palette item.
 @derive(Copy, Eq, Show)
@@ -946,7 +946,7 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, bindings, platform, "New Window", "Window", .NewWindow)
     km_push_palette_cmd(mut out, bindings, platform, "Close Window", "Window", .CloseWindow)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Quick Terminal", "Window", .ToggleQuickTerminal)
-    km_push_palette_cmd(mut out, bindings, platform, "Quit bterm", "Window", .QuitApp)
+    km_push_palette_cmd(mut out, bindings, platform, "Quit agent-workspace", "Window", .QuitApp)
 
     km_push_palette_cmd(mut out, bindings, platform, "Copy", "Edit", .Copy)
     km_push_palette_cmd(mut out, bindings, platform, "Paste", "Edit", .Paste)

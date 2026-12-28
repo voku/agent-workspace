@@ -1,7 +1,7 @@
-/// Pure bounded `OSC 9`/`777` and multi-chunk Kitty `OSC 99` notification helpers for `bterm` (`namespace bterm`).
+/// Pure bounded `OSC 9`/`777` and multi-chunk Kitty `OSC 99` notification helpers for `agent-workspace` (`namespace agent_workspace`).
 /// Kept separate from `main.blood` so `args_tests.blood` can exercise chunk reassembly, `close`,
 /// entry eviction, oversized-ID rejection, and UTF-8-safe length caps without the GUI host loop.
-namespace bterm
+namespace agent_workspace
 
 priv const dm_NOTIF_MAX_PENDING: u64 = 16u64
 priv const dm_NOTIF_MAX_BYTES: u64 = 4096u64
@@ -235,14 +235,14 @@ priv fn dm_notif_ingest(
         return .None
     }
     if title.len() == 0u64 {
-        title = if app_name.len() > 0u64 { move app_name } else { "bterm" }
+        title = if app_name.len() > 0u64 { move app_name } else { "agent-workspace" }
     }
     let identifier: Option<str> = if notification.id.len() > 0u64 { .Some(notification.id.clone()) } else { .None }
     DmNotifAction.Post(DmReadyNotif { title, body, identifier })
 }
 
 /// Bounds and normalizes a single-shot `OSC 9` or `OSC 777;notify` payload to `dm_NOTIF_MAX_BYTES`
-/// per field (UTF-8-safe), defaulting an empty title to `"bterm"`.
+/// per field (UTF-8-safe), defaulting an empty title to `"agent-workspace"`.
 priv fn simple_notification(raw_title: str, raw_body: str) -> DmNotifAction {
     let title = ""
     let body = ""
@@ -252,7 +252,7 @@ priv fn simple_notification(raw_title: str, raw_body: str) -> DmNotifAction {
         return .None
     }
     if title.len() == 0 {
-        title = "bterm"
+        title = "agent-workspace"
     }
     .Post(DmReadyNotif { title, body, identifier: .None })
 }

@@ -1,6 +1,6 @@
 /// Smoke tests for `args.blood`: CLI argument parsing, transport-mode selection, and
 /// `--auth-env` validation/resolution without opening a window or touching the network.
-namespace bterm
+namespace agent_workspace
 
 priv const DMT_MOCK_ENV: [(str, str); 10] = [
     ("TOKEN_OK", "Bearer secret-123"),
@@ -75,7 +75,7 @@ test "dm_parse_args defaults, demo mode, theme, sizing, screenshot, and help" {
     let short_help: DmArgs = dm_parse_args(["-h"])
     assert short_help.show_help && (short_help.error is .None)
     let usage: str = dm_help_text()
-    assert usage.contains("usage: bterm [OPTIONS]")
+    assert usage.contains("usage: agent-workspace [OPTIONS]")
     assert !usage.contains("ui_terminal")
     assert usage.contains("--auth-env")
     assert usage.contains("--ws")
@@ -320,7 +320,7 @@ test "dm_notif_ingest rejects oversized IDs and decodes UTF-8 split across base6
 
 test "simple_notification normalizes OSC 9 and 777 payloads and caps UTF-8 safely" {
     assert simple_notification("", "") is .None
-    assert simple_notification("", "done") == .Post(DmReadyNotif { title: "bterm", body: "done", identifier: .None })
+    assert simple_notification("", "done") == .Post(DmReadyNotif { title: "agent-workspace", body: "done", identifier: .None })
     assert simple_notification("Build", "ok") == .Post(DmReadyNotif { title: "Build", body: "ok", identifier: .None })
     let big = std.text.repeat("\u{2603}", 1500)
     let .Post(ready) = simple_notification(big, big) else { assert false; return }
@@ -333,7 +333,7 @@ test "simple_notification normalizes OSC 9 and 777 payloads and caps UTF-8 safel
         dm_handle_osc_ext(.Notification { title: "CI", body: "passed" }, mut buf)
         let posted = ui.desktop.MemoryDesktopCtrl.notifications()
         assert posted.len() == 2
-        assert posted[0].title == "bterm"
+        assert posted[0].title == "agent-workspace"
         assert posted[0].body == "osc9"
         assert posted[1].title == "CI"
         assert posted[1].body == "passed"
@@ -372,7 +372,7 @@ test "dm_allows_local_reveal and dm_normalize_reveal_path follow startup localit
     }
 }
 
-test "bterm macOS titlebar inset geometry and title sanitization" {
+test "agent-workspace macOS titlebar inset geometry and title sanitization" {
     assert dm_top_inset_pt(.MacOs, false) == 32.0
     assert dm_top_inset_fx(.MacOs, false) == 512i32
     assert dm_top_inset_pt(.MacOs, true) == 0.0
@@ -391,8 +391,8 @@ test "bterm macOS titlebar inset geometry and title sanitization" {
     let i32_min: i32 = -2_147_483_647i32 - 1i32
     assert dm_shift_y_fx(i32_min, 512i32) == i32_min
 
-    assert dm_sanitize_title("") == "Blood Terminal"
-    assert dm_sanitize_title("  \t\r\n\u{007F}  ") == "Blood Terminal"
+    assert dm_sanitize_title("") == "Agent Workspace"
+    assert dm_sanitize_title("  \t\r\n\u{007F}  ") == "Agent Workspace"
     assert dm_sanitize_title("  vim\nmain.blood  ") == "vim main.blood"
     assert dm_sanitize_title("a\u{0085}b\u{2028}c\u{202E}d\u{2066}e") == "a b cde"
 
@@ -525,14 +525,14 @@ test "dm_parse_args handles version, dark/light override, config, dir, headless-
     assert dm_parse_args(["--dir"]).error is .Some(_)
     assert dm_parse_args(["--headless-mode"]).error is .Some(_)
     assert dm_parse_args(["--headless-mode", "nope"]).error is .Some(_)
-    assert VERSION_TRIPLE == "0.1.0" && VERSION == "bterm 0.1.0"
+    assert VERSION_TRIPLE == "0.1.0" && VERSION == "agent-workspace 0.1.0"
 }
 
 priv fn bt_test_env_map(pairs: [(str, str)]) -> std.sys.EnvMap {
     (try std.sys.EnvMap.from_in(.Exact, pairs)).ok() ?? std.sys.EnvMap.empty_in(.Exact)
 }
 
-test "bterm scrubs inherited agent env vars and defaults root cwd to HOME" {
+test "agent-workspace scrubs inherited agent env vars and defaults root cwd to HOME" {
     let agent_env = std.sys.EnvMap.from_in(.Exact, [
         ("PATH", "/usr/bin"),
         ("HOME", "/home/dev"),

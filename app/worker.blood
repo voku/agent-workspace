@@ -1,6 +1,6 @@
 /// Background PTY worker helpers (single-pane `dm_local_worker` and multiplexed
-/// `bt_mux_worker_main`) and poller watch synchronization for `bterm` (`namespace bterm`).
-namespace bterm
+/// `bt_mux_worker_main`) and poller watch synchronization for `agent-workspace` (`namespace agent_workspace`).
+namespace agent_workspace
 
 @derive(Copy)
 priv struct DmA11yTracker {
@@ -1362,7 +1362,7 @@ priv fn bt_mux_queue_tx_bytes(
         0u64
     }
     if pending > bt_MUX_MAX_TX_PER_PANE || data.len > bt_MUX_MAX_TX_PER_PANE - pending {
-        std.Log.log(.Warn, "bterm", "PTY outbound overflow buffer full; dropping write", [
+        std.Log.log(.Warn, "agent-workspace", "PTY outbound overflow buffer full; dropping write", [
             .Uint("pending", pending),
             .Uint("incoming", data.len),
             .Uint("limit", bt_MUX_MAX_TX_PER_PANE),

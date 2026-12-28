@@ -1,7 +1,7 @@
 /// Unit tests for `cli_cmds.blood`: `+` subcommand parsing, version banner, theme listing,
 /// color formatting (plain and ANSI swatches), chord and action formatting round-trips,
 /// keybind formatting with escaping/OOB guards, and TOML config diff/show formatting.
-namespace bterm
+namespace agent_workspace
 
 priv const CLIT_ROUNDTRIP_KEYS: [(str, i32); 40] = [
     ("minus", 45i32),
@@ -106,7 +106,7 @@ test "bt_parse_cli_cmd accepts exact plus subcommands and rejects invalid spelli
 test "bt_fmt_cli_version includes VERSION_TRIPLE and ends with a newline" {
     let out: str = bt_fmt_cli_version()
     assert out.contains(VERSION_TRIPLE)
-    assert out == "Blood Terminal (bterm) ${VERSION_TRIPLE}\n"
+    assert out == "Agent Workspace ${VERSION_TRIPLE}\n"
     assert out.ends_with("\n")
 }
 

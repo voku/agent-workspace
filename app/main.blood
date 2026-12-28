@@ -1,9 +1,9 @@
-/// Standalone interactive terminal application (`bterm.main`, `namespace bterm`).
+/// Standalone interactive terminal application (`agent-workspace.main`, `namespace agent_workspace`).
 /// Supports multi-window/tab/split local sessions, `--demo`, `--ws <url>` (`--auth-env <var>`,
 /// `--allow-insecure`, `--allow-private-ips`), `--cmd <command>`, `--dir <path>`,
 /// `--config <path>`, `--dark`, `--light`, `--cols <n>`, `--rows <n>`, `--screenshot <path>`,
 /// `--headless-mode <m>`, `-V`/`--version`, and `-h`/`--help`.
-namespace bterm
+namespace agent_workspace
 
 priv const dm_FONT_SIZE_PT: f32 = 13.0
 priv const dm_EVENT_BUF_CAP: u64 = 32u64
@@ -243,7 +243,7 @@ priv fn dm_trace_flush(mut tr: DmTrace, interval_ns: u64) needs { std.sys.Stdio 
         return
     }
     tr.buf.clear()
-    tr.buf.push_str("bterm trace: frames=")
+    tr.buf.push_str("agent-workspace trace: frames=")
     tr.buf.push_u64(tr.frames)
     tr.buf.push_str(" bytes=")
     tr.buf.push_u64(tr.bytes)
@@ -308,18 +308,18 @@ priv fn dm_draw_mac_titlebar(app: DmApp, mut v: ui.View<u8>) {
         },
         clip_children: true,
     })
-    v.col("bterm_root", ui.Box {
+    v.col("aw_root", ui.Box {
         style: root_st,
         w: .Fill,
         h: .Fill,
         gap: 0.0,
     }) { mut v =>
-        v.col("bterm_titlebar_wrap", ui.Box {
+        v.col("aw_titlebar_wrap", ui.Box {
             style: root_st,
             w: .Fill,
             h: .Fixed { pt: app.top_inset },
         }) { mut v =>
-            v.row("bterm_titlebar", ui.Box {
+            v.row("aw_titlebar", ui.Box {
                 style: bar_st,
                 w: .Fill,
                 h: .Fill,
@@ -334,7 +334,7 @@ priv fn dm_draw_mac_titlebar(app: DmApp, mut v: ui.View<u8>) {
                         text_align: .Some(.Center),
                         text_trim: .Cap,
                     })
-                    v.text_box("bterm_title", label, .Fill, .Hug, title_st)
+                    v.text_box("aw_title", label, .Fill, .Hug, title_st)
                 }
             }
             if app.progress is .Some(prog) {
@@ -348,7 +348,7 @@ priv fn dm_draw_mac_titlebar(app: DmApp, mut v: ui.View<u8>) {
 priv fn draw_single_pane_progress(app: DmApp, prog: PaneProgress, mut v: ui.View<u8>) {
     let (bg_rgb, fg_rgb) = effective_pane_colors(app.pane)
     let pal = ChPalette { bg: bg_rgb, is_dark: bt_srgb_is_dark(bg_rgb), focused: true }
-    draw_progress_bar(mut v, "bterm_prog", ui.Color.srgb(fg_rgb.r, fg_rgb.g, fg_rgb.b, 0.12), progress_color(pal, prog.state), prog, app.win_w)
+    draw_progress_bar(mut v, "aw_prog", ui.Color.srgb(fg_rgb.r, fg_rgb.g, fg_rgb.b, 0.12), progress_color(pal, prog.state), prog, app.win_w)
 }
 
 priv fn dm_draw(app: DmApp, mut v: ui.View<u8>) {
@@ -356,7 +356,7 @@ priv fn dm_draw(app: DmApp, mut v: ui.View<u8>) {
         dm_draw_mac_titlebar(app, mut v)
     } else {
         // Keep the root stack stable so toggling progress does not re-key view_pane.
-        v.stack("bterm_root", ui.Box.fill()) { mut v =>
+        v.stack("aw_root", ui.Box.fill()) { mut v =>
             ui.terminal.view_pane(app.pane, mut v)
             if app.progress is .Some(prog) {
                 draw_single_pane_progress(app, prog, mut v)
@@ -486,7 +486,7 @@ priv fn dm_open_link(
                 ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidUrl { .. } => false
                 err => {
                     let msg: str = dm_redact_urls(std.text.show(err))
-                    std.Log.log(.Warn, "bterm", "failed to open link", [.Str("error", msg)])
+                    std.Log.log(.Warn, "agent-workspace", "failed to open link", [.Str("error", msg)])
                     false
                 }
             }
@@ -506,7 +506,7 @@ priv fn dm_open_link(
             } catch {
                 ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.InvalidUrl { .. } => false
                 ui.desktop.Error.Failed { message } => {
-                    std.Log.log(.Warn, "bterm", "failed to reveal file", [.Str("error", message)])
+                    std.Log.log(.Warn, "agent-workspace", "failed to reveal file", [.Str("error", message)])
                     false
                 }
             }
@@ -533,7 +533,7 @@ priv fn dm_handle_osc_ext(
             } catch {
                 ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.InvalidUrl { .. } => false
                 ui.desktop.Error.Failed { message } => {
-                    std.Log.log(.Warn, "bterm", "failed to post notification", [.Str("error", message)])
+                    std.Log.log(.Warn, "agent-workspace", "failed to post notification", [.Str("error", message)])
                     false
                 }
             }
@@ -545,7 +545,7 @@ priv fn dm_handle_osc_ext(
             } catch {
                 ui.desktop.Error.Unsupported | ui.desktop.Error.InvalidInput { .. } | ui.desktop.Error.InvalidUrl { .. } => false
                 ui.desktop.Error.Failed { message } => {
-                    std.Log.log(.Warn, "bterm", "failed to dismiss notification", [.Str("error", message)])
+                    std.Log.log(.Warn, "agent-workspace", "failed to dismiss notification", [.Str("error", message)])
                     false
                 }
             }
@@ -665,7 +665,7 @@ priv fn dm_dispatch_actions(
                     }
                 }
             }
-            // `ui.Window` does not yet expose a runtime cwd setter; `bterm` is single-pane.
+            // `ui.Window` does not yet expose a runtime cwd setter; `agent-workspace` is single-pane.
             .CwdChanged(_) | .TmuxControl(_) => {}
         }
     }
@@ -1468,7 +1468,7 @@ priv fn dm_run_single(parsed: DmArgs) -> u8
     needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, DmHostPostSys, BtConsoleHost, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
 {
     if parsed.error is .Some(msg) {
-        bt_write_fatal_stderr(std.text.concat("bterm: ", std.text.concat(msg, "\n")))
+        bt_write_fatal_stderr(std.text.concat("agent-workspace: ", std.text.concat(msg, "\n")))
         return 2u8
     }
     if parsed.show_help {
@@ -1480,7 +1480,7 @@ priv fn dm_run_single(parsed: DmArgs) -> u8
         match dm_resolve_auth_header(auth_env) {
             .Ok(v) => v,
             .Err(msg) => {
-                bt_write_fatal_stderr(std.text.concat("bterm: ", std.text.concat(msg, "\n")))
+                bt_write_fatal_stderr(std.text.concat("agent-workspace: ", std.text.concat(msg, "\n")))
                 return 2u8
             }
         }
@@ -1510,7 +1510,7 @@ priv fn dm_run_single(parsed: DmArgs) -> u8
     let sh: ui.Window = ui.Window.open(win_w, win_h, dm_DEFAULT_TITLE, ui_theme, surface_mode)
     if !sh.is_open() {
         dm_zeroize_auth(move auth_header)
-        bt_write_fatal_stderr("bterm: failed to open window\n")
+        bt_write_fatal_stderr("agent-workspace: failed to open window\n")
         return 1u8
     }
 
@@ -1544,7 +1544,7 @@ priv fn dm_run_single(parsed: DmArgs) -> u8
         .Ok(t) => move t,
         .Err(msg) => {
             sh.close()
-            bt_write_fatal_stderr("bterm: ${msg}\n")
+            bt_write_fatal_stderr("agent-workspace: ${msg}\n")
             return 1u8
         }
     }
@@ -1717,7 +1717,7 @@ priv fn dm_run_single(parsed: DmArgs) -> u8
     let tracker: ui.terminal.InputTracker = ui.terminal.InputTracker.new()
     let ls: DmLoopState = DmLoopState { win_w, win_h, pending_show }
     let last_line_mode_check_ns: Option<u64> = .None
-    let trace_interval: u64 = dm_parse_trace_interval(std.sys.Env.var("BLOOD_BTERM_TRACE"))
+    let trace_interval: u64 = dm_parse_trace_interval(std.sys.Env.var("AGENT_WORKSPACE_TRACE"))
     let trace_on: bool = trace_interval > 0u64
     let trace: DmTrace = DmTrace {
         interval: trace_interval,
@@ -2572,7 +2572,7 @@ priv fn bt_inline_queue_tx_bytes(mut slot: BtInlineLocal, data: [u8]) needs { st
         0u64
     }
     if pending > bt_MUX_MAX_TX_PER_PANE || data.len() > bt_MUX_MAX_TX_PER_PANE - pending {
-        std.Log.log(.Warn, "bterm", "PTY outbound overflow buffer full; dropping write", [
+        std.Log.log(.Warn, "agent-workspace", "PTY outbound overflow buffer full; dropping write", [
             .Uint("pending", pending),
             .Uint("incoming", data.len()),
             .Uint("limit", bt_MUX_MAX_TX_PER_PANE),
@@ -3347,7 +3347,7 @@ priv fn bt_spawn_pane(
             if !allow_cwd_fallback || eff_cwd.is_empty() || cmd.len() > 0u64 {
                 return .Err(msg)
             }
-            std.Log.log(.Warn, "bterm", msg, [])
+            std.Log.log(.Warn, "agent-workspace", msg, [])
             eff_cwd = ""
             actions.clear()
             let retry_mode: DmMode = if app.is_demo {
@@ -3428,7 +3428,7 @@ priv fn bt_open_window(
     match bt_open_window_result(mut app, mux, is_quick, cols, rows, cwd, cmd, allow_cwd_fallback, now_ns) {
         .Ok(id) => .Some(id),
         .Err(msg) => {
-            std.Log.log(.Warn, "bterm", msg, [])
+            std.Log.log(.Warn, "agent-workspace", msg, [])
             .None
         }
     }
@@ -4192,7 +4192,7 @@ priv fn bt_persist_field(
     match cio_save_field(mut app.cfg_store, app.cfg, key_path, raw_value, as_string) {
         .Ok(()) => {}
         .Err(msg) => {
-            std.Log.log(.Warn, "bterm", "failed to save config", [.Str("error", msg)])
+            std.Log.log(.Warn, "agent-workspace", "failed to save config", [.Str("error", msg)])
             bt_set_toast(mut app, win_id, msg, now_ns)
         }
     }
@@ -4444,7 +4444,7 @@ priv fn bt_exec_new_tab(
     let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(bounds.w, bounds.h)
     if bt_spawn_pane(mut app, win_id, new_pane, size, cwd, "", true, mux, now_ns) is .Err(msg) {
-        std.Log.log(.Warn, "bterm", msg, [])
+        std.Log.log(.Warn, "agent-workspace", msg, [])
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
             let _ = ly_close_pane(mut app.wins[wi2].model.ws, new_pane)
         }
@@ -4478,7 +4478,7 @@ priv fn bt_exec_split(
     let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(rect.w, rect.h)
     if bt_spawn_pane(mut app, win_id, new_pane, size, cwd, "", true, mux, now_ns) is .Err(msg) {
-        std.Log.log(.Warn, "bterm", msg, [])
+        std.Log.log(.Warn, "agent-workspace", msg, [])
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
             let _ = ly_close_pane(mut app.wins[wi2].model.ws, new_pane)
         }
@@ -6416,7 +6416,7 @@ priv fn bt_run_headless_demo(
     now0: u64,
 ) -> u8 needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(win_id) = bt_open_window(mut app, mux, false, parsed.cols, parsed.rows, app.initial_cwd.clone(), "", true, now0) else {
-        dm_write_stderr("bterm: failed to open window\n")
+        dm_write_stderr("agent-workspace: failed to open window\n")
         return 1u8
     }
     match parsed.headless_mode {
@@ -6482,7 +6482,7 @@ priv fn bt_run_app_inner(
     let first_id: u64 = match bt_open_window_result(mut app, mux, false, parsed.cols, parsed.rows, init_cwd, init_cmd, false, now0) {
         .Ok(id) => id,
         .Err(msg) => {
-            bt_write_fatal_stderr("bterm: ${msg}\n")
+            bt_write_fatal_stderr("agent-workspace: ${msg}\n")
             return 1u8
         }
     }
@@ -6725,7 +6725,7 @@ priv fn dm_run(parsed: DmArgs) -> u8
     needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, DmHostPostSys, BtWinHostSys, BtConsoleHost, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
 {
     if parsed.error is .Some(msg) {
-        bt_write_fatal_stderr(std.text.concat("bterm: ", std.text.concat(msg, "\n")))
+        bt_write_fatal_stderr(std.text.concat("agent-workspace: ", std.text.concat(msg, "\n")))
         return 2u8
     }
     if parsed.show_help {
@@ -6742,7 +6742,7 @@ priv fn dm_run(parsed: DmArgs) -> u8
     dm_run_single(parsed)
 }
 
-/// Executable entry point (`blood build --dev bterm.main -o /tmp/bterm`).
+/// Executable entry point (`blood build --dev agent-workspace.main -o /tmp/agent-workspace`).
 pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv,

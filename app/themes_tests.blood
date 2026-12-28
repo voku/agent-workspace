@@ -1,6 +1,6 @@
 /// Unit tests for `themes.blood`: built-in palette catalog lookup, `light:`/`dark:` spec
 /// resolution, and 6-digit hex colour parsing.
-namespace bterm
+namespace agent_workspace
 
 priv fn btt_rgb(r: u8, g: u8, b: u8) -> vt.Rgb {
     vt.Rgb { r, g, b }

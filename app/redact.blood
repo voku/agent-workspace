@@ -1,6 +1,6 @@
 /// Stdio output helpers, auth-header zeroization, fail-closed URL redaction, and HTTP/WebSocket
-/// error formatting for `bterm` (`namespace bterm`).
-namespace bterm
+/// error formatting for `agent-workspace` (`namespace agent_workspace`).
+namespace agent_workspace
 
 priv fn dm_zeroize_auth(move auth_header: Option<str>) {
     match move auth_header {
@@ -29,7 +29,7 @@ priv fn dm_write_stdout(text: str) -> bool needs { std.sys.Stdio } {
 
 priv fn dm_report_io(label: str, err: std.sys.IoError) needs { std.Log } {
     let msg: str = std.text.show(err)
-    std.Log.log(.Warn, "bterm", label, [.Str("error", msg)])
+    std.Log.log(.Warn, "agent-workspace", label, [.Str("error", msg)])
 }
 
 priv fn dm_is_scheme_char(b: u8, first: bool) -> bool {
@@ -423,10 +423,10 @@ priv fn dm_format_client_error(move err: http.ClientError) -> str {
 
 priv fn dm_report_ws(label: str, move err: http.WsConnError) needs { std.Log } {
     let msg: str = dm_format_ws_error(move err)
-    std.Log.log(.Warn, "bterm", label, [.Str("error", msg)])
+    std.Log.log(.Warn, "agent-workspace", label, [.Str("error", msg)])
 }
 
 priv fn dm_report_client(label: str, move err: http.ClientError) needs { std.Log } {
     let msg: str = dm_format_client_error(move err)
-    std.Log.log(.Warn, "bterm", label, [.Str("error", msg)])
+    std.Log.log(.Warn, "agent-workspace", label, [.Str("error", msg)])
 }

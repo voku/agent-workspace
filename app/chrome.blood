@@ -1,7 +1,7 @@
 /// Pure native window chrome, tab bar, split-pane layout view, command palette, settings modal,
-/// and confirmation dialog for `bterm` (`namespace bterm`).
+/// and confirmation dialog for `agent-workspace` (`namespace agent_workspace`).
 /// Kept free of `WindowHost` and I/O calls so all UI state stays declarative over `ui.View<BtMsg>`.
-namespace bterm
+namespace agent_workspace
 
 priv const BT_TABBAR_H_PT: f32 = 52.0
 /// Unified titlebar / tab bar height on Windows (clears the 32 pt host caption buttons and 6 pt top resize border).
@@ -2572,7 +2572,7 @@ priv fn draw_theme_specimen_line(mut v: ui.View<BtMsg>, theme: ui.terminal.Theme
         }
         2 => {
             v.text("state", " M", yellow)
-            v.text("path", "apps/bterm/chrome.blood", plain)
+            v.text("path", "app/chrome.blood", plain)
         }
         3 => {
             v.text("state", "??", ch_text_style(mut v, ui.terminal.srgb_to_ui(theme.ansi[1], 1.0), 12.0, face))
@@ -2580,7 +2580,7 @@ priv fn draw_theme_specimen_line(mut v: ui.View<BtMsg>, theme: ui.terminal.Theme
         }
         4 => {
             v.text("prompt", "❯", green)
-            v.text("command", "blood test apps/bterm", plain)
+            v.text("command", "blood test app", plain)
         }
         5 => {
             v.text("passed", "96 passed", green)
@@ -3432,7 +3432,7 @@ priv fn bt_draw_confirm(
         .ClosePane(_) => "Close pane?",
         .CloseTab(_) => "Close tab?",
         .CloseWindow => "Close window?",
-        .QuitApp => "Quit Blood Terminal?",
+        .QuitApp => "Quit Agent Workspace?",
         .ImportGhostty => "Replace existing config?",
         .ClipboardWrite => "Allow clipboard write?",
     }

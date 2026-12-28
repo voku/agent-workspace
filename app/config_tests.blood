@@ -1,6 +1,6 @@
 /// Unit tests for `config.blood`: defaults, TOML parsing, clamping, comment-preserving edits,
 /// Ghostty import, canonical TOML round-trip, and keybind text unescaping.
-namespace bterm
+namespace agent_workspace
 
 test "cfg_default sets expected field defaults" {
     let cfg: BtConfig = cfg_default()

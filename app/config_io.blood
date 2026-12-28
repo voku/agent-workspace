@@ -1,7 +1,7 @@
 /// Filesystem persistence, atomic writes, change-polling reload, and Ghostty config discovery
-/// for `bterm` (`namespace bterm`). Kept separate from `config.blood` so pure parsing and
+/// for `agent-workspace` (`namespace agent_workspace`). Kept separate from `config.blood` so pure parsing and
 /// rendering stay free of `std.sys.Fs` and `std.sys.Env`.
-namespace bterm
+namespace agent_workspace
 
 priv const CIO_MAX_CONFIG_BYTES: u64 = 1_048_576u64
 priv const CIO_ERR_EXISTS: str = "config_exists"
@@ -191,20 +191,20 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
     }
 }
 
-/// Resolves the default `bterm` config file path from `XDG_CONFIG_HOME`, then `APPDATA` (on
-/// Windows, ahead of `HOME` so Git Bash and Explorer launches share `%APPDATA%\bterm\config.toml`),
+/// Resolves the default `agent-workspace` config file path from `XDG_CONFIG_HOME`, then `APPDATA` (on
+/// Windows, ahead of `HOME` so Git Bash and Explorer launches share `%APPDATA%\agent-workspace\config.toml`),
 /// then `HOME`.
 priv fn cio_default_config_path() -> Option<str> needs { std.sys.Env } {
     if std.sys.Env.var_non_empty("XDG_CONFIG_HOME") is .Some(xdg) {
-        return .Some(cio_join_rel(xdg, "bterm/config.toml", '/'))
+        return .Some(cio_join_rel(xdg, "agent-workspace/config.toml", '/'))
     }
     if std.os.target() is .Windows {
         if std.sys.Env.var_non_empty("APPDATA") is .Some(appdata) {
-            return .Some(cio_join_rel(appdata, "bterm\\config.toml", '\\'))
+            return .Some(cio_join_rel(appdata, "agent-workspace\\config.toml", '\\'))
         }
     }
     if std.sys.Env.var_non_empty("HOME") is .Some(home) {
-        return .Some(cio_join_rel(home, ".config/bterm/config.toml", '/'))
+        return .Some(cio_join_rel(home, ".config/agent-workspace/config.toml", '/'))
     }
     .None
 }

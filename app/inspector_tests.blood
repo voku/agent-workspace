@@ -1,5 +1,5 @@
-/// Unit and headless render tests for `inspector.blood` (`namespace bterm`).
-namespace bterm
+/// Unit and headless render tests for `inspector.blood` (`namespace agent_workspace`).
+namespace agent_workspace
 
 priv struct BtInspHarness {
     snap: BtInspSnapshot,

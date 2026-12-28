@@ -1,7 +1,7 @@
 /// Unit tests for `config_io.blood`: path helpers, deep cloning, default/missing loads,
 /// atomic saves, comment-preserving field updates, polling reload/error/delete transitions,
 /// size-cap enforcement, and Ghostty config import.
-namespace bterm
+namespace agent_workspace
 
 priv fn ciot_remove_tree(dir: str) -> bool needs { std.sys.Fs } {
     try {
@@ -21,7 +21,7 @@ priv fn ciot_temp_dir(tag: str) -> str needs { std.sys.Env, std.sys.Fs, std.sys.
     let seq: u64 = 0u64
     loop {
         let rel: std.bytes.Bytes = std.bytes.Bytes.with_capacity(tag.len() + 40u64)
-        rel.push_str("bterm-test-")
+        rel.push_str("agent-workspace-test-")
         rel.push_str(tag)
         rel.push_byte('-')
         rel.push_u64(pid)
@@ -146,21 +146,21 @@ test "cio_default_config_path and cio_ghostty_config_path follow platform preced
             ("HOME", "/tmp/home-demo"),
         ]
         let from_xdg: Option<str> = provide { CiotEnv(xdg_vars) } { cio_default_config_path() }
-        assert from_xdg == .Some("/tmp/xdg-demo/bterm/config.toml")
+        assert from_xdg == .Some("/tmp/xdg-demo/agent-workspace/config.toml")
 
         let home_vars: Vec<(str, str)> = [
             ("XDG_CONFIG_HOME", ""),
             ("HOME", "/tmp/home-demo"),
         ]
         let from_home: Option<str> = provide { CiotEnv(home_vars) } { cio_default_config_path() }
-        assert from_home == .Some("/tmp/home-demo/.config/bterm/config.toml")
+        assert from_home == .Some("/tmp/home-demo/.config/agent-workspace/config.toml")
 
         let appdata_vars: Vec<(str, str)> = [
             ("APPDATA", "C:\\Users\\demo\\AppData\\Roaming"),
         ]
         let from_appdata: Option<str> = provide { CiotEnv(appdata_vars) } { cio_default_config_path() }
         let want_appdata: Option<str> = if std.os.target() is .Windows {
-            .Some("C:\\Users\\demo\\AppData\\Roaming\\bterm\\config.toml")
+            .Some("C:\\Users\\demo\\AppData\\Roaming\\agent-workspace\\config.toml")
         } else {
             .None
         }
@@ -172,9 +172,9 @@ test "cio_default_config_path and cio_ghostty_config_path follow platform preced
         ]
         let from_both: Option<str> = provide { CiotEnv(both_vars) } { cio_default_config_path() }
         let want_both: Option<str> = if std.os.target() is .Windows {
-            .Some("C:\\Users\\demo\\AppData\\Roaming\\bterm\\config.toml")
+            .Some("C:\\Users\\demo\\AppData\\Roaming\\agent-workspace\\config.toml")
         } else {
-            .Some("/tmp/home-demo/.config/bterm/config.toml")
+            .Some("/tmp/home-demo/.config/agent-workspace/config.toml")
         }
         assert from_both == want_both
 

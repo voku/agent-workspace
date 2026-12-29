@@ -1,0 +1,96 @@
+name: cursor-asset-reproduction-evidence
+
+on:
+  push:
+    branches: [evidence/cursor-assets-repro-20261229]
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+
+      - name: Install exact workspace runtime dependency lock
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/asset-owner" "$RUNNER_TEMP/asset-evidence"
+          cp runtime/composer.json runtime/composer.lock "$RUNNER_TEMP/asset-owner/"
+          composer --working-dir="$RUNNER_TEMP/asset-owner" install --no-interaction --no-progress --no-dev --no-plugins --no-scripts
+          "$RUNNER_TEMP/asset-owner/vendor/bin/agent-loop" --version
+          sha256sum runtime/composer.lock
+
+      - name: Recreate only the two installed host asset directories
+        run: |
+          set -euo pipefail
+          project="$RUNNER_TEMP/asset-project"
+          expected="$RUNNER_TEMP/expected-cursor-assets"
+          mkdir -p "$project" "$expected"
+          git archive HEAD | tar -xf - -C "$project"
+          # Move the baseline assets in the disposable fixture, never from the source checkout.
+          mv "$project/.cursor/skills" "$expected/skills"
+          mv "$project/.cursor/agents" "$expected/agents"
+          cd "$project"
+          git init -q -b main
+          git config user.name "Asset reproduction fixture"
+          git config user.email "fixture@example.invalid"
+          git add -A
+          git commit -qm "Fixture without the two generated host asset directories"
+          "$RUNNER_TEMP/asset-owner/vendor/bin/agent-loop" setup install-assets --agent=cursor --dry-run 2>&1 | tee "$RUNNER_TEMP/asset-evidence/dry-run.log"
+          "$RUNNER_TEMP/asset-owner/vendor/bin/agent-loop" setup install-assets --agent=cursor 2>&1 | tee "$RUNNER_TEMP/asset-evidence/install.log"
+          test -d "$project/.cursor/skills"
+          test -d "$project/.cursor/agents"
+
+      - name: Compare all original paths and exact bytes with regenerated assets
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' | tee "$RUNNER_TEMP/asset-evidence/comparison.json"
+          from pathlib import Path
+          import hashlib
+          import json
+          import os
+          import sys
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          expected_root = temp / "expected-cursor-assets"
+          actual_root = temp / "asset-project" / ".cursor"
+
+          def snapshot(root):
+              result = {}
+              for directory in ("skills", "agents"):
+                  for path in (root / directory).rglob("*"):
+                      if path.is_file():
+                          result[str(path.relative_to(root))] = hashlib.sha256(path.read_bytes()).hexdigest()
+              return result
+
+          expected = snapshot(expected_root)
+          actual = snapshot(actual_root)
+          equal = sorted(p for p in expected.keys() & actual.keys() if expected[p] == actual[p])
+          different = sorted(p for p in expected.keys() & actual.keys() if expected[p] != actual[p])
+          missing = sorted(expected.keys() - actual.keys())
+          extra = sorted(actual.keys() - expected.keys())
+          print(json.dumps({
+              "expected": len(expected),
+              "regenerated": len(actual),
+              "equal": len(equal),
+              "different": [{"path": p, "expected_sha256": expected[p], "actual_sha256": actual[p]} for p in different],
+              "missing": missing,
+              "extra": extra
+          }, indent=2))
+          sys.exit(0 if len(expected) == 113 and not different and not missing and not extra else 1)
+          PY
+          test -z "$(git status --porcelain)"
+
+      - name: Upload reproduction evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: cursor-asset-reproduction
+          path: ${{ runner.temp }}/asset-evidence
+          if-no-files-found: warn
+          retention-days: 7

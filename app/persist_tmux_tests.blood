@@ -287,6 +287,12 @@ priv fn awpx_case(dir_in: str, socket: str)
     let ps: AwpRuntime = awpx_runtime(socket, dir)
     // The app is gone and the work is not.
     assert awp_has_session(ps, s_left) && awp_has_session(ps, s_right)
+    // tmux leaves the socket file of a server that has ended; the test removes its own at the end.
+    let socket_path: str = match awp_tmux(ps, ["display-message", "-p", "-t", "=${s_left}:", "#{socket_path}"]) {
+        .Ok(text) => text.trim().clone(),
+        _ => "",
+    }
+    assert socket_path.starts_with("/") && socket_path.ends_with("/${socket}")
     assert awpx_grows(std.path.join(dir, "hb"))
     let saved: AwpState = match awp_load(ps.state_path) {
         .Ok(state) => move state,
@@ -315,6 +321,8 @@ priv fn awpx_case(dir_in: str, socket: str)
 
     awpx_third_run(dir, socket, s_right, s_added, mux)
     assert awp_live_sessions(ps) == .Ok(Vec.new<str>())
+    awpx_kill_server(socket)
+    let _ = try std.sys.Fs.remove(socket_path)
 }
 
 @timeout(ms: 180000)

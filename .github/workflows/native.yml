@@ -193,6 +193,9 @@ jobs:
             --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --arg runner_image "${ImageOS:-}-${ImageVersion:-}" \
             --arg pins "$(grep -E '^[A-Z0-9_]+=' blood-pins.env)" \
+            --arg php_runtime_pins "$(grep -E '^[A-Z0-9_]+=' runtime/php-pins.env)" \
+            --arg php_runtime_archive_sha256 "$(awk 'NR == 1 { print $1 }' "$OUT/php-runtime/php-archive.sha256" 2>/dev/null)" \
+            --arg composer_lock_sha256 "$(sha runtime/composer.lock)" \
             --arg blood_archive_sha256 "$(cat "$HOME/.blood/toolchains/v${BLOOD_VERSION:-}/.archive-sha256" 2>/dev/null)" \
             --arg pkg_commit "$(cat pkg/.blood-commit 2>/dev/null)" \
             --arg wgpu_zip_sha256 "$(cat /usr/local/share/agent-workspace/wgpu-native-zip.sha256 2>/dev/null)" \
@@ -208,10 +211,13 @@ jobs:
             '{
               git: {sha: $git_sha, ref: $git_ref, run: $run},
               pins: ($pins | split("\n") | map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries),
+              php_runtime_pins: ($php_runtime_pins | split("\n") | map(select(length > 0) | capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries),
               checksums: {
                 blood_archive_sha256: $blood_archive_sha256, pkg_commit: $pkg_commit,
                 wgpu_native_zip_sha256: $wgpu_zip_sha256, libwgpu_native_so_sha256: $wgpu_so_sha256,
-                binary_sha256: $binary_sha256
+                binary_sha256: $binary_sha256,
+                php_runtime_archive_sha256: $php_runtime_archive_sha256,
+                composer_lock_sha256: $composer_lock_sha256
               },
               tools: {
                 blood: $blood, cc: $cc, php: $php, composer: $composer, agent_loop: $agent_loop,

@@ -103,9 +103,22 @@ it. Before that happens, these are still to do:
 
 ## Portable PHP runtime proof
 
-`runtime/php-pins.env` records the [StaticPHP](https://static-php.dev/) Linux common CLI archive,
-PHP 8.4.29 built with StaticPHP 3.0.2. The archive and the locked Composer dependency installation
-are staged only on CI runners; their evidence (not their binaries) is uploaded. Before redistribution,
-collect the exact PHP licence and all notices of libraries statically linked into that archive, and
-all Composer package licences from the lock. The rolling upstream licence directory alone is not
-evidence for the pinned revision. Review the bundled build's source and security update policy first.
+`runtime/php-pins.env` records the [StaticPHP](https://static-php.dev/) Linux common CLI archive
+`php-8.4.29-cli-linux-x86_64.tar.gz`, SHA-256
+`eaad49ed9642cd35fb124d06836da4af92869c34edc6ea97227fd6140bc5367f`, PHP 8.4.29 built with
+StaticPHP 3.0.2.
+
+- PHP 8.4.29 is under the [PHP License, version 3.01](https://www.php.net/license/3_01.txt).
+- StaticPHP itself ([crazywhalecc/static-php-cli](https://github.com/crazywhalecc/static-php-cli))
+  is under the MIT License.
+- The locked owner CLI is `voku/agent-loop` 0.24.14 (MIT) and the packages in
+  `runtime/composer.lock`. Most of those packages are MIT; `nikic/php-parser` is BSD-3-Clause;
+  `voku/simple-php-code-parser` is Apache-2.0; `voku/portable-utf8` and
+  `voku/portable-utf8-emoji-data` are dual-licensed Apache-2.0 or GPL-2.0.
+
+The archive and the locked Composer dependency installation are staged only on CI runners; their
+evidence (not their binaries) is uploaded. Before redistribution, collect the PHP licence text,
+StaticPHP's MIT notice, the notices of libraries statically linked into that archive, and every
+Composer package licence from the lock. The rolling upstream licence directory alone is not
+evidence for the pinned revision. Review the bundled build's source and security update policy
+first. Dual-licence packages need an explicit choice at ship time.

@@ -261,12 +261,14 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 `bin/build-runtime-poc build/agent-workspace /tmp/workspace-portable /tmp/runtime-evidence`
 stages the native executable and its sibling `agent-workspace-runtime/` directory, which holds a
 StaticPHP CLI and a Composer installation of the pinned Agent Loop release and all dependencies from
-`runtime/composer.lock`. The archive digest lives in `runtime/php-pins.env`; the build rejects an
-unexpected checksum or PHP version. The app runs the owner's
+`runtime/composer.lock`. The archive digest lives in `runtime/php-pins.env`; the build downloads
+over HTTPS only, rejects an unexpected checksum, PHP version or non-regular archive member, and
+checks the lock against `composer.json` before install. The app runs the owner's
 launcher by absolute path. It selects a compatible system PHP first, otherwise the portable PHP with
 `-n` (no ambient php.ini). It checks the Composer platform requirements and mbstring, without adding
-PHP or Agent Loop to the project shell's PATH. A PHP candidate from within the project (including a symlink resolving into it)
-is not executed implicitly. Inspect the selection using
+PHP or Agent Loop to the project shell's PATH. `PHPRC`, `PHP_INI_SCAN_DIR` and `COMPOSER_*` are
+cleared before PHP runs. A PHP candidate from within the project (including a symlink resolving into
+it) or a relative PATH entry is not executed implicitly. Inspect the selection using
 `/tmp/workspace-portable/agent-workspace-runtime/agent-loop --workspace-runtime-info`.
 
 An explicit `agent_loop_bin` or a trusted project-local executable remains an override: the app does not

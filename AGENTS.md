@@ -86,7 +86,7 @@ Change a pin in a commit of its own:
 ### Portable PHP proof
 
 `runtime/php-pins.env` pins the StaticPHP archive and `runtime/composer.lock` pins the installed owner
-CLI and its dependencies. Change these intentionally, verify the upstream checksum against the archive,
-and rerun the native CI including the portable-runtime checks. Never ship this proof as a binary
-release until the licence obligations in `THIRD-PARTY-NOTICES.md` are addressed. Do not put its PHP or
-Agent Loop on the project shell's PATH.
+CLI and its dependencies. Change a pin in a commit of its own: take the checksum from the release,
+compare it with a second download, then rerun the native CI including the portable-runtime checks.
+Never ship this proof as a binary release until the licence obligations in `THIRD-PARTY-NOTICES.md`
+are addressed. Do not put its PHP or Agent Loop on the project shell's PATH.

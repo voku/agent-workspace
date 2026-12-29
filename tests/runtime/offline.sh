@@ -69,8 +69,14 @@ cmp "$OUT/before-status.txt" "$OUT/after-status.txt"
 tree_hashes > "$OUT/after-tree.sha256"
 cmp "$OUT/before-tree.sha256" "$OUT/after-tree.sha256"
 [ ! -e "$OUT/untrusted-executed" ] && [ ! -e "$OUT/untrusted-php-executed" ] && [ ! -e "$OUT/relative-php-executed" ]
-# The app's owner runtime did not put PHP on the project's PATH.
-if command -v php > /dev/null; then
+# The app's owner runtime did not put PHP on the project's PATH. Check a child of
+# the staged app: a parent-shell `command -v php` cannot see a PATH the app sets
+# only for its own terminal.
+"$AW" --project "$PROJECT" --config "$OUT/empty.toml" \
+    --cmd "printf '%s\n' \"\$PATH\" > '$OUT/child-path.txt'; if command -v php > /dev/null; then echo leaked > '$OUT/child-php.txt'; fi" \
+    --screenshot "$OUT/cmd-path.png"
+[ -s "$OUT/child-path.txt" ] || { echo "the app terminal did not record PATH" >&2; exit 1; }
+if [ -e "$OUT/child-php.txt" ] || grep -F "$RT" "$OUT/child-path.txt" > /dev/null; then
     echo "PHP leaked onto the project PATH" >&2
     exit 1
 fi

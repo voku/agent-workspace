@@ -28,17 +28,36 @@ jq -e '.source == "system" and (.extensions | index("mbstring") != null)' "$OUT/
 
 # PHPRC must not load a caller-supplied ini into the owner process. `-r` skips
 # auto_prepend_file, so this runs a real owner command (a PHP script file).
+# disable_functions=proc_open is a setting the launcher does not override: if the
+# caller ini is loaded, the system candidate fails the probe and source is bundled.
 mkdir -p "$WORK/ini" "$WORK/phprc-project"
 printf '<?php file_put_contents("%s", "prepended");\n' "$OUT/phprc-prepended" > "$WORK/ini/prepend.php"
-printf 'auto_prepend_file=%s\n' "$WORK/ini/prepend.php" > "$WORK/ini/php.ini"
+printf 'auto_prepend_file=%s\ndisable_functions=proc_open\n' "$WORK/ini/prepend.php" > "$WORK/ini/php.ini"
 printf '<?php echo "file-ok\\n";\n' > "$WORK/ini/probe.php"
 PHPRC="$WORK/ini" php "$WORK/ini/probe.php" > /dev/null
 [ -f "$OUT/phprc-prepended" ] || { echo "PHPRC probe did not run; the negative test would be vacuous" >&2; exit 1; }
+PHPRC="$WORK/ini" php -r 'exit(function_exists("proc_open") ? 1 : 0);' \
+    || { echo "PHPRC disable_functions probe did not run; the negative test would be vacuous" >&2; exit 1; }
 rm -f "$OUT/phprc-prepended"
 (cd "$WORK/phprc-project" && env PHPRC="$WORK/ini" PHP_INI_SCAN_DIR="$WORK/ini" "$RT/agent-loop" --workspace-runtime-info > "$OUT/phprc-runtime.json")
 jq -e '.source == "system"' "$OUT/phprc-runtime.json"
 (cd "$WORK/phprc-project" && env PHPRC="$WORK/ini" PHP_INI_SCAN_DIR="$WORK/ini" "$RT/agent-loop" --version > /dev/null)
 [ ! -e "$OUT/phprc-prepended" ]
+
+# COMPOSER_* names outside the old fixed list must not reach the PHP process.
+mkdir -p "$WORK/php-wrap"
+real_php="$(command -v php)"
+cat > "$WORK/php-wrap/php" <<EOF
+#!/bin/sh
+env | grep '^COMPOSER' > "$OUT/composer-env.txt" || :
+exec "$real_php" "\$@"
+EOF
+chmod +x "$WORK/php-wrap/php"
+: > "$OUT/composer-env.txt"
+PATH="$WORK/php-wrap:$PATH" COMPOSER_NO_INTERACTION=1 COMPOSER_REVIEW_SENTINEL=leaked \
+    "$RT/agent-loop" --workspace-runtime-info > "$OUT/composer-runtime.json"
+jq -e '.source == "system"' "$OUT/composer-runtime.json"
+[ ! -s "$OUT/composer-env.txt" ] || { echo "COMPOSER_* reached the owner PHP process" >&2; cat "$OUT/composer-env.txt" >&2; exit 1; }
 
 # Give the restricted PATH only system commands, never PHP or Composer.
 mkdir -p "$WORK/tools" "$WORK/noextension" "$WORK/home" "$WORK/state"

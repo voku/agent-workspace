@@ -12,7 +12,8 @@ fi
 # Network namespace proof (no interfaces up); the namespace is created by the parent test.
 cat /proc/net/dev > "$OUT/network-interfaces.txt"
 ip -brief link > "$OUT/network-link.txt"
-if ip -o link show up | grep -q .; then echo "network interface is up" >&2; exit 1; fi
+ip -o link show up > "$OUT/network-up.txt"
+[ ! -s "$OUT/network-up.txt" ] || { echo "network interface is up" >&2; exit 1; }
 printf '%s\n' "$PATH" > "$OUT/project-path.txt"
 "$AL" --workspace-runtime-info > "$OUT/offline-runtime.json"
 jq -e --arg bin "$RT/php" '.source == "bundled" and .php_binary == $bin' "$OUT/offline-runtime.json"
@@ -27,7 +28,11 @@ chmod +x vendor/bin/agent-loop
 "$AL" board summary --format=json > "$OUT/owner-board-summary.json"
 "$AL" board render --format=json > "$OUT/owner-board-render.json"
 "$AL" workflow status --all --format=json > "$OUT/owner-workflow-status.json"
+tree_hashes() {
+    find . -type f -print0 | sort -z | xargs -0 sha256sum
+}
 git status --porcelain=v1 --untracked-files=all > "$OUT/before-status.txt"
+tree_hashes > "$OUT/before-tree.sha256"
 "$AW" --project "$PROJECT" --config "$OUT/empty.toml" --snapshot-json "$OUT/snapshot.json"
 jq -e --arg exe "$AL" --arg unused "$PROJECT/vendor/bin/agent-loop" '
   .executable == $exe and .vendored_unused == $unused and ([.sources[].ok] | all)
@@ -40,6 +45,8 @@ for mode in board workflow; do
 done
 git status --porcelain=v1 --untracked-files=all > "$OUT/after-status.txt"
 cmp "$OUT/before-status.txt" "$OUT/after-status.txt"
+tree_hashes > "$OUT/after-tree.sha256"
+cmp "$OUT/before-tree.sha256" "$OUT/after-tree.sha256"
 [ ! -e "$OUT/untrusted-executed" ]
 # The app's owner runtime did not put PHP on the project's PATH.
 ! command -v php

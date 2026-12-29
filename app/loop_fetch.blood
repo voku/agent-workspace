@@ -76,8 +76,7 @@ priv fn aw_bundled_bin() -> Option<str> needs { std.sys.Fs } {
 
 /// The owner executable: the configured `agent_loop_bin`, else the project's `vendor/bin/agent-loop` when
 /// that file exists and the project is trusted, else the installed bundle, else `agent-loop` from PATH.
-/// A configured relative path is
-/// resolved by the launch itself, against the project root.
+/// A configured relative path is resolved by the launch itself, against the project root.
 ///
 /// The vendored executable is code that came with the project, so opening a project must not run it by
 /// itself: `trust_vendored` is true only for a root the user trusted explicitly (`loop_trust.blood`), and
@@ -91,7 +90,7 @@ priv fn aw_resolve_executable(config_bin: str, project_root: str, trust_vendored
 }
 
 /// The vendored executable that was not used: present, untrusted and not overridden by the config. The views
-/// show it so that reading PATH's agent-loop instead is never silent.
+/// show it so that using a different agent-loop instead is never silent.
 priv fn aw_unused_vendored(config_bin: str, project_root: str, trust_vendored: bool) -> Option<str> needs { std.sys.Fs } {
     if !config_bin.trim().is_empty() || trust_vendored { return .None }
     aw_vendored_bin(project_root)

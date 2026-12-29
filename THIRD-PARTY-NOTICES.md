@@ -100,3 +100,12 @@ it. Before that happens, these are still to do:
 - Add Blood's `LICENSE`, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt`, and this file.
 - If any of the distribution libraries in the table is bundled as well, add its licence text. The
   FTL also asks for a credit to the FreeType Project in the documentation.
+
+## Portable PHP runtime proof
+
+`runtime/php-pins.env` records the [StaticPHP](https://static-php.dev/) Linux common CLI archive,
+PHP 8.4.29 built with StaticPHP 3.0.2. The archive and the locked Composer dependency installation
+are staged only on CI runners; their evidence (not their binaries) is uploaded. Before redistribution,
+collect the exact PHP licence and all notices of libraries statically linked into that archive, and
+all Composer package licences from the lock. The rolling upstream licence directory alone is not
+evidence for the pinned revision. Review the bundled build's source and security update policy first.

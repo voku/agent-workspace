@@ -14,15 +14,7 @@ RT="$DEST/agent-workspace-runtime"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 base=https://dl.static-php.dev/v3/php-bin/common
-minor="$(printf '%s' "$PHP_RUNTIME_VERSION" | awk -F. '{print $1 $2}')"
-curl --fail --silent --show-error --location --retry 3 "$base/version_$minor.json" > "$OUT/upstream-metadata.json"
-# The metadata currently points at one patch; reject unexpected/missing data rather than silently updating.
-if [ -z "$PHP_RUNTIME_ARCHIVE" ] || [ -z "$PHP_RUNTIME_SHA256" ]; then
-    [ -z "$PHP_RUNTIME_ARCHIVE" ] && [ -z "$PHP_RUNTIME_SHA256" ] || exit 1
-    jq -e --arg v "$PHP_RUNTIME_VERSION" '."php-version" == $v and .combination == "common"' "$OUT/upstream-metadata.json" >/dev/null
-    PHP_RUNTIME_ARCHIVE="$(jq -er '.artifacts["linux-x86_64"].cli.file' "$OUT/upstream-metadata.json")"
-    PHP_RUNTIME_SHA256="$(jq -er '.artifacts["linux-x86_64"].cli.sha256' "$OUT/upstream-metadata.json")"
-fi
+# The immutable archive and its expected digest are committed, not taken from rolling metadata.
 escaped_version="${PHP_RUNTIME_VERSION//./\\.}"
 [[ "$PHP_RUNTIME_ARCHIVE" =~ ^php-$escaped_version(-[0-9]+)?-cli-linux-x86_64\.tar\.gz$ ]] || { echo "invalid PHP archive name" >&2; exit 1; }
 [[ "$PHP_RUNTIME_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid PHP digest" >&2; exit 1; }
@@ -50,13 +42,9 @@ fi
 install -m 0755 "$AW" "$DEST/agent-workspace"
 install -m 0755 "$ROOT/runtime/agent-loop" "$RT/agent-loop"
 cp "$ROOT/runtime/composer.json" "$RT/workflow/composer.json"
-if [ -f "$ROOT/runtime/composer.lock" ]; then
-    cp "$ROOT/runtime/composer.lock" "$RT/workflow/composer.lock"
-    composer --working-dir="$RT/workflow" install --no-dev --no-interaction --no-progress --no-plugins --no-scripts --prefer-dist
-else
-    echo "CI discovery only: generating lock before committing it"
-    composer --working-dir="$RT/workflow" update --no-dev --no-interaction --no-progress --no-plugins --no-scripts --prefer-dist
-fi
+cp "$ROOT/runtime/composer.lock" "$RT/workflow/composer.lock"
+composer --working-dir="$RT/workflow" install --no-dev --no-interaction --no-progress --no-plugins --no-scripts --prefer-dist
+cmp "$ROOT/runtime/composer.lock" "$RT/workflow/composer.lock"
 cp "$RT/workflow/composer.lock" "$OUT/composer.lock"
 # Run Composer itself with the portable CLI to verify the real (not simulated) platform requirements.
 "$RT/php" -n "$(command -v composer)" --working-dir="$RT/workflow" check-platform-reqs --no-dev --no-plugins --no-interaction | tee "$OUT/platform-check.txt"

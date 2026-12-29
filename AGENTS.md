@@ -82,3 +82,11 @@ Change a pin in a commit of its own:
 - Only Linux x86_64 is set up and tested.
 - Every UI library is linked as optional. A build without one still succeeds, but the binary can only run headless. CI checks the linked libraries for this reason.
 - No binaries are distributed. `THIRD-PARTY-NOTICES.md` lists what must be added first.
+
+### Portable PHP proof
+
+`runtime/php-pins.env` pins the StaticPHP archive and `runtime/composer.lock` pins the installed owner
+CLI and its dependencies. Change these intentionally, verify the upstream checksum against the archive,
+and rerun the native CI including the portable-runtime checks. Never ship this proof as a binary
+release until the licence obligations in `THIRD-PARTY-NOTICES.md` are addressed. Do not put its PHP or
+Agent Loop on the project shell's PATH.

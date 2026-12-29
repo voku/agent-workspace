@@ -154,7 +154,8 @@ test "chrome setting readouts round, clamp and group values" {
 
 test "chrome height respects the inset, tab count and quick terminal" {
     let m = cht_model()
-    assert bt_chrome_bar_height(m) == 0.0
+    // Was 0.0 upstream: a standard window now always has the bar, because it holds the view switcher.
+    assert bt_chrome_bar_height(m) == 52.0
     m.top_inset = 32.0
     assert bt_chrome_bar_height(m) == 52.0
     m.is_quick = true
@@ -658,11 +659,13 @@ test "OSC 9;4 progress and OSC 22 pointer shape helpers and tab progress renderi
     }
 
     // Single-tab progress renders a 2 pt strip both without and with an integrated titlebar.
+    // Upstream used a standard window here; only a quick-terminal window still has no bar.
     {
         let (ws1, sp0) = ly_workspace_new()
         let m1 = cht_model()
         m1.ws = move ws1
         m1.top_inset = 0.0
+        m1.is_quick = true
         let se0 = cht_pane(sp0)
         se0.progress = .Some(PaneProgress { state: .Normal, progress: .Some(75) })
         m1.panes.push(move se0)
@@ -763,7 +766,8 @@ test "tab strip overflow windows around the active tab with chevron buttons and 
     ws.tabs[0].unread = true
     m.ws = move ws
     m.top_inset = 0.0
-    m.win_w = 520.0 + 2.0 * TAB_TRACK_PAD_PT + 2.0 * CH_BAR_PAD_PT + BAR_GAP_PT + bar_metrics(m).actions_width
+    // The view switcher sits between the tabs and the actions, so its width is part of the bar now.
+    m.win_w = 520.0 + 2.0 * TAB_TRACK_PAD_PT + 2.0 * CH_BAR_PAD_PT + BAR_GAP_PT + bar_metrics(m).actions_width + bar_metrics(m).views_width
 
     let scene = ui.Scene.open<BtMsg>(512, m.win_w, m.win_h)
     defer scene.close()
@@ -894,8 +898,11 @@ test "a window without a known width gives the tabs all but the drag gap" {
     m.win_w = 0.0
     let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
     let .Some(tabs) = scene.rect_of(bar_id.child("bt_tabs")) else { assert false; return }
+    // The view switcher is now the first thing after the tabs; the actions follow it.
+    let .Some(views) = scene.rect_of(bar_id.child("aw_views")) else { assert false; return }
     let .Some(actions) = scene.rect_of(bar_id.child("bt_bar_actions")) else { assert false; return }
-    assert actions.x - (tabs.x + tabs.w) == BAR_GAP_PT
+    assert views.x - (tabs.x + tabs.w) == BAR_GAP_PT
+    assert actions.x - (views.x + views.w) == BAR_GAP_PT
 }
 
 test "sheets and chips stay near-opaque without backdrop blur and lower fill alpha on macOS" {
@@ -1082,8 +1089,9 @@ test "a translucent split paints the ground on both sides when both of its nodes
     let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
     let .Some(first) = scene.rect_of(split_id.child("missing_first")) else { assert false; return }
     let .Some(second) = scene.rect_of(split_id.child("missing_second")) else { assert false; return }
-    assert first == ui.Rect.new(0.0, 0.0, 400.0, m.win_h)
-    assert second == ui.Rect.new(401.0, 0.0, 400.0, m.win_h)
+    // The workspace starts under the always-present bar (upstream: y 0 and the full window height).
+    assert first == ui.Rect.new(0.0, BT_TABBAR_H_PT, 400.0, m.win_h - BT_TABBAR_H_PT)
+    assert second == ui.Rect.new(401.0, BT_TABBAR_H_PT, 400.0, m.win_h - BT_TABBAR_H_PT)
     assert fill_alpha_at(shell, first) == 0.5
     assert fill_alpha_at(shell, second) == 0.5
 }
@@ -1133,6 +1141,8 @@ test "the bar line appears for a visible split and the focus tick only when pane
 
 test "single-tab title and multi-tab island center across the full window width" {
     let m = cht_model()
+    // Wider than upstream's 860 pt: the tab island only centres when it clears the view switcher.
+    m.win_w = 1400.0
     m.top_inset = BT_TABBAR_H_PT
     let (ws, p0) = ly_workspace_new()
     m.ws = move ws
@@ -1601,15 +1611,20 @@ test "Windows unified titlebar clears caption buttons, exposes HTCLIENT cutouts,
     assert title.right() <= actions1.x - BAR_GAP_PT + 0.01
     let (h1, r1) = bt_win_titlebar_hit_rects(m, scene)
     assert h1 == BT_WIN_TABBAR_H_PT
-    assert r1.len() == 4u64
-    assert (r1[0] - actions1.x).abs() < 0.01 && (r1[2] - actions1.w).abs() < 0.01
+    // The view switcher is a second clickable cutout, before the actions.
+    let .Some(views1) = scene.rect_of(bar_id.child("aw_views")) else { assert false; return }
+    assert title.right() <= views1.x - BAR_GAP_PT + 0.01
+    assert r1.len() == 8u64
+    assert (r1[0] - views1.x).abs() < 0.01 && (r1[2] - views1.w).abs() < 0.01
+    assert (r1[4] - actions1.x).abs() < 0.01 && (r1[6] - actions1.w).abs() < 0.01
 
-    // Narrow single-tab window keeps the left-aligned title visible and actions clear of caption buttons.
+    // Narrow single-tab window keeps the actions clear of caption buttons. Upstream also kept the title
+    // here; the view switcher now takes that room.
     m.win_w = 460.0
     scene.input_with(mut m, .Resize { width: 460.0, height: 560.0 }, bt_draw_window, bt_on_msg)
     scene.invalidate()
     let _ = scene.step_with(m, mut shell, text, bt_draw_window)
-    assert scene.rect_of(bar_id.child("bt_title")) is .Some(_)
+    assert scene.rect_of(bar_id.child("aw_views")) is .Some(_)
     let .Some(actions_narrow) = scene.rect_of(bar_id.child("bt_bar_actions")) else { assert false; return }
     assert actions_narrow.right() <= 460.0 - BT_WIN_CAPTION_W_PT
 
@@ -1624,7 +1639,10 @@ test "Windows unified titlebar clears caption buttons, exposes HTCLIENT cutouts,
     let .Some(tabs) = scene.rect_of(bar_id.child("bt_tabs")) else { assert false; return }
     let .Some(actions2) = scene.rect_of(bar_id.child("bt_bar_actions")) else { assert false; return }
     assert (tabs.x - CH_BAR_PAD_PT).abs() < 0.01
-    assert (actions2.x - tabs.right() - BT_WIN_DRAG_GAP_PT).abs() < 0.01
+    // The drag gap now ends at the view switcher, which sits before the actions.
+    let .Some(views2) = scene.rect_of(bar_id.child("aw_views")) else { assert false; return }
+    assert (views2.x - tabs.right() - BT_WIN_DRAG_GAP_PT).abs() < 0.01
+    assert (actions2.x - views2.right() - BAR_GAP_PT).abs() < 0.01
     assert actions2.right() <= 800.0 - BT_WIN_CAPTION_W_PT - BT_WIN_CAPTION_GAP_PT + 0.01
     let active_row = bar_id.child("bt_tabs").index(m.ws.active).child("tab_row")
     let .Some(lbl) = scene.rect_of(active_row.child("tab_lbl")) else { assert false; return }
@@ -1632,9 +1650,10 @@ test "Windows unified titlebar clears caption buttons, exposes HTCLIENT cutouts,
     assert cls.x >= lbl.right() - 0.01
     let (h2, r2) = bt_win_titlebar_hit_rects(m, scene)
     assert h2 == BT_WIN_TABBAR_H_PT
-    assert r2.len() == 8u64
+    assert r2.len() == 12u64
     assert r2[0] == tabs.x && r2[1] == tabs.y && r2[2] == tabs.w && r2[3] == tabs.h
-    assert r2[4] == actions2.x && r2[5] == actions2.y && r2[6] == actions2.w && r2[7] == actions2.h
+    assert r2[4] == views2.x && r2[5] == views2.y && r2[6] == views2.w && r2[7] == views2.h
+    assert r2[8] == actions2.x && r2[9] == actions2.y && r2[10] == actions2.w && r2[11] == actions2.h
 
     // Settings and Palette cards stay below the 32 pt host caption strip and drop hidden tab cutouts.
     m.overlay = .Settings { tab: .Appearance }

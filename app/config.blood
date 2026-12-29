@@ -5,6 +5,7 @@ namespace agent_workspace
 
 priv const CFG_MAX_FONT_FEATURES: u64 = 16u64
 priv const CFG_MAX_SCROLLBACK_LINES: u64 = 10_000_000u64
+priv const CFG_MAX_LOOP_REFRESH_SECS: u64 = 3600u64
 priv const CFG_GHOSTTY_BYTES_PER_LINE: u64 = 80u64
 // Stored as f64 so TOML/Ghostty parsing compares against 0.8f64 (0.8f32.to_f64() > 0.8f64).
 priv const CFG_MIN_FONT_SIZE: f64 = 6.0
@@ -48,6 +49,10 @@ priv struct BtConfig {
     priv bell_haptic: bool = true,
     priv cursor_blink: bool = true,
     priv quick_terminal_hotkey: str = "",
+    /// Path of the agent-loop executable; empty means the project's vendor/bin, then PATH.
+    priv agent_loop_bin: str = "",
+    /// Seconds between background reads while a Board or Workflow view is visible; 0 turns them off.
+    priv loop_refresh_secs: u64 = 5,
     priv keys: Vec<BtKeybind> = [],
 }
 
@@ -268,6 +273,24 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         "quick_terminal_hotkey" => match val {
             .Str(v) => cfg.quick_terminal_hotkey = v.clone(),
             _ => warnings.push("invalid value for quick_terminal_hotkey: expected string"),
+        },
+        "agent_loop_bin" => match val {
+            .Str(v) => cfg.agent_loop_bin = v.clone(),
+            _ => warnings.push("invalid value for agent_loop_bin: expected string"),
+        },
+        "loop_refresh_secs" => match val {
+            .Int(n) => {
+                if n < 0i64 {
+                    cfg.loop_refresh_secs = 0u64
+                    warnings.push("value for loop_refresh_secs out of range; clamped to minimum")
+                } else if n.to_u64() > CFG_MAX_LOOP_REFRESH_SECS {
+                    cfg.loop_refresh_secs = CFG_MAX_LOOP_REFRESH_SECS
+                    warnings.push("value for loop_refresh_secs out of range; clamped to maximum")
+                } else {
+                    cfg.loop_refresh_secs = n.to_u64()
+                }
+            },
+            _ => warnings.push("invalid value for loop_refresh_secs: expected integer"),
         },
         "keys" => match val {
             .Table(key_entries) => {
@@ -870,6 +893,8 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         bell_haptic,
         cursor_blink,
         quick_terminal_hotkey,
+        agent_loop_bin,
+        loop_refresh_secs,
         keys,
     } = cfg
     let BtConfig {
@@ -894,6 +919,8 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         bell_haptic: d_bell_haptic,
         cursor_blink: d_cursor_blink,
         quick_terminal_hotkey: d_quick_terminal_hotkey,
+        agent_loop_bin: d_agent_loop_bin,
+        loop_refresh_secs: d_loop_refresh_secs,
         keys: d_keys,
     } = defaults
     let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(if include_defaults { 512u64 } else { 128u64 })
@@ -964,6 +991,17 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
     }
     if include_defaults || quick_terminal_hotkey != d_quick_terminal_hotkey {
         cfg_push_kv_str(mut out, "quick_terminal_hotkey", quick_terminal_hotkey)
+    }
+    if include_defaults || agent_loop_bin != d_agent_loop_bin {
+        cfg_push_kv_str(mut out, "agent_loop_bin", agent_loop_bin)
+    }
+    if include_defaults || loop_refresh_secs != d_loop_refresh_secs {
+        let secs: u64 = if loop_refresh_secs > CFG_MAX_LOOP_REFRESH_SECS {
+            CFG_MAX_LOOP_REFRESH_SECS
+        } else {
+            loop_refresh_secs
+        }
+        cfg_push_kv_u64(mut out, "loop_refresh_secs", secs)
     }
     if include_defaults {
         if keys.len() > 0u64 {

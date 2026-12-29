@@ -29,6 +29,7 @@ priv const AW_KEY_W: f32 = 84.0
 priv const AW_MAX_LINES: u64 = 240u64
 
 priv const AW_READ_ONLY_NOTE: str = "Decisions are taken with the agent-loop CLI in a terminal. This view is read-only and runs nothing."
+priv const AW_REFRESH_OFF_NOTE: str = "This run has no background worker thread, and the app never runs agent-loop on the window's own thread. Nothing was read. Use agent-loop in a terminal."
 priv const AW_CLAIM_NOTE: str = "A live claim or an open session is not proof of a running agent."
 
 // --- model -----------------------------------------------------------------------------------------------------
@@ -337,6 +338,8 @@ priv fn aw_state(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, title: str, de
 priv fn aw_waiting_state(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, what: str) {
     if m.loop_refreshing {
         aw_state(mut v, pal, "state", "Reading ${what} from agent-loop…", "")
+    } else if m.loop_refresh_off {
+        aw_state(mut v, pal, "state", "Refresh is unavailable", AW_REFRESH_OFF_NOTE)
     } else {
         aw_state(mut v, pal, "state", "Not fetched yet", "The ${what} has not been read from agent-loop in this window.")
     }
@@ -538,6 +541,8 @@ priv fn aw_draw_footer(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtM
                 if m.loop_refreshing {
                     v.text("refreshing", "refreshing…", ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_MEDIUM))
                     v.describe_live_polite()
+                } else if m.loop_refresh_off {
+                    v.text("refresh_off", "refresh unavailable", ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_MEDIUM))
                 }
             },
         }

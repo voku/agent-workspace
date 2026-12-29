@@ -1,0 +1,611 @@
+namespace agent_workspace
+
+// The app wiring of the Agent Loop views: flags, config keys, actions, view switching, input routing, the
+// background worker and the hand-over of its results to the windows.
+
+/// A stand-in owner that answers the three read commands from the "cards in lanes" fixtures.
+priv fn awa_fake_project(dir: str) -> (str, str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let root: str = aw_absolute(dir)
+    awt_write(std.path.join(root, "summary.json"), awfx_lanes_summary())?
+    awt_write(std.path.join(root, "cards.json"), awfx_lanes_cards())?
+    awt_write(std.path.join(root, "workflow.json"), awfx_approval_workflow())?
+    let fake: str = awt_fake_owner(root, r#"case "$1 $2 $3 $4" in
+  "board summary --format=json ") cat summary.json ;;
+  "board render --format=json ") cat cards.json ;;
+  "workflow status --all --format=json") cat workflow.json ;;
+  *) echo "unexpected arguments: $*" >&2; exit 64 ;;
+esac
+"#)?
+    (root, fake)
+}
+
+/// A second window for `dmtm_bt_app`, so that "every window" means more than one.
+priv fn awa_add_window(mut app: BtApp) -> bool needs { ui.WindowHost } {
+    let .Some(win) = dmtm_bt_multi_win() else { return false }
+    win.model.win_id = 2u64
+    app.wins.push(move win)
+    true
+}
+
+/// Where the window lays out a node, from a scene of its own so the window's scene is left alone.
+priv fn awa_rect_of(m: BtWinModel, id: ui.Id) -> Option<ui.Rect> {
+    let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+    scene.rect_of(id)
+}
+
+priv fn awa_card_count(m: BtWinModel) -> u64 {
+    match m.loop_snap {
+        .Some(snap) => match snap.cards.result {
+            .Ok(list) => list.cards.len(),
+            .Err(_) => 0u64,
+        },
+        .None => 0u64,
+    }
+}
+
+priv fn awa_fetched(m: BtWinModel) -> bool {
+    match m.loop_snap {
+        .Some(snap) => snap.fetched_at_ns != 0u64,
+        .None => false,
+    }
+}
+
+priv fn awa_has_request(link: view AwLink) -> bool {
+    match link {
+        .Active { shared, .. } => std.sync.Shared.with_mutex<Vec<AwShared>, bool>(shared, |mut stb: Vec<AwShared>| -> bool {
+            stb[0u64].request is .Some(_)
+        }),
+        .None => false,
+    }
+}
+
+priv fn awa_push_result(link: view AwLink, move snap: AwSnapshot) {
+    match link {
+        .Active { shared, .. } => std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
+            stb[0u64].results.push(move snap)
+        }),
+        .None => {},
+    }
+}
+
+test "aw app: --project, --snapshot-json and the board and workflow headless modes parse" {
+    let a: DmArgs = dm_parse_args(["--project", "/work/demo", "--snapshot-json", "out.json"])
+    assert a.error is .None
+    assert a.project == .Some("/work/demo") && a.snapshot_json == .Some("out.json")
+    assert a.cwd is .None && a.headless_mode == DmHeadlessMode.Terminal
+
+    let none: DmArgs = dm_parse_args([])
+    assert none.project is .None && none.snapshot_json is .None
+
+    let b: DmArgs = dm_parse_args(["--demo", "--project", "p", "--headless-mode", "board", "--screenshot", "b.png"])
+    assert b.error is .None && b.mode == DmMode.Demo
+    assert b.headless_mode == DmHeadlessMode.Board && b.project == .Some("p") && b.screenshot == .Some("b.png")
+    assert dm_parse_args(["--headless-mode", "workflow"]).headless_mode == DmHeadlessMode.Workflow
+    assert dm_parse_headless_mode("board") == .Some(DmHeadlessMode.Board)
+    assert dm_parse_headless_mode("Board") is .None
+
+    assert dm_parse_args(["--project"]).error == .Some("missing value for --project")
+    assert dm_parse_args(["--project", ""]).error == .Some("empty value for --project")
+    assert dm_parse_args(["--snapshot-json"]).error == .Some("missing value for --snapshot-json")
+    assert dm_parse_args(["--snapshot-json", ""]).error == .Some("empty value for --snapshot-json")
+    let bad: str = dm_parse_args(["--headless-mode", "kanban"]).error ?? ""
+    assert bad.contains("board") && bad.contains("workflow")
+
+    let help: str = dm_help_text()
+    assert help.contains("--project <path>") && help.contains("--snapshot-json <path>")
+    assert help.contains("board, or workflow")
+}
+
+test "aw app: agent_loop_bin and loop_refresh_secs parse, clamp, render and survive a clone" {
+    let def: BtConfig = cfg_default()
+    assert def.agent_loop_bin == "" && def.loop_refresh_secs == 5u64
+
+    match cfg_parse_toml("agent_loop_bin = \"/opt/al/bin/agent-loop\"\nloop_refresh_secs = 30\n") {
+        .Ok(load) => {
+            assert load.warnings.len() == 0u64
+            assert load.config.agent_loop_bin == "/opt/al/bin/agent-loop"
+            assert load.config.loop_refresh_secs == 30u64
+            let copy: BtConfig = cfg_clone(load.config)
+            assert copy.agent_loop_bin == "/opt/al/bin/agent-loop" && copy.loop_refresh_secs == 30u64
+            assert copy == load.config
+
+            let full: str = cfg_render_toml(load.config)
+            assert full.contains("agent_loop_bin = \"/opt/al/bin/agent-loop\"\n")
+            assert full.contains("loop_refresh_secs = 30\n")
+            match cfg_parse_toml(full) {
+                .Ok(back) => assert back.config == load.config && back.warnings.len() == 0u64,
+                .Err(_) => assert false,
+            }
+            // Only what differs from the defaults is written by a diff render.
+            let diff: str = cfg_render_toml_filtered(load.config, false, cfg_default())
+            assert diff == "agent_loop_bin = \"/opt/al/bin/agent-loop\"\nloop_refresh_secs = 30\n"
+        },
+        .Err(_) => assert false,
+    }
+
+    match cfg_parse_toml("loop_refresh_secs = 0\n") {
+        .Ok(load) => assert load.config.loop_refresh_secs == 0u64 && load.warnings.len() == 0u64,
+        .Err(_) => assert false,
+    }
+    match cfg_parse_toml("loop_refresh_secs = 99999\n") {
+        .Ok(load) => {
+            assert load.config.loop_refresh_secs == CFG_MAX_LOOP_REFRESH_SECS
+            assert load.warnings.len() == 1u64 && load.warnings[0].contains("loop_refresh_secs")
+        },
+        .Err(_) => assert false,
+    }
+    match cfg_parse_toml("loop_refresh_secs = -3\nagent_loop_bin = 7\n") {
+        .Ok(load) => {
+            assert load.config.loop_refresh_secs == 0u64 && load.config.agent_loop_bin == ""
+            assert load.warnings.len() == 2u64
+        },
+        .Err(_) => assert false,
+    }
+    match cfg_parse_toml("loop_refresh_secs = \"often\"\n") {
+        .Ok(load) => {
+            assert load.config.loop_refresh_secs == 5u64
+            assert load.warnings.len() == 1u64 && load.warnings[0] == "invalid value for loop_refresh_secs: expected integer"
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "aw app: the view actions have names, default chords on both platforms and palette entries" {
+    let texts: Vec<str> = Vec.new<str>()
+    assert km_parse_action("show_terminal", mut texts) == .Some(BtAction.ShowTerminal)
+    assert km_parse_action("show_board", mut texts) == .Some(BtAction.ShowBoard)
+    assert km_parse_action("show_workflow", mut texts) == .Some(BtAction.ShowWorkflow)
+    assert km_parse_action("refresh_agent_loop", mut texts) == .Some(BtAction.RefreshLoopData)
+    assert bt_action_name(.ShowBoard) == .Some("show_board")
+    assert bt_action_name(.RefreshLoopData) == .Some("refresh_agent_loop")
+    assert !km_action_allows_repeat(.ShowBoard) && !km_action_allows_repeat(.RefreshLoopData)
+
+    let mods: u32 = KMT_MOD_PRIMARY | KMT_MOD_SHIFT
+    let mac = km_default(.MacOs)
+    assert km_match_event(mac, kmt_key_ev(mods, 'y'), .MacOs) == .Some(.ShowTerminal)
+    assert km_match_event(mac, kmt_key_ev(mods, 'b'), .MacOs) == .Some(.ShowBoard)
+    assert km_match_event(mac, kmt_key_ev(mods, 'g'), .MacOs) == .Some(.ShowWorkflow)
+    assert km_match_event(mac, kmt_key_ev(mods, 'r'), .MacOs) == .Some(.RefreshLoopData)
+    let other = km_default(.Other)
+    assert km_match_event(other, kmt_key_ev(mods, 'y'), .Other) == .Some(.ShowTerminal)
+    assert km_match_event(other, kmt_key_ev(mods, 'b'), .Other) == .Some(.ShowBoard)
+    assert km_match_event(other, kmt_key_ev(mods, 'g'), .Other) == .Some(.ShowWorkflow)
+    assert km_match_event(other, kmt_key_ev(mods, 'r'), .Other) == .Some(.RefreshLoopData)
+    assert km_find_action_shortcut(other.bindings.view_of(), .ShowBoard, .Other) == "Ctrl+Shift+B"
+
+    let entries = km_palette_entries_for(.Other, other)
+    let found: u64 = 0u64
+    let i: u64 = 0u64
+    while i < entries.len() {
+        let want: Option<(BtAction, str)> = if entries[i].title == "Show Terminal" {
+            .Some((BtAction.ShowTerminal, "Ctrl+Shift+Y"))
+        } else if entries[i].title == "Show Board" {
+            .Some((BtAction.ShowBoard, "Ctrl+Shift+B"))
+        } else if entries[i].title == "Show Workflow" {
+            .Some((BtAction.ShowWorkflow, "Ctrl+Shift+G"))
+        } else if entries[i].title == "Refresh Agent Loop Data" {
+            .Some((BtAction.RefreshLoopData, "Ctrl+Shift+R"))
+        } else {
+            .None
+        }
+        if want is .Some((action, shortcut)) {
+            assert entries[i].action == action && entries[i].shortcut == shortcut && entries[i].category == "View"
+            found += 1u64
+        }
+        i += 1u64
+    }
+    assert found == 4u64
+    let hits = km_filter_palette(entries.view_of(), "agent loop")
+    assert hits.len() == 1u64 && entries[hits[0]].action == BtAction.RefreshLoopData
+}
+
+test "aw app: over a view, pane actions are ignored and tab actions bring the terminal back" {
+    assert aw_action_scope(.ShowBoard) == .Global && aw_action_scope(.OpenPalette) == .Global
+    assert aw_action_scope(.QuitApp) == .Global && aw_action_scope(.RefreshLoopData) == .Global
+    assert aw_action_scope(.NewTab) == .ShowsTerminal && aw_action_scope(.SelectTab(2u64)) == .ShowsTerminal
+    assert aw_action_scope(.SplitRight) == .ShowsTerminal
+    assert aw_action_scope(.Paste) == .PaneOnly && aw_action_scope(.SendText(0u64)) == .PaneOnly
+    assert aw_action_scope(.ClosePane) == .PaneOnly && aw_action_scope(.ClearScrollback) == .PaneOnly
+}
+
+test "aw app: messages, actions and the bar switcher change the view, and opening a view asks for data" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        assert app.wins[0].model.view == AwView.Terminal
+
+        // Without a project the view still opens; there is nothing to fetch.
+        bt_handle_msg(mut app, 1u64, BtMsg.SetView(AwView.Board), mux, 5u64)
+        assert app.wins[0].model.view == AwView.Board && app.wins[0].model.dirty
+        assert !app.aw.want_fetch
+        bt_exec_action(mut app, 1u64, BtAction.RefreshLoopData, mux, 6u64)
+        assert app.wins[0].model.toast == "No Agent Loop project here" && !app.aw.want_fetch
+        bt_exec_action(mut app, 1u64, BtAction.ShowTerminal, mux, 7u64)
+        assert app.wins[0].model.view == AwView.Terminal
+
+        app.aw.project = .Some("/work/demo")
+        bt_exec_action(mut app, 1u64, BtAction.ShowWorkflow, mux, 8u64)
+        assert app.wins[0].model.view == AwView.Workflow && app.aw.want_fetch
+        app.aw.want_fetch = false
+        bt_exec_action(mut app, 1u64, BtAction.ShowBoard, mux, 9u64)
+        assert app.wins[0].model.view == AwView.Board && app.aw.want_fetch
+
+        // The Refresh button of the view goes through the same request.
+        app.aw.want_fetch = false
+        bt_handle_msg(mut app, 1u64, BtMsg.AwRefresh, mux, 10u64)
+        assert app.aw.want_fetch && !app.wins[0].model.loop_refresh_requested
+
+        // A tab action is about the terminal, so it shows it.
+        bt_exec_action(mut app, 1u64, BtAction.SelectTab(0u64), mux, 11u64)
+        assert app.wins[0].model.view == AwView.Terminal
+
+        // Clicking a segment of the switcher in the bar.
+        let seg = ui.key("bt_root").child("bt_main").child("bt_bar_wrap").child("bt_bar").child("aw_views").child("seg")
+        let .Some(r) = awa_rect_of(app.wins[0].model, seg.index(1u64)) else { assert false; return }
+        // The scene hit-tests against its last frame, so draw one first, as the event loop does.
+        let _ = bt_win_step_host(mut app.wins[0])
+        let cx: i32 = ((r.x + r.w * 0.5) * 16.0).to_i32()
+        let cy: i32 = ((r.y + r.h * 0.5) * 16.0).to_i32()
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_DOWN, 0u32, cx, cy), "", mux, 12u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_UP, 0u32, cx, cy), "", mux, 12u64)
+        bt_drain_win_msgs(mut app, 1u64, mux, 12u64)
+        assert app.wins[0].model.view == AwView.Board
+        // And back, now routed through the view's own input path.
+        let .Some(r0) = awa_rect_of(app.wins[0].model, seg.index(0u64)) else { assert false; return }
+        let tx: i32 = ((r0.x + r0.w * 0.5) * 16.0).to_i32()
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_DOWN, 0u32, tx, cy), "", mux, 13u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_UP, 0u32, tx, cy), "", mux, 13u64)
+        bt_drain_win_msgs(mut app, 1u64, mux, 13u64)
+        assert app.wins[0].model.view == AwView.Terminal
+    }
+}
+
+test "aw app: keys and clicks over the Board view do not reach the terminal pane behind it" {
+    let right: u32 = 1u32 << ui.engine.BUTTON_SHIFT
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let p0: PaneId = app.wins[0].model.panes[0].id
+        // An exited pane closes on Enter: that makes a key that reaches the pane visible.
+        app.wins[0].model.panes[0].exited_banner = true
+        aw_set_snapshot(mut app.wins[0].model, .Some(awv_demo()))
+        bt_exec_action(mut app, 1u64, BtAction.ShowBoard, mux, 1u64)
+        assert app.wins[0].model.view == AwView.Board
+
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ENTER, 0i32), "", mux, 2u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_SPACE, 0i32), "", mux, 2u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_TEXT, 0u32, 0i32, 'x'), "", mux, 2u64)
+        assert app.wins[0].model.panes.len() == 2u64 && app.wins[0].model.view == AwView.Board
+
+        // A press where the pane would be is the view's, not the pane's.
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_DOWN, right, 100i32 * 16i32, 200i32 * 16i32), "", mux, 3u64)
+        assert_pane_idle(app.wins[0], 0u64, "right press over the board")
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_UP, right, 100i32 * 16i32, 200i32 * 16i32), "", mux, 3u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_DOWN, 0u32, 100i32 * 16i32, 300i32 * 16i32), "", mux, 3u64)
+        assert_pane_idle(app.wins[0], 0u64, "left press over the board")
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_UP, 0u32, 100i32 * 16i32, 300i32 * 16i32), "", mux, 3u64)
+        assert !app.wins[0].dragging
+
+        // A chord for the hidden pane is swallowed; a global one still works.
+        assert bt_handle_host_event(mut app, 1u64, kmt_key_ev(KMT_MOD_PRIMARY, 'w'), "", mux, 4u64)
+        assert app.wins[0].model.panes.len() == 2u64 && (app.wins[0].model.overlay is BtOverlay.None)
+        assert bt_handle_host_event(mut app, 1u64, kmt_key_ev(KMT_MOD_PRIMARY | KMT_MOD_SHIFT, 'p'), "", mux, 4u64)
+        assert app.wins[0].model.overlay is BtOverlay.Palette { .. }
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ESCAPE, 0i32), "", mux, 4u64)
+        assert (app.wins[0].model.overlay is BtOverlay.None) && app.wins[0].model.view == AwView.Board
+
+        // The pointer shape over a view is the default one, whatever the pane below would ask for.
+        assert bt_desired_cursor(app.wins[0]) == ui.PointerCursor.Default
+
+        // Esc closes the detail panel first, then goes back to the terminal.
+        bt_handle_msg(mut app, 1u64, BtMsg.AwSelectCard(0u64), mux, 5u64)
+        assert app.wins[0].model.loop_selected is .Some(_)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ESCAPE, 0i32), "", mux, 5u64)
+        assert (app.wins[0].model.loop_selected is .None) && app.wins[0].model.view == AwView.Board
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ESCAPE, 0i32), "", mux, 5u64)
+        assert app.wins[0].model.view == AwView.Terminal
+
+        // Control: in the Terminal view the same Enter does reach the pane and closes it.
+        assert ly_active_pane(app.wins[0].model.ws) == .Some(p0)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ENTER, 0i32), "", mux, 6u64)
+        assert app.wins[0].model.panes.len() == 1u64
+    }
+}
+
+test "aw app: without a worker thread a refresh is reported as unavailable and nothing is run" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.project = .Some("/work/demo")
+        aw_init_window_model(app, mut app.wins[0].model)
+        assert (app.wins[0].model.loop_snap is .Some(_)) && !awa_fetched(app.wins[0].model)
+
+        let off: AwLink = AwLink.None
+        bt_exec_action(mut app, 1u64, BtAction.ShowBoard, mux, 1u64)
+        assert app.aw.want_fetch && aw_next_deadline_ns(app, 1u64) == .Some(1u64)
+        aw_pump(mut app, off, 2u64)
+        aw_release_link(move off)
+        assert !app.aw.want_fetch && !app.aw.in_flight && app.aw.worker == AwWorker.Unavailable
+        assert app.wins[0].model.loop_refresh_off && !app.wins[0].model.loop_refreshing
+        assert !awa_fetched(app.wins[0].model)
+        let spoken: str = awv_board_spoken(app.wins[0].model)
+        assert spoken.contains("Refresh is unavailable") && spoken.contains("refresh unavailable")
+        // With no worker there is no periodic deadline either: the loop is not woken for nothing.
+        assert aw_next_deadline_ns(app, 3u64) is .None
+    }
+}
+
+test "aw app: a worker result reaches every window model and marks each one dirty" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        assert awa_add_window(mut app)
+        app.aw.project = .Some("/work/demo")
+        app.aw.worker = .Running
+        aw_init_window_model(app, mut app.wins[0].model)
+        aw_init_window_model(app, mut app.wins[1].model)
+        // A wake channel nobody listens on: this test plays the worker's part by hand.
+        let wake: std.sync.Channel<u64> = std.sync.Channel.new(0u64)
+        let link: AwLink = AwLink.Active { shared: aw_new_shared(), wake: std.sync.Channel.sink(wake) }
+
+        // Nothing is asked for while every window shows its terminal.
+        let second: u64 = 1_000_000_000u64
+        aw_pump(mut app, link, second)
+        assert !awa_has_request(link) && aw_next_deadline_ns(app, second) is .None
+
+        // Opening a view queues one request and shows it as in progress in both windows.
+        bt_exec_action(mut app, 2u64, BtAction.ShowBoard, mux, second)
+        aw_pump(mut app, link, second)
+        assert awa_has_request(link) && app.aw.in_flight && !app.aw.want_fetch
+        assert app.wins[0].model.loop_refreshing && app.wins[1].model.loop_refreshing
+        // While a fetch is open no second one is queued, however often Refresh is pressed.
+        bt_exec_action(mut app, 2u64, BtAction.RefreshLoopData, mux, second)
+        assert aw_next_deadline_ns(app, second) != .Some(second)
+
+        app.wins[0].model.dirty = false
+        app.wins[1].model.dirty = false
+        awa_push_result(link, awv_demo())
+        let done: u64 = 2u64 * second
+        aw_pump(mut app, link, done)
+        assert app.wins[0].model.dirty && app.wins[1].model.dirty
+        assert awa_card_count(app.wins[0].model) == 5u64 && awa_card_count(app.wins[1].model) == 5u64
+        assert app.wins[0].model.loop_cols.len() == 5u64 && app.wins[1].model.loop_cols.len() == 5u64
+        assert app.wins[1].model.loop_now_ns == done
+        // The Refresh pressed during the fetch runs right after it.
+        assert app.aw.in_flight && awa_has_request(link) && app.wins[0].model.loop_refreshing
+        awa_push_result(link, awv_demo())
+        aw_pump(mut app, link, done)
+        assert !app.aw.in_flight
+        assert !app.wins[0].model.loop_refreshing && !app.wins[1].model.loop_refreshing
+
+        // A window opened later starts with the same snapshot.
+        let late = cht_model()
+        aw_init_window_model(app, mut late)
+        assert awa_card_count(late) == 5u64
+
+        // The next wake is the age tick, then the periodic refresh (5 s by default).
+        assert aw_next_deadline_ns(app, done) == .Some(done + AW_AGE_TICK_NS)
+        app.wins[1].model.dirty = false
+        aw_pump(mut app, link, done + AW_AGE_TICK_NS)
+        assert app.wins[1].model.dirty && app.wins[1].model.loop_now_ns == done + AW_AGE_TICK_NS
+        assert !app.aw.in_flight
+        aw_pump(mut app, link, done + 5u64 * second)
+        assert app.aw.in_flight
+        // loop_refresh_secs = 0 turns the periodic refresh off.
+        awa_push_result(link, awv_demo())
+        aw_pump(mut app, link, done + 6u64 * second)
+        app.cfg.loop_refresh_secs = 0u64
+        aw_pump(mut app, link, done + 600u64 * second)
+        assert !app.aw.in_flight
+
+        // A request that is never answered stops being shown as in progress.
+        bt_exec_action(mut app, 2u64, BtAction.RefreshLoopData, mux, done + 600u64 * second)
+        aw_pump(mut app, link, done + 600u64 * second)
+        assert app.aw.in_flight
+        aw_pump(mut app, link, done + 600u64 * second + AW_FETCH_GIVE_UP_NS + 1u64)
+        assert !app.aw.in_flight && app.wins[0].model.loop_refresh_off && !app.wins[0].model.loop_refreshing
+        aw_release_link(move link)
+        std.sync.Channel.release(move wake)
+    }
+}
+
+/// The real worker thread between two windowless models: open a view, pump as the event loop would, and
+/// wait for the snapshot the worker fetched from `exe`.
+priv fn awa_case_worker(root: str, exe: str, want_cards: u64) -> bool
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, DmHostPostSys, std.test.Asserts }
+{
+    let mux: BtMux = BtMux.None
+    defer bt_mux_release(move mux)
+    let .Some(app) = dmtm_bt_app() else { assert false; return false }
+    defer bt_consume_app(move app)
+    assert awa_add_window(mut app)
+    app.aw.project = .Some(root.clone())
+    app.cfg.agent_loop_bin = exe.clone()
+    app.cfg.loop_refresh_secs = 0u64
+    aw_init_window_model(app, mut app.wins[0].model)
+    aw_init_window_model(app, mut app.wins[1].model)
+
+    let shared: std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> = aw_new_shared()
+    let wake: std.sync.Channel<u64> = std.sync.Channel.new(0u64)
+    let parent_tid: u64 = std.perf.thread_id()
+    let threaded: bool = false
+    scope {
+        let worker = fork {
+            aw_worker_main(parent_tid, shared.share(), wake, 30_000u64)
+        }
+        threaded = !aw_worker_is_inline(shared)
+        if threaded {
+            app.aw.worker = .Running
+            let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake) }
+            bt_exec_action(mut app, 1u64, BtAction.ShowWorkflow, mux, std.sys.Clock.now())
+            app.wins[0].model.dirty = false
+            app.wins[1].model.dirty = false
+            let tries: u64 = 0u64
+            while tries < 2400u64 && !awa_fetched(app.wins[1].model) {
+                aw_pump(mut app, link, std.sys.Clock.now())
+                std.sys.Clock.sleep(std.time.millis(25i64))
+                tries += 1u64
+            }
+            aw_release_link(move link)
+        }
+        aw_signal_shutdown(shared, wake)
+        std.tasks.Task.join_ok(move worker)
+    }
+    aw_release_shared(move shared)
+    std.sync.Channel.release(move wake)
+    if !threaded { return false }
+
+    assert awa_fetched(app.wins[0].model) && awa_fetched(app.wins[1].model)
+    assert app.wins[0].model.dirty && app.wins[1].model.dirty
+    assert !app.aw.in_flight && !app.wins[0].model.loop_refreshing
+    assert awa_card_count(app.wins[0].model) == want_cards && awa_card_count(app.wins[1].model) == want_cards
+    let snap_ok: bool = match app.wins[1].model.loop_snap {
+        .Some(snap) => (snap.summary.result is .Ok(_)) && (snap.workflow.result is .Ok(_))
+            && snap.project_root == root && snap.executable == exe,
+        .None => false,
+    }
+    assert snap_ok
+    true
+}
+
+priv layer AwWorkerLayers = {
+    std.sys.SystemFs,
+    std.sys.SystemEnv,
+    std.sys.SystemProcess,
+    std.sys.Clock.Live,
+    DmHostPostSys,
+}
+
+@timeout(ms: 120000)
+test "aw app: the worker thread fetches off the window thread and its snapshot reaches every window" {
+    provide { MultiPaneLayers } {
+        provide { AwWorkerLayers, std.tasks.Tasks = std.tasks.PoolTasks } {
+            let ran: bool = std.test.with_temp_dir("aw-worker") { dir =>
+                let (root, fake) = awa_fake_project(dir)?
+                let before = awt_tree(root)?
+                let ok: bool = awa_case_worker(root, fake, 5u64)
+                assert std.text.join(awt_tree(root)?, "\n") == std.text.join(before, "\n")
+                ok
+            }?
+            if !ran { std.test.skip("fork ran on the calling thread here, so there is no worker thread to test") }
+        }
+    }
+}
+
+priv fn awa_case_real_project(dir: str, cli: str) -> bool
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, DmHostPostSys, std.test.Asserts }
+    fails { std.sys.IoError }
+{
+    let root: str = std.path.join(aw_absolute(dir), "demo")
+    std.sys.Fs.make_dir_all(root)?
+    assert awt_ok(awt_run("git", ["init", "-q", "-b", "main", "."], root)?)
+    assert awt_ok(awt_run(cli, ["setup", "scaffold", "--prefix=DEMO"], root)?)
+    assert awt_ok(awt_run(cli, ["board", "card", "create", "DEMO-1", "--title=Backlog idea", "--lane=BACKLOG"], root)?)
+    assert awt_ok(awt_run(cli, ["board", "card", "create", "DEMO-2", "--title=Ready work", "--lane=READY", "--brief=Do the ready work."], root)?)
+    let before = awt_tree(root)?
+    let ok: bool = awa_case_worker(root, cli, 2u64)
+    assert std.text.join(awt_tree(root)?, "\n") == std.text.join(before, "\n")
+    ok
+}
+
+@timeout(ms: 180000)
+test "aw app: the worker thread reads a real project through the owner CLI without changing it" {
+    provide { MultiPaneLayers } {
+        provide { AwWorkerLayers, std.tasks.Tasks = std.tasks.PoolTasks } {
+            let cli: str = match awt_owner_cli() {
+                .Some(path) => path,
+                .None => {
+                    std.test.skip("packages/agent-loop/bin/agent-loop not found above the test directory (run bin/sync and bin/link)")
+                    return
+                },
+            }
+            if !awt_has_program("php") {
+                std.test.skip("php is not installed")
+                return
+            }
+            if !awt_has_program("git") {
+                std.test.skip("git is not installed")
+                return
+            }
+            let ran: bool = std.test.with_temp_dir("aw-worker-real") { dir => awa_case_real_project(dir, cli)? }?
+            if !ran { std.test.skip("fork ran on the calling thread here, so there is no worker thread to test") }
+        }
+    }
+}
+
+priv fn awa_case_one_shot(dir: str)
+    needs { ui.WindowHost, BtConsoleHost, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.test.Asserts }
+    fails { std.sys.IoError, std.json.Bad, std.Malformed, NotFound }
+{
+    let (root, fake) = awa_fake_project(dir)?
+    let cfg_path: str = std.path.join(root, "config.toml")
+    awt_write(cfg_path, "agent_loop_bin = \"${fake}\"\n")?
+    let out: str = std.path.join(root, "snapshot.json")
+
+    // --snapshot-json: one synchronous read, the document on disk, exit 0.
+    let args: DmArgs = dm_parse_args(["--project", root.clone(), "--config", cfg_path.clone(), "--snapshot-json", out.clone()])
+    assert args.error is .None
+    assert aw_run_snapshot_json(args, out) == 0u8
+    let text: str = std.text.from_utf8(std.sys.Fs.read(out)?)?
+    let doc = std.json.Doc.parse(text)?
+    assert awt_text(doc.root(), "format") == "agent-workspace-snapshot"
+    assert awt_text(doc.root(), "executable") == fake
+    assert awt_node(awt_node(doc.root(), "board")?, "lanes")?.len() == 5u64
+    assert text.contains("\"board_render\"") && !text.contains("\"command\"")
+
+    // A source that fails is in the document, and the exit is still 0.
+    awt_write(std.path.join(root, "cards.json"), "{\"schemaVersion\": 2, \"type\": \"card-list\", \"cards\": []}")?
+    assert aw_run_snapshot_json(args, out) == 0u8
+    let failed: str = std.text.from_utf8(std.sys.Fs.read(out)?)?
+    assert failed.contains("\"unsupported_schema\"")
+
+    // A file that cannot be written is exit 1.
+    assert aw_run_snapshot_json(args, std.path.join(root, "no-such-dir/x.json")) == 1u8
+    // No project given and none above the start directory is exit 1.
+    let lost: DmArgs = dm_parse_args(["--dir", "/", "--snapshot-json", out.clone()])
+    assert aw_run_snapshot_json(lost, out) == 1u8
+}
+
+// The test that runs this is in main_tests.blood, next to the console layer it has to provide.
+
+priv fn awa_case_headless(dir: str)
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, std.sys.Clock, std.test.Asserts }
+    fails { std.sys.IoError }
+{
+    let (root, fake) = awa_fake_project(dir)?
+    let .Some(app) = dmtm_bt_app() else { assert false; return }
+    defer bt_consume_app(move app)
+    app.aw.project = .Some(root.clone())
+    app.cfg.agent_loop_bin = fake.clone()
+    aw_headless_show(mut app, 1u64, AwView.Workflow, 0u64)
+    assert app.wins[0].model.view == AwView.Workflow && app.wins[0].model.dirty
+    assert awa_fetched(app.wins[0].model) && awa_card_count(app.wins[0].model) == 5u64
+    assert awv_spoken(app.wins[0].model).contains("Needs you")
+
+    // Without a project the view is shown in its "no project" state, with nothing run.
+    app.aw.project = .None
+    aw_set_snapshot(mut app.wins[0].model, .None)
+    aw_headless_show(mut app, 1u64, AwView.Board, 0u64)
+    assert app.wins[0].model.view == AwView.Board && (app.wins[0].model.loop_snap is .None)
+    assert awv_spoken(app.wins[0].model).contains("No Agent Loop project here")
+}
+
+test "aw app: the board and workflow headless modes read the project once before drawing" {
+    provide { MultiPaneLayers } {
+        provide { std.sys.SystemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+            std.test.with_temp_dir("aw-headless") { dir => awa_case_headless(dir)? }?
+        }
+    }
+}

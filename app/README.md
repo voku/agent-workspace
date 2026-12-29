@@ -1,126 +1,136 @@
-# `apps/bterm`
+# agent-workspace (the native app)
 
-Standalone interactive terminal application (`bterm.main`, `namespace bterm`) hosting
-[`pkg/ui/terminal`](../../pkg/ui/terminal/) in native `pkg/ui` windows with multi-window,
-multi-tab, and resizable split-pane layouts, TOML configuration with live hot-reload and
-Ghostty import, 42 built-in themes, custom monospace font family and metric tuning, native
-glass/opacity support, command palette, tabbed settings modal, close confirmations, optional
-drop-down Quick Terminal with global hotkey, real monospace font measurement, clipboard
-copy/paste (with configurable terminal-initiated clipboard write policy), IME preedit/cursor updates, accessibility
-flushing and polite overlay announcements, `pkg/ui/desktop` (`ui.desktop.open_url`,
-`ui.desktop.reveal_file` for local `LinkTarget.File` clicks and config reveal, and
-`ui.desktop.notify` / `ui.desktop.dismiss_notification` for `OSC 9`, `OSC 777;notify`, and
-single- and multi-chunk `OSC 99` notifications plus `p=close`), `OSC 9;4` progress strips and
-`OSC 22` grid pointer shapes, shell integration (`OSC 133` prompt marks and `OSC 7` /
-`9;9` CWD tracking, enabled by default via `shell_integration = true`), Kitty graphics and custom-glyph GPU media sync (`sync_gpu_media` /
-`release_gpu_media`, animation deadline wakeups), double-width IME cursor sizing,
-pending-submit present retries, post-exit status banners, and optional headless 2x PNG capture.
+A native terminal workspace with tabs and split panes, plus two read-only views of the Agent Loop project
+you are working in: the **Board** (cards in lanes) and the **Workflow** status (what needs you, what the
+agent can continue). It is written in [Blood](https://github.com/anomalyco/blood), entry point
+`agent_workspace.main`, and is adapted from Blood's `apps/bterm` (see
+[THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)). The terminal, tabs, splits, themes, settings and
+command palette are bterm's.
 
-## Building & running
+Agent Loop owns the workflow. The app only shows what the `agent-loop` CLI prints as JSON. It never reads
+cards or `kanban.config.json` itself, never decides what a human has to do or which lane change is allowed,
+and never runs a next action.
 
-```sh
-blood build --dev bterm.main -o /tmp/bterm
-/tmp/bterm
-/tmp/bterm --demo
-/tmp/bterm --dir ~/code --dark
-/tmp/bterm --config ~/.config/bterm/config.toml
-/tmp/bterm --light --cmd "ls -la"
-/tmp/bterm --ws ws://127.0.0.1:4096/api/pty/<id>/connect --allow-insecure --allow-private-ips
-/tmp/bterm --demo --headless-mode splits --screenshot /tmp/bterm-splits.png
-/tmp/bterm --demo --headless-mode settings --screenshot /tmp/bterm-settings.png
-/tmp/bterm --demo --headless-mode palette --screenshot /tmp/bterm-palette.png
-/tmp/bterm --version
-```
+## Building and running
 
-### CLI flags
+    export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC=clang-19
+    blood test app
+    blood build --dev agent_workspace.main -o build/agent-workspace
 
-- `--demo` — Show the static ANSI/Unicode/vector showcase (interactive or `--screenshot`)
-- `--ws <url>` — Attach to a remote `/api/pty` WebSocket URL (single-pane mode)
-- `--auth-env <var>` — Read the HTTP `Authorization` header value from `<var>` (requires `--ws`)
-- `--allow-insecure` — Allow cleartext `ws://` (and `http://` resize) with `--ws`
-- `--allow-private-ips` — Allow loopback/private IP addresses with `--ws`
-- `--cmd <command>` — Run a non-empty shell command instead of the default/login shell (empty exits `2`)
-- `--dir <path>` — Start the shell in the given working directory
-- `--config <path>` — Load and save TOML configuration at `<path>` (interactive and `--demo`; `--ws` and non-demo `--screenshot` read only `clipboard_write`)
-- `--dark` / `--light` — Override the configured theme with Blood Dark or Blood Light
-- `--cols <n>` / `--rows <n>` — Target column/row count (default `100`x`30`; interactive windows resize after font measurement)
-- `--screenshot <path>` — Render one headless 2x PNG and exit
-- `--headless-mode <m>` — Initial view for `--demo --screenshot`: `terminal`, `settings`, `palette`, or `splits`
-- `-V`, `--version` — Print version (`bterm 0.1.0`) and exit
-- `-h`, `--help` — Print usage and exit
+    build/agent-workspace                          # project = nearest .agent-loop at or above the working directory
+    build/agent-workspace --project ~/code/shop    # name the project; the shell starts there too
+    build/agent-workspace --project ~/code/shop --snapshot-json -          # what the views would show, as JSON
+    build/agent-workspace --demo --project ~/code/shop --headless-mode board --screenshot board.png
 
-## Module map
+The toolchain setup is in the [repository README](../README.md).
 
-| File | Prefix | Role |
+## The views
+
+The bar at the top of every window has a switch: **Terminal | Board | Workflow**. Each window has its own
+view; the terminal sessions keep running while another view is shown.
+
+- **Board:** one column per lane, in the owner's lane order, with the owner's counts. A card shows its id,
+  title, priority, claim owner and the workflow group Agent Loop put it in. Click a card for the detail
+  panel: workflow status, the next action Agent Loop projects (shown, never run), the decision text when a
+  human decision is needed, claim, sessions and the card fields. Lanes that do not fit are listed by name
+  with their counts.
+- **Workflow:** the tasks in the owner's groups and order (blocked, completed, needs you, agent can
+  continue, unknown), each with run, revision, lane and next action.
+
+Both views say where their data comes from and how old it is, and both show failures instead of hiding
+them: a command that could not be started, timed out, exited with an error, printed something that is not
+JSON, or printed a schema version or shape the app does not know. A zero exit code alone is never treated as
+success. Values the app does not know are shown as they are, as unknown.
+
+### Where the data comes from
+
+Three commands, run with the project root as the working directory, without a shell:
+
+    agent-loop board summary --format=json
+    agent-loop board render --format=json
+    agent-loop workflow status --all --format=json
+
+The executable is `agent_loop_bin` from the config if set, else `<project>/vendor/bin/agent-loop` if that
+file exists, else `agent-loop` from `PATH`. Each command has 20 seconds.
+
+A background thread runs them, so the window never waits for a subprocess. Data is read when a view is
+opened, when you ask for a refresh, and every `loop_refresh_secs` seconds while a Board or Workflow view is
+open in any window. Nothing is read while every window shows its terminal.
+
+## Flags
+
+| Flag | Meaning |
+|---|---|
+| `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory. |
+| `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board` or `workflow`. `board` and `workflow` read the project once before drawing. |
+| `--screenshot <path>` | Render one 2x PNG without a window and exit. |
+| `--demo` | A static terminal showcase instead of a shell. |
+| `--dir <path>` | Start the shell in this directory. |
+| `--cmd <command>` | Run a shell command instead of the login shell. |
+| `--config <path>` | Load and save the configuration at this path. |
+| `--dark`, `--light` | Override the configured theme. |
+| `--cols <n>`, `--rows <n>` | Size of the first terminal (default 100x30). |
+| `--ws <url>`, `--auth-env <var>`, `--allow-insecure`, `--allow-private-ips` | Attach to a remote PTY over WebSocket (one pane, no views). |
+| `-V`, `--version`, `-h`, `--help` | Print the version or the usage. |
+
+## Keys
+
+Defaults for Linux and Windows; on macOS use `Cmd` in place of `Ctrl` for these.
+
+| Keys | Action | Name in `[keys]` |
 |---|---|---|
-| `args.blood` | `dm_` | Pure CLI parser, `VERSION`, `--auth-env` validator/resolver, and local-reveal/shell helpers |
-| `notif.blood` | `dm_` | Pure `OSC 9`/`777` normalization and chunked `OSC 99` notification reassembly buffer |
-| `themes.blood` | `bt_` | Pure 42-theme catalog and `light:`/`dark:` resolver |
-| `layout.blood` | `ly_` | Pure arena-backed split-tree and tab workspace state machine keyed by stable IDs |
-| `config.blood` | `cfg_` | Pure TOML config parser, comment-preserving editor, renderer, and Ghostty importer |
-| `config_io.blood` | `cio_` | Filesystem persistence, atomic writes, change-polling reload, and Ghostty config discovery |
-| `redact.blood` | `dm_` | Auth-header zeroization, stdio helpers, URL redaction, and HTTP/WS error formatting |
-| `keymap.blood` | `km_` | Platform default bindings, user overrides, `HostEvent` matching, macOS hotkey mapping, and command-palette index/filter |
-| `cli_cmds.blood` | `bt_` / `cli_` | Pure Ghostty-style `+` CLI info command parser and formatters (pending wiring into `args.blood`/`main.blood`) |
-| `transport.blood` | `dm_` / `bt_` | Local PTY / remote WebSocket transport lifecycle, `OSC 7` CWD decoding, and shell-integration setup |
-| `chrome.blood` | `bt_` / `ch_` | Pure declarative window chrome, tab bar, split view, command palette, settings modal, toasts, and confirm dialog |
-| `inspector.blood` | `bt_insp_` | Pure Terminal Inspector snapshot model and overlay drawer (pending wiring into `main.blood`) |
-| `worker.blood` | `dm_` / `bt_` | Single-pane threaded PTY worker (`dm_local_worker`) and multiplexed multi-pane PTY worker (`bt_mux_worker_main`) |
-| `main.blood` | `dm_` / `bt_` | `bterm.main` entry point, multi-window/tab/split app host (`bt_run_app`), and single-pane host (`dm_run_single`) |
+| `Ctrl+Shift+Y` | Show Terminal | `show_terminal` |
+| `Ctrl+Shift+B` | Show Board | `show_board` |
+| `Ctrl+Shift+G` | Show Workflow | `show_workflow` |
+| `Ctrl+Shift+R` | Refresh Agent Loop Data | `refresh_agent_loop` |
+| `Esc` (in Board or Workflow) | Close the detail panel, then go back to the terminal | |
+| `Ctrl+Shift+P` | Command palette (has all four actions under "View") | `toggle_command_palette` |
+| `Ctrl+Shift+T`, `Ctrl+Shift+O`, `Ctrl+Shift+E` | New tab, split right, split down | |
+| `Ctrl+,` | Settings | |
 
-## Notes & limitations
+While the Board or Workflow view is shown, nothing you type or click reaches the terminal behind it.
+Shortcuts that act on a pane (copy, paste, find, close pane, focus, resize, clear) do nothing there;
+shortcuts that act on tabs and splits switch back to the terminal first; window and app shortcuts work as
+usual. The palette lists every action with its current shortcut.
 
-- **Routing (`bt_run_app` vs `dm_run_single`):** interactive local sessions and `--demo` (both
-  interactive and `--screenshot`, with `--headless-mode`) run the full multi-window, multi-tab,
-  split-pane host (`bt_run_app`) backed by a single multiplexed `std.sys.Poll` PTY worker on
-  Linux, macOS, and Windows (ConPTY pipes poll on the worker thread with 2 ms active / 10 ms idle
-  timeouts and wake the UI via `blood_ui_post_event`, with an automatic inline polling fallback on
-  single-worker pools, failed `Poll` setup, or inline-executed forks). `--ws` (keeping strict remote lockout:
-  `allow_local_reveal = false` and no local Kitty `t=f`/`t=t`/`t=s` transfers) and `--cmd --screenshot`
-  (non-demo `--screenshot`) runs use the dedicated single-pane runner (`dm_run_single`), which
-  reads only `clipboard_write` from `--config` (or the default config path) and ignores other
-  config settings.
-- **Configuration & hot-reload:** by default `bterm` loads and saves its TOML config at
-  `$XDG_CONFIG_HOME/bterm/config.toml` or `~/.config/bterm/config.toml` (`%APPDATA%\bterm\config.toml`
-  on Windows), or the path passed to `--config`. Interactive edits in Settings persist via
-  comment-preserving atomic updates (`cio_save_field`), and external edits are polled every
-  500 ms. Headless `--demo --screenshot` runs without `--config` use `cfg_default()` for
-  deterministic output.
-- **Shell integration:** enabled by default (`shell_integration = true`; disable in Settings or
-  `config.toml`). Stages hooks for Zsh, Bash, and Fish under the user cache directory (skipped when
-  `HOME` is unset or empty) for `OSC 133` prompt marks and `OSC 7` / `9;9` CWD tracking.
-- **Sizing (`--cols` / `--rows`):** interactive windows open hidden at an initial estimate,
-  bind configured fonts, and call `Window.set_logical_size` once after measuring real monospace
-  font metrics (applying `font_size`, `line_height`, `cell_width`, `padding_x`, and `padding_y`)
-  so the PTY grid matches the requested dimensions. On macOS, windows use `tabbed: true` so
-  `Cmd+W` is delivered to the app as `EV_KEY` to close panes/tabs instead of closing the window.
-  On Windows, `bterm` links with `/SUBSYSTEM:WINDOWS` (attaching to the parent console only for
-  `--help`, `--version`, parse and fatal startup errors, and `--screenshot` when stdio is not redirected), reserves a
-  40 pt unified titlebar clear of the 138 pt host caption buttons with `HTCLIENT` cutouts for tabs
-  and actions, and registers global Quick Terminal hotkeys via Win32 virtual key codes.
-  `package.blood` embeds the multi-size `assets/bterm.ico` icon and `VERSIONINFO` metadata
-  (`Blood Terminal`, `Anomaly`) via `Package.windows`.
-- **Exit behavior:** in the multi-pane host, a pane whose child exits with status `0` closes
-  automatically (closing its tab if last, its window if last, and exiting when no windows remain).
-  Non-zero exits keep the pane open with an inline status banner until `Enter`, `Space`, or the
-  close-pane shortcut. When started with `--cmd <command>` and that initial command exits on its
-  own (interactive or headless `--screenshot`), `bterm` propagates its exit code (`128 + signal`
-  for signals `1..=127`, `1` for unknown or out-of-range non-zero codes) once closed; screenshot
-  write failures exit `1`, and killing a still-running command on close or settle exits `0`.
-- **Remote resize & auth (`--ws`):** on initial connect and debounced resize, `bterm` sends a
-  best-effort 250 ms HTTP `PUT /api/pty/:ptyID` (when `pty_update_url_from_ws` matches) sharing
-  `--allow-insecure` / `--allow-private-ips`. Pass `--auth-env <var>` to forward the exact HTTP
-  `Authorization` header value from `<var>` on both the WebSocket upgrade handshake and HTTP
-  resize requests; `bterm` rejects invalid names, unset/empty values, leading/trailing whitespace,
-  and control bytes without printing the name or value, and best-effort zeroizes its own copy on
-  close/error.
-- **Password prompts, emoji icons & profiling:** local PTY sessions sample `line_mode()` every
-  50 ms and enable `PaneState.set_password_input(true)` only for `LineMode.CanonicalNoEcho`.
-  Color emoji `IconKind.Emoji` runs are gated on `Window.has_cap(ui.CAP_ICONS)`. In single-pane
-  mode, set `BLOOD_BTERM_TRACE=1` (every 60 frames) or `<N>` (`2..1000`) for frame-pacing stats.
-- **Screenshots (`--screenshot <path>`):** `--demo` renders and captures immediately (supporting
-  `terminal`, `settings`, `palette`, and `splits`). For all other modes, `dm_run_single` polls
-  the transport for up to 500 ms (2 s on Windows) until visible output settles for 80 ms or the
-  session exits (extending while a DEC 2026 synchronized-output hold awaits publication or media
-  syncs), drains up to 16 GPU media sync rounds, captures, and exits without appending the exit
-  banner.
+## Configuration
+
+`$XDG_CONFIG_HOME/agent-workspace/config.toml`, or `~/.config/agent-workspace/config.toml`, or the path
+given with `--config`. The file is reloaded when it changes. The keys added for the views:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop`, else `agent-loop` from `PATH`. |
+| `loop_refresh_secs` | `5` | Seconds between refreshes while a view is open. `0` turns the periodic refresh off (opening a view and Refresh still read). At most 3600. |
+
+Shortcuts are set in a `[keys]` table, for example `"ctrl+shift+b" = "show_board"`. All other keys (theme,
+fonts, padding, opacity, scrollback, shell integration, clipboard, bell, quick terminal) are bterm's and can
+be changed in Settings.
+
+## Files
+
+| File | Role |
+|---|---|
+| `loop_model.blood` | The data the views show: snapshot, sources, failures |
+| `loop_decode.blood` | Strict decoding of the three JSON documents (schema version and shape) |
+| `loop_fetch.blood` | Project discovery, the three read commands, the snapshot JSON |
+| `loop_view.blood` | Drawing of the Board and Workflow views |
+| `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
+| everything else | bterm: `main.blood` (app host), `chrome.blood` (bar, palette, settings), `keymap.blood`, `config*.blood`, `layout.blood`, `transport.blood`, `worker.blood`, `args.blood`, `themes.blood`, `notif.blood`, `redact.blood`, `cli_cmds.blood`, `inspector.blood` |
+
+## Limits
+
+- Read-only. There is no way to move a card, approve a contract or run a next action from the app; use the
+  terminal for that.
+- One project per app run, chosen at start. It does not follow the shell's working directory.
+- Tested on Linux x86_64 only. The macOS and Windows code paths of bterm are still there but are not built
+  or tested here.
+- The view switch is left out of the bar when the window is too narrow for it (about 290 pt) and in the
+  drop-down quick terminal. The shortcuts and the palette still work.
+- If the platform gives the app no second thread, the views say "Refresh is unavailable" instead of
+  blocking the window; `--snapshot-json` still works there.
+- Quitting while an `agent-loop` command hangs waits for that one command, at most 20 seconds.
+- `--ws` sessions and `--cmd` with `--screenshot` use bterm's single-pane runner and have no views.
+- Supported owner output: board summary and card list with `schemaVersion` 1, workflow status with
+  `schema_version` "1.0". Anything else is shown as an unsupported-schema error.

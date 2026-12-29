@@ -2064,3 +2064,16 @@ test "fatal startup stderr attaches parent console before writing and surfaces t
         }
     }
 }
+
+test "aw app: --snapshot-json writes the decoded snapshot and exits 0 even when a source failed" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live, ui.WindowHost } {
+        provide { std.sys.Stdio.Capture } {
+            provide { BtConsoleHost.Test } {
+                BtConsoleHost.TestControl.reset(0u64, 0u64, 77u64)
+                std.test.with_temp_dir("aw-oneshot") { dir => awa_case_one_shot(dir)? }?
+                let err = std.text.from_utf8_lossy(std.sys.Stdio.Capture.stderr_bytes().view_of())
+                assert err.contains("could not write") && err.contains("no Agent Loop project here")
+            }
+        }
+    }
+}

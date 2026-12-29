@@ -146,7 +146,7 @@ priv fn cio_read_text_bounded(path: str, prefix: str) -> BtReadResult needs { st
     }
 }
 
-/// Deep-clones all 22 fields of `BtConfig`, including `font_features` and `keys`.
+/// Deep-clones all 24 fields of `BtConfig`, including `font_features` and `keys`.
 priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
     let feat_len: u64 = cfg.font_features.len()
     let font_features: Vec<str> = Vec.with_capacity<str>(feat_len)
@@ -187,6 +187,8 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         bell_haptic: cfg.bell_haptic,
         cursor_blink: cfg.cursor_blink,
         quick_terminal_hotkey: cfg.quick_terminal_hotkey.clone(),
+        agent_loop_bin: cfg.agent_loop_bin.clone(),
+        loop_refresh_secs: cfg.loop_refresh_secs,
         keys,
     }
 }

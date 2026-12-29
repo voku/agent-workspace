@@ -120,6 +120,27 @@ priv fn aw_run_read(
     }
 }
 
+priv fn aw_fetch_summary(project_root: str, executable: str, timeout_ms: u64) -> AwSource<AwBoardSummary> needs { std.sys.Process } {
+    match aw_run_read(executable, project_root, aw_summary_args(), timeout_ms) {
+        .Ok(obs) => aw_summary_source(obs),
+        .Err(f) => aw_failed_source<AwBoardSummary>(f),
+    }
+}
+
+priv fn aw_fetch_cards(project_root: str, executable: str, timeout_ms: u64) -> AwSource<AwCardList> needs { std.sys.Process } {
+    match aw_run_read(executable, project_root, aw_cards_args(), timeout_ms) {
+        .Ok(obs) => aw_cards_source(obs),
+        .Err(f) => aw_failed_source<AwCardList>(f),
+    }
+}
+
+priv fn aw_fetch_workflow(project_root: str, executable: str, timeout_ms: u64) -> AwSource<AwWorkflow> needs { std.sys.Process } {
+    match aw_run_read(executable, project_root, aw_workflow_args(), timeout_ms) {
+        .Ok(obs) => aw_workflow_source(obs),
+        .Err(f) => aw_failed_source<AwWorkflow>(f),
+    }
+}
+
 /// Runs the three owner read commands one after another and decodes each on its own, so one failing source
 /// never hides the others. Blocks for up to three times `timeout_ms`; call it off the UI thread.
 priv fn aw_fetch_snapshot(
@@ -127,18 +148,9 @@ priv fn aw_fetch_snapshot(
     executable: str,
     timeout_ms: u64,
 ) -> AwSnapshot needs { std.sys.Process, std.sys.Clock } {
-    let summary: AwSource<AwBoardSummary> = match aw_run_read(executable, project_root, aw_summary_args(), timeout_ms) {
-        .Ok(obs) => aw_summary_source(obs),
-        .Err(f) => aw_failed_source<AwBoardSummary>(f),
-    }
-    let cards: AwSource<AwCardList> = match aw_run_read(executable, project_root, aw_cards_args(), timeout_ms) {
-        .Ok(obs) => aw_cards_source(obs),
-        .Err(f) => aw_failed_source<AwCardList>(f),
-    }
-    let workflow: AwSource<AwWorkflow> = match aw_run_read(executable, project_root, aw_workflow_args(), timeout_ms) {
-        .Ok(obs) => aw_workflow_source(obs),
-        .Err(f) => aw_failed_source<AwWorkflow>(f),
-    }
+    let summary: AwSource<AwBoardSummary> = aw_fetch_summary(project_root, executable, timeout_ms)
+    let cards: AwSource<AwCardList> = aw_fetch_cards(project_root, executable, timeout_ms)
+    let workflow: AwSource<AwWorkflow> = aw_fetch_workflow(project_root, executable, timeout_ms)
     AwSnapshot {
         project_root: project_root.clone(),
         executable: executable.clone(),

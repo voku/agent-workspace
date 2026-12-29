@@ -2083,6 +2083,7 @@ priv struct BtApp {
     inline_locals: Vec<BtInlineLocal>,
     ev_buf: buf<ui.engine.HostEvent>,
     rx_buf: std.bytes.Bytes,
+    priv aw: AwAppState = AwAppState {},
 }
 
 /// Records the first natural exit code of the initial `--cmd` pane (ignoring interactive shells
@@ -3452,15 +3453,7 @@ priv fn bt_open_window_result(
     } else {
         0.0
     }
-    let init_bar_h: f32 = if is_quick {
-        0.0
-    } else if caption_right_inset > 0.0 {
-        BT_WIN_TABBAR_H_PT
-    } else if top_inset > 0.0 {
-        BT_TABBAR_H_PT
-    } else {
-        0.0
-    }
+    let init_bar_h: f32 = if is_quick { 0.0 } else { bt_standard_bar_height(caption_right_inset > 0.0) }
     let defaults: ui.terminal.CellMetrics = ui.terminal.CellMetrics.default_mono()
     let win_w: f32 = cols.to_f32() * defaults.cell_w + (defaults.pad_x + app.cfg.padding_x) * 2.0
     let win_h: f32 = rows.to_f32() * defaults.cell_h + (defaults.pad_y + app.cfg.padding_y) * 2.0 + init_bar_h
@@ -3521,6 +3514,7 @@ priv fn bt_open_window_result(
         pending_show,
     }
     bt_sync_config_meta_win(mut win, app.cfg_store)
+    aw_init_window_model(app, mut win.model)
     let _ = bt_bind_window_fonts(mut win, app.cfg, now_ns)
     let metrics: ui.terminal.CellMetrics = bt_measure_metrics(win.sh, app.cfg, win.reg_face, app.is_headless)
     if !app.is_headless && !is_quick {
@@ -4515,8 +4509,22 @@ priv fn bt_exec_action(
     mux: view BtMux,
     now_ns: u64,
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(vwi) {
+        if !(app.wins[vwi].model.view is AwView.Terminal) {
+            match aw_action_scope(action) {
+                .Global => {}
+                .ShowsTerminal => aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns),
+                // The palette's own paste still has to work while it is open over a view.
+                .PaneOnly => if app.wins[vwi].model.overlay is BtOverlay.None { return },
+            }
+        }
+    }
     match action {
         .Unbound => {}
+        .ShowTerminal => aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns),
+        .ShowBoard => aw_show_view(mut app, win_id, AwView.Board, mux, now_ns),
+        .ShowWorkflow => aw_show_view(mut app, win_id, AwView.Workflow, mux, now_ns),
+        .RefreshLoopData => aw_exec_refresh(mut app, win_id, now_ns),
         .NewTab => bt_exec_new_tab(mut app, win_id, mux, now_ns),
         .CloseTab => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
@@ -4740,9 +4748,7 @@ priv fn bt_handle_msg(
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     match msg {
         .SetView(_) | .AwSelectCard(_) | .AwSelectTask(_) | .AwCloseDetail | .AwRefresh => {
-            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
-                aw_apply_msg(mut app.wins[wi].model, msg)
-            }
+            aw_handle_view_msg(mut app, win_id, msg, mux, now_ns)
         }
         .SelectTab(idx) => bt_exec_action(mut app, win_id, BtAction.SelectTab(idx), mux, now_ns),
         .CloseTab(idx) => bt_request_close_tab(mut app, win_id, idx, mux, now_ns),
@@ -5614,6 +5620,9 @@ priv fn bt_handle_host_event(
             .Unmatched => {}
         }
     }
+    if !(app.wins[wi].model.view is AwView.Terminal) {
+        return aw_handle_view_event(mut app, win_id, ev, mux, now_ns)
+    }
     if ev.kind == ui.engine.EV_KEY {
         if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
             if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) {
@@ -5865,7 +5874,7 @@ priv fn bt_desired_cursor(win: BtWin) -> ui.PointerCursor {
     let want_cursor: ui.PointerCursor = .Default
     if win.dragging {
         want_cursor = if win.drag_dir == .Horizontal { .ResizeEW } else { .ResizeNS }
-    } else if win.model.overlay is BtOverlay.None {
+    } else if (win.model.overlay is BtOverlay.None) && (win.model.view is AwView.Terminal) {
         let bar_h: f32 = bt_chrome_bar_height(win.model)
         if !(win.pane_buttons_down == 0u8 && win.has_ptr && bar_h > 0.0 && win.pointer_y < bar_h) {
             let bounds: ui.Rect = bt_ws_bounds(win.model)
@@ -5905,7 +5914,7 @@ priv fn bt_sync_cursor_and_ime(mut win: BtWin, update_ime: bool) needs { ui.Wind
         return
     }
     let next_ime: DmImeSnap = DmImeSnap {}
-    if win.model.is_focused && (win.model.overlay is BtOverlay.None) {
+    if win.model.is_focused && (win.model.overlay is BtOverlay.None) && (win.model.view is AwView.Terminal) {
         if ly_active_pane(win.model.ws) is .Some(pid) {
             if bt_find_pane_idx(win.model.panes.view_of(), pid) is .Some(pi) {
                 let rect: ui.Rect = bt_pane_rect_for(win.model, pid)
@@ -6341,7 +6350,7 @@ priv fn bt_compute_wait_ms(app: BtApp, now_ns: u64) -> u64 {
     if !app.cfg_store.path.is_empty() {
         wait = dm_clamp_deadline_ms(wait, now_ns, .Some(app.last_cfg_poll_ns.saturating_add(bt_CONFIG_POLL_NS)))
     }
-    wait
+    dm_clamp_deadline_ms(wait, now_ns, aw_next_deadline_ns(app, now_ns))
 }
 
 priv fn bt_poll_one_win(
@@ -6426,6 +6435,8 @@ priv fn bt_run_headless_demo(
     }
     match parsed.headless_mode {
         .Terminal => {}
+        .Board => aw_headless_show(mut app, win_id, AwView.Board, now0),
+        .Workflow => aw_headless_show(mut app, win_id, AwView.Workflow, now0),
         .Splits => {
             bt_exec_new_tab(mut app, win_id, mux, now0)
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
@@ -6474,6 +6485,7 @@ priv fn bt_run_app_inner(
     mut app: BtApp,
     parsed: DmArgs,
     mux: view BtMux,
+    link: view AwLink,
 ) -> u8 needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, BtWinHostSys, BtConsoleHost, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let now0: u64 = std.sys.Clock.now()
     app.last_cfg_poll_ns = now0
@@ -6512,6 +6524,7 @@ priv fn bt_run_app_inner(
         if mux_events.len() > 0u64 {
             bt_apply_mux_events(mut app, move mux_events, mux, now_ns)
         }
+        aw_pump(mut app, link, now_ns)
         bt_reconcile_hotkey_and_liveness(mut app, mux, now_ns)
         if app.quitting || app.wins.len() == 0u64 {
             break
@@ -6555,6 +6568,7 @@ priv fn bt_run_app_inner(
         if mux_events2.len() > 0u64 {
             bt_apply_mux_events(mut app, move mux_events2, mux, post_ns)
         }
+        aw_pump(mut app, link, post_ns)
         bt_reconcile_hotkey_and_liveness(mut app, mux, post_ns)
         if app.quitting || app.wins.len() == 0u64 {
             break
@@ -6647,10 +6661,18 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
         .Local { command } => command.clone(),
         .Demo | .Remote { .. } => "",
     }
+    // `--project` is also where the first shell starts, unless `--dir` says otherwise.
     let initial_cwd: str = match parsed.cwd {
         .Some(d) => d.clone(),
-        .None => "",
+        .None => match parsed.project {
+            .Some(p) => p.clone(),
+            .None => "",
+        },
     }
+    let project: Option<str> = aw_project_root(parsed.project, match parsed.cwd {
+        .Some(d) => d.clone(),
+        .None => "",
+    })
     let app: BtApp = BtApp {
         is_demo,
         is_headless,
@@ -6675,7 +6697,50 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
         ),
         rx_buf: std.bytes.Bytes.with_capacity(dm_LOCAL_RX_CAP),
     }
-    if !is_demo && !is_headless && (std.os.target() is .Linux | .MacOs | .Windows) && std.tasks.Tasks.width() > 1u64 {
+    app.aw.project = move project
+    let rc: u8 = 0u8
+    // The worker is only for the event loop. Headless runs read once, synchronously, or not at all.
+    if !is_headless && (app.aw.project is .Some(_)) && std.tasks.Tasks.width() > 1u64 {
+        let shared: std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> = aw_new_shared()
+        let wake: std.sync.Channel<u64> = std.sync.Channel.new(0u64)
+        let parent_tid: u64 = std.perf.thread_id()
+        scope {
+            let worker = fork {
+                aw_worker_main(parent_tid, shared.share(), wake, AW_FETCH_TIMEOUT_MS)
+            }
+            if aw_worker_is_inline(shared) {
+                app.aw.worker = .Unavailable
+                let off: AwLink = AwLink.None
+                rc = bt_run_app_muxed(mut app, parsed, off)
+                aw_release_link(move off)
+            } else {
+                app.aw.worker = .Running
+                let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake) }
+                rc = bt_run_app_muxed(mut app, parsed, link)
+                aw_release_link(move link)
+            }
+            aw_signal_shutdown(shared, wake)
+            std.tasks.Task.join_ok(move worker)
+        }
+        aw_release_shared(move shared)
+        std.sync.Channel.release(move wake)
+    } else {
+        if !is_headless && (app.aw.project is .Some(_)) {
+            app.aw.worker = .Unavailable
+        }
+        let off: AwLink = AwLink.None
+        rc = bt_run_app_muxed(mut app, parsed, off)
+        aw_release_link(move off)
+    }
+    bt_consume_app(move app)
+    rc
+}
+
+/// Runs the event loop with the PTY worker thread when one is available, otherwise with PTYs polled inline.
+priv fn bt_run_app_muxed(mut app: BtApp, parsed: DmArgs, link: view AwLink) -> u8
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, DmHostPostSys, BtWinHostSys, BtConsoleHost, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+{
+    if !app.is_demo && !app.is_headless && (std.os.target() is .Linux | .MacOs | .Windows) && std.tasks.Tasks.width() > 1u64 {
         let setup: Option<(std.sys.Poller, std.sys.Waker)> = try {
             let poller: std.sys.Poller = std.sys.Poll.open()?
             let waker_res: Result<std.sys.Waker, std.sys.IoError> = try {
@@ -6706,7 +6771,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
                 ran_inline = bt_mux_is_inline_fallback(shared)
                 if !ran_inline {
                     let mux: BtMux = BtMux.Active { shared: shared.share(), waker: waker.share() }
-                    rc = bt_run_app_inner(mut app, parsed, mux)
+                    rc = bt_run_app_inner(mut app, parsed, mux, link)
                     bt_mux_release(move mux)
                     bt_mux_signal_shutdown(shared, waker)
                 }
@@ -6714,15 +6779,13 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
             }
             bt_mux_release_shared(move shared)
             if !ran_inline {
-                bt_consume_app(move app)
                 return rc
             }
         }
     }
     let none_mux: BtMux = BtMux.None
-    let rc: u8 = bt_run_app_inner(mut app, parsed, none_mux)
+    let rc: u8 = bt_run_app_inner(mut app, parsed, none_mux, link)
     bt_mux_release(move none_mux)
-    bt_consume_app(move app)
     rc
 }
 
@@ -6738,6 +6801,9 @@ priv fn dm_run(parsed: DmArgs) -> u8
     }
     if parsed.show_version {
         return if dm_write_stdout(std.text.concat(VERSION, "\n")) { 0u8 } else { 1u8 }
+    }
+    if parsed.snapshot_json is .Some(out_path) {
+        return aw_run_snapshot_json(parsed, out_path)
     }
     let use_full: bool = (parsed.mode is DmMode.Demo)
         || ((parsed.mode is DmMode.Local { .. }) && (parsed.screenshot is .None))

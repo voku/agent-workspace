@@ -273,6 +273,8 @@ priv struct BtWinModel {
     priv loop_refresh_requested: bool = false,
     /// Monotonic clock reading used for the "fetched … ago" text; drawing itself reads no clock.
     priv loop_now_ns: u64 = 0u64,
+    /// No background worker in this run, so nothing can be read without blocking the window.
+    priv loop_refresh_off: bool = false,
 }
 
 /// Compact theme snapshot carried across chrome draw helpers.
@@ -308,13 +310,15 @@ priv fn ch_overlay_top_pad(m: BtWinModel) -> f32 {
 priv fn bt_chrome_bar_height(m: BtWinModel) -> f32 {
     if m.is_quick {
         if m.ws.tabs.len() > 1u64 { CH_QUICK_TABBAR_H_PT } else { 0.0 }
-    } else if ch_has_right_caption(m) {
-        BT_WIN_TABBAR_H_PT
-    } else if m.top_inset > 0.0 || m.ws.tabs.len() > 1u64 {
-        BT_TABBAR_H_PT
     } else {
-        0.0
+        bt_standard_bar_height(ch_has_right_caption(m))
     }
+}
+
+/// Bar height of a standard (non-quick) window. The bar is always there, because it holds the
+/// Terminal | Board | Workflow switcher.
+priv fn bt_standard_bar_height(right_caption: bool) -> f32 {
+    if right_caption { BT_WIN_TABBAR_H_PT } else { BT_TABBAR_H_PT }
 }
 
 priv fn ch_push_hit_rect(mut out: Vec<f32>, r: ui.Rect) {
@@ -346,6 +350,9 @@ priv fn bt_win_titlebar_hit_rects(m: BtWinModel, scene: ui.Scene<BtMsg>) -> (f32
                 if scene.rect_of(bar_id.child("bt_tabs")) is .Some(r) {
                     ch_push_hit_rect(mut rects, r)
                 }
+            }
+            if scene.rect_of(bar_id.child("aw_views")) is .Some(r) {
+                ch_push_hit_rect(mut rects, r)
             }
             if scene.rect_of(bar_id.child("bt_bar_actions")) is .Some(r) {
                 ch_push_hit_rect(mut rects, r)
@@ -1065,7 +1072,17 @@ priv struct BarMetrics {
     priv drag_gap: f32,
     priv pill_height: f32,
     priv actions_width: f32,
+    /// Width of the view switcher plus the gap after it; zero where the bar has no switcher.
+    priv views_width: f32,
     priv compact: bool,
+}
+
+priv const AW_VIEWS_W_PT: f32 = 222.0
+
+/// Quick-terminal windows have no switcher: their bar only appears with a second tab. A bar too narrow
+/// for it drops it, so the action buttons stay on screen; the view commands still work from the keyboard.
+priv fn aw_bar_has_views(m: BtWinModel, used_width: f32) -> bool {
+    !m.is_quick && (!width_known(m) || m.win_w - used_width >= AW_VIEWS_W_PT + BAR_GAP_PT)
 }
 
 priv fn width_known(m: BtWinModel) -> bool {
@@ -1098,6 +1115,11 @@ priv fn bar_metrics(m: BtWinModel) -> BarMetrics {
         drag_gap,
         pill_height,
         actions_width: pill_height * buttons,
+        views_width: if aw_bar_has_views(m, left_padding + pill_height * buttons + right_padding) {
+            AW_VIEWS_W_PT + BAR_GAP_PT
+        } else {
+            0.0
+        },
         compact,
     }
 }
@@ -1139,6 +1161,19 @@ priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette, bar: BarMetri
     }
 }
 
+/// Terminal | Board | Workflow. A fixed width keeps the title and tab strip maths simple.
+priv fn aw_draw_view_switcher(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    v.row("aw_views", ui.Box { w: .Fixed { pt: AW_VIEWS_W_PT }, h: .Hug, align: .Center }) { mut v =>
+        v.describe_label("View")
+        draw_segments(mut v, "seg", pal, [
+            SegOption { label: "Terminal", selected: m.view == .Terminal, msg: .SetView(.Terminal) },
+            SegOption { label: "Board", selected: m.view == .Board, msg: .SetView(.Board) },
+            SegOption { label: "Workflow", selected: m.view == .Workflow, msg: .SetView(.Workflow) },
+        ], .Fill)
+    }
+    v.spacer("aw_views_gap", .Fixed { pt: BAR_GAP_PT }, .Fixed { pt: 1.0 })
+}
+
 /// Single-tab title, optically centered across the full window width using symmetric side guards
 /// that clear both the traffic lights and the trailing action cluster.
 priv fn draw_bar_title(m: BtWinModel, pal: ChPalette, bar: BarMetrics, mut v: ui.View<BtMsg>) {
@@ -1147,7 +1182,7 @@ priv fn draw_bar_title(m: BtWinModel, pal: ChPalette, bar: BarMetrics, mut v: ui
     } else {
         dm_DEFAULT_TITLE.clone()
     }
-    let right_used = bar.actions_width + bar.right_padding
+    let right_used = bar.views_width + bar.actions_width + bar.right_padding
     let known = width_known(m)
     if ch_has_right_caption(m) {
         // Left-align on Windows so the title matches native Win11 chrome and stays legible beside
@@ -1231,6 +1266,9 @@ priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.Vie
                     min_w: bar.drag_gap, h: .Fixed { pt: 1.0 },
                 })
                 v.decorative()
+            }
+            if bar.views_width > 0.0 {
+                aw_draw_view_switcher(m, pal, mut v)
             }
             ch_draw_bar_actions(mut v, pal, bar, if tab_count <= 1u64 { .Quiet } else { .Active })
         }
@@ -1388,7 +1426,7 @@ priv fn bt_draw_tab_strip(m: BtWinModel, pal: ChPalette, bar: BarMetrics, mut v:
     let track_fill = bar_track_fill(pal)
     let known_width = width_known(m)
     let right_cap = ch_has_right_caption(m)
-    let right_used = bar.actions_width + bar.right_padding
+    let right_used = bar.views_width + bar.actions_width + bar.right_padding
     let strip_width = std.f32.max(0.0, m.win_w - bar.left_padding - right_used - bar.drag_gap)
     let inner_width = std.f32.max(0.0, strip_width - 2.0 * TAB_TRACK_PAD_PT)
     let window = if known_width {
@@ -1843,6 +1881,10 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .Paste => "doc.on.clipboard",
         .OpenFind => "magnifyingglass",
         .ClearScrollback => "trash",
+        .ShowTerminal => "terminal",
+        .ShowBoard => "rectangle.split.2x1",
+        .ShowWorkflow => "rectangle.stack",
+        .RefreshLoopData => "arrow.clockwise",
         .FontIncrease => "textformat.size.larger",
         .FontDecrease => "textformat.size.smaller",
         .FontReset => "textformat.size",

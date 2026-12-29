@@ -475,7 +475,7 @@ priv fn aw_draw_banner(snap: AwSnapshot, pal: ChPalette, w: f32, mut v: ui.View<
                     ch_text_style(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_SEMIBOLD))
                 v.text("path", aw_fit(mut v, vendored, 11.5, ui.FACE_MONO, text_w * 1.9),
                     aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_MONO))
-                v.text("why", aw_fit(mut v, "An executable that came with the project runs only once you trust the project. Until then these views read ${aw_line(snap.executable)} from PATH.", 11.5, ui.FACE_REGULAR, text_w * 1.9),
+                v.text("why", aw_fit(mut v, "An executable that came with the project runs only once you trust the project. Until then these views use ${aw_line(snap.executable)}.", 11.5, ui.FACE_REGULAR, text_w * 1.9),
                     aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR))
                 v.row("act", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     draw_small_button(mut v, pal, "Trust this project", "Trust this project and use its vendored agent-loop", .AwTrustVendored)

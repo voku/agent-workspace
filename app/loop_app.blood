@@ -41,7 +41,7 @@ priv struct AwAppState {
 priv struct AwFetchReq {
     project_root: str,
     executable: str,
-    /// A vendored executable that exists but is not trusted, so `executable` is PATH's instead.
+    /// A vendored executable that exists but is not trusted, so `executable` is the installed bundle or PATH's instead.
     vendored_unused: Option<str>,
     /// Windows to wake when the snapshot is ready.
     hosts: Vec<u64>,

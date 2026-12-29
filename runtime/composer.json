@@ -1,0 +1,17 @@
+{
+  "name": "voku/agent-workspace-runtime",
+  "description": "Private installation of the owner CLI for the native workspace",
+  "type": "project",
+  "require": {
+    "php": "^8.3",
+    "voku/agent-loop": "0.24.14"
+  },
+  "config": {
+    "platform": {
+      "php": "8.3.0"
+    },
+    "platform-check": true,
+    "allow-plugins": false,
+    "sort-packages": true
+  }
+}

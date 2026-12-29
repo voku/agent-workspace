@@ -1,0 +1,1864 @@
+{
+  "files": [
+    {
+      "path": "php/LICENSE",
+      "source": "https://raw.githubusercontent.com/php/php-src/php-8.4.29/LICENSE",
+      "sha256": "b42e4df5e50e6ecda1047d503d6d91d71032d09ed1027ba1ef29eed26f890c5a"
+    },
+    {
+      "path": "php/bundled/TSRM/LICENSE",
+      "source": "https://raw.githubusercontent.com/php/php-src/php-8.4.29/TSRM/LICENSE",
+      "sha256": "fe97b8423e34199f7df3e65fd53c4df067a56ab6fe0f2296474ba7da0656460c"
+    },
+    {
+      "path": "php/bundled/Zend/LICENSE",
+      "source": "https://raw.githubusercontent.com/php/php-src/php-8.4.29/Zend/LICENSE",
+      "sha256": "509aeb3be64e428d7e0004ce224620ab01bf94adaacefbb449611939df56bc5b"
+    },
+    {
+      "path": "php/bundled/Zend/asm/LICENSE",
+      "source": "https://raw.githubusercontent.com/php/php-src/php-8.4.29/Zend/asm/LICENSE",
+      "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
+    },
+    {
+      "path": "php/bundled/ext/bcmath/libbcmath/LICENSE",
+      "source": "https://raw.githubusercontent.com/php/php-src/php-8.4.29/ext/bcmath/libbcmath/LICENSE",
+      "sha256": "7586d794d062a2a4a16513d95358aecaee4450e2062f7e64ce5ce63ac7212fd6"
+    },
+    {
+      "path": "php/bundled/ext/date/lib/LICENSE.rst",
+      "source": "https://raw.githubusercontent.com/php/php-src/php-8.4.29/ext/date/lib/LICENSE.rst",
+      "sha256": "2120d029e7c67b9d08c1f665f1c3ed581206f00970b664cccdebe1419bf566e9"
+    },
+    {
+      "path": "php/bundled/ext/dom/lexbor/LICENSE",
+      "source": "https://raw.githubusercontent.com/php/php-src/php-8.4.29/ext/dom/lexbor/LICENSE",
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+      "path": "php/bundled/ext/dom/lexbor/NOTICE",
+      "source": "https://raw.githubusercontent.com/php/php-src/php-8.4.29/ext/dom/lexbor/NOTICE",
+      "sha256": "b87f965fd2eba846a0a502d633dd7e7a680b93de5c514c404c948ccf1e5c9dc7"
+    },
+    {
+      "path": "php/bundled/ext/fileinfo/libmagic/LICENSE",
+      "source": "https://raw.githubusercontent.com/php/php-src/php-8.4.29/ext/fileinfo/libmagic/LICENSE",
+      "sha256": "0bfa856a9930bddadbef95d1be1cf4e163c0be618e76ea3275caaf255283e274"
+    },
+    {
+      "path": "php/bundled/ext/mbstring/libmbfl/LICENSE",
+      "source": "https://raw.githubusercontent.com/php/php-src/php-8.4.29/ext/mbstring/libmbfl/LICENSE",
+      "sha256": "31d9cadcc63c15b79fc59c70f043956104a34c75f23f0ac0ada53c1edfeb88ca"
+    },
+    {
+      "path": "php/bundled/ext/opcache/jit/ir/LICENSE",
+      "source": "https://raw.githubusercontent.com/php/php-src/php-8.4.29/ext/opcache/jit/ir/LICENSE",
+      "sha256": "852f2a779458e30d09852bdf6b9a775eabfd4c9f8ac9e5a4b182a2942ae4c9e9"
+    },
+    {
+      "path": "php/bundled/ext/standard/libavifinfo/LICENSE",
+      "source": "https://raw.githubusercontent.com/php/php-src/php-8.4.29/ext/standard/libavifinfo/LICENSE",
+      "sha256": "5d40dcb72f934c3d08e10ddb8ba4844de17bf6f9aabc1a382aacf8a8bf4567f8"
+    },
+    {
+      "path": "php/bundled/sapi/fpm/LICENSE",
+      "source": "https://raw.githubusercontent.com/php/php-src/php-8.4.29/sapi/fpm/LICENSE",
+      "sha256": "28b9b14401f49784efd2246b32f745c2cd998f4f425be677f29e02a33e68bfed"
+    },
+    {
+      "path": "php/pcre2/LICENCE",
+      "source": "https://raw.githubusercontent.com/PCRE2Project/pcre2/pcre2-10.44/LICENCE",
+      "sha256": "030087e2e8dd7c1bdd26057d25d4ded8f45bbf01ad458d68665ad04b8b0fbedf"
+    },
+    {
+      "path": "staticphp/LICENSE",
+      "source": "https://raw.githubusercontent.com/crazywhalecc/static-php-cli/94b63a732bbdc64303f98711aa2e4054c8e369c4/LICENSE",
+      "sha256": "feb73706d9700944d2522ee064283e4cb96fe73a337125b9b3952952f15724d0"
+    },
+    {
+      "path": "staticphp/version_84.json",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/version_84.json",
+      "sha256": "d63d828f7d3159d2a2d71dad0c2a70e3bff8fdcbc3c1d141f021d161c4181513"
+    },
+    {
+      "path": "staticphp/libs/SUMMARY.json",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/SUMMARY.json",
+      "sha256": "491fad1c100dcb852978d4379178265185f08905849e3fca897846f5f48dc5bb"
+    },
+    {
+      "path": "staticphp/libs/attr_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/attr_LICENSE.txt",
+      "sha256": "5decad7e58d90d44335bf2f45ce27563bd911065c6a1a02dfa7647c4efee75c8"
+    },
+    {
+      "path": "staticphp/libs/brotli_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/brotli_LICENSE.txt",
+      "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94"
+    },
+    {
+      "path": "staticphp/libs/bzip2_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/bzip2_LICENSE.txt",
+      "sha256": "d572faac0098a07d00e299803df4acc61036ad595f1bd95f2da792f362462a01"
+    },
+    {
+      "path": "staticphp/libs/curl_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/curl_LICENSE.txt",
+      "sha256": "82f2f4427d6545ee5aaac4f0b80428da6cc8ba41c2cf5da3a03680ec327b9681"
+    },
+    {
+      "path": "staticphp/libs/ext-apcu_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/ext-apcu_LICENSE.txt",
+      "sha256": "ecc8b74820c32fb82ddee80446205408585d75d1632ac959fb3cdf8eaf3877b5"
+    },
+    {
+      "path": "staticphp/libs/ext-igbinary_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/ext-igbinary_LICENSE.txt",
+      "sha256": "fea1fcee44deac260242b535e9da96c339d7568a35d59f5aa2b752a578b6110a"
+    },
+    {
+      "path": "staticphp/libs/ext-msgpack_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/ext-msgpack_LICENSE.txt",
+      "sha256": "ea5d8371ee33159ed580657b6ab9efdb1100121eb2292dc167aea375db3199d5"
+    },
+    {
+      "path": "staticphp/libs/ext-redis_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/ext-redis_LICENSE.txt",
+      "sha256": "24e8e3a9529204ead9422fa17cf3ddd75d292a8763b87fdb20591964f2e6ebe0"
+    },
+    {
+      "path": "staticphp/libs/ext-zip_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/ext-zip_LICENSE.txt",
+      "sha256": "d8d3ec04702c55302a070a040ed7a91980d1468777e7882390b23945baae5f7b"
+    },
+    {
+      "path": "staticphp/libs/freetype_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/freetype_LICENSE.txt",
+      "sha256": "bd36c8b474855fa294c2ec5c184544478ef3720aad37d65a6296a4f264fd2d3b"
+    },
+    {
+      "path": "staticphp/libs/gettext_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/gettext_LICENSE.txt",
+      "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
+    },
+    {
+      "path": "staticphp/libs/gmp_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/gmp_LICENSE.txt",
+      "sha256": "e6f4537e9aba6fb633d8a5677a8a805edc9950a009581e2249b1f2aca0b843a9"
+    },
+    {
+      "path": "staticphp/libs/icu_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/icu_LICENSE.txt",
+      "sha256": "e55522d81edc687a341a4411e0776e54ca654e90147f354a90458aaced4116af"
+    },
+    {
+      "path": "staticphp/libs/idn2_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/idn2_LICENSE.txt",
+      "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118"
+    },
+    {
+      "path": "staticphp/libs/krb5_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/krb5_LICENSE.txt",
+      "sha256": "d37fcb886de2ad1c602f61c99c6893bcbd9a1949f54d9a6bb40d191204eb605e"
+    },
+    {
+      "path": "staticphp/libs/ldap_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/ldap_LICENSE.txt",
+      "sha256": "310fe25c858a9515fc8c8d7d1f24a67c9496f84a91e0a0e41ea9975b1371e569"
+    },
+    {
+      "path": "staticphp/libs/libacl_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libacl_LICENSE.txt",
+      "sha256": "01b1f9f2c8ee648a7a596a1abe8aa4ed7899b1c9e5551bda06da6e422b04aa55"
+    },
+    {
+      "path": "staticphp/libs/libaom_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libaom_LICENSE.txt",
+      "sha256": "4764a286d8b2faeaf42f4418e7d7a28d58fc8fd4d00a3d0a7f44b0a4099de7f2"
+    },
+    {
+      "path": "staticphp/libs/libavif_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libavif_LICENSE.txt",
+      "sha256": "165abf92cc04b39e80d29cadea7a6a7e8fddf59407d4ad2616507a7ebe8216f9"
+    },
+    {
+      "path": "staticphp/libs/libcares_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libcares_LICENSE.txt",
+      "sha256": "460f5e768fda3752ca2169a95df062578a10fb126bfd65f3b9b1a1bed2f84807"
+    },
+    {
+      "path": "staticphp/libs/libedit_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libedit_LICENSE.txt",
+      "sha256": "9da6c9c74987a36c84302982799d17d2f748ba1c1c0c471425716173c1d07649"
+    },
+    {
+      "path": "staticphp/libs/libiconv_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libiconv_LICENSE.txt",
+      "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95"
+    },
+    {
+      "path": "staticphp/libs/libjpeg_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libjpeg_LICENSE.txt",
+      "sha256": "ba6bceebcba0fdd35488477c2cca8c4632ce82c74dbfbc87d886ce6fc4433579"
+    },
+    {
+      "path": "staticphp/libs/liblz4_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/liblz4_LICENSE.txt",
+      "sha256": "4bc9c403f6b679cc076dee210e0e21c27b4e8f6d3fb43d85364c76657bfaaac5"
+    },
+    {
+      "path": "staticphp/libs/libpng_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libpng_LICENSE.txt",
+      "sha256": "bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526"
+    },
+    {
+      "path": "staticphp/libs/libsodium_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libsodium_LICENSE.txt",
+      "sha256": "508a76d186356c0dd807a670ef510964f8724557024796a2c426c6c0e19ab683"
+    },
+    {
+      "path": "staticphp/libs/libssh2_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libssh2_LICENSE.txt",
+      "sha256": "f7f9633cf9ff2f1333f3d7ce46973a8716a4d2a2815ad56f30d437d5fea7bafe"
+    },
+    {
+      "path": "staticphp/libs/libunistring_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libunistring_LICENSE.txt",
+      "sha256": "a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c"
+    },
+    {
+      "path": "staticphp/libs/libwebp_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libwebp_LICENSE.txt",
+      "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf"
+    },
+    {
+      "path": "staticphp/libs/libxml2_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libxml2_LICENSE.txt",
+      "sha256": "5d4873884a890122a4b9b20ad56ac6f7da1d796a5bfcf04a427970ac96217626"
+    },
+    {
+      "path": "staticphp/libs/libxslt_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libxslt_LICENSE.txt",
+      "sha256": "7e48e290b6bfccc2ec1b297023a1d77f2fd87417f71fbb9f50aabef40a851819"
+    },
+    {
+      "path": "staticphp/libs/libzip_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/libzip_LICENSE.txt",
+      "sha256": "84a3444c82344fe8e6e13e5745a3e74dc13abd714d307aa0eb41ae26e51f9ae7"
+    },
+    {
+      "path": "staticphp/libs/llvm-compiler-rt_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/llvm-compiler-rt_LICENSE.txt",
+      "sha256": "1a8f1058753f1ba890de984e48f0242a3a5c29a6a8f2ed9fd813f36985387e8d"
+    },
+    {
+      "path": "staticphp/libs/ncurses_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/ncurses_LICENSE.txt",
+      "sha256": "708999f95527e1ffa670c6fce288c6c600cb477dd04afcc1171422b3dd4ee226"
+    },
+    {
+      "path": "staticphp/libs/nghttp2_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/nghttp2_LICENSE.txt",
+      "sha256": "6b94f3abc1aabd0c72a7c7d92a77f79dda7c8a0cb3df839a97890b4116a2de2a"
+    },
+    {
+      "path": "staticphp/libs/nghttp3_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/nghttp3_LICENSE.txt",
+      "sha256": "58cc3fc8c6d6cb2485ab35eb5918e849b5bf1e56522974e106d7a39a88d61dcd"
+    },
+    {
+      "path": "staticphp/libs/ngtcp2_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/ngtcp2_LICENSE.txt",
+      "sha256": "542dd526d2ea23565f0571cc68df6f05ed11248a90ff0f32de19d8ba589db513"
+    },
+    {
+      "path": "staticphp/libs/onig_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/onig_LICENSE.txt",
+      "sha256": "70ba5469ea0bab6e18a32d7009068f996503168d27be57747e08da34337ff26f"
+    },
+    {
+      "path": "staticphp/libs/openssl_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/openssl_LICENSE.txt",
+      "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a"
+    },
+    {
+      "path": "staticphp/libs/php-src_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/php-src_LICENSE.txt",
+      "sha256": "b42e4df5e50e6ecda1047d503d6d91d71032d09ed1027ba1ef29eed26f890c5a"
+    },
+    {
+      "path": "staticphp/libs/postgresql_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/postgresql_LICENSE.txt",
+      "sha256": "3d6af92ff8a4c2cdf69afb1cf44edea727922f5cd0cf8b5f72b11cdecac8fdfd"
+    },
+    {
+      "path": "staticphp/libs/sqlite_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/sqlite_LICENSE.txt",
+      "sha256": "9c6479123f32a1ed50d9a0af203dfe8972e65035b0cdeef436b5f8d0924517fe"
+    },
+    {
+      "path": "staticphp/libs/xz_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/xz_LICENSE.txt",
+      "sha256": "616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8"
+    },
+    {
+      "path": "staticphp/libs/zlib_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/zlib_LICENSE.txt",
+      "sha256": "73be3aac4576e17468a4315d385a8387e1c898dbc96de4e55dae04b012eb2b35"
+    },
+    {
+      "path": "staticphp/libs/zstd_LICENSE.txt",
+      "source": "https://dl.static-php.dev/v3/php-bin/common/license/zstd_LICENSE.txt",
+      "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8"
+    },
+    {
+      "path": "staticphp/libs/gmp/COPYING",
+      "source": "https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz#gmp-6.3.0/COPYING",
+      "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903"
+    },
+    {
+      "path": "staticphp/libs/gmp/COPYING.LESSERv3",
+      "source": "https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz#gmp-6.3.0/COPYING.LESSERv3",
+      "sha256": "a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c"
+    },
+    {
+      "path": "staticphp/libs/gmp/COPYINGv2",
+      "source": "https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz#gmp-6.3.0/COPYINGv2",
+      "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643"
+    },
+    {
+      "path": "staticphp/libs/gmp/COPYINGv3",
+      "source": "https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz#gmp-6.3.0/COPYINGv3",
+      "sha256": "e6037104443f9a7829b2aa7c5370d0789a7bda3ca65a0b904cdc0c2e285d9195"
+    },
+    {
+      "path": "staticphp/libs/libargon2_LICENSE.txt",
+      "source": "https://raw.githubusercontent.com/static-php/phc-winner-argon2/861b3bc72645b341cced7d2d3143bde9131aad25/LICENSE",
+      "sha256": "ac36638bcfcedb75441a5daeeaf4ef75b565911712583c272830e9fa7fddb590"
+    },
+    {
+      "path": "staticphp/libs/musl_COPYRIGHT.txt",
+      "source": "https://musl.libc.org/releases/musl-1.2.6.tar.gz#musl-1.2.6/COPYRIGHT",
+      "sha256": "b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b"
+    },
+    {
+      "path": "staticphp/libs/libunwind_LICENSE.txt",
+      "source": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-19.1.0/libunwind/LICENSE.TXT",
+      "sha256": "b5efebcaca80879234098e52d1725e6d9eb8fb96a19fce625d39184b705f7b6d"
+    },
+    {
+      "path": "composer/doctrine/deprecations/LICENSE",
+      "source": "https://api.github.com/repos/doctrine/deprecations/zipball/d2e16653a734c8784c1851ad68b02f997b53ca82#doctrine-deprecations-d2e1665/LICENSE",
+      "sha256": "fab123d96d6e51e89e46358eb3578d1f3c72b794b9bdf2f0a9ff94d799721b6d"
+    },
+    {
+      "path": "composer/fidry/cpu-core-counter/LICENSE.md",
+      "source": "https://api.github.com/repos/theofidry/cpu-core-counter/zipball/89ae8704b52a5a762789503878ed632fc172b3cc#theofidry-cpu-core-counter-89ae870/LICENSE.md",
+      "sha256": "cdfb6ec3ac1800c006d6c91ec1da73f83e9decbd643aceb33396321a9e3bfc22"
+    },
+    {
+      "path": "composer/helgesverre/toon/LICENSE",
+      "source": "https://api.github.com/repos/HelgeSverre/toon-php/zipball/6c9163b174fb77f31e64bd9840d428b6691964fc#HelgeSverre-toon-php-6c9163b/LICENSE",
+      "sha256": "a65a537295910b776a8b2edb2e7410c3b0e975ca6388994e032c4d1842b4952d"
+    },
+    {
+      "path": "composer/nikic/php-parser/LICENSE",
+      "source": "https://api.github.com/repos/nikic/PHP-Parser/zipball/95d3450d7b8421795182fb4e310aa3c949423fa7#nikic-PHP-Parser-95d3450/LICENSE",
+      "sha256": "dd859e107fac9f87a4413ab8c3c96f0f1611a17f596a2db562a5a4f4904c1e97"
+    },
+    {
+      "path": "composer/phpdocumentor/reflection-common/LICENSE",
+      "source": "https://api.github.com/repos/phpDocumentor/ReflectionCommon/zipball/ee15a5a2022c8383906b225055e9496a6a5e6e3b#phpDocumentor-ReflectionCommon-ee15a5a/LICENSE",
+      "sha256": "6f9a55142e7e125ae29a8975bf704ee0f4fc6a924af26b826ee3f27ec8f69fdc"
+    },
+    {
+      "path": "composer/phpdocumentor/reflection-docblock/LICENSE",
+      "source": "https://api.github.com/repos/phpDocumentor/ReflectionDocBlock/zipball/7bae67520aa9f5ecc506d646810bd40d9da54582#phpDocumentor-ReflectionDocBlock-7bae675/LICENSE",
+      "sha256": "06063317b326f364bd17ebb74e8a329aa65d053355815651d32f3d38372a1b42"
+    },
+    {
+      "path": "composer/phpdocumentor/type-resolver/LICENSE",
+      "source": "https://api.github.com/repos/phpDocumentor/TypeResolver/zipball/9c80abdc54a571f4d7ab5edd7a9e54115a2568f6#phpDocumentor-TypeResolver-9c80abd/LICENSE",
+      "sha256": "06063317b326f364bd17ebb74e8a329aa65d053355815651d32f3d38372a1b42"
+    },
+    {
+      "path": "composer/phpstan/phpdoc-parser/LICENSE",
+      "source": "https://api.github.com/repos/phpstan/phpdoc-parser/zipball/1bc0488cf416c438c4b2194bebf57840f16c1eb6#phpstan-phpdoc-parser-1bc0488/LICENSE",
+      "sha256": "f9e4f43eb1c32f7c4f5bcdb0860de5ba71712c3c1547eeb0d1e4b3c43313ec81"
+    },
+    {
+      "path": "composer/psr/simple-cache/LICENSE.md",
+      "source": "https://api.github.com/repos/php-fig/simple-cache/zipball/764e0b3939f5ca87cb904f570ef9be2d78a07865#php-fig-simple-cache-764e0b3/LICENSE.md",
+      "sha256": "9d7269855b25e36b54461c029260a56c97499a647117ea37f4c5cdfc956a7f8b"
+    },
+    {
+      "path": "composer/symfony/polyfill-iconv/LICENSE",
+      "source": "https://api.github.com/repos/symfony/polyfill-iconv/zipball/254724d95fe01b679cd97d88786e9623ee00bfb7#symfony-polyfill-iconv-254724d/LICENSE",
+      "sha256": "eaa5d6e59ff1d5322ae36d3ab9124460df72d2d0c8af60a99222e8a90dcbdf31"
+    },
+    {
+      "path": "composer/symfony/polyfill-intl-grapheme/LICENSE",
+      "source": "https://api.github.com/repos/symfony/polyfill-intl-grapheme/zipball/68f4e4ee12c3f5195dc32ba01e9a2fb56c998ea9#symfony-polyfill-intl-grapheme-68f4e4e/LICENSE",
+      "sha256": "eaa5d6e59ff1d5322ae36d3ab9124460df72d2d0c8af60a99222e8a90dcbdf31"
+    },
+    {
+      "path": "composer/symfony/polyfill-intl-normalizer/LICENSE",
+      "source": "https://api.github.com/repos/symfony/polyfill-intl-normalizer/zipball/ebd57ccc7edb93d632e184efbe7693d2517bab3b#symfony-polyfill-intl-normalizer-ebd57cc/LICENSE",
+      "sha256": "eaa5d6e59ff1d5322ae36d3ab9124460df72d2d0c8af60a99222e8a90dcbdf31"
+    },
+    {
+      "path": "composer/symfony/polyfill-mbstring/LICENSE",
+      "source": "https://api.github.com/repos/symfony/polyfill-mbstring/zipball/405fab322b57b5de45db8af1b1ef00d2190c8637#symfony-polyfill-mbstring-405fab3/LICENSE",
+      "sha256": "eaa5d6e59ff1d5322ae36d3ab9124460df72d2d0c8af60a99222e8a90dcbdf31"
+    },
+    {
+      "path": "composer/symfony/polyfill-php72/LICENSE",
+      "source": "https://api.github.com/repos/symfony/polyfill-php72/zipball/fa2ae56c44f03bed91a39bfc9822e31e7c5c38ce#symfony-polyfill-php72-fa2ae56/LICENSE",
+      "sha256": "eaa5d6e59ff1d5322ae36d3ab9124460df72d2d0c8af60a99222e8a90dcbdf31"
+    },
+    {
+      "path": "composer/voku/agent-edit/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-edit/zipball/26bb73290e33c7a2e48e5b78f80df7d4f9c577a8#voku-agent-edit-26bb732/LICENSE",
+      "sha256": "0976c110d52ce586d4f90feaf24eb9a24f1cfdb70ecf5e377771553a63e1e959"
+    },
+    {
+      "path": "composer/voku/agent-graph/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-graph/zipball/91eef54a689992ac45328c4a99c67cee720d26e1#voku-agent-graph-91eef54/LICENSE",
+      "sha256": "0976c110d52ce586d4f90feaf24eb9a24f1cfdb70ecf5e377771553a63e1e959"
+    },
+    {
+      "path": "composer/voku/agent-kanban/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-kanban/zipball/5535db57e3211bc407c38974f2a24b6ee3d21754#voku-agent-kanban-5535db5/LICENSE",
+      "sha256": "0976c110d52ce586d4f90feaf24eb9a24f1cfdb70ecf5e377771553a63e1e959"
+    },
+    {
+      "path": "composer/voku/agent-learning/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-learning/zipball/258a427e0bff0e6ff957937edc9188a63cd42ece#voku-agent-learning-258a427/LICENSE",
+      "sha256": "0976c110d52ce586d4f90feaf24eb9a24f1cfdb70ecf5e377771553a63e1e959"
+    },
+    {
+      "path": "composer/voku/agent-loop/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-loop/zipball/f39e104bd883283deb0d335d6af41f88f4665217#voku-agent-loop-f39e104/LICENSE",
+      "sha256": "0976c110d52ce586d4f90feaf24eb9a24f1cfdb70ecf5e377771553a63e1e959"
+    },
+    {
+      "path": "composer/voku/agent-map/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-map/zipball/e31e28a7fd64f2617079925e46d58f196a65537d#voku-agent-map-e31e28a/LICENSE",
+      "sha256": "2e8c61ff62bf9c29f9ffbaa07aee34dd20deaf6de985e65c8a2d3297e8fce03b"
+    },
+    {
+      "path": "composer/voku/agent-recall-compiler/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-recall-compiler/zipball/8b598e1b50989175999eab382238afe8026fa5d6#voku-agent-recall-compiler-8b598e1/LICENSE",
+      "sha256": "0976c110d52ce586d4f90feaf24eb9a24f1cfdb70ecf5e377771553a63e1e959"
+    },
+    {
+      "path": "composer/voku/agent-session/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-session/zipball/30ddbd77b59c63e74969cf596d8bbd5523fd87e8#voku-agent-session-30ddbd7/LICENSE",
+      "sha256": "0976c110d52ce586d4f90feaf24eb9a24f1cfdb70ecf5e377771553a63e1e959"
+    },
+    {
+      "path": "composer/voku/agent-skills/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-skills/zipball/c5d665ad7263911b99d7a8789e9819dfe949dfa5#voku-agent-skills-c5d665a/LICENSE",
+      "sha256": "3e26528c3058cfa91aa98c2db65783ec4cfb3a99f97e2f154bda01ddc9e465b5"
+    },
+    {
+      "path": "composer/voku/portable-ascii/LICENSE.txt",
+      "source": "https://api.github.com/repos/voku/portable-ascii/zipball/4a9461d70717925e7b374f7a50dd0398afdac64a#voku-portable-ascii-4a9461d/LICENSE.txt",
+      "sha256": "e564345a249cd6664d20956857126d364d95f7b4f0f6cf542711a2c14570c97c"
+    },
+    {
+      "path": "composer/voku/portable-ascii-mapping-data/LICENSE.txt",
+      "source": "https://api.github.com/repos/voku/portable-ascii-mapping-data/zipball/8ad385f78df1d590611a0c5e58d29e0b4fb96f3c#voku-portable-ascii-mapping-data-8ad385f/LICENSE.txt",
+      "sha256": "e564345a249cd6664d20956857126d364d95f7b4f0f6cf542711a2c14570c97c"
+    },
+    {
+      "path": "composer/voku/portable-ascii-mapping-data/NOTICE",
+      "source": "https://api.github.com/repos/voku/portable-ascii-mapping-data/zipball/8ad385f78df1d590611a0c5e58d29e0b4fb96f3c#voku-portable-ascii-mapping-data-8ad385f/NOTICE",
+      "sha256": "2e3d2b138141368119495b178c32952680bc730df63fa2bc5cb722c58d99ed02"
+    },
+    {
+      "path": "composer/voku/portable-utf8/LICENSE-APACHE",
+      "source": "https://api.github.com/repos/voku/portable-utf8/zipball/bff1484676f1ddf8045da6468a6892d894e996af#voku-portable-utf8-bff1484/LICENSE-APACHE",
+      "sha256": "760370e7281a6c531328c1f0caaa7cedbb0777eeba6b29894e3cb78ed5b5ed85"
+    },
+    {
+      "path": "composer/voku/portable-utf8/LICENSE-GPL",
+      "source": "https://api.github.com/repos/voku/portable-utf8/zipball/bff1484676f1ddf8045da6468a6892d894e996af#voku-portable-utf8-bff1484/LICENSE-GPL",
+      "sha256": "3a096c473f741dc05fe9a128632922badc56ea6e9f496be6a2fee2c355b9b475"
+    },
+    {
+      "path": "composer/voku/portable-utf8-emoji-data/LICENSE-APACHE",
+      "source": "https://api.github.com/repos/voku/portable-utf8-emoji-data/zipball/5cd35a19a013db191ae28d44f0e0c86b1a84deeb#voku-portable-utf8-emoji-data-5cd35a1/LICENSE-APACHE",
+      "sha256": "760370e7281a6c531328c1f0caaa7cedbb0777eeba6b29894e3cb78ed5b5ed85"
+    },
+    {
+      "path": "composer/voku/portable-utf8-emoji-data/LICENSE-GPL",
+      "source": "https://api.github.com/repos/voku/portable-utf8-emoji-data/zipball/5cd35a19a013db191ae28d44f0e0c86b1a84deeb#voku-portable-utf8-emoji-data-5cd35a1/LICENSE-GPL",
+      "sha256": "3a096c473f741dc05fe9a128632922badc56ea6e9f496be6a2fee2c355b9b475"
+    },
+    {
+      "path": "composer/voku/portable-utf8-emoji-data/NOTICE",
+      "source": "https://api.github.com/repos/voku/portable-utf8-emoji-data/zipball/5cd35a19a013db191ae28d44f0e0c86b1a84deeb#voku-portable-utf8-emoji-data-5cd35a1/NOTICE",
+      "sha256": "7fea4d83e72531e3d2a1539520d8258bc1f625797f24a8839bc6f65f43387123"
+    },
+    {
+      "path": "composer/voku/simple-cache/LICENSE",
+      "source": "https://api.github.com/repos/voku/simple-cache/zipball/a40e7b658fdef2d743b9ad432efb0b589ee5a67b#voku-simple-cache-a40e7b6/LICENSE",
+      "sha256": "5e7a771c0106a5b8ce2a2ebfc8d9beba566b0b867a854771b584bf85b143f32e"
+    },
+    {
+      "path": "composer/voku/simple-php-code-parser/LICENSE",
+      "source": "https://api.github.com/repos/voku/Simple-PHP-Code-Parser/zipball/4b11201bf0303296aed0e00a97faac1cce93add4#voku-Simple-PHP-Code-Parser-4b11201/LICENSE",
+      "sha256": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"
+    },
+    {
+      "path": "composer/voku/stop-words/LICENSE",
+      "source": "https://api.github.com/repos/voku/stop-words/zipball/fd9fd4138ee6a465a3d8a704a795c5c5ed967298#voku-stop-words-fd9fd41/LICENSE",
+      "sha256": "d4a278ff3954b0e993d6df67f6267798828ec8ef610c4f80777bd979bd7d7ad5"
+    },
+    {
+      "path": "composer/webmozart/assert/LICENSE",
+      "source": "https://api.github.com/repos/webmozarts/assert/zipball/b0d359fa709f74e89a1bd1e83c502aed6209f4eb#webmozarts-assert-b0d359f/LICENSE",
+      "sha256": "5f82f5e664e8683e3d97d3bec6f74620b9d0a4d8669f9e617da96bce8767d4d3"
+    },
+    {
+      "path": "native/blood/LICENSE",
+      "source": "https://raw.githubusercontent.com/anomalyco/blood/b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3/LICENSE",
+      "sha256": "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
+    },
+    {
+      "path": "native/blood/THIRD-PARTY-NOTICES.md",
+      "source": "https://raw.githubusercontent.com/anomalyco/blood/b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3/THIRD-PARTY-NOTICES.md",
+      "sha256": "0920dac6e3c806e9d752e8ce3a78fa1b67db77ad0dd921880f85cd349963d9d5"
+    },
+    {
+      "path": "native/blood/UNICODE-LICENSE.txt",
+      "source": "https://raw.githubusercontent.com/anomalyco/blood/b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3/UNICODE-LICENSE.txt",
+      "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+    },
+    {
+      "path": "native/wgpu-native/LICENSE.MIT",
+      "source": "https://raw.githubusercontent.com/gfx-rs/wgpu-native/v29.0.1.1/LICENSE.MIT",
+      "sha256": "c7fea58d1cfe49634cd92e54fc10a9d871f4b275321a4cd8c09e449122caaeb4"
+    },
+    {
+      "path": "native/wgpu-native/LICENSE.APACHE",
+      "source": "https://raw.githubusercontent.com/gfx-rs/wgpu-native/v29.0.1.1/LICENSE.APACHE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+    },
+    {
+      "path": "native/wgpu-native/Cargo.lock",
+      "source": "https://raw.githubusercontent.com/gfx-rs/wgpu-native/v29.0.1.1/Cargo.lock",
+      "sha256": "9f780c3e7e792c19ae22e708cf899eb177b5696c9ab61215c6ae235adcecbdb0"
+    },
+    {
+      "path": "native/wgpu-native/crates/aho-corasick-1.1.4/COPYING",
+      "source": "https://static.crates.io/crates/aho-corasick/aho-corasick-1.1.4.crate#COPYING",
+      "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+    },
+    {
+      "path": "native/wgpu-native/crates/aho-corasick-1.1.4/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/aho-corasick/aho-corasick-1.1.4.crate#LICENSE-MIT",
+      "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+    },
+    {
+      "path": "native/wgpu-native/crates/aho-corasick-1.1.4/UNLICENSE",
+      "source": "https://static.crates.io/crates/aho-corasick/aho-corasick-1.1.4.crate#UNLICENSE",
+      "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+    },
+    {
+      "path": "native/wgpu-native/crates/allocator-api2-0.2.21/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/allocator-api2/allocator-api2-0.2.21.crate#LICENSE-APACHE",
+      "sha256": "20fe7b00e904ed690e3b9fd6073784d3fc428141dbd10b81c01fd143d0797f58"
+    },
+    {
+      "path": "native/wgpu-native/crates/allocator-api2-0.2.21/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/allocator-api2/allocator-api2-0.2.21.crate#LICENSE-MIT",
+      "sha256": "36516aefdc84c5d5a1e7485425913a22dbda69eb1930c5e84d6ae4972b5194b9"
+    },
+    {
+      "path": "native/wgpu-native/crates/android_system_properties-0.1.5/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/android_system_properties/android_system_properties-0.1.5.crate#LICENSE-APACHE",
+      "sha256": "216486f29671a4262efe32af6d84a75bef398127f8c5f369b5c8305983887a06"
+    },
+    {
+      "path": "native/wgpu-native/crates/android_system_properties-0.1.5/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/android_system_properties/android_system_properties-0.1.5.crate#LICENSE-MIT",
+      "sha256": "80f275e90d799911ed3830a7f242a2ef5a4ade2092fe0aa07bfb2d2cf2f2b95e"
+    },
+    {
+      "path": "native/wgpu-native/crates/arrayvec-0.7.7/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/arrayvec/arrayvec-0.7.7.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/arrayvec-0.7.7/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/arrayvec/arrayvec-0.7.7.crate#LICENSE-MIT",
+      "sha256": "4da95ec4ecb65b738d470b7d762894ad9c97da93e6cbfb18b570fc2c96f4b871"
+    },
+    {
+      "path": "native/wgpu-native/crates/ash-0.38.0+1.3.281/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/ash/ash-0.38.0+1.3.281.crate#LICENSE-APACHE",
+      "sha256": "0e8a410375e1ee5c75c6198b08b534fec6e5edef766cf971bab4a404542636ab"
+    },
+    {
+      "path": "native/wgpu-native/crates/ash-0.38.0+1.3.281/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/ash/ash-0.38.0+1.3.281.crate#LICENSE-MIT",
+      "sha256": "c733ccf8ab25df175a63d9d844677b98e3a5ab8f8de1c1616087e6868a7f948e"
+    },
+    {
+      "path": "native/wgpu-native/crates/autocfg-1.5.1/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/autocfg/autocfg-1.5.1.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/autocfg-1.5.1/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/autocfg/autocfg-1.5.1.crate#LICENSE-MIT",
+      "sha256": "27995d58ad5c1145c1a8cd86244ce844886958a35eb2b78c6b772748669999ac"
+    },
+    {
+      "path": "native/wgpu-native/crates/bindgen-0.72.1/LICENSE",
+      "source": "https://static.crates.io/crates/bindgen/bindgen-0.72.1.crate#LICENSE",
+      "sha256": "c23953d9deb0a3312dbeaf6c128a657f3591acee45067612fa68405eaa4525db"
+    },
+    {
+      "path": "native/wgpu-native/crates/bit-set-0.9.1/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/bit-set/bit-set-0.9.1.crate#LICENSE-APACHE",
+      "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+    },
+    {
+      "path": "native/wgpu-native/crates/bit-set-0.9.1/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/bit-set/bit-set-0.9.1.crate#LICENSE-MIT",
+      "sha256": "6b56ddc7cd80419e5e22e075f2252d720f6cbe17e3e2c17383095ee2712bcffa"
+    },
+    {
+      "path": "native/wgpu-native/crates/bit-vec-0.9.1/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/bit-vec/bit-vec-0.9.1.crate#LICENSE-APACHE",
+      "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+    },
+    {
+      "path": "native/wgpu-native/crates/bit-vec-0.9.1/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/bit-vec/bit-vec-0.9.1.crate#LICENSE-MIT",
+      "sha256": "f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7"
+    },
+    {
+      "path": "native/wgpu-native/crates/bitflags-2.13.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/bitflags/bitflags-2.13.0.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/bitflags-2.13.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/bitflags/bitflags-2.13.0.crate#LICENSE-MIT",
+      "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    },
+    {
+      "path": "native/wgpu-native/crates/block2-0.6.2/LICENSE.md",
+      "source": "https://raw.githubusercontent.com/madsmtm/objc2/b4167b582b2f75f9a1be75495c41b765344fd03c/LICENSE.md",
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "path": "native/wgpu-native/crates/bumpalo-3.20.3/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/bumpalo/bumpalo-3.20.3.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/bumpalo-3.20.3/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/bumpalo/bumpalo-3.20.3.crate#LICENSE-MIT",
+      "sha256": "65f94e99ddaf4f5d1782a6dae23f35d4293a9a01444a13135a6887017d353cee"
+    },
+    {
+      "path": "native/wgpu-native/crates/bytemuck-1.25.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/bytemuck/bytemuck-1.25.0.crate#LICENSE-APACHE",
+      "sha256": "e3ba223bb1423f0aad8c3dfce0fe3148db48926d41e6fbc3afbbf5ff9e1c89cb"
+    },
+    {
+      "path": "native/wgpu-native/crates/bytemuck-1.25.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/bytemuck/bytemuck-1.25.0.crate#LICENSE-MIT",
+      "sha256": "9df9ba60a11af705f2e451b53762686e615d86f76b169cf075c3237730dbd7e2"
+    },
+    {
+      "path": "native/wgpu-native/crates/bytemuck-1.25.0/LICENSE-ZLIB",
+      "source": "https://static.crates.io/crates/bytemuck/bytemuck-1.25.0.crate#LICENSE-ZLIB",
+      "sha256": "84b34dd7608f7fb9b17bd588a6bf392bf7de504e2716f024a77d89f1b145a151"
+    },
+    {
+      "path": "native/wgpu-native/crates/bytemuck_derive-1.10.2/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/bytemuck_derive/bytemuck_derive-1.10.2.crate#LICENSE-APACHE",
+      "sha256": "e3ba223bb1423f0aad8c3dfce0fe3148db48926d41e6fbc3afbbf5ff9e1c89cb"
+    },
+    {
+      "path": "native/wgpu-native/crates/bytemuck_derive-1.10.2/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/bytemuck_derive/bytemuck_derive-1.10.2.crate#LICENSE-MIT",
+      "sha256": "9df9ba60a11af705f2e451b53762686e615d86f76b169cf075c3237730dbd7e2"
+    },
+    {
+      "path": "native/wgpu-native/crates/bytemuck_derive-1.10.2/LICENSE-ZLIB",
+      "source": "https://static.crates.io/crates/bytemuck_derive/bytemuck_derive-1.10.2.crate#LICENSE-ZLIB",
+      "sha256": "84b34dd7608f7fb9b17bd588a6bf392bf7de504e2716f024a77d89f1b145a151"
+    },
+    {
+      "path": "native/wgpu-native/crates/cexpr-0.6.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/cexpr/cexpr-0.6.0.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/cexpr-0.6.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/cexpr/cexpr-0.6.0.crate#LICENSE-MIT",
+      "sha256": "d9771b8c6cf4426d3846de54c1febe20907f1eeadf7adfb5ade89a83bd9ea77f"
+    },
+    {
+      "path": "native/wgpu-native/crates/cfg-if-1.0.4/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.4.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/cfg-if-1.0.4/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.4.crate#LICENSE-MIT",
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    {
+      "path": "native/wgpu-native/crates/cfg_aliases-0.2.1/LICENSE",
+      "source": "https://static.crates.io/crates/cfg_aliases/cfg_aliases-0.2.1.crate#LICENSE",
+      "sha256": "31b94860253d8ec7b4529f51901044d3b459d6292d996504a36b1bae3a36a812"
+    },
+    {
+      "path": "native/wgpu-native/crates/cfg_aliases-0.2.1/NOTICES.md",
+      "source": "https://static.crates.io/crates/cfg_aliases/cfg_aliases-0.2.1.crate#NOTICES.md",
+      "sha256": "1e2b7ade3fb228130408b9990cae6a7618eb314c75aa0b164bfe485d9d9756ee"
+    },
+    {
+      "path": "native/wgpu-native/crates/clang-sys-1.8.1/LICENSE.txt",
+      "source": "https://static.crates.io/crates/clang-sys/clang-sys-1.8.1.crate#LICENSE.txt",
+      "sha256": "3ddf9be5c28fe27dad143a5dc76eea25222ad1dd68934a047064e56ed2fa40c5"
+    },
+    {
+      "path": "native/wgpu-native/crates/codespan-reporting-0.13.1/LICENSE",
+      "source": "https://static.crates.io/crates/codespan-reporting/codespan-reporting-0.13.1.crate#LICENSE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+      "path": "native/wgpu-native/crates/crunchy-0.2.4/LICENSE",
+      "source": "https://static.crates.io/crates/crunchy/crunchy-0.2.4.crate#LICENSE",
+      "sha256": "3eab77734a181b2a2e8418af9004f960f715f04aac4d76a26cf774f63a7b13d1"
+    },
+    {
+      "path": "native/wgpu-native/crates/dispatch2-0.3.1/LICENSE.md",
+      "source": "https://raw.githubusercontent.com/madsmtm/objc2/8852b424193ca41602281b3d7540d7c8ed51e49a/LICENSE.md",
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "path": "native/wgpu-native/crates/dlib-0.5.3/LICENSE.txt",
+      "source": "https://static.crates.io/crates/dlib/dlib-0.5.3.crate#LICENSE.txt",
+      "sha256": "10e5daea68c3ab7da6468ea51860e9d4ac87ea6a9a2d34127beff17b7193b618"
+    },
+    {
+      "path": "native/wgpu-native/crates/document-features-0.2.12/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/document-features/document-features-0.2.12.crate#LICENSE-APACHE",
+      "sha256": "074e6e32c86a4c0ef8b3ed25b721ca23aca83df277cd88106ef7177c354615ff"
+    },
+    {
+      "path": "native/wgpu-native/crates/document-features-0.2.12/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/document-features/document-features-0.2.12.crate#LICENSE-MIT",
+      "sha256": "aa893340d14b9844625be6a50ac644169a01b52f0211cbf81b09e1874c8cd81d"
+    },
+    {
+      "path": "native/wgpu-native/crates/either-1.16.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/either/either-1.16.0.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/either-1.16.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/either/either-1.16.0.crate#LICENSE-MIT",
+      "sha256": "7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545"
+    },
+    {
+      "path": "native/wgpu-native/crates/equivalent-1.0.2/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/equivalent/equivalent-1.0.2.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/equivalent-1.0.2/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/equivalent/equivalent-1.0.2.crate#LICENSE-MIT",
+      "sha256": "7365cc8878a1d7ce155a58c4ca09c3d7a6be413efa5334a80ea842912b669349"
+    },
+    {
+      "path": "native/wgpu-native/crates/fixedbitset-0.5.7/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/fixedbitset/fixedbitset-0.5.7.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/fixedbitset-0.5.7/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/fixedbitset/fixedbitset-0.5.7.crate#LICENSE-MIT",
+      "sha256": "ce592787ff2321feab698a4c612237f4378cc658ebb1d472913e5802cc47afb4"
+    },
+    {
+      "path": "native/wgpu-native/crates/foldhash-0.1.5/LICENSE",
+      "source": "https://static.crates.io/crates/foldhash/foldhash-0.1.5.crate#LICENSE",
+      "sha256": "b1181a40b2a7b25cf66fd01481713bc1005df082c53ef73e851e55071b102744"
+    },
+    {
+      "path": "native/wgpu-native/crates/foldhash-0.2.0/LICENSE",
+      "source": "https://static.crates.io/crates/foldhash/foldhash-0.2.0.crate#LICENSE",
+      "sha256": "b1181a40b2a7b25cf66fd01481713bc1005df082c53ef73e851e55071b102744"
+    },
+    {
+      "path": "native/wgpu-native/crates/futures-core-0.3.32/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/futures-core/futures-core-0.3.32.crate#LICENSE-APACHE",
+      "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+    },
+    {
+      "path": "native/wgpu-native/crates/futures-core-0.3.32/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/futures-core/futures-core-0.3.32.crate#LICENSE-MIT",
+      "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    },
+    {
+      "path": "native/wgpu-native/crates/futures-task-0.3.32/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/futures-task/futures-task-0.3.32.crate#LICENSE-APACHE",
+      "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+    },
+    {
+      "path": "native/wgpu-native/crates/futures-task-0.3.32/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/futures-task/futures-task-0.3.32.crate#LICENSE-MIT",
+      "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    },
+    {
+      "path": "native/wgpu-native/crates/futures-util-0.3.32/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/futures-util/futures-util-0.3.32.crate#LICENSE-APACHE",
+      "sha256": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427"
+    },
+    {
+      "path": "native/wgpu-native/crates/futures-util-0.3.32/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/futures-util/futures-util-0.3.32.crate#LICENSE-MIT",
+      "sha256": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    },
+    {
+      "path": "native/wgpu-native/crates/gl_generator-0.14.0/LICENSE",
+      "source": "https://raw.githubusercontent.com/brendanzab/gl-rs/ea503e8d5fb6d73c6030e6191ce738cd3bf3433e/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "native/wgpu-native/crates/glob-0.3.3/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/glob/glob-0.3.3.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/glob-0.3.3/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/glob/glob-0.3.3.crate#LICENSE-MIT",
+      "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    },
+    {
+      "path": "native/wgpu-native/crates/glow-0.17.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/glow/glow-0.17.0.crate#LICENSE-APACHE",
+      "sha256": "b8601fc79bdf8d8088f0938bea861ffc63ed0eebbedf25f44ab2cf2e85bd7edc"
+    },
+    {
+      "path": "native/wgpu-native/crates/glow-0.17.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/glow/glow-0.17.0.crate#LICENSE-MIT",
+      "sha256": "cdbd06e25b8c9c5d6019949d2de8123f56d29cee4166396423d2ba8c81700845"
+    },
+    {
+      "path": "native/wgpu-native/crates/glow-0.17.0/LICENSE-ZLIB",
+      "source": "https://static.crates.io/crates/glow/glow-0.17.0.crate#LICENSE-ZLIB",
+      "sha256": "636f644f1e149eb62961657c0e34953681eff64435653912e7bd19992666faa5"
+    },
+    {
+      "path": "native/wgpu-native/crates/glutin_wgl_sys-0.6.1/LICENSE",
+      "source": "https://static.crates.io/crates/glutin_wgl_sys/glutin_wgl_sys-0.6.1.crate#LICENSE",
+      "sha256": "a4445427440043e8ce6fadf7a43fb906cb0d7f6c573a560a9f142cf9f9bf8ff4"
+    },
+    {
+      "path": "native/wgpu-native/crates/gpu-allocator-0.28.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/gpu-allocator/gpu-allocator-0.28.0.crate#LICENSE-APACHE",
+      "sha256": "0178e21322b0e88aa3aeb3146f6a9611bc1f8df6d98bdfb34be28b9dd56a8107"
+    },
+    {
+      "path": "native/wgpu-native/crates/gpu-allocator-0.28.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/gpu-allocator/gpu-allocator-0.28.0.crate#LICENSE-MIT",
+      "sha256": "ad41be6cc6538b29b9346648f41432b5e460bad6be073b5eeaa41320ea2921dc"
+    },
+    {
+      "path": "native/wgpu-native/crates/gpu-descriptor-0.3.2/COPYING",
+      "source": "https://raw.githubusercontent.com/zakarumych/gpu-descriptor/bb28b4e55b742e0ea3e7a0968e7ee6287ba0e06a/COPYING",
+      "sha256": "f72143f7e9d9fb8bd336b139fa22f825a299591c29f2f7338c5566347b137613"
+    },
+    {
+      "path": "native/wgpu-native/crates/gpu-descriptor-types-0.2.0/COPYING",
+      "source": "https://raw.githubusercontent.com/zakarumych/gpu-descriptor/9f2fb9546591322e7b77ee1e79385e01effd85e4/COPYING",
+      "sha256": "f72143f7e9d9fb8bd336b139fa22f825a299591c29f2f7338c5566347b137613"
+    },
+    {
+      "path": "native/wgpu-native/crates/half-2.7.1/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/half/half-2.7.1.crate#LICENSE-APACHE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+    },
+    {
+      "path": "native/wgpu-native/crates/half-2.7.1/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/half/half-2.7.1.crate#LICENSE-MIT",
+      "sha256": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1"
+    },
+    {
+      "path": "native/wgpu-native/crates/hashbrown-0.15.5/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/hashbrown/hashbrown-0.15.5.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/hashbrown-0.15.5/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/hashbrown/hashbrown-0.15.5.crate#LICENSE-MIT",
+      "sha256": "ff8f68cb076caf8cefe7a6430d4ac086ce6af2ca8ce2c4e5a2004d4552ef52a2"
+    },
+    {
+      "path": "native/wgpu-native/crates/hashbrown-0.16.1/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/hashbrown/hashbrown-0.16.1.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/hashbrown-0.16.1/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/hashbrown/hashbrown-0.16.1.crate#LICENSE-MIT",
+      "sha256": "ff8f68cb076caf8cefe7a6430d4ac086ce6af2ca8ce2c4e5a2004d4552ef52a2"
+    },
+    {
+      "path": "native/wgpu-native/crates/hashbrown-0.17.1/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/hashbrown/hashbrown-0.17.1.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/hashbrown-0.17.1/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/hashbrown/hashbrown-0.17.1.crate#LICENSE-MIT",
+      "sha256": "ff8f68cb076caf8cefe7a6430d4ac086ce6af2ca8ce2c4e5a2004d4552ef52a2"
+    },
+    {
+      "path": "native/wgpu-native/crates/hexf-parse-0.2.1/CC0-1.0.txt",
+      "source": "https://creativecommons.org/publicdomain/zero/1.0/legalcode.txt",
+      "sha256": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+    },
+    {
+      "path": "native/wgpu-native/crates/indexmap-2.14.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/indexmap/indexmap-2.14.0.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/indexmap-2.14.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/indexmap/indexmap-2.14.0.crate#LICENSE-MIT",
+      "sha256": "ecc269ef87fd38a1d98e30bfac9ba964a9dbd9315c3770fed98d4d7cb5882055"
+    },
+    {
+      "path": "native/wgpu-native/crates/itertools-0.13.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/itertools/itertools-0.13.0.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/itertools-0.13.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/itertools/itertools-0.13.0.crate#LICENSE-MIT",
+      "sha256": "7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545"
+    },
+    {
+      "path": "native/wgpu-native/crates/jni-sys-0.3.1/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/jni-sys/jni-sys-0.3.1.crate#LICENSE-APACHE",
+      "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    },
+    {
+      "path": "native/wgpu-native/crates/jni-sys-0.3.1/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/jni-sys/jni-sys-0.3.1.crate#LICENSE-MIT",
+      "sha256": "1d85bd754b04ceec93e98e890edd1fa3c6a22e81bcb32135806beeccefa51cd1"
+    },
+    {
+      "path": "native/wgpu-native/crates/jni-sys-0.4.1/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/jni-sys/jni-sys-0.4.1.crate#LICENSE-APACHE",
+      "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    },
+    {
+      "path": "native/wgpu-native/crates/jni-sys-0.4.1/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/jni-sys/jni-sys-0.4.1.crate#LICENSE-MIT",
+      "sha256": "1d85bd754b04ceec93e98e890edd1fa3c6a22e81bcb32135806beeccefa51cd1"
+    },
+    {
+      "path": "native/wgpu-native/crates/jni-sys-macros-0.4.1/LICENSE-MIT",
+      "source": "https://raw.githubusercontent.com/jni-rs/jni-sys/64d77b7a5f119d7b55b4e2c169a4668067ff59e6/LICENSE-MIT",
+      "sha256": "1d85bd754b04ceec93e98e890edd1fa3c6a22e81bcb32135806beeccefa51cd1"
+    },
+    {
+      "path": "native/wgpu-native/crates/jni-sys-macros-0.4.1/LICENSE-APACHE",
+      "source": "https://raw.githubusercontent.com/jni-rs/jni-sys/64d77b7a5f119d7b55b4e2c169a4668067ff59e6/LICENSE-APACHE",
+      "sha256": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08"
+    },
+    {
+      "path": "native/wgpu-native/crates/js-sys-0.3.102/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/js-sys/js-sys-0.3.102.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/js-sys-0.3.102/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/js-sys/js-sys-0.3.102.crate#LICENSE-MIT",
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    {
+      "path": "native/wgpu-native/crates/khronos-egl-6.0.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/khronos-egl/khronos-egl-6.0.0.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/khronos-egl-6.0.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/khronos-egl/khronos-egl-6.0.0.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/khronos_api-3.1.0/LICENSE",
+      "source": "https://raw.githubusercontent.com/brendanzab/gl-rs/f150967b1c44ae888e6676f93f639ebc82771bdc/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "native/wgpu-native/crates/libc-0.2.186/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/libc/libc-0.2.186.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/libc-0.2.186/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/libc/libc-0.2.186.crate#LICENSE-MIT",
+      "sha256": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e"
+    },
+    {
+      "path": "native/wgpu-native/crates/libloading-0.8.9/LICENSE",
+      "source": "https://static.crates.io/crates/libloading/libloading-0.8.9.crate#LICENSE",
+      "sha256": "b29f8b01452350c20dd1af16ef83b598fea3053578ccc1c7a0ef40e57be2620f"
+    },
+    {
+      "path": "native/wgpu-native/crates/libm-0.2.16/LICENSE.txt",
+      "source": "https://static.crates.io/crates/libm/libm-0.2.16.crate#LICENSE.txt",
+      "sha256": "3823dda7cf046602f4b4e77ec8e227863dc4736037cc85bb33d9f19febe16bb7"
+    },
+    {
+      "path": "native/wgpu-native/crates/litrs-1.0.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/litrs/litrs-1.0.0.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/litrs-1.0.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/litrs/litrs-1.0.0.crate#LICENSE-MIT",
+      "sha256": "7dc1552e88f49132cb358b1b962fc5e79fa42d70bcbb88c526d33e45b8e98036"
+    },
+    {
+      "path": "native/wgpu-native/crates/lock_api-0.4.14/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/lock_api/lock_api-0.4.14.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/lock_api-0.4.14/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/lock_api/lock_api-0.4.14.crate#LICENSE-MIT",
+      "sha256": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+    },
+    {
+      "path": "native/wgpu-native/crates/log-0.4.33/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/log/log-0.4.33.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/log-0.4.33/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/log/log-0.4.33.crate#LICENSE-MIT",
+      "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    },
+    {
+      "path": "native/wgpu-native/crates/macro_rules_attribute-0.2.2/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/macro_rules_attribute/macro_rules_attribute-0.2.2.crate#LICENSE-APACHE",
+      "sha256": "388e98b08de12ba8a9d4575883c8b0386c747cea188ed459380fc58d60da15c9"
+    },
+    {
+      "path": "native/wgpu-native/crates/macro_rules_attribute-0.2.2/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/macro_rules_attribute/macro_rules_attribute-0.2.2.crate#LICENSE-MIT",
+      "sha256": "603fb27ef3266ea516872eefd9ae587746b8c34614a35c0fb24e4e9e0c17e137"
+    },
+    {
+      "path": "native/wgpu-native/crates/macro_rules_attribute-0.2.2/LICENSE-ZLIB",
+      "source": "https://static.crates.io/crates/macro_rules_attribute/macro_rules_attribute-0.2.2.crate#LICENSE-ZLIB",
+      "sha256": "1c41c0e19caa2c20b0adfeb8219b606b21b7c63914aa3ae74ae3e091d7ce09ca"
+    },
+    {
+      "path": "native/wgpu-native/crates/macro_rules_attribute-proc_macro-0.2.2/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/macro_rules_attribute-proc_macro/macro_rules_attribute-proc_macro-0.2.2.crate#LICENSE-APACHE",
+      "sha256": "388e98b08de12ba8a9d4575883c8b0386c747cea188ed459380fc58d60da15c9"
+    },
+    {
+      "path": "native/wgpu-native/crates/macro_rules_attribute-proc_macro-0.2.2/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/macro_rules_attribute-proc_macro/macro_rules_attribute-proc_macro-0.2.2.crate#LICENSE-MIT",
+      "sha256": "603fb27ef3266ea516872eefd9ae587746b8c34614a35c0fb24e4e9e0c17e137"
+    },
+    {
+      "path": "native/wgpu-native/crates/macro_rules_attribute-proc_macro-0.2.2/LICENSE-ZLIB",
+      "source": "https://static.crates.io/crates/macro_rules_attribute-proc_macro/macro_rules_attribute-proc_macro-0.2.2.crate#LICENSE-ZLIB",
+      "sha256": "1c41c0e19caa2c20b0adfeb8219b606b21b7c63914aa3ae74ae3e091d7ce09ca"
+    },
+    {
+      "path": "native/wgpu-native/crates/memchr-2.8.2/COPYING",
+      "source": "https://static.crates.io/crates/memchr/memchr-2.8.2.crate#COPYING",
+      "sha256": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f"
+    },
+    {
+      "path": "native/wgpu-native/crates/memchr-2.8.2/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/memchr/memchr-2.8.2.crate#LICENSE-MIT",
+      "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
+    },
+    {
+      "path": "native/wgpu-native/crates/memchr-2.8.2/UNLICENSE",
+      "source": "https://static.crates.io/crates/memchr/memchr-2.8.2.crate#UNLICENSE",
+      "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+    },
+    {
+      "path": "native/wgpu-native/crates/minimal-lexical-0.2.1/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/minimal-lexical/minimal-lexical-0.2.1.crate#LICENSE-APACHE",
+      "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+    },
+    {
+      "path": "native/wgpu-native/crates/minimal-lexical-0.2.1/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/minimal-lexical/minimal-lexical-0.2.1.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/minimal-lexical-0.2.1/LICENSE.md",
+      "source": "https://static.crates.io/crates/minimal-lexical/minimal-lexical-0.2.1.crate#LICENSE.md",
+      "sha256": "dbe1fff0fb1314b6af94f161511406275cf01c5a32441fbf24528a57a051d599"
+    },
+    {
+      "path": "native/wgpu-native/crates/naga-29.0.3/LICENSE.APACHE",
+      "source": "https://static.crates.io/crates/naga/naga-29.0.3.crate#LICENSE.APACHE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+    },
+    {
+      "path": "native/wgpu-native/crates/naga-29.0.3/LICENSE.MIT",
+      "source": "https://static.crates.io/crates/naga/naga-29.0.3.crate#LICENSE.MIT",
+      "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+    },
+    {
+      "path": "native/wgpu-native/crates/ndk-sys-0.6.0+11769913/LICENSE-MIT",
+      "source": "https://raw.githubusercontent.com/rust-mobile/ndk/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/LICENSE-MIT",
+      "sha256": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1"
+    },
+    {
+      "path": "native/wgpu-native/crates/ndk-sys-0.6.0+11769913/LICENSE-APACHE",
+      "source": "https://raw.githubusercontent.com/rust-mobile/ndk/49bbbba16c58ff63cb8a0ad0eca5a9fb7ecaec25/LICENSE-APACHE",
+      "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    {
+      "path": "native/wgpu-native/crates/nom-7.1.3/LICENSE",
+      "source": "https://static.crates.io/crates/nom/nom-7.1.3.crate#LICENSE",
+      "sha256": "4dbda04344456f09a7a588140455413a9ac59b6b26a1ef7cdf9c800c012d87f0"
+    },
+    {
+      "path": "native/wgpu-native/crates/num-traits-0.2.19/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/num-traits/num-traits-0.2.19.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/num-traits-0.2.19/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/num-traits/num-traits-0.2.19.crate#LICENSE-MIT",
+      "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    },
+    {
+      "path": "native/wgpu-native/crates/objc2-0.6.4/LICENSE.md",
+      "source": "https://raw.githubusercontent.com/madsmtm/objc2/8852b424193ca41602281b3d7540d7c8ed51e49a/LICENSE.md",
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "path": "native/wgpu-native/crates/objc2-core-foundation-0.3.2/LICENSE.md",
+      "source": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "path": "native/wgpu-native/crates/objc2-encode-4.1.0/LICENSE.md",
+      "source": "https://raw.githubusercontent.com/madsmtm/objc2/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md",
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "path": "native/wgpu-native/crates/objc2-foundation-0.3.2/LICENSE.md",
+      "source": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "path": "native/wgpu-native/crates/objc2-metal-0.3.2/LICENSE.md",
+      "source": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "path": "native/wgpu-native/crates/objc2-quartz-core-0.3.2/LICENSE.md",
+      "source": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+      "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+    },
+    {
+      "path": "native/wgpu-native/crates/once_cell-1.21.4/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/once_cell/once_cell-1.21.4.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/once_cell-1.21.4/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/once_cell/once_cell-1.21.4.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/ordered-float-5.3.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/ordered-float/ordered-float-5.3.0.crate#LICENSE-MIT",
+      "sha256": "f7715d38a3fa1b4ac97c5729740752505a39cb92ee83ab5b102aeb5eaa7cdea4"
+    },
+    {
+      "path": "native/wgpu-native/crates/parking_lot-0.12.5/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/parking_lot/parking_lot-0.12.5.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/parking_lot-0.12.5/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/parking_lot/parking_lot-0.12.5.crate#LICENSE-MIT",
+      "sha256": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+    },
+    {
+      "path": "native/wgpu-native/crates/parking_lot_core-0.9.12/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/parking_lot_core/parking_lot_core-0.9.12.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/parking_lot_core-0.9.12/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/parking_lot_core/parking_lot_core-0.9.12.crate#LICENSE-MIT",
+      "sha256": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+    },
+    {
+      "path": "native/wgpu-native/crates/paste-1.0.15/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/paste/paste-1.0.15.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/paste-1.0.15/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/paste/paste-1.0.15.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/petgraph-0.8.3/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/petgraph/petgraph-0.8.3.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/petgraph-0.8.3/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/petgraph/petgraph-0.8.3.crate#LICENSE-MIT",
+      "sha256": "7576269ea71f767b99297934c0b2367532690f8c4badc695edf8e04ab6a1e545"
+    },
+    {
+      "path": "native/wgpu-native/crates/pin-project-lite-0.2.17/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/pin-project-lite/pin-project-lite-0.2.17.crate#LICENSE-APACHE",
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+      "path": "native/wgpu-native/crates/pin-project-lite-0.2.17/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/pin-project-lite/pin-project-lite-0.2.17.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/pkg-config-0.3.33/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/pkg-config/pkg-config-0.3.33.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/pkg-config-0.3.33/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/pkg-config/pkg-config-0.3.33.crate#LICENSE-MIT",
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    {
+      "path": "native/wgpu-native/crates/pp-rs-0.2.1/LICENSE",
+      "source": "https://static.crates.io/crates/pp-rs/pp-rs-0.2.1.crate#LICENSE",
+      "sha256": "f1f86507901c4e35cdf3454a62ef96bc998f9ae9602e47975268655f3510fe29"
+    },
+    {
+      "path": "native/wgpu-native/crates/presser-0.3.1/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/presser/presser-0.3.1.crate#LICENSE-APACHE",
+      "sha256": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90"
+    },
+    {
+      "path": "native/wgpu-native/crates/presser-0.3.1/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/presser/presser-0.3.1.crate#LICENSE-MIT",
+      "sha256": "090a294a492ab2f41388252312a65cf2f0e423330b721a68c6665ac64766753b"
+    },
+    {
+      "path": "native/wgpu-native/crates/prettyplease-0.2.37/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/prettyplease/prettyplease-0.2.37.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/prettyplease-0.2.37/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/prettyplease/prettyplease-0.2.37.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/proc-macro2-1.0.106/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/proc-macro2/proc-macro2-1.0.106.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/proc-macro2-1.0.106/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/proc-macro2/proc-macro2-1.0.106.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/profiling-1.0.18/LICENSE-MIT",
+      "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT",
+      "sha256": "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333"
+    },
+    {
+      "path": "native/wgpu-native/crates/profiling-1.0.18/LICENSE-APACHE",
+      "source": "https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-APACHE",
+      "sha256": "10d30a673cd5e9349bdc02aeb48f14b3386d27d0da32df8f0a555d4aa16aa551"
+    },
+    {
+      "path": "native/wgpu-native/crates/quote-1.0.45/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/quote/quote-1.0.45.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/quote-1.0.45/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/quote/quote-1.0.45.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/range-alloc-0.1.5/LICENSE.APACHE",
+      "source": "https://static.crates.io/crates/range-alloc/range-alloc-0.1.5.crate#LICENSE.APACHE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+    },
+    {
+      "path": "native/wgpu-native/crates/range-alloc-0.1.5/LICENSE.MIT",
+      "source": "https://static.crates.io/crates/range-alloc/range-alloc-0.1.5.crate#LICENSE.MIT",
+      "sha256": "ba00052102ed87948bb8822d6e1c496260c83042887b22bb5caad922ec025a60"
+    },
+    {
+      "path": "native/wgpu-native/crates/raw-window-handle-0.6.2/LICENSE-APACHE.md",
+      "source": "https://static.crates.io/crates/raw-window-handle/raw-window-handle-0.6.2.crate#LICENSE-APACHE.md",
+      "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    {
+      "path": "native/wgpu-native/crates/raw-window-handle-0.6.2/LICENSE-MIT.md",
+      "source": "https://static.crates.io/crates/raw-window-handle/raw-window-handle-0.6.2.crate#LICENSE-MIT.md",
+      "sha256": "9c5a80639a57c1c945570e7ebbca0706305849ce3c098021325cca9db2f7acc4"
+    },
+    {
+      "path": "native/wgpu-native/crates/raw-window-handle-0.6.2/LICENSE-ZLIB.md",
+      "source": "https://static.crates.io/crates/raw-window-handle/raw-window-handle-0.6.2.crate#LICENSE-ZLIB.md",
+      "sha256": "ae895c8576e682f310fb70d93d9f99b1dd82872094c54a8f6cdfe2ca5c2d6ecb"
+    },
+    {
+      "path": "native/wgpu-native/crates/raw-window-metal-1.1.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/raw-window-metal/raw-window-metal-1.1.0.crate#LICENSE-APACHE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "native/wgpu-native/crates/raw-window-metal-1.1.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/raw-window-metal/raw-window-metal-1.1.0.crate#LICENSE-MIT",
+      "sha256": "f9c4c77baa3828004ee54b8a4f2db2e88ed44a6237a493965bf551fac0fcb62d"
+    },
+    {
+      "path": "native/wgpu-native/crates/redox_syscall-0.5.18/LICENSE",
+      "source": "https://static.crates.io/crates/redox_syscall/redox_syscall-0.5.18.crate#LICENSE",
+      "sha256": "efcfee7981ff72431fffb06925cad00a23dce079ed4354f61030ad5abdb78829"
+    },
+    {
+      "path": "native/wgpu-native/crates/regex-1.12.4/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/regex/regex-1.12.4.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/regex-1.12.4/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/regex/regex-1.12.4.crate#LICENSE-MIT",
+      "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    },
+    {
+      "path": "native/wgpu-native/crates/regex-automata-0.4.14/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/regex-automata/regex-automata-0.4.14.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/regex-automata-0.4.14/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/regex-automata/regex-automata-0.4.14.crate#LICENSE-MIT",
+      "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    },
+    {
+      "path": "native/wgpu-native/crates/regex-syntax-0.8.11/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/regex-syntax/regex-syntax-0.8.11.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/regex-syntax-0.8.11/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/regex-syntax/regex-syntax-0.8.11.crate#LICENSE-MIT",
+      "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    },
+    {
+      "path": "native/wgpu-native/crates/renderdoc-sys-1.1.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/renderdoc-sys/renderdoc-sys-1.1.0.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/renderdoc-sys-1.1.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/renderdoc-sys/renderdoc-sys-1.1.0.crate#LICENSE-MIT",
+      "sha256": "24b2f2eff5a7622e87162823e260f00c6dfbce0e26d585d3d28c785f1edc80ed"
+    },
+    {
+      "path": "native/wgpu-native/crates/rustc-hash-1.1.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/rustc-hash/rustc-hash-1.1.0.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/rustc-hash-1.1.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/rustc-hash/rustc-hash-1.1.0.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/rustc-hash-2.1.2/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/rustc-hash/rustc-hash-2.1.2.crate#LICENSE-APACHE",
+      "sha256": "95bd3988beee069fa2848f648dab43cc6e0b2add2ad6bcb17360caf749802bcc"
+    },
+    {
+      "path": "native/wgpu-native/crates/rustc-hash-2.1.2/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/rustc-hash/rustc-hash-2.1.2.crate#LICENSE-MIT",
+      "sha256": "30fefc3a7d6a0041541858293bcbea2dde4caa4c0a5802f996a7f7e8c0085652"
+    },
+    {
+      "path": "native/wgpu-native/crates/rustversion-1.0.22/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/rustversion/rustversion-1.0.22.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/rustversion-1.0.22/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/rustversion/rustversion-1.0.22.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/scopeguard-1.2.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/scopeguard/scopeguard-1.2.0.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/scopeguard-1.2.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/scopeguard/scopeguard-1.2.0.crate#LICENSE-MIT",
+      "sha256": "fb77f0a9c53e473abe5103c8632ef9f0f2874d4fb3f17cb2d8c661aab9cee9d7"
+    },
+    {
+      "path": "native/wgpu-native/crates/serde-1.0.228/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/serde/serde-1.0.228.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/serde-1.0.228/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/serde/serde-1.0.228.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/serde_core-1.0.228/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/serde_core/serde_core-1.0.228.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/serde_core-1.0.228/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/serde_core/serde_core-1.0.228.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/serde_derive-1.0.228/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/serde_derive/serde_derive-1.0.228.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/serde_derive-1.0.228/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/serde_derive/serde_derive-1.0.228.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/shlex-1.3.0/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/shlex/shlex-1.3.0.crate#LICENSE-APACHE",
+      "sha256": "553fffcd9b1cb158bc3e9edc35da85ca5c3b3d7d2e61c883ebcfa8a65814b583"
+    },
+    {
+      "path": "native/wgpu-native/crates/shlex-1.3.0/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/shlex/shlex-1.3.0.crate#LICENSE-MIT",
+      "sha256": "4455bf75a91154108304cb283e0fea9948c14f13e20d60887cf2552449dea3b1"
+    },
+    {
+      "path": "native/wgpu-native/crates/slab-0.4.12/LICENSE",
+      "source": "https://static.crates.io/crates/slab/slab-0.4.12.crate#LICENSE",
+      "sha256": "8ce0830173fdac609dfb4ea603fdc002c2f4af0dc9b1a005653f5da9cf534b18"
+    },
+    {
+      "path": "native/wgpu-native/crates/slotmap-1.1.1/LICENSE",
+      "source": "https://static.crates.io/crates/slotmap/slotmap-1.1.1.crate#LICENSE",
+      "sha256": "6cec81441b2ab2b5090954c1fb5d0bcca81b86487b5849061fa8952d20ef67d4"
+    },
+    {
+      "path": "native/wgpu-native/crates/smallvec-1.15.2/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/smallvec/smallvec-1.15.2.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/smallvec-1.15.2/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/smallvec/smallvec-1.15.2.crate#LICENSE-MIT",
+      "sha256": "0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9"
+    },
+    {
+      "path": "native/wgpu-native/crates/spirv-0.4.0+sdk-1.4.341.0/LICENSE",
+      "source": "https://raw.githubusercontent.com/gfx-rs/rspirv/8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4/LICENSE",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    {
+      "path": "native/wgpu-native/crates/syn-2.0.118/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/syn/syn-2.0.118.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/syn-2.0.118/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/syn/syn-2.0.118.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/thiserror-2.0.18/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/thiserror/thiserror-2.0.18.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/thiserror-2.0.18/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/thiserror/thiserror-2.0.18.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/thiserror-impl-2.0.18/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/thiserror-impl/thiserror-impl-2.0.18.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/thiserror-impl-2.0.18/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/thiserror-impl/thiserror-impl-2.0.18.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/unicode-ident-1.0.24/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.24.crate#LICENSE-APACHE",
+      "sha256": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a"
+    },
+    {
+      "path": "native/wgpu-native/crates/unicode-ident-1.0.24/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.24.crate#LICENSE-MIT",
+      "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    {
+      "path": "native/wgpu-native/crates/unicode-ident-1.0.24/LICENSE-UNICODE",
+      "source": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.24.crate#LICENSE-UNICODE",
+      "sha256": "f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1"
+    },
+    {
+      "path": "native/wgpu-native/crates/unicode-width-0.2.2/COPYRIGHT",
+      "source": "https://static.crates.io/crates/unicode-width/unicode-width-0.2.2.crate#COPYRIGHT",
+      "sha256": "23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d"
+    },
+    {
+      "path": "native/wgpu-native/crates/unicode-width-0.2.2/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/unicode-width/unicode-width-0.2.2.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/unicode-width-0.2.2/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/unicode-width/unicode-width-0.2.2.crate#LICENSE-MIT",
+      "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
+    },
+    {
+      "path": "native/wgpu-native/crates/unicode-xid-0.2.6/COPYRIGHT",
+      "source": "https://static.crates.io/crates/unicode-xid/unicode-xid-0.2.6.crate#COPYRIGHT",
+      "sha256": "23860c2a7b5d96b21569afedf033469bab9fe14a1b24a35068b8641c578ce24d"
+    },
+    {
+      "path": "native/wgpu-native/crates/unicode-xid-0.2.6/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/unicode-xid/unicode-xid-0.2.6.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/unicode-xid-0.2.6/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/unicode-xid/unicode-xid-0.2.6.crate#LICENSE-MIT",
+      "sha256": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
+    },
+    {
+      "path": "native/wgpu-native/crates/version_check-0.9.5/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/version_check/version_check-0.9.5.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/version_check-0.9.5/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/version_check/version_check-0.9.5.crate#LICENSE-MIT",
+      "sha256": "b7e650f3fce5c53249d1cdc608b54df156a97edd636cf9d23498d0cfe7aec63e"
+    },
+    {
+      "path": "native/wgpu-native/crates/wasm-bindgen-0.2.125/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/wasm-bindgen/wasm-bindgen-0.2.125.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/wasm-bindgen-0.2.125/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/wasm-bindgen/wasm-bindgen-0.2.125.crate#LICENSE-MIT",
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    {
+      "path": "native/wgpu-native/crates/wasm-bindgen-macro-0.2.125/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/wasm-bindgen-macro/wasm-bindgen-macro-0.2.125.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/wasm-bindgen-macro-0.2.125/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/wasm-bindgen-macro/wasm-bindgen-macro-0.2.125.crate#LICENSE-MIT",
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    {
+      "path": "native/wgpu-native/crates/wasm-bindgen-macro-support-0.2.125/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/wasm-bindgen-macro-support/wasm-bindgen-macro-support-0.2.125.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/wasm-bindgen-macro-support-0.2.125/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/wasm-bindgen-macro-support/wasm-bindgen-macro-support-0.2.125.crate#LICENSE-MIT",
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    {
+      "path": "native/wgpu-native/crates/wasm-bindgen-shared-0.2.125/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/wasm-bindgen-shared/wasm-bindgen-shared-0.2.125.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/wasm-bindgen-shared-0.2.125/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/wasm-bindgen-shared/wasm-bindgen-shared-0.2.125.crate#LICENSE-MIT",
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    {
+      "path": "native/wgpu-native/crates/wayland-sys-0.31.11/LICENSE.txt",
+      "source": "https://static.crates.io/crates/wayland-sys/wayland-sys-0.31.11.crate#LICENSE.txt",
+      "sha256": "1cb6f4dee8c649f175736380495f0af0c753c87f22d50931692968bb24bf2161"
+    },
+    {
+      "path": "native/wgpu-native/crates/web-sys-0.3.102/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/web-sys/web-sys-0.3.102.crate#LICENSE-APACHE",
+      "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    {
+      "path": "native/wgpu-native/crates/web-sys-0.3.102/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/web-sys/web-sys-0.3.102.crate#LICENSE-MIT",
+      "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-core-29.0.3/LICENSE.APACHE",
+      "source": "https://static.crates.io/crates/wgpu-core/wgpu-core-29.0.3.crate#LICENSE.APACHE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-core-29.0.3/LICENSE.MIT",
+      "source": "https://static.crates.io/crates/wgpu-core/wgpu-core-29.0.3.crate#LICENSE.MIT",
+      "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-core-deps-apple-29.0.3/LICENSE.APACHE",
+      "source": "https://static.crates.io/crates/wgpu-core-deps-apple/wgpu-core-deps-apple-29.0.3.crate#LICENSE.APACHE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-core-deps-apple-29.0.3/LICENSE.MIT",
+      "source": "https://static.crates.io/crates/wgpu-core-deps-apple/wgpu-core-deps-apple-29.0.3.crate#LICENSE.MIT",
+      "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-core-deps-emscripten-29.0.3/LICENSE.APACHE",
+      "source": "https://static.crates.io/crates/wgpu-core-deps-emscripten/wgpu-core-deps-emscripten-29.0.3.crate#LICENSE.APACHE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-core-deps-emscripten-29.0.3/LICENSE.MIT",
+      "source": "https://static.crates.io/crates/wgpu-core-deps-emscripten/wgpu-core-deps-emscripten-29.0.3.crate#LICENSE.MIT",
+      "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-core-deps-windows-linux-android-29.0.3/LICENSE.APACHE",
+      "source": "https://static.crates.io/crates/wgpu-core-deps-windows-linux-android/wgpu-core-deps-windows-linux-android-29.0.3.crate#LICENSE.APACHE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-core-deps-windows-linux-android-29.0.3/LICENSE.MIT",
+      "source": "https://static.crates.io/crates/wgpu-core-deps-windows-linux-android/wgpu-core-deps-windows-linux-android-29.0.3.crate#LICENSE.MIT",
+      "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-hal-29.0.3/LICENSE.APACHE",
+      "source": "https://static.crates.io/crates/wgpu-hal/wgpu-hal-29.0.3.crate#LICENSE.APACHE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-hal-29.0.3/LICENSE.MIT",
+      "source": "https://static.crates.io/crates/wgpu-hal/wgpu-hal-29.0.3.crate#LICENSE.MIT",
+      "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-naga-bridge-29.0.3/LICENSE.APACHE",
+      "source": "https://static.crates.io/crates/wgpu-naga-bridge/wgpu-naga-bridge-29.0.3.crate#LICENSE.APACHE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-naga-bridge-29.0.3/LICENSE.MIT",
+      "source": "https://static.crates.io/crates/wgpu-naga-bridge/wgpu-naga-bridge-29.0.3.crate#LICENSE.MIT",
+      "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-types-29.0.3/LICENSE.APACHE",
+      "source": "https://static.crates.io/crates/wgpu-types/wgpu-types-29.0.3.crate#LICENSE.APACHE",
+      "sha256": "a6cba85bc92e0cff7a450b1d873c0eaa2e9fc96bf472df0247a26bec77bf3ff9"
+    },
+    {
+      "path": "native/wgpu-native/crates/wgpu-types-29.0.3/LICENSE.MIT",
+      "source": "https://static.crates.io/crates/wgpu-types/wgpu-types-29.0.3.crate#LICENSE.MIT",
+      "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-0.62.2/license-apache-2.0",
+      "source": "https://static.crates.io/crates/windows/windows-0.62.2.crate#license-apache-2.0",
+      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-0.62.2/license-mit",
+      "source": "https://static.crates.io/crates/windows/windows-0.62.2.crate#license-mit",
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-collections-0.3.2/license-apache-2.0",
+      "source": "https://static.crates.io/crates/windows-collections/windows-collections-0.3.2.crate#license-apache-2.0",
+      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-collections-0.3.2/license-mit",
+      "source": "https://static.crates.io/crates/windows-collections/windows-collections-0.3.2.crate#license-mit",
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-core-0.62.2/license-apache-2.0",
+      "source": "https://static.crates.io/crates/windows-core/windows-core-0.62.2.crate#license-apache-2.0",
+      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-core-0.62.2/license-mit",
+      "source": "https://static.crates.io/crates/windows-core/windows-core-0.62.2.crate#license-mit",
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-future-0.3.2/license-apache-2.0",
+      "source": "https://static.crates.io/crates/windows-future/windows-future-0.3.2.crate#license-apache-2.0",
+      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-future-0.3.2/license-mit",
+      "source": "https://static.crates.io/crates/windows-future/windows-future-0.3.2.crate#license-mit",
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-implement-0.60.2/license-apache-2.0",
+      "source": "https://static.crates.io/crates/windows-implement/windows-implement-0.60.2.crate#license-apache-2.0",
+      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-implement-0.60.2/license-mit",
+      "source": "https://static.crates.io/crates/windows-implement/windows-implement-0.60.2.crate#license-mit",
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-interface-0.59.3/license-apache-2.0",
+      "source": "https://static.crates.io/crates/windows-interface/windows-interface-0.59.3.crate#license-apache-2.0",
+      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-interface-0.59.3/license-mit",
+      "source": "https://static.crates.io/crates/windows-interface/windows-interface-0.59.3.crate#license-mit",
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-link-0.2.1/license-apache-2.0",
+      "source": "https://static.crates.io/crates/windows-link/windows-link-0.2.1.crate#license-apache-2.0",
+      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-link-0.2.1/license-mit",
+      "source": "https://static.crates.io/crates/windows-link/windows-link-0.2.1.crate#license-mit",
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-numerics-0.3.1/license-apache-2.0",
+      "source": "https://static.crates.io/crates/windows-numerics/windows-numerics-0.3.1.crate#license-apache-2.0",
+      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-numerics-0.3.1/license-mit",
+      "source": "https://static.crates.io/crates/windows-numerics/windows-numerics-0.3.1.crate#license-mit",
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-result-0.4.1/license-apache-2.0",
+      "source": "https://static.crates.io/crates/windows-result/windows-result-0.4.1.crate#license-apache-2.0",
+      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-result-0.4.1/license-mit",
+      "source": "https://static.crates.io/crates/windows-result/windows-result-0.4.1.crate#license-mit",
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-strings-0.5.1/license-apache-2.0",
+      "source": "https://static.crates.io/crates/windows-strings/windows-strings-0.5.1.crate#license-apache-2.0",
+      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-strings-0.5.1/license-mit",
+      "source": "https://static.crates.io/crates/windows-strings/windows-strings-0.5.1.crate#license-mit",
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-threading-0.2.1/license-apache-2.0",
+      "source": "https://static.crates.io/crates/windows-threading/windows-threading-0.2.1.crate#license-apache-2.0",
+      "sha256": "c16f8dcf1a368b83be78d826ea23de4079fe1b4469a0ab9ee20563f37ff3d44b"
+    },
+    {
+      "path": "native/wgpu-native/crates/windows-threading-0.2.1/license-mit",
+      "source": "https://static.crates.io/crates/windows-threading/windows-threading-0.2.1.crate#license-mit",
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    {
+      "path": "native/wgpu-native/crates/xml-rs-0.8.28/LICENSE",
+      "source": "https://static.crates.io/crates/xml-rs/xml-rs-0.8.28.crate#LICENSE",
+      "sha256": "0dc18d924dc0a5f41172a393012843a5eaaef338e795b3645da9cc3b6068220b"
+    },
+    {
+      "path": "native/wgpu-native/crates/zerocopy-0.8.52/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/zerocopy/zerocopy-0.8.52.crate#LICENSE-APACHE",
+      "sha256": "9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3"
+    },
+    {
+      "path": "native/wgpu-native/crates/zerocopy-0.8.52/LICENSE-BSD",
+      "source": "https://static.crates.io/crates/zerocopy/zerocopy-0.8.52.crate#LICENSE-BSD",
+      "sha256": "83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32"
+    },
+    {
+      "path": "native/wgpu-native/crates/zerocopy-0.8.52/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/zerocopy/zerocopy-0.8.52.crate#LICENSE-MIT",
+      "sha256": "1a2f5c12ddc934d58956aa5dbdd3255fe55fd957633ab7d0d39e4f0daa73f7df"
+    },
+    {
+      "path": "native/wgpu-native/crates/zerocopy-derive-0.8.52/LICENSE-APACHE",
+      "source": "https://static.crates.io/crates/zerocopy-derive/zerocopy-derive-0.8.52.crate#LICENSE-APACHE",
+      "sha256": "9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3"
+    },
+    {
+      "path": "native/wgpu-native/crates/zerocopy-derive-0.8.52/LICENSE-BSD",
+      "source": "https://static.crates.io/crates/zerocopy-derive/zerocopy-derive-0.8.52.crate#LICENSE-BSD",
+      "sha256": "83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32"
+    },
+    {
+      "path": "native/wgpu-native/crates/zerocopy-derive-0.8.52/LICENSE-MIT",
+      "source": "https://static.crates.io/crates/zerocopy-derive/zerocopy-derive-0.8.52.crate#LICENSE-MIT",
+      "sha256": "1a2f5c12ddc934d58956aa5dbdd3255fe55fd957633ab7d0d39e4f0daa73f7df"
+    },
+    {
+      "path": "native/wgpu-native/CRATE-NOTICES.md",
+      "source": "Cargo.lock at wgpu-native v29.0.1.1",
+      "sha256": "d7ef54e0a0e5953ca70abdc36bb115356ccfb970087b78274b65d91f8cea24d6"
+    }
+  ],
+  "php_runtime_sha256": "eaad49ed9642cd35fb124d06836da4af92869c34edc6ea97227fd6140bc5367f",
+  "staticphp_licence_dump_at": "2026-12-20 06:32:14",
+  "staticphp_built_at": "2026-12-20T06:27:36Z",
+  "blood_commit": "b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3",
+  "wgpu_native_tag": "v29.0.1.1"
+}

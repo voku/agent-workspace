@@ -127,23 +127,32 @@ test "aw fetch: the project root is the nearest ancestor with a .agent-loop dire
     }
 }
 
-priv fn awt_case_executable(dir: str) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError } {
+priv fn awt_case_executable(dir: str) needs { std.sys.Fs, std.sys.Process, std.test.Asserts } fails { std.sys.IoError } {
     let root: str = aw_absolute(dir)
     let vendored: str = std.path.join(root, "vendor/bin/agent-loop")
-    assert aw_resolve_executable("", root, false) == "agent-loop"
-    assert aw_resolve_executable("   ", root, true) == "agent-loop"
+    // Without a staged bundle beside this test binary, the fallback is PATH's agent-loop.
+    let fallback: str = match aw_bundled_bin() {
+        .Some(bundled) => bundled,
+        .None => "agent-loop",
+    }
+    assert aw_resolve_executable("", root, false) == fallback
+    assert aw_resolve_executable("   ", root, true) == fallback
     assert aw_unused_vendored("", root, false) is .None
 
     // A directory of that name is not an executable file.
     std.sys.Fs.make_dir_all(vendored)?
-    assert aw_resolve_executable("", root, true) == "agent-loop"
+    assert aw_resolve_executable("", root, true) == fallback
     assert aw_unused_vendored("", root, false) is .None
     std.sys.Fs.remove_tree(vendored)?
 
     awt_write(vendored, "#!/bin/sh\n")?
+    // A non-executable vendored file is named when unused, and is not selected to run.
+    assert aw_resolve_executable("", root, true) == fallback
+    assert aw_unused_vendored("", root, false) == .Some(vendored.clone())
+    assert awt_ok(awt_run("chmod", ["+x", vendored.clone()], root)?)
     // Code that came with the project runs only for a trusted root; untrusted reads name the unused file.
     assert aw_resolve_executable("", root, true) == vendored
-    assert aw_resolve_executable("", root, false) == "agent-loop"
+    assert aw_resolve_executable("", root, false) == fallback
     assert aw_unused_vendored("", root, false) == .Some(vendored.clone())
     assert aw_unused_vendored("", root, true) is .None
     // A configured executable is the user's own explicit choice, whatever the trust state.
@@ -153,8 +162,36 @@ priv fn awt_case_executable(dir: str) needs { std.sys.Fs, std.test.Asserts } fai
 }
 
 test "aw fetch: the vendored executable runs only for a trusted project, and PATH is used otherwise" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
         std.test.with_temp_dir("aw-exe") { dir => awt_case_executable(dir)? }?
+    }
+}
+
+priv fn awt_case_bundled(dir: str) needs { std.sys.Fs, std.sys.Process, std.test.Asserts } fails { std.sys.IoError } {
+    let root: str = aw_absolute(dir)
+    let exe: str = std.path.join(root, "agent-workspace")
+    awt_write(exe, "")?
+    assert aw_bundled_bin_beside(exe) is .None
+    assert aw_bundled_bin_beside("agent-workspace") is .None
+
+    let runtime: str = std.path.join(root, "agent-workspace-runtime")
+    std.sys.Fs.make_dir_all(runtime)?
+    let launcher: str = std.path.join(runtime, "agent-loop")
+    // A directory of that name is not the launcher.
+    std.sys.Fs.make_dir_all(launcher)?
+    assert aw_bundled_bin_beside(exe) is .None
+    std.sys.Fs.remove_tree(launcher)?
+
+    awt_write(launcher, "#!/bin/sh\n")?
+    // A regular file without an execute bit is not a usable launcher.
+    assert aw_bundled_bin_beside(exe) is .None
+    assert awt_ok(awt_run("chmod", ["+x", launcher.clone()], root)?)
+    assert aw_bundled_bin_beside(exe) == .Some(launcher.clone())
+}
+
+test "aw fetch: the bundled launcher is the executable file beside the executable" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        std.test.with_temp_dir("aw-bundled") { dir => awt_case_bundled(dir)? }?
     }
 }
 

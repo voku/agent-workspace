@@ -62,12 +62,13 @@ Three commands, run with the project root as the working directory, without a sh
     agent-loop workflow status --all --format=json
 
 The executable is `agent_loop_bin` from the config if set, else `<project>/vendor/bin/agent-loop` if that
-file exists and the project is trusted (below), else `agent-loop` from `PATH`. Each command has 20 seconds.
+file exists and the project is trusted (below), else a bundled owner launcher beside the Linux executable
+(if present), else `agent-loop` from `PATH`. Each command has 20 seconds.
 
 ### Trusting a project's own agent-loop
 
 A project's `vendor/bin/agent-loop` is code that came with the project: opening a cloned repository must not
-execute it. Until you trust a project, the views read `agent-loop` from `PATH` and show a notice naming the
+execute it. Until you trust a project, the views use the installed bundle or `agent-loop` from `PATH` and show a notice naming the
 vendored executable that was not run, with a **Trust this project** button. Trusting is per project root and
 is remembered in `$XDG_STATE_HOME/agent-workspace/trusted-projects.json` (else under `~/.local/state`); from
 then on the vendored executable is used. A configured `agent_loop_bin` always wins and needs no trust,
@@ -127,7 +128,7 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 
 | Key | Default | Meaning |
 |---|---|---|
-| `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
+| `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else the installed bundle or `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
 | `loop_refresh_secs` | `5` | Seconds between refreshes while a Board or Workflow view or the overview is open. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |
 | `persist_sessions` | `false` | Keep sessions running when the app closes and restore the layout at the next start. Needs tmux. Read at start only. See [Persistent sessions](#persistent-sessions). |
 
@@ -266,3 +267,30 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 - `--ws` sessions and `--cmd` with `--screenshot` use bterm's single-pane runner and have no views.
 - Supported owner output: board summary and card list with `schemaVersion` 1, workflow status with
   `schema_version` "1.0". Anything else is shown as an unsupported-schema error.
+
+## Portable runtime proof (Linux x86_64)
+
+`bin/build-runtime-poc build/agent-workspace /tmp/workspace-portable /tmp/runtime-evidence`
+stages the native executable and its sibling `agent-workspace-runtime/` directory, which holds a
+StaticPHP CLI and a Composer installation of the pinned Agent Loop release and all dependencies from
+`runtime/composer.lock`. The archive digest lives in `runtime/php-pins.env`; the build downloads
+over HTTPS only, rejects an unexpected checksum, PHP version or non-regular archive member, and
+checks the lock against `composer.json` before install. The app runs the owner's
+launcher by absolute path. It selects a compatible system PHP first, otherwise the portable PHP with
+`-n` (no ambient php.ini). It checks the Composer platform requirements and mbstring, without adding
+PHP or Agent Loop to the project shell's PATH. `PHPRC`, `PHP_INI_SCAN_DIR` and `COMPOSER_*` are
+cleared before PHP runs. A PHP candidate from within the project (including a symlink resolving into
+it) or a relative PATH entry is not executed implicitly. Inspect the selection using
+`/tmp/workspace-portable/agent-workspace-runtime/agent-loop --workspace-runtime-info`.
+
+An explicit `agent_loop_bin` or a trusted project-local executable remains an override: the app does not
+try alternative executables after executing a project program. Project tests, Git, and agent providers
+still need their own tools. The portable owner is not a PHP runtime for arbitrary projects.
+
+CI stages the runtime and tests a real owner-created project with no PHP, Composer or Agent Loop on PATH
+and no network. It compares all three native snapshot sources to the owner's answers, renders board and
+workflow PNGs, and checks that an untrusted vendored program was not run. It uploads logs, checksums,
+metadata, the dependency lock and screenshots, **not the binary or vendor tree**. This is a feasibility
+proof, not a release. The distribution policy is MIT. Staging copies the licence texts and
+notices in [`licenses/`](../licenses/), including Apache-2.0 texts and any NOTICE files, beside
+the runtime.

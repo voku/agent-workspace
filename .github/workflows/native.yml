@@ -110,6 +110,11 @@ jobs:
           "$cli" workflow status --all --format=json | tee "$OUT/contract-workflow-status.json" \
             | jq -e '.schema_version == "1.0" and (.groups | type == "object")' > /dev/null
 
+      - name: Check committed licence texts
+        run: |
+          set -euo pipefail
+          python3 bin/check-licences 2>&1 | tee "$OUT/licences-check.log"
+
       - name: Check
         run: |
           set -euo pipefail
@@ -169,6 +174,17 @@ jobs:
           fi
           bash tests/acceptance/run.sh 2>&1 | tee "$OUT/acceptance.log"
 
+      - name: Stage portable PHP and locked owner (Linux proof)
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT/php-runtime"
+          bin/build-runtime-poc "$APP_BIN" "$RUNNER_TEMP/workspace-portable" "$OUT/php-runtime" 2>&1 | tee "$OUT/php-runtime-build.log"
+
+      - name: Portable PHP fallback without system PHP on PATH or network
+        run: |
+          set -euo pipefail
+          tests/runtime/run.sh "$RUNNER_TEMP/workspace-portable" "$OUT/php-runtime" 2>&1 | tee "$OUT/php-runtime-acceptance.log"
+
       - name: Write build metadata
         if: always()
         run: |
@@ -182,6 +198,12 @@ jobs:
             --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --arg runner_image "${ImageOS:-}-${ImageVersion:-}" \
             --arg pins "$(grep -E '^[A-Z0-9_]+=' blood-pins.env)" \
+            --arg php_runtime_pins "$(grep -E '^[A-Z0-9_]+=' runtime/php-pins.env)" \
+            --arg php_runtime_archive_sha256 "$(awk 'NR == 1 { print $1 }' "$OUT/php-runtime/php-archive.sha256" 2>/dev/null)" \
+            --arg composer_lock_sha256 "$(sha runtime/composer.lock)" \
+            --arg licences_manifest_sha256 "$(sha licenses/MANIFEST.json)" \
+            --arg distribution_policy "MIT" \
+            --arg dual_licence_choice "Apache-2.0" \
             --arg blood_archive_sha256 "$(cat "$HOME/.blood/toolchains/v${BLOOD_VERSION:-}/.archive-sha256" 2>/dev/null)" \
             --arg pkg_commit "$(cat pkg/.blood-commit 2>/dev/null)" \
             --arg wgpu_zip_sha256 "$(cat /usr/local/share/agent-workspace/wgpu-native-zip.sha256 2>/dev/null)" \
@@ -197,10 +219,21 @@ jobs:
             '{
               git: {sha: $git_sha, ref: $git_ref, run: $run},
               pins: ($pins | split("\n") | map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries),
+              php_runtime_pins: ($php_runtime_pins | split("\n") | map(select(length > 0) | capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries),
+              licences: {
+                distribution_policy: $distribution_policy,
+                dual_licence_choice: {
+                  "voku/portable-utf8": $dual_licence_choice,
+                  "voku/portable-utf8-emoji-data": $dual_licence_choice
+                }
+              },
               checksums: {
                 blood_archive_sha256: $blood_archive_sha256, pkg_commit: $pkg_commit,
                 wgpu_native_zip_sha256: $wgpu_zip_sha256, libwgpu_native_so_sha256: $wgpu_so_sha256,
-                binary_sha256: $binary_sha256
+                binary_sha256: $binary_sha256,
+                php_runtime_archive_sha256: $php_runtime_archive_sha256,
+                composer_lock_sha256: $composer_lock_sha256,
+                licences_manifest_sha256: $licences_manifest_sha256
               },
               tools: {
                 blood: $blood, cc: $cc, php: $php, composer: $composer, agent_loop: $agent_loop,

@@ -53,6 +53,21 @@ check() {
   if "$@" > "$log" 2>&1; then pass "$id" "$what"; else fail "$id" "$what (see logs/$(basename "$log"))"; fi
 }
 
+# none_match <grep-args...>: succeed only when grep finds nothing. Exit 1 from grep is "no match".
+# Any other grep status is a tool failure, so a missing file cannot look like a clean negative check.
+none_match() {
+  local status=0
+  grep "$@" || status=$?
+  if [ "$status" -eq 1 ]; then
+    return 0
+  fi
+  if [ "$status" -eq 0 ]; then
+    return 1
+  fi
+  echo "grep failed with status $status" >&2
+  return 1
+}
+
 # ---- helpers ---------------------------------------------------------------------------------------------
 
 # A config file that names the executable the app runs as "agent-loop".
@@ -313,8 +328,10 @@ check AC-09 "each failure renders its own error state (screenshots/ac09-*.png)" 
 # ---- AC-15: native views, no HTML, WebView or HTTP server -------------------------------------------------
 
 ac15_libs() {
-  readelf -d "$AW" | grep NEEDED | tee "$OUT/logs/needed-libraries.txt"
-  ! grep -Eiq 'webkit|webview|javascriptcore|gtk|libsoup|chromium|libcef|electron|qt[0-9]|nss3|microhttpd' "$OUT/logs/needed-libraries.txt"
+  readelf -d "$AW" > "$OUT/logs/readelf-dynamic.txt"
+  grep NEEDED "$OUT/logs/readelf-dynamic.txt" > "$OUT/logs/needed-libraries.txt"
+  [ -s "$OUT/logs/needed-libraries.txt" ] || { echo "no NEEDED libraries found"; return 1; }
+  none_match -Eiq 'webkit|webview|javascriptcore|gtk|libsoup|chromium|libcef|electron|qt[0-9]|nss3|microhttpd' "$OUT/logs/needed-libraries.txt"
 }
 check AC-15 "the binary links no WebView, browser, GTK or HTTP server library" ac15_libs
 ac15_no_listener() {
@@ -322,14 +339,19 @@ ac15_no_listener() {
   # Wayland/X11 clients and the optional --ws terminal attach use.
   readelf --dyn-syms -W "$AW" | awk '$7 == "UND" { sub(/@.*/, "", $8); print $8 }' | sort -u > "$OUT/logs/imported-symbols.txt"
   [ -s "$OUT/logs/imported-symbols.txt" ] || { echo "no imported symbols found"; return 1; }
-  ! grep -Ex 'listen|accept|accept4|bind' "$OUT/logs/imported-symbols.txt"
+  none_match -Ex 'listen|accept|accept4|bind' "$OUT/logs/imported-symbols.txt"
 }
 check AC-15 "the binary imports no listen, accept or bind: it cannot be a server" ac15_no_listener
 ac15_sources() {
   # The view code draws with pkg/ui only: no markup, no web view, no listener, in any file of the app.
-  ! grep -En 'tcp_listen|unix_listen|Libc\.listen|Libc\.accept|std\.os\.accept|<html|<!DOCTYPE|text/html|WebView|webview' \
-    $(find "$ROOT/app" -name '*.blood' ! -name '*_tests.blood') \
-    && ! grep -En 'http\.|std\.sys\.Net|WebSocket' \
+  local sources="$OUT/logs/ac15-sources.txt"
+  find "$ROOT/app" -name '*.blood' ! -name '*_tests.blood' | sort > "$sources"
+  [ -s "$sources" ] || { echo "no app sources found"; return 1; }
+  local files=()
+  mapfile -t files < "$sources"
+  none_match -En 'tcp_listen|unix_listen|Libc\.listen|Libc\.accept|std\.os\.accept|<html|<!DOCTYPE|text/html|WebView|webview' \
+    "${files[@]}" \
+    && none_match -En 'http\.|std\.sys\.Net|WebSocket' \
       "$ROOT/app/loop_model.blood" "$ROOT/app/loop_decode.blood" "$ROOT/app/loop_fetch.blood" "$ROOT/app/loop_view.blood"
 }
 if [ -d "$ROOT/app" ]; then

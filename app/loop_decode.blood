@@ -438,8 +438,10 @@ priv fn awd_workflow_body(root: std.json.DocNode) -> AwWorkflow fails { AwShape 
         }
     }
     let groups: Vec<AwGroup> = []
+    // `counts` is checked even when `groups` is the empty array PHP prints for an empty map.
+    // Otherwise a broken `counts` would be ignored on an empty workflow.
+    let has_counts: bool = awd_has_map(root, ctx, "counts", false)?
     if awd_has_map(root, ctx, "groups", true)? {
-        let has_counts: bool = awd_has_map(root, ctx, "counts", false)?
         if root.get("groups") is .Some(map) {
             let it = map.fields()
             while it.next(map) is .Some(f) {

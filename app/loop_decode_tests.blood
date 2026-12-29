@@ -507,6 +507,10 @@ test "aw decode: an empty PHP map printed as [] reads as empty, a non-empty list
     let w = awt_workflow(r#"{"schema_version": "1.0", "groups": [], "counts": [], "unreadable_sources": []}"#)?
     assert w.groups.len() == 0u64
     assert awt_workflow_fail(r#"{"schema_version": "1.0", "unreadable_sources": []}"#).kind == .UnexpectedShape
+    // An empty groups list must not hide a counts value that is not an object.
+    let bad_counts = awt_workflow_fail(r#"{"schema_version": "1.0", "groups": [], "counts": "broken"}"#)
+    assert bad_counts.kind == .UnexpectedShape
+    assert bad_counts.message.contains("counts")
 }
 
 test "aw decode: a card in a lane the summary does not list gets its own trailing column" {

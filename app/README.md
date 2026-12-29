@@ -277,8 +277,11 @@ StaticPHP CLI and a Composer installation of the pinned Agent Loop release and a
 over HTTPS only, rejects an unexpected checksum, PHP version or non-regular archive member, and
 checks the lock against `composer.json` before install. The app runs the owner's
 launcher by absolute path. It selects a compatible system PHP first, otherwise the portable PHP with
-`-n` (no ambient php.ini). It checks the Composer platform requirements and mbstring, without adding
-PHP or Agent Loop to the project shell's PATH. `PHPRC`, `PHP_INI_SCAN_DIR` and `COMPOSER_*` are
+`-n` (no ambient php.ini). The same executable capability probe qualifies either candidate and the
+exact bundled binary during staging: locked Composer platform requirements, a JSON/UTF-8 round trip,
+PDO SQLite in-memory write/read, PHP tokenization, and a real child-process exit/output check. A
+compatible version with a broken capability is rejected. If neither candidate works, the launcher
+fails without starting Agent Loop. No PHP or Agent Loop is added to the project shell's PATH. `PHPRC`, `PHP_INI_SCAN_DIR` and `COMPOSER_*` are
 cleared before PHP runs. A PHP candidate from within the project (including a symlink resolving into
 it) or a relative PATH entry is not executed implicitly. Inspect the selection using
 `/tmp/workspace-portable/agent-workspace-runtime/agent-loop --workspace-runtime-info`.
@@ -289,7 +292,9 @@ still need their own tools. The portable owner is not a PHP runtime for arbitrar
 
 CI stages the runtime and tests a real owner-created project with no PHP, Composer or Agent Loop on PATH
 and no network. It compares all three native snapshot sources to the owner's answers, renders board and
-workflow PNGs, and checks that an untrusted vendored program was not run. It uploads logs, checksums,
+workflow PNGs, and checks that an untrusted vendored program was not run. CI also disables a real operation on an
+otherwise compatible PHP to prove fallback, and proves that two incapable runtimes fail closed.
+It uploads logs, checksums,
 metadata, the dependency lock and screenshots, **not the binary or vendor tree**. This is a feasibility
 proof, not a release. The distribution policy is MIT. Staging copies the licence texts and
 notices in [`licenses/`](../licenses/), including Apache-2.0 texts and any NOTICE files, beside

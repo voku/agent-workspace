@@ -1,0 +1,268 @@
+namespace agent_workspace
+
+// Acceptance tests for the terminal side: two panes of one window, each with a real PTY and a real `/bin/sh`.
+//   AC-04  two terminals execute independently
+//   AC-05  a resize reaches the real PTY (the child's `stty size` prints the pane's grid)
+//   AC-06  Ctrl+C reaches only the subprocess of the focused pane
+// Everything goes through the app's own layer: `bt_spawn_pane` starts the shells, `bt_handle_host_event`
+// delivers typed text and the Ctrl+C key, `bt_exec_action` moves the focus and the split, and
+// `bt_sync_window_layout` resizes. What the children print is read back from each pane's terminal grid.
+// The same case runs twice: with the PTYs polled on the window thread (`BtMux.None`) and with the
+// multiplexed PTY worker thread the interactive app uses (`BtMux.Active`).
+
+priv layer PaLayers = {
+    std.sys.SystemFs,
+    std.sys.SystemProcess,
+    std.sys.Clock.Live,
+    std.sys.Poll.Live,
+    ui.terminal.KittyTransferSys,
+    DmHostPostSys,
+}
+
+/// Prints `up-<tag>`, then answers every typed line with the PTY size until the line is `spin`; after that it
+/// sleeps in a loop so that an interrupt has a foreground child to hit. SIGINT prints `INT-<tag>` and exits 42.
+priv fn pa_script(tag: str) -> str {
+    "trap 'echo INT-${tag}; exit 42' INT; echo up-${tag}; n=0; while read line; do if [ \"$$line\" = spin ]; then break; fi; n=$$((n+1)); echo \"size-${tag}-$$n=$$(stty size)\"; done; echo spinning-${tag}; while :; do sleep 1; done"
+}
+
+priv fn pa_screen(app: BtApp, pane: PaneId) -> str {
+    match bt_find_pane_idx(app.wins[0].model.panes.view_of(), pane) {
+        .Some(pi) => app.wins[0].model.panes[pi].state.term.format_plain(2000u64),
+        .None => "",
+    }
+}
+
+priv fn pa_grid(app: BtApp, pane: PaneId) -> (u64, u64) {
+    match bt_find_pane_idx(app.wins[0].model.panes.view_of(), pane) {
+        .Some(pi) => (app.wins[0].model.panes[pi].state.term.rows(), app.wins[0].model.panes[pi].state.term.cols()),
+        .None => (0u64, 0u64),
+    }
+}
+
+priv fn pa_running(app: BtApp, pane: PaneId) -> bool {
+    match bt_find_pane_idx(app.wins[0].model.panes.view_of(), pane) {
+        .Some(pi) => app.wins[0].model.panes[pi].running,
+        .None => false,
+    }
+}
+
+priv fn pa_exit_status(app: BtApp, pane: PaneId) -> str {
+    match bt_find_pane_idx(app.wins[0].model.panes.view_of(), pane) {
+        .Some(pi) => app.wins[0].model.panes[pi].exit_status.clone(),
+        .None => "",
+    }
+}
+
+/// One turn of the event loop's PTY half: take what the children wrote and feed it to the panes.
+priv fn pa_pump(mut app: BtApp, mux: view BtMux)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.Log, std.sys.Clock }
+{
+    let now_ns: u64 = std.sys.Clock.now()
+    let events: Vec<BtMuxEvent> = match mux {
+        .Active { shared, waker } => bt_mux_drain_events(shared, waker),
+        .None => Vec.new<BtMuxEvent>(),
+    }
+    if app.inline_locals.len() > 0u64 {
+        bt_poll_inline_locals(mut app, now_ns, mut events)
+    }
+    if events.len() > 0u64 {
+        bt_apply_mux_events(mut app, move events, mux, now_ns)
+    }
+}
+
+priv fn pa_pump_for(mut app: BtApp, mux: view BtMux, ms: u64)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.Log, std.sys.Clock }
+{
+    let waited: u64 = 0u64
+    while waited < ms {
+        pa_pump(mut app, mux)
+        std.sys.Clock.sleep(std.time.millis(10i64))
+        waited += 10u64
+    }
+    pa_pump(mut app, mux)
+}
+
+/// Pumps until `needle` is on the pane's screen, for at most 15 s.
+priv fn pa_wait(mut app: BtApp, mux: view BtMux, pane: PaneId, needle: str) -> bool
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.Log, std.sys.Clock }
+{
+    let tries: u64 = 0u64
+    while tries < 1500u64 {
+        pa_pump(mut app, mux)
+        if pa_screen(app, pane).contains(needle) { return true }
+        std.sys.Clock.sleep(std.time.millis(10i64))
+        tries += 1u64
+    }
+    false
+}
+
+priv fn pa_wait_exit(mut app: BtApp, mux: view BtMux, pane: PaneId) -> bool
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.Log, std.sys.Clock }
+{
+    let tries: u64 = 0u64
+    while tries < 1500u64 {
+        pa_pump(mut app, mux)
+        if !pa_running(app, pane) { return true }
+        std.sys.Clock.sleep(std.time.millis(10i64))
+        tries += 1u64
+    }
+    false
+}
+
+/// Types a line into the window as the host would deliver it: text events, then the Enter key.
+priv fn pa_type_line(mut app: BtApp, mux: view BtMux, line: str)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+{
+    let i: u64 = 0u64
+    while i < line.len() {
+        let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_TEXT, 0u32, 0i32, line.byte(i).to_i32()), "", mux, std.sys.Clock.now())
+        i += 1u64
+    }
+    let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ENTER, 0i32), "", mux, std.sys.Clock.now())
+}
+
+priv fn pa_focus(mut app: BtApp, mux: view BtMux, action: BtAction, want: PaneId) -> bool
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+{
+    bt_exec_action(mut app, 1u64, action, mux, std.sys.Clock.now())
+    ly_active_pane(app.wins[0].model.ws) == .Some(want)
+}
+
+priv fn pa_count(text: str, needle: str) -> u64 {
+    text.split(needle).len() - 1u64
+}
+
+/// A headless window with the usual two-pane split and no panes yet, on the Linux key map (Ctrl+C is the
+/// interrupt key there; copy is Ctrl+Shift+C).
+priv fn pa_app() -> Option<BtApp> needs { ui.WindowHost } {
+    let .Some(app) = dmtm_bt_app() else { return .None }
+    let no_keys: Vec<BtKeybind> = Vec.new<BtKeybind>()
+    app.platform = ui.terminal.HostPlatform.Other
+    app.keymap = km_build(ui.terminal.HostPlatform.Other, no_keys.view_of())
+    app.wins[0].model.platform = ui.terminal.HostPlatform.Other
+    app.wins[0].model.is_focused = true
+    app.wins[0].model.panes = Vec.new<BtPaneEntry>()
+    .Some(move app)
+}
+
+priv fn pa_case(mut app: BtApp, mux: view BtMux)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+{
+    let ids: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[app.wins[0].model.ws.active])
+    assert ids.len() == 2u64
+    let left: PaneId = ids[0]
+    let right: PaneId = ids[1]
+    let start: vt.GridSize = vt.GridSize.new(24u64, 80u64)
+    assert bt_spawn_pane(mut app, 1u64, left, start, "", pa_script("A"), false, mux, std.sys.Clock.now()) is .Ok(_)
+    assert bt_spawn_pane(mut app, 1u64, right, start, "", pa_script("B"), false, mux, std.sys.Clock.now()) is .Ok(_)
+    assert app.wins[0].model.panes.len() == 2u64
+    assert app.wins[0].model.panes[0].mux_id != 0u64 && app.wins[0].model.panes[0].mux_id != app.wins[0].model.panes[1].mux_id
+    bt_sync_window_layout(mut app, 1u64, mux, std.sys.Clock.now(), true)
+
+    // AC-04: both shells run at the same time, and a line typed into one is answered by that one only.
+    assert pa_wait(mut app, mux, left, "up-A")
+    assert pa_wait(mut app, mux, right, "up-B")
+    assert !pa_screen(app, left).contains("-B") && !pa_screen(app, right).contains("-A")
+    assert ly_active_pane(app.wins[0].model.ws) == .Some(left)
+    pa_type_line(mut app, mux, "one")
+    assert pa_wait(mut app, mux, left, "size-A-1=")
+    pa_pump_for(mut app, mux, 200u64)
+    assert !pa_screen(app, right).contains("size-B") && !pa_screen(app, right).contains("one")
+    assert pa_focus(mut app, mux, BtAction.FocusRight, right)
+    pa_type_line(mut app, mux, "two")
+    assert pa_wait(mut app, mux, right, "size-B-1=")
+    pa_pump_for(mut app, mux, 200u64)
+    assert !pa_screen(app, left).contains("size-A-2") && !pa_screen(app, left).contains("two")
+    assert pa_running(app, left) && pa_running(app, right)
+
+    // AC-05: the size each child sees is the grid of its own pane, before and after the window and the split change.
+    let (lr0, lc0) = pa_grid(app, left)
+    let (rr0, rc0) = pa_grid(app, right)
+    assert lr0 > 0u64 && lc0 > 0u64 && !(lr0 == 24u64 && lc0 == 80u64)
+    assert pa_screen(app, left).contains("size-A-1=${lr0} ${lc0}")
+    assert pa_screen(app, right).contains("size-B-1=${rr0} ${rc0}")
+    app.wins[0].model.win_w = 1300.0
+    app.wins[0].model.win_h = 900.0
+    bt_exec_action(mut app, 1u64, BtAction.ResizeLeft, mux, std.sys.Clock.now())
+    bt_exec_action(mut app, 1u64, BtAction.ResizeLeft, mux, std.sys.Clock.now())
+    bt_sync_window_layout(mut app, 1u64, mux, std.sys.Clock.now(), true)
+    let (lr1, lc1) = pa_grid(app, left)
+    let (rr1, rc1) = pa_grid(app, right)
+    assert lr1 != lr0 && lc1 != lc0 && rc1 != rc0 && lc1 != rc1
+    pa_type_line(mut app, mux, "three")
+    assert pa_wait(mut app, mux, right, "size-B-2=${rr1} ${rc1}")
+    assert pa_focus(mut app, mux, BtAction.FocusLeft, left)
+    pa_type_line(mut app, mux, "four")
+    assert pa_wait(mut app, mux, left, "size-A-2=${lr1} ${lc1}")
+
+    // AC-06: Ctrl+C interrupts the focused pane's child, and the other one keeps running untouched.
+    pa_type_line(mut app, mux, "spin")
+    assert pa_wait(mut app, mux, left, "spinning-A")
+    assert pa_focus(mut app, mux, BtAction.FocusRight, right)
+    pa_type_line(mut app, mux, "spin")
+    assert pa_wait(mut app, mux, right, "spinning-B")
+    assert pa_focus(mut app, mux, BtAction.FocusLeft, left)
+    // 99 is the key code of "c"; the primary modifier is Ctrl outside macOS.
+    assert bt_handle_host_event(mut app, 1u64, kmt_key_ev(KMT_MOD_PRIMARY, 99i32), "", mux, std.sys.Clock.now())
+    assert pa_wait(mut app, mux, left, "INT-A")
+    assert pa_wait_exit(mut app, mux, left)
+    assert pa_exit_status(app, left).contains("42")
+    pa_pump_for(mut app, mux, 1200u64)
+    assert pa_running(app, right)
+    assert !pa_screen(app, right).contains("INT") && !pa_screen(app, right).contains("^C")
+    assert pa_count(pa_screen(app, left), "INT-A") == 1u64
+    // The same key with the other pane focused reaches the other child.
+    assert pa_focus(mut app, mux, BtAction.FocusRight, right)
+    // 99 is the key code of "c"; the primary modifier is Ctrl outside macOS.
+    assert bt_handle_host_event(mut app, 1u64, kmt_key_ev(KMT_MOD_PRIMARY, 99i32), "", mux, std.sys.Clock.now())
+    assert pa_wait(mut app, mux, right, "INT-B")
+    assert pa_wait_exit(mut app, mux, right)
+    assert pa_exit_status(app, right).contains("42")
+}
+
+@timeout(ms: 120000)
+test "pty acceptance (AC-04, AC-05, AC-06): two panes run independently, resize reaches stty size, Ctrl+C hits only the focused pane's child" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { MultiPaneLayers } {
+        provide { PaLayers } {
+            let mux: BtMux = BtMux.None
+            defer bt_mux_release(move mux)
+            let .Some(app) = pa_app() else { assert false; return }
+            defer bt_consume_app(move app)
+            pa_case(mut app, mux)
+        }
+    }
+}
+
+@timeout(ms: 120000)
+test "pty acceptance (AC-04, AC-05, AC-06): the same holds through the PTY worker thread of the interactive app" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { MultiPaneLayers } {
+        provide { PaLayers, std.tasks.Tasks = std.tasks.PoolTasks } {
+            let poller: std.sys.Poller = std.sys.Poll.open()?
+            let waker: std.sys.Waker = poller.waker(bt_MUX_WAKER_TOKEN)?
+            let shared: std.sync.Shared<std.sync.Mutex<Vec<BtMuxShared>>> = bt_mux_new_shared(move poller, 0u64)
+            defer std.sys.Waker.release(move waker)
+            let .Some(app) = pa_app() else { assert false; return }
+            defer bt_consume_app(move app)
+            let parent_tid: u64 = std.perf.thread_id()
+            let ran_inline: bool = false
+            scope {
+                let worker = fork {
+                    bt_mux_worker_main(parent_tid, shared.share())
+                }
+                ran_inline = bt_mux_is_inline_fallback(shared)
+                if !ran_inline {
+                    let mux: BtMux = BtMux.Active { shared: shared.share(), waker: waker.share() }
+                    pa_case(mut app, mux)
+                    assert app.inline_locals.len() == 0u64
+                    bt_mux_release(move mux)
+                    bt_mux_signal_shutdown(shared, waker)
+                }
+                std.tasks.Task.join_ok(move worker)
+            }
+            bt_mux_release_shared(move shared)
+            if ran_inline { std.test.skip("fork ran on the calling thread here, so there is no PTY worker thread to test") }
+        }
+    }
+}

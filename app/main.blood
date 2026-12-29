@@ -1536,7 +1536,15 @@ priv fn dm_run_single(parsed: DmArgs) -> u8
 
     let now0: u64 = std.sys.Clock.now()
     let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
-    let open_tr: Result<DmTransport, str> = match parsed.cwd {
+    // As in the windowed app, `--project` is where the shell starts unless `--dir` says otherwise.
+    let start_dir: Option<str> = match parsed.cwd {
+        .Some(d) => .Some(d.clone()),
+        .None => match parsed.project {
+            .Some(p) => .Some(p.clone()),
+            .None => .None,
+        },
+    }
+    let open_tr: Result<DmTransport, str> = match start_dir {
         .Some(d) => dm_open_transport_in(parsed.mode, move auth_header, initial_size, d, false, false, mut pane, now0, mut actions),
         .None => dm_open_transport(parsed.mode, move auth_header, initial_size, mut pane, now0, mut actions),
     }

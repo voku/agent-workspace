@@ -29,6 +29,15 @@ priv fn aw_is_file(path: str) -> bool needs { std.sys.Fs } {
     }
 }
 
+/// A regular file with an execute bit. A non-executable candidate must not hide a later fallback.
+priv fn aw_is_executable_file(path: str) -> bool needs { std.sys.Fs } {
+    let st = try std.sys.Fs.stat(path)
+    match st {
+        .Ok(s) => (s.kind is .File) && ((s.mode & 0o111u16) != 0u16),
+        .Err(_) => false,
+    }
+}
+
 priv fn aw_absolute(path: str) -> str needs { std.sys.Fs } {
     let p: str = if path.is_empty() { "." } else { path.clone() }
     std.sys.Fs.resolve(p) catch { std.sys.IoError { .. } => p.clone() }
@@ -60,16 +69,16 @@ priv fn aw_project_root(project_flag: Option<str>, start_dir: str) -> Option<str
 /// The project's own `vendor/bin/agent-loop`, when that file exists.
 priv fn aw_vendored_bin(project_root: str) -> Option<str> needs { std.sys.Fs } {
     let vendored: str = std.path.join(std.path.join(std.path.join(project_root, "vendor"), "bin"), AW_DEFAULT_BIN)
-    if aw_is_file(vendored) { .Some(vendored) } else { .None }
+    if aw_is_executable_file(vendored) { .Some(vendored) } else { .None }
 }
 
-/// The owner launcher staged beside `exe`, when that path is absolute and the launcher is a regular file.
+/// The owner launcher staged beside `exe`, when that path is absolute and the launcher is executable.
 /// A symlink is not a regular file here (`stat` reports the link itself), so a swapped-in link is ignored.
 priv fn aw_bundled_bin_beside(exe: str) -> Option<str> needs { std.sys.Fs } {
     if !exe.starts_with("/") { return .None }
     let dir: str = std.path.parent(exe) catch { NotFound { .. } => return .None }
     let launcher: str = std.path.join(std.path.join(dir, "agent-workspace-runtime"), AW_DEFAULT_BIN)
-    if aw_is_file(launcher) { .Some(launcher) } else { .None }
+    if aw_is_executable_file(launcher) { .Some(launcher) } else { .None }
 }
 
 /// A Linux installation may carry its owner CLI beside the real executable, not the current project.
@@ -96,10 +105,12 @@ priv fn aw_resolve_executable(config_bin: str, project_root: str, trust_vendored
 }
 
 /// The vendored executable that was not used: present, untrusted and not overridden by the config. The views
-/// show it so that using a different agent-loop instead is never silent.
+/// show it so that using a different agent-loop instead is never silent. Presence is enough here: a
+/// non-executable file is still named, even though it is not selected to run.
 priv fn aw_unused_vendored(config_bin: str, project_root: str, trust_vendored: bool) -> Option<str> needs { std.sys.Fs } {
     if !config_bin.trim().is_empty() || trust_vendored { return .None }
-    aw_vendored_bin(project_root)
+    let vendored: str = std.path.join(std.path.join(std.path.join(project_root, "vendor"), "bin"), AW_DEFAULT_BIN)
+    if aw_is_file(vendored) { .Some(vendored) } else { .None }
 }
 
 priv fn aw_exit_of(status: std.sys.Exit) -> AwExit {

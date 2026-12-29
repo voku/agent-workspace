@@ -443,7 +443,28 @@ priv fn aw_overview_pointer(
 ) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
     if app.wins[wi].model.view is AwView.Terminal {
+        // An existing terminal or scene gesture owns its release, even when
+        // the cursor crosses into the overview. The regular host routing below
+        // already delivers captured events and clears the capture on EV_UP.
+        if app.wins[wi].pane_buttons_down != 0u8 || app.wins[wi].bar_press_active {
+            return false
+        }
         if !aw_overview_hit(app.wins[wi].model, px, py) { return false }
+        // The overview is part of the same UI scene as the tab bar. Reuse its
+        // capture so a left press also receives motion/release outside the panel.
+        if ev.kind == ui.engine.EV_DOWN {
+            let btn_bit: u8 = bt_button_bit(ev.mods)
+            if !bt_is_left_button(ev.mods) {
+                app.wins[wi].chrome_buttons_down = app.wins[wi].chrome_buttons_down | btn_bit
+                return true
+            }
+            app.wins[wi].chrome_buttons_down = app.wins[wi].chrome_buttons_down & (255u8 ^ btn_bit)
+            app.wins[wi].bar_press_active = true
+        } else if ev.kind == ui.engine.EV_UP {
+            let btn_bit: u8 = bt_button_bit(ev.mods)
+            app.wins[wi].chrome_buttons_down = app.wins[wi].chrome_buttons_down & (255u8 ^ btn_bit)
+        }
+        app.wins[wi].last_ptr_in_bar = true
         let _ = bt_scene_input(mut app.wins[wi], ev, px, py)
         app.wins[wi].model.dirty = true
         bt_drain_win_msgs(mut app, win_id, mux, now_ns)

@@ -355,7 +355,8 @@ priv fn awt_case_demo_project(dir: str, cli: str) needs { std.sys.Fs, std.sys.Pr
     let d = awt_decision(wf, "DEMO-2")?
     assert d.unreadable is .None && d.kind == "contract_approval"
     assert d.lines.len() > 5u64 && d.lines[0] == "Decision: Approve Contract DEMO-2 revision 1?"
-    assert d.choices.len() == 6u64 && d.choices[0].id == "approve" && d.choices[0].label == "Approve"
+    // The owner adds an "approve and continue" choice only when a host session is in the environment, so the count varies.
+    assert d.choices.len() >= 5u64 && d.choices[0].id == "approve" && d.choices[0].label == "Approve"
     assert awt_decision(wf, "DEMO-4")?.kind == "human_authority"
     let t3 = awt_task(wf, "DEMO-3")?
     assert t3.state == .Some("blocked") && t3.blockers.len() == 1u64

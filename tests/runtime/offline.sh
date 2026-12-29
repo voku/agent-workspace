@@ -23,6 +23,18 @@ cd "$PROJECT"
 mkdir -p vendor/bin
 printf '#!/bin/sh\ntouch "%s"\nexit 99\n' "$OUT/untrusted-executed" > vendor/bin/agent-loop
 chmod +x vendor/bin/agent-loop
+# A project-local PHP on an absolute PATH entry must not be executed either.
+printf '#!/bin/sh\ntouch "%s"\nexit 99\n' "$OUT/untrusted-php-executed" > vendor/bin/php
+chmod +x vendor/bin/php
+env PATH="$PROJECT/vendor/bin:$PATH" "$AL" --workspace-runtime-info > "$OUT/untrusted-php-runtime.json"
+jq -e --arg bin "$RT/php" '.source == "bundled" and .php_binary == $bin' "$OUT/untrusted-php-runtime.json"
+[ ! -e "$OUT/untrusted-php-executed" ]
+# The same guard must catch a symlink into the checkout from outside it.
+mkdir "$PROJECT/../php-shim"
+ln -s "$PROJECT/vendor/bin/php" "$PROJECT/../php-shim/php"
+env PATH="$PROJECT/../php-shim:$PATH" "$AL" --workspace-runtime-info > "$OUT/untrusted-php-symlink-runtime.json"
+jq -e --arg bin "$RT/php" '.source == "bundled" and .php_binary == $bin' "$OUT/untrusted-php-symlink-runtime.json"
+[ ! -e "$OUT/untrusted-php-executed" ]
 # An empty explicit configuration still uses the installed bundle by default.
 : > "$OUT/empty.toml"
 "$AL" board summary --format=json > "$OUT/owner-board-summary.json"
@@ -33,7 +45,7 @@ tree_hashes() {
 }
 git status --porcelain=v1 --untracked-files=all > "$OUT/before-status.txt"
 tree_hashes > "$OUT/before-tree.sha256"
-"$AW" --project "$PROJECT" --config "$OUT/empty.toml" --snapshot-json "$OUT/snapshot.json"
+env PATH="$PROJECT/vendor/bin:$PATH" "$AW" --project "$PROJECT" --config "$OUT/empty.toml" --snapshot-json "$OUT/snapshot.json"
 jq -e --arg exe "$AL" --arg unused "$PROJECT/vendor/bin/agent-loop" '
   .executable == $exe and .vendored_unused == $unused and ([.sources[].ok] | all)
 ' "$OUT/snapshot.json"
@@ -47,7 +59,7 @@ git status --porcelain=v1 --untracked-files=all > "$OUT/after-status.txt"
 cmp "$OUT/before-status.txt" "$OUT/after-status.txt"
 tree_hashes > "$OUT/after-tree.sha256"
 cmp "$OUT/before-tree.sha256" "$OUT/after-tree.sha256"
-[ ! -e "$OUT/untrusted-executed" ]
+[ ! -e "$OUT/untrusted-executed" ] && [ ! -e "$OUT/untrusted-php-executed" ]
 # The app's owner runtime did not put PHP on the project's PATH.
 ! command -v php
 echo "PASS: portable workflow, owner-equivalent native snapshot, native screenshots, untrusted executable not run"

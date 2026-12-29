@@ -63,8 +63,20 @@ priv fn aw_vendored_bin(project_root: str) -> Option<str> needs { std.sys.Fs } {
     if aw_is_file(vendored) { .Some(vendored) } else { .None }
 }
 
+/// A Linux installation may carry its owner CLI beside the real executable, not the current project.
+/// The kernel's /proc/self/exe path is independent of argv[0], PATH and the working directory.
+priv fn aw_bundled_bin() -> Option<str> needs { std.sys.Fs } {
+    if !(std.os.target() is .Linux) { return .None }
+    let exe: str = std.sys.Fs.read_link("/proc/self/exe") catch { std.sys.IoError { .. } => return .None }
+    if !exe.starts_with("/") { return .None }
+    let dir: str = std.path.parent(exe) catch { NotFound { .. } => return .None }
+    let launcher: str = std.path.join(std.path.join(dir, "agent-workspace-runtime"), AW_DEFAULT_BIN)
+    if aw_is_file(launcher) { .Some(launcher) } else { .None }
+}
+
 /// The owner executable: the configured `agent_loop_bin`, else the project's `vendor/bin/agent-loop` when
-/// that file exists and the project is trusted, else `agent-loop` from PATH. A configured relative path is
+/// that file exists and the project is trusted, else the installed bundle, else `agent-loop` from PATH.
+/// A configured relative path is
 /// resolved by the launch itself, against the project root.
 ///
 /// The vendored executable is code that came with the project, so opening a project must not run it by
@@ -75,7 +87,7 @@ priv fn aw_resolve_executable(config_bin: str, project_root: str, trust_vendored
     if trust_vendored {
         if aw_vendored_bin(project_root) is .Some(vendored) { return vendored }
     }
-    AW_DEFAULT_BIN.clone()
+    aw_bundled_bin() ?? AW_DEFAULT_BIN.clone()
 }
 
 /// The vendored executable that was not used: present, untrusted and not overridden by the config. The views

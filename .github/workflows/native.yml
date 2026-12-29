@@ -169,6 +169,17 @@ jobs:
           fi
           bash tests/acceptance/run.sh 2>&1 | tee "$OUT/acceptance.log"
 
+      - name: Stage portable PHP and locked owner (Linux proof)
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT/php-runtime"
+          bin/build-runtime-poc "$APP_BIN" "$RUNNER_TEMP/workspace-portable" "$OUT/php-runtime" 2>&1 | tee "$OUT/php-runtime-build.log"
+
+      - name: Portable PHP fallback without system PHP on PATH or network
+        run: |
+          set -euo pipefail
+          tests/runtime/run.sh "$RUNNER_TEMP/workspace-portable" "$OUT/php-runtime" 2>&1 | tee "$OUT/php-runtime-acceptance.log"
+
       - name: Write build metadata
         if: always()
         run: |

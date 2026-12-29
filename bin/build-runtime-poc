@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Stage a Linux proof bundle. The binary and vendored code stay on the runner; only evidence is uploaded.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+[ "$#" -eq 3 ] || { echo "usage: $0 <native-binary> <new-install-dir> <evidence-dir>" >&2; exit 2; }
+AW="$(realpath "$1")"
+DEST="$(realpath -m "$2")"
+OUT="$(realpath -m "$3")"
+[ -x "$AW" ] && [ ! -e "$DEST" ] || { echo "native binary missing or destination already exists" >&2; exit 2; }
+source "$ROOT/runtime/php-pins.env"
+[ "$(uname -s):$(uname -m)" = Linux:x86_64 ] || { echo "Linux x86_64 only" >&2; exit 2; }
+mkdir -p "$OUT" "$DEST/agent-workspace-runtime/workflow"
+RT="$DEST/agent-workspace-runtime"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+base=https://dl.static-php.dev/v3/php-bin/common
+minor="$(printf '%s' "$PHP_RUNTIME_VERSION" | awk -F. '{print $1 $2}')"
+curl --fail --silent --show-error --location --retry 3 "$base/version_$minor.json" > "$OUT/upstream-metadata.json"
+# The metadata currently points at one patch; reject unexpected/missing data rather than silently updating.
+if [ -z "$PHP_RUNTIME_ARCHIVE" ] || [ -z "$PHP_RUNTIME_SHA256" ]; then
+    [ -z "$PHP_RUNTIME_ARCHIVE" ] && [ -z "$PHP_RUNTIME_SHA256" ] || exit 1
+    jq -e --arg v "$PHP_RUNTIME_VERSION" '."php-version" == $v and .combination == "common"' "$OUT/upstream-metadata.json" >/dev/null
+    PHP_RUNTIME_ARCHIVE="$(jq -er '.artifacts["linux-x86_64"].cli.file' "$OUT/upstream-metadata.json")"
+    PHP_RUNTIME_SHA256="$(jq -er '.artifacts["linux-x86_64"].cli.sha256' "$OUT/upstream-metadata.json")"
+fi
+escaped_version="${PHP_RUNTIME_VERSION//./\\.}"
+[[ "$PHP_RUNTIME_ARCHIVE" =~ ^php-$escaped_version(-[0-9]+)?-cli-linux-x86_64\.tar\.gz$ ]] || { echo "invalid PHP archive name" >&2; exit 1; }
+[[ "$PHP_RUNTIME_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid PHP digest" >&2; exit 1; }
+printf '%s  %s\n' "$PHP_RUNTIME_SHA256" "$PHP_RUNTIME_ARCHIVE" > "$OUT/php-archive.sha256"
+printf '%s\n' "$PHP_RUNTIME_VERSION" > "$OUT/php-version.txt"
+curl --fail --silent --show-error --location --retry 3 "$base/$PHP_RUNTIME_ARCHIVE.sha256" > "$OUT/upstream-sidecar.sha256"
+[ "$(awk 'NR == 1 {print $1}' "$OUT/upstream-sidecar.sha256")" = "$PHP_RUNTIME_SHA256" ] || { echo "upstream sidecar disagrees with pin" >&2; exit 1; }
+curl --fail --silent --show-error --location --retry 3 "$base/$PHP_RUNTIME_ARCHIVE" -o "$TMP/$PHP_RUNTIME_ARCHIVE"
+(cd "$TMP" && sha256sum --check "$OUT/php-archive.sha256")
+# Extract just the named regular binary into our own path; never extract arbitrary archive paths.
+tar -tzf "$TMP/$PHP_RUNTIME_ARCHIVE" > "$OUT/archive-members.txt"
+member="$(grep -Ex '(\./)?php' "$OUT/archive-members.txt")"
+[ "$(printf '%s\n' "$member" | wc -l)" -eq 1 ] || exit 1
+tar -xOzf "$TMP/$PHP_RUNTIME_ARCHIVE" "$member" > "$RT/php"
+chmod 0755 "$RT/php"
+[ "$("$RT/php" -n -r 'echo PHP_VERSION;')" = "$PHP_RUNTIME_VERSION" ]
+"$RT/php" -n -m > "$OUT/php-modules.txt"
+"$RT/php" -n -v > "$OUT/php-version-output.txt"
+file "$RT/php" | tee "$OUT/php-file.txt"
+readelf -l "$RT/php" > "$OUT/php-program-headers.txt"
+if grep -q 'Requesting program interpreter' "$OUT/php-program-headers.txt"; then
+    echo "Expected a static portable PHP CLI, found an ELF interpreter" >&2
+    exit 1
+fi
+install -m 0755 "$AW" "$DEST/agent-workspace"
+install -m 0755 "$ROOT/runtime/agent-loop" "$RT/agent-loop"
+cp "$ROOT/runtime/composer.json" "$RT/workflow/composer.json"
+if [ -f "$ROOT/runtime/composer.lock" ]; then
+    cp "$ROOT/runtime/composer.lock" "$RT/workflow/composer.lock"
+    composer --working-dir="$RT/workflow" install --no-dev --no-interaction --no-progress --no-plugins --no-scripts --prefer-dist
+else
+    echo "CI discovery only: generating lock before committing it"
+    composer --working-dir="$RT/workflow" update --no-dev --no-interaction --no-progress --no-plugins --no-scripts --prefer-dist
+fi
+cp "$RT/workflow/composer.lock" "$OUT/composer.lock"
+# Run Composer itself with the portable CLI to verify the real (not simulated) platform requirements.
+"$RT/php" -n "$(command -v composer)" --working-dir="$RT/workflow" check-platform-reqs --no-dev --no-plugins --no-interaction | tee "$OUT/platform-check.txt"
+sha256sum "$RT/php" "$RT/workflow/composer.lock" > "$OUT/staged.sha256"
+du -sh "$RT/php" "$RT/workflow" | tee "$OUT/staged-size.txt"

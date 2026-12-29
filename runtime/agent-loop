@@ -1,0 +1,39 @@
+#!/bin/sh
+# The owner launcher is shipped next to php and workflow/, never inside a project.
+set -eu
+base=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
+entry="$base/workflow/vendor/bin/agent-loop"
+platform="$base/workflow/vendor/composer/platform_check.php"
+[ -f "$entry" ] && [ -f "$platform" ] && [ -f "$base/workflow/vendor/autoload.php" ] || {
+    echo "agent-workspace: bundled Agent Loop installation incomplete" >&2
+    exit 1
+}
+
+# Use the same startup options for the probe and the owner. Never add bundled PHP to PATH.
+# The Composer platform check is generated from our own locked dependencies.
+probe='if (PHP_SAPI !== "cli" || PHP_VERSION_ID < 80300 || PHP_VERSION_ID >= 90000 || !extension_loaded("mbstring") || !function_exists("proc_open")) { exit(1); } require $argv[1];'
+php=$(command -v php || true)
+source=system
+case "$php" in
+    /*) ;;
+    *) php= ;;
+esac
+if [ -z "$php" ] || ! "$php" -d auto_prepend_file= -d auto_append_file= -r "$probe" -- "$platform" >/dev/null 2>&1; then
+    php="$base/php"
+    source=bundled
+    if ! "$php" -n -r "$probe" -- "$platform" >/dev/null 2>&1; then
+        echo "agent-workspace: no compatible PHP (system or bundled)" >&2
+        exit 1
+    fi
+fi
+
+run_php() {
+    if [ "$source" = bundled ]; then
+        exec "$php" -n "$@"
+    fi
+    exec "$php" -d auto_prepend_file= -d auto_append_file= "$@"
+}
+if [ "$#" -eq 1 ] && [ "$1" = --workspace-runtime-info ]; then
+    run_php -r 'echo json_encode(["source" => $argv[1], "php_binary" => PHP_BINARY, "version" => PHP_VERSION, "extensions" => get_loaded_extensions()], JSON_THROW_ON_ERROR), PHP_EOL;' -- "$source"
+fi
+run_php "$entry" "$@"

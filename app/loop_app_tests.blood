@@ -98,6 +98,7 @@ test "aw app: --project, --snapshot-json and the board and workflow headless mod
     let help: str = dm_help_text()
     assert help.contains("--project <path>") && help.contains("--snapshot-json <path>")
     assert help.contains("board, or workflow")
+    assert help.contains("Without --project") && help.contains("above --dir")
 }
 
 test "aw app: agent_loop_bin and loop_refresh_secs parse, clamp, render and survive a clone" {
@@ -236,13 +237,20 @@ test "aw app: messages, actions and the bar switcher change the view, and openin
         bt_exec_action(mut app, 1u64, BtAction.ShowBoard, mux, 9u64)
         assert app.wins[0].model.view == AwView.Board && app.aw.want_fetch
 
+        // Refresh still reads while the window shows its terminal.
+        app.aw.want_fetch = false
+        bt_exec_action(mut app, 1u64, BtAction.ShowTerminal, mux, 9u64)
+        assert app.wins[0].model.view == AwView.Terminal && !app.aw.want_fetch
+        bt_exec_action(mut app, 1u64, BtAction.RefreshLoopData, mux, 10u64)
+        assert app.aw.want_fetch
+
         // The Refresh button of the view goes through the same request.
         app.aw.want_fetch = false
-        bt_handle_msg(mut app, 1u64, BtMsg.AwRefresh, mux, 10u64)
+        bt_handle_msg(mut app, 1u64, BtMsg.AwRefresh, mux, 11u64)
         assert app.aw.want_fetch && !app.wins[0].model.loop_refresh_requested
 
         // A tab action is about the terminal, so it shows it.
-        bt_exec_action(mut app, 1u64, BtAction.SelectTab(0u64), mux, 11u64)
+        bt_exec_action(mut app, 1u64, BtAction.SelectTab(0u64), mux, 12u64)
         assert app.wins[0].model.view == AwView.Terminal
 
         // Clicking a segment of the switcher in the bar.
@@ -576,6 +584,15 @@ priv fn awa_case_one_shot(dir: str)
     // No project given and none above the start directory is exit 1.
     let lost: DmArgs = dm_parse_args(["--dir", "/", "--snapshot-json", out.clone()])
     assert aw_run_snapshot_json(lost, out) == 1u8
+    // Without --project, --dir is where the project search starts.
+    std.sys.Fs.make_dir_all(std.path.join(root, ".agent-loop"))?
+    let nested: str = std.path.join(root, "nested")
+    std.sys.Fs.make_dir_all(nested.clone())?
+    let from_dir: DmArgs = dm_parse_args(["--dir", nested, "--config", cfg_path.clone(), "--snapshot-json", out.clone()])
+    assert from_dir.error is .None
+    assert aw_run_snapshot_json(from_dir, out) == 0u8
+    let from_dir_text: str = std.text.from_utf8(std.sys.Fs.read(out)?)?
+    assert from_dir_text.contains(root)
 }
 
 // The test that runs this is in main_tests.blood, next to the console layer it has to provide.

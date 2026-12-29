@@ -39,9 +39,10 @@ view; the terminal sessions keep running while another view is shown.
   does not know is listed after these under the owner's name for it.
 
 Both views say where their data comes from and how old it is, and both show failures instead of hiding
-them: a command that could not be started, timed out, exited with an error, printed something that is not
-JSON, or printed a schema version or shape the app does not know. A zero exit code alone is never treated as
-success. Values the app does not know are shown as they are, as unknown.
+them: a command that could not be started, timed out, printed something that is not JSON, or printed a
+schema version or shape the app does not know. The exit code is shown with the source. A zero exit code
+alone is never treated as success, and a non-zero exit with valid owner JSON is still shown as that JSON.
+Values the app does not know are shown as they are, as unknown.
 
 ### Where the data comes from
 
@@ -56,18 +57,19 @@ file exists, else `agent-loop` from `PATH`. Each command has 20 seconds.
 
 A background thread runs them, so the window never waits for a subprocess. Data is read when a view is
 opened, when you ask for a refresh, and every `loop_refresh_secs` seconds while a Board or Workflow view is
-open in any window. Nothing is read while every window shows its terminal.
+open in any window. The periodic refresh does not run while every window shows its terminal. Refresh still
+reads then, and a read that is already running finishes.
 
 ## Flags
 
 | Flag | Meaning |
 |---|---|
-| `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory. |
+| `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
 | `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board` or `workflow`. `board` and `workflow` read the project once before drawing. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
 | `--demo` | A static terminal showcase instead of a shell. |
-| `--dir <path>` | Start the shell in this directory. |
+| `--dir <path>` | Start the shell in this directory. Without `--project`, the views also look for a project at or above this directory. |
 | `--cmd <command>` | Run a shell command instead of the login shell. |
 | `--persist`, `--no-persist` | Turn [persistent sessions](#persistent-sessions) on or off for this run, whatever `persist_sessions` says. |
 | `--config <path>` | Load and save the configuration at this path. |
@@ -78,7 +80,8 @@ open in any window. Nothing is read while every window shows its terminal.
 
 ## Keys
 
-Defaults for Linux and Windows; on macOS use `Cmd` in place of `Ctrl` for these.
+The table is the Linux and Windows default. On macOS the view, palette and settings shortcuts use `Cmd` in
+place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `Cmd+Shift+D`.
 
 | Keys | Action | Name in `[keys]` |
 |---|---|---|

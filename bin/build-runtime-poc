@@ -13,7 +13,7 @@ fi
 [ "$(uname -s):$(uname -m)" = Linux:x86_64 ] || { echo "Linux x86_64 only" >&2; exit 2; }
 
 need() { command -v "$1" > /dev/null || { echo "missing tool: $1" >&2; exit 2; }; }
-for tool in curl tar sha256sum awk grep composer file readelf realpath; do need "$tool"; done
+for tool in curl tar sha256sum awk grep composer file readelf realpath python3; do need "$tool"; done
 
 # Read pins without executing the file. CI loads blood-pins.env the same way.
 pin_value() {
@@ -80,6 +80,13 @@ composer --working-dir="$RT/workflow" install --no-dev --no-interaction --no-pro
 cmp "$ROOT/runtime/composer.lock" "$RT/workflow/composer.lock"
 cp "$RT/workflow/composer.lock" "$OUT/composer.lock"
 cp "$ROOT/runtime/lock-licences.json" "$OUT/lock-licences.json"
+# Licence texts travel beside the staged runtime. The proof fails if any lock package is missing one.
+[ -d "$ROOT/licenses" ] || { echo "licenses/ is missing" >&2; exit 1; }
+cp -a "$ROOT/licenses" "$DEST/licenses"
+cp "$ROOT/LICENSE" "$DEST/licenses/LICENSE"
+cp "$ROOT/THIRD-PARTY-NOTICES.md" "$DEST/licenses/THIRD-PARTY-NOTICES.md"
+python3 "$ROOT/bin/check-licences" "$DEST/licenses"
+cp "$ROOT/licenses/MANIFEST.json" "$OUT/licences-manifest.json"
 # Run Composer itself with the portable CLI to verify the real (not simulated) platform requirements.
 "$RT/php" -n "$(command -v composer)" --working-dir="$RT/workflow" check-platform-reqs --no-dev --no-plugins --no-interaction | tee "$OUT/platform-check.txt"
 sha256sum "$RT/php" "$RT/workflow/composer.lock" > "$OUT/staged.sha256"

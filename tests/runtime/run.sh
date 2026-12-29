@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PKG="$(realpath "$1")"
 OUT="$(realpath "$2")"
 RT="$PKG/agent-workspace-runtime"
-for tool in jq php realpath ip; do
+for tool in jq php realpath ip python3; do
     command -v "$tool" > /dev/null || { echo "missing tool: $tool" >&2; exit 2; }
 done
 mkdir -p "$OUT"
@@ -21,6 +21,18 @@ jq -e --slurpfile lock "$ROOT/runtime/composer.lock" '
   and ([.packages[] | select(.name == "voku/portable-utf8" or .name == "voku/portable-utf8-emoji-data") | .chosen_licence] | unique) == ["Apache-2.0"]
 ' "$ROOT/runtime/lock-licences.json" > /dev/null
 cp "$ROOT/runtime/lock-licences.json" "$OUT/lock-licences.json"
+
+# Every lock package must have a staged licence file beside the runtime.
+python3 "$ROOT/bin/check-licences" "$PKG/licenses"
+# A missing package licence must fail the same check.
+missing="$(mktemp -d)"
+cp -a "$PKG/licenses/." "$missing/"
+rm -rf "$missing/composer/voku/agent-loop"
+if python3 "$ROOT/bin/check-licences" "$missing" > "$OUT/missing-licence-check.txt" 2>&1; then
+    echo "licence check accepted a tree with no agent-loop licence" >&2
+    exit 1
+fi
+rm -rf "$missing"
 
 # Real system selection, when the runner's default PHP satisfies our runtime contract.
 "$RT/agent-loop" --workspace-runtime-info > "$OUT/system-runtime.json"

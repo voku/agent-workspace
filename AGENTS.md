@@ -81,4 +81,17 @@ Change a pin in a commit of its own:
 
 - Only Linux x86_64 is set up and tested.
 - Every UI library is linked as optional. A build without one still succeeds, but the binary can only run headless. CI checks the linked libraries for this reason.
-- No binaries are distributed. `THIRD-PARTY-NOTICES.md` lists what must be added first.
+- No binaries are distributed. The notices a binary would need are in `licenses/`.
+
+### Portable PHP proof
+
+`runtime/php-pins.env` pins the StaticPHP archive and `runtime/composer.lock` pins the installed owner
+CLI and its dependencies. Change a pin in a commit of its own: take the checksum from the release,
+compare it with a second download, then rerun the native CI including the portable-runtime checks.
+The native app and the staged runtime use the repository's MIT distribution policy. The dual-licensed
+lock packages `voku/portable-utf8` and `voku/portable-utf8-emoji-data` are taken under Apache-2.0;
+`runtime/lock-licences.json` records every chosen licence. `licenses/` holds the licence texts and
+NOTICE files, and staging copies that directory beside the runtime. `bin/check-licences` fails if
+any lock package has no licence file. Do not put the proof's PHP or Agent Loop on the project
+shell's PATH. A public binary release still needs a source and security-update policy for the
+bundled PHP build.

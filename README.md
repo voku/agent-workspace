@@ -27,7 +27,13 @@ packages into `pkg/`. With `--system-deps` it also uses apt and sudo to install 
 packages and a software Vulkan driver, and puts wgpu-native into `/usr/local`. Every version and checksum is
 in [blood-pins.env](blood-pins.env).
 
+A Linux x86_64 feasibility proof can stage a pinned StaticPHP CLI and a Composer-locked Agent Loop
+beside the native binary (`bin/build-runtime-poc`). Staging also copies `licenses/` beside that
+runtime. That runtime is not a release: see [app/README.md](app/README.md) and
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The project shell's PATH is left unchanged.
+
 ## Licence
 
-MIT, see [LICENSE](LICENSE). `app/` is adapted from Blood's `apps/bterm`.
+MIT, see [LICENSE](LICENSE). That is also the distribution policy for the native app and the staged
+portable runtime. `app/` is adapted from Blood's `apps/bterm`.
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says what that means for source and for binaries.

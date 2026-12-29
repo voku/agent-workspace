@@ -1,7 +1,8 @@
 # Third-party notices
 
-This repository is released under the MIT License (see [LICENSE](LICENSE)). This file says what in
-it comes from others, and what a build of the native app contains or needs. It is not legal advice.
+This repository is released under the MIT License (see [LICENSE](LICENSE)). The native app and any
+staged portable runtime use the same MIT distribution policy. This file says what in it comes from
+others, and what a build of the native app contains or needs. It is not legal advice.
 
 ## Blood: the source in `app/`
 
@@ -62,8 +63,8 @@ and at the pinned commit:
 
 Whoever passes on a copy of `pkg/` or a built binary must pass on Blood's
 [LICENSE](https://github.com/anomalyco/blood/blob/b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3/LICENSE) and these two files with it, unchanged. After `bin/blood-setup` they are in
-`~/.blood/toolchains/v0.0.26/`. They are not copied into this repository, because nothing they
-cover is in it.
+`~/.blood/toolchains/v0.0.26/`. The same texts, taken from the pinned commit, are in
+`licenses/native/blood/`.
 
 ## Libraries a Linux binary loads at run time
 
@@ -86,17 +87,50 @@ through Fontconfig. No driver and no font is bundled.
 
 ## Binaries
 
-No binaries are distributed yet. CI builds one to test it and uploads only screenshots, logs and
-build metadata.
+No binaries are distributed yet. The release policy for a native binary, when one is shipped, is
+MIT, matching this repository's [LICENSE](LICENSE). CI builds one to test it and uploads only
+screenshots, logs and build metadata.
 
 A binary that others can run has to bring `libwgpu_native.so`, because no distribution packages
-it. Before that happens, these are still to do:
+it. The notices that binary needs are in `licenses/native/`:
 
-- Add wgpu-native's `LICENSE.MIT` or `LICENSE.APACHE` from the v29.0.1.1 tag. The release zip
-  contains no licence file.
-- Add the notices of the Rust crates that are compiled into `libwgpu_native.so` (wgpu-core,
-  wgpu-hal, naga, ash and others). wgpu-native publishes no such list. It has to be generated from
-  the tagged source.
-- Add Blood's `LICENSE`, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt`, and this file.
-- If any of the distribution libraries in the table is bundled as well, add its licence text. The
-  FTL also asks for a credit to the FreeType Project in the documentation.
+- wgpu-native's `LICENSE.MIT` and `LICENSE.APACHE` from the v29.0.1.1 tag. The release zip
+  contains no licence file. No single licence was chosen, so both texts travel with the notices.
+- The notices of the Rust crates named by that tag's `Cargo.lock`.
+- Blood's `LICENSE`, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt`, and this file.
+
+If any of the distribution libraries in the table is bundled as well, its licence text still has
+to be added. The FTL also asks for a credit to the FreeType Project in the documentation. Those
+libraries are loaded from the system and are not bundled.
+
+## Portable PHP runtime proof
+
+`runtime/php-pins.env` records the [StaticPHP](https://static-php.dev/) Linux common CLI archive
+`php-8.4.29-cli-linux-x86_64.tar.gz`, SHA-256
+`eaad49ed9642cd35fb124d06836da4af92869c34edc6ea97227fd6140bc5367f`, PHP 8.4.29 built with
+StaticPHP 3.0.2.
+
+- PHP 8.4.29 is under the [PHP License, version 3.01](https://www.php.net/license/3_01.txt).
+- StaticPHP itself ([crazywhalecc/static-php-cli](https://github.com/crazywhalecc/static-php-cli))
+  is under the MIT License.
+- The locked owner CLI is `voku/agent-loop` 0.24.14 (MIT) and the packages in
+  `runtime/composer.lock`. The chosen licence of every locked package is recorded in
+  `runtime/lock-licences.json`. Most of those packages are MIT; `nikic/php-parser` is BSD-3-Clause;
+  `voku/simple-php-code-parser` is Apache-2.0.
+- `voku/portable-utf8` 7.2.5 is dual-licensed `(Apache-2.0 or GPL-2.0)`. The chosen licence is
+  Apache-2.0.
+- `voku/portable-utf8-emoji-data` 1.1.1 is dual-licensed `(Apache-2.0 OR GPL-2.0-only)`. The
+  chosen licence is Apache-2.0.
+
+The staged runtime, when it is distributed, is released under the same MIT policy as this
+repository. Apache-2.0 requires that the Apache-2.0 licence text and any NOTICE file from those
+packages accompany the distribution.
+
+The archive and the locked Composer dependency installation are staged only on CI runners; their
+evidence (not their binaries) is uploaded. Staging copies `licenses/` beside the runtime. That
+directory holds the PHP License 3.01, StaticPHP's MIT notice, the notices of libraries statically
+linked into the pinned archive, and every Composer package licence from the lock, including the
+Apache-2.0 texts and NOTICE files. `bin/check-licences` fails if any lock package has no staged
+licence file. The StaticPHP dump is used only while `version_84.json` still names the pinned
+archive digest and the dump is from that build day. Review the bundled build's source and
+security update policy before a public release.

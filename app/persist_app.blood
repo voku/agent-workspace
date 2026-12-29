@@ -56,9 +56,24 @@ priv fn awp_pane_persists(app: BtApp, m: BtWinModel) -> bool {
 }
 
 priv fn awp_mark_dirty(mut ps: AwpRuntime, now_ns: u64) {
-    if ps.enabled && ps.dirty_since_ns == 0u64 {
+    if ps.enabled {
+        // The save waits until the layout has been still for a second, so each change restarts the pause.
         ps.dirty_since_ns = if now_ns == 0u64 { 1u64 } else { now_ns }
     }
+}
+
+/// How many windows the next save would write: the open standard windows and the parked ones. The quick
+/// terminal is not part of the layout.
+priv fn awp_saved_window_count(app: BtApp) -> u64 {
+    let n: u64 = app.aw.ps.parked.len()
+    let wi: u64 = 0u64
+    while wi < app.wins.len() {
+        if !app.wins[wi].model.is_quick {
+            n += 1u64
+        }
+        wi += 1u64
+    }
+    n
 }
 
 priv fn awp_next_deadline_ns(ps: AwpRuntime) -> Option<u64> {
@@ -256,10 +271,36 @@ priv fn awp_show_notice(mut app: BtApp, now_ns: u64) {
     awp_toast(mut app, msg, now_ns)
 }
 
+/// Keeps the directories tmux just reported as each pane's last known directory, so a later save that cannot
+/// list tmux still writes the last observation.
+priv fn awp_remember_cwds(mut app: BtApp, cwds: [(str, str)]) {
+    let wi: u64 = 0u64
+    while wi < app.wins.len() {
+        let pi: u64 = 0u64
+        while pi < app.wins[wi].model.panes.len() {
+            let session: str = app.wins[wi].model.panes[pi].session.clone()
+            if !session.is_empty() {
+                let ci: u64 = 0u64
+                while ci < cwds.len() {
+                    if cwds[ci].0 == session {
+                        app.wins[wi].model.panes[pi].cwd = cwds[ci].1.clone()
+                        break
+                    }
+                    ci += 1u64
+                }
+            }
+            pi += 1u64
+        }
+        wi += 1u64
+    }
+}
+
 /// Writes the layout with the directories tmux reports now. With no window left to describe, the file is
 /// removed: there is nothing to come back to.
 priv fn awp_save(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
     app.aw.ps.dirty_since_ns = 0u64
+    let cwds: Vec<(str, str)> = if app.aw.ps.enabled { awp_session_cwds(app.aw.ps) } else { Vec.new<(str, str)>() }
+    awp_remember_cwds(mut app, cwds.view_of())
     let state: AwpState = awp_snapshot(app)
     if state.windows.len() == 0u64 {
         if aw_is_file(app.aw.ps.state_path) {
@@ -268,7 +309,6 @@ priv fn awp_save(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, std.sys.Fs,
         app.aw.ps.written = ""
         return
     }
-    let cwds: Vec<(str, str)> = awp_session_cwds(app.aw.ps)
     awp_set_cwds(mut state, cwds.view_of())
     let text: str = awp_encode(state)
     if text == app.aw.ps.written {
@@ -474,6 +514,8 @@ priv fn awp_restore_at_start(
         .Ok(state) => {
             if state.root != app.aw.ps.root || state.is_project != app.aw.ps.is_project {
                 "it belongs to ${state.root}"
+            } else if state.tmux_socket != app.aw.ps.socket {
+                "it belongs to tmux socket ${state.tmux_socket}"
             } else {
                 match awp_restore(mut app, state, mux, now_ns) {
                     .Ok(msg) => {

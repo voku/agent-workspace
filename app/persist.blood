@@ -206,6 +206,9 @@ priv fn awp_check(state: AwpState) -> Result<(), str> {
             if !ly_shape_is_tree(shape) {
                 return .Err("${tab_where} is not a proper split tree")
             }
+            if w.tabs[ti].focused >= w.tabs[ti].nodes.len() {
+                return .Err("${tab_where} focuses a pane it does not have")
+            }
             if !(w.tabs[ti].nodes[w.tabs[ti].focused] is AwpNode.Leaf { .. }) {
                 return .Err("${tab_where} focuses something that is not a pane")
             }
@@ -507,15 +510,15 @@ priv fn awp_has_session(ps: AwpRuntime, session: str) -> bool needs { std.sys.Pr
 /// An id for a new pane that no session on the server has. Sessions can be left over from a state file that
 /// was lost or could not be read; a new pane must not attach to one of those by accident.
 priv fn awp_new_session(mut ps: AwpRuntime) -> str needs { std.sys.Process } {
-    let tries: u64 = 0u64
-    while tries < 1000u64 {
+    // Sessions can be left over from a lost state file. Keep allocating until one is free: returning an
+    // unchecked id would attach the new pane to someone else's work.
+    while true {
         let id: str = awp_alloc_session(mut ps)
         if !awp_has_session(ps, id) {
             return id
         }
-        tries += 1u64
     }
-    awp_alloc_session(mut ps)
+    ""
 }
 
 /// The directory of the program in the session's active pane. tmux does not pass OSC 7 on, so the app cannot

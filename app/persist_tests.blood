@@ -128,6 +128,16 @@ test "persist: a state that cannot be restored whole is refused" {
     focus_split.windows[0].tabs[0].focused = 2u64
     assert awp_check(focus_split) == .Err("window 1, tab 1 focuses something that is not a pane")
 
+    let focus_gone: AwpState = awpt_state()
+    focus_gone.windows[0].tabs[0].focused = 99u64
+    assert awp_check(focus_gone) == .Err("window 1, tab 1 focuses a pane it does not have")
+
+    let too_many: AwpState = awpt_state()
+    while too_many.windows.len() <= AWP_MAX_WINDOWS {
+        too_many.windows.push(too_many.windows[1].clone())
+    }
+    assert awp_check(too_many) == .Err("it has more than ${AWP_MAX_WINDOWS} windows")
+
     let no_tab: AwpState = awpt_state()
     no_tab.windows[0].active_tab = 2u64
     assert awp_check(no_tab) == .Err("window 1 selects a tab it does not have")

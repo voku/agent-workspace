@@ -33,7 +33,7 @@ ps_display_start() {
     kill -0 "$PS_XVFB_PID" 2> /dev/null || break
     sleep 0.1
   done
-  PS_XVFB_PID=""
+  ps_display_stop
   return 1
 }
 
@@ -450,10 +450,10 @@ PAINT
   local session; session="$(ps_tmux list-sessions -F '#{session_name}')"
   local before; before="$(ps_sessions)"
   ps_run_in "$session" "sh $job/paint.sh"
-  ps_wait 10 "the magenta block on the terminal" ac13_wait_terminal "$shots/ac13-0-terminal.png" || return 1
+  ac13_wait_terminal "$shots/ac13-0-terminal.png" || return 1
 
   ps_key ctrl+shift+b
-  ps_wait 10 "the Board covering the painted pane" ac13_wait_covered "$shots/ac13-1-board.png" || return 1
+  ac13_wait_covered "$shots/ac13-1-board.png" || return 1
   ps_wait 10 "the state file naming the Board view" ac13_state_view_is board || return 1
 
   ps_app_quit || return 1
@@ -466,16 +466,16 @@ PAINT
   ps_wait 20 "one attached client after the Board restart" ps_client_count_is 1 || return 1
   [ "$(ps_tmux list-clients -F '#{client_session}')" = "$session" ] || { ps_say "the client is not attached to $session"; return 1; }
   [ "$(ps_sessions)" = "$before" ] || { ps_say "not the same session after the Board restart:"; ps_sessions; return 1; }
-  ps_wait 10 "the Board still covering the painted pane after the restart" ac13_wait_covered "$shots/ac13-2-board-after-restart.png" || return 1
+  ac13_wait_covered "$shots/ac13-2-board-after-restart.png" || return 1
   ac13_state_view_is board || { ps_say "the restarted app did not keep the Board view"; return 1; }
 
   # The terminal is still behind the view: switching back shows the earlier paint, on the same session.
   ps_key ctrl+shift+y
-  ps_wait 10 "the earlier magenta block after returning to the terminal" ac13_wait_terminal "$shots/ac13-3-terminal-after-board.png" || return 1
+  ac13_wait_terminal "$shots/ac13-3-terminal-after-board.png" || return 1
   [ "$(ps_sessions)" = "$before" ] || { ps_say "returning to the terminal changed the session"; return 1; }
 
   ps_key ctrl+shift+g
-  ps_wait 10 "the Workflow covering the painted pane" ac13_wait_covered "$shots/ac13-4-workflow.png" || return 1
+  ac13_wait_covered "$shots/ac13-4-workflow.png" || return 1
   ps_wait 10 "the state file naming the Workflow view" ac13_state_view_is workflow || return 1
 
   ps_app_quit || return 1
@@ -485,11 +485,11 @@ PAINT
   ps_app_start
   ps_wait 20 "one attached client after the Workflow restart" ps_client_count_is 1 || return 1
   [ "$(ps_sessions)" = "$before" ] || { ps_say "not the same session after the Workflow restart:"; ps_sessions; return 1; }
-  ps_wait 10 "the Workflow still covering the painted pane after the restart" ac13_wait_covered "$shots/ac13-5-workflow-after-restart.png" || return 1
+  ac13_wait_covered "$shots/ac13-5-workflow-after-restart.png" || return 1
   ac13_state_view_is workflow || { ps_say "the restarted app did not keep the Workflow view"; return 1; }
 
   ps_key ctrl+shift+y
-  ps_wait 10 "the earlier magenta block after returning from Workflow" ac13_wait_terminal "$shots/ac13-6-terminal-after-workflow.png" || return 1
+  ac13_wait_terminal "$shots/ac13-6-terminal-after-workflow.png" || return 1
 
   ps_app_quit || return 1
   tree_manifest "$P" "$OUT/trees/ac13-after.txt"

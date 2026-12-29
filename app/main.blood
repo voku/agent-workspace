@@ -3329,8 +3329,9 @@ priv fn bt_spawn_pane_in(
     if awp_pane_persists(app, app.wins[wi].model) {
         pane_session = if awp_valid_session(session) { session.clone() } else { awp_new_session(mut app.aw.ps) }
         // The command is not interactive for the transport, so a directory that is gone would fail the
-        // spawn instead of falling back; tmux then starts the session in the app's own directory.
-        if !cwd.is_empty() && !aw_is_dir(cwd) {
+        // spawn instead of falling back. Only fall back when the caller allowed it: the first window
+        // must still fail when `--dir` is not a directory.
+        if allow_cwd_fallback && !cwd.is_empty() && !aw_is_dir(cwd) {
             cwd = ""
         }
         cmd = awp_attach_command(app.aw.ps.tmux, app.aw.ps.socket, pane_session, cwd, cmd_in)
@@ -4651,6 +4652,7 @@ priv fn bt_exec_action(
                 let cur: u64 = app.wins[wi].model.ws.active
                 if cur > 0u64 && ly_move_tab(mut app.wins[wi].model.ws, cur, cur - 1u64) {
                     app.wins[wi].model.dirty = true
+                    awp_mark_dirty(mut app.aw.ps, now_ns)
                 }
             }
         }
@@ -4659,6 +4661,7 @@ priv fn bt_exec_action(
                 let cur: u64 = app.wins[wi].model.ws.active
                 if cur + 1u64 < app.wins[wi].model.ws.tabs.len() && ly_move_tab(mut app.wins[wi].model.ws, cur, cur + 1u64) {
                     app.wins[wi].model.dirty = true
+                    awp_mark_dirty(mut app.aw.ps, now_ns)
                 }
             }
         }
@@ -4740,7 +4743,9 @@ priv fn bt_exec_action(
         }
         .NewWindow => {
             let cwd: str = awp_focused_cwd(app, win_id)
-            if bt_open_window(mut app, mux, false, app.default_cols, app.default_rows, cwd, "", true, now_ns) is .Some(new_id) {
+            if app.aw.ps.enabled && awp_saved_window_count(app) >= AWP_MAX_WINDOWS {
+                bt_set_toast(mut app, win_id, "This layout already has ${AWP_MAX_WINDOWS} windows", now_ns)
+            } else if bt_open_window(mut app, mux, false, app.default_cols, app.default_rows, cwd, "", true, now_ns) is .Some(new_id) {
                 if bt_find_win_idx(app.wins.view_of(), new_id) is .Some(nwi) {
                     bt_step_present_window(mut app.wins[nwi], now_ns, false, true)
                 }

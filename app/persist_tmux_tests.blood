@@ -154,6 +154,8 @@ priv fn awpx_first_run(dir: str, socket: str, mux: view BtMux) -> (str, str)
     assert awp_session_cwds(app.aw.ps).contains((s_right.clone(), sub.clone()))
     // What the app itself last heard is still the start directory; the state file gets tmux's answer.
     assert bt_focused_cwd(app, 1u64) == dir
+    awp_save(mut app, 0u64)
+    assert bt_focused_cwd(app, 1u64) == sub
     assert pa_focus(mut app, mux, BtAction.FocusLeft, left)
     assert awp_focused_cwd(app, 1u64) == dir
 
@@ -396,6 +398,15 @@ priv fn awpx_case_rejected(dir: str, socket: str)
     assert awp_restore_at_start(mut app, mux, 0u64).len() == 0u64
     assert app.wins.len() == 0u64 && app.aw.ps.notice == "Ignored the saved layout: it belongs to /home/dev/shop"
 
+    // Same directory, another tmux socket: attaching would look on the wrong server.
+    let other_socket: AwpState = awpt_state()
+    other_socket.root = dir.clone()
+    other_socket.is_project = false
+    other_socket.tmux_socket = "other-socket"
+    std.sys.write_text(path, awp_encode(other_socket))?
+    assert awp_restore_at_start(mut app, mux, 0u64).len() == 0u64
+    assert app.wins.len() == 0u64 && app.aw.ps.notice == "Ignored the saved layout: it belongs to tmux socket other-socket"
+
     // No file is a first start, with nothing to say.
     app.aw.ps.notice = ""
     assert awp_restore_at_start(mut app, mux, 0u64).len() == 0u64
@@ -600,7 +611,7 @@ test "persist: closing one window of several ends its sessions, and a pane whose
         assert awp_next_deadline_ns(app.aw.ps) is .None
         awp_mark_dirty(mut app.aw.ps, 500u64)
         awp_mark_dirty(mut app.aw.ps, 900u64)
-        assert awp_next_deadline_ns(app.aw.ps) == .Some(500u64 + AWP_SAVE_DEBOUNCE_NS)
+        assert awp_next_deadline_ns(app.aw.ps) == .Some(900u64 + AWP_SAVE_DEBOUNCE_NS)
         app.aw.ps.enabled = false
         assert awp_next_deadline_ns(app.aw.ps) is .None
     }

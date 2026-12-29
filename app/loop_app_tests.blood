@@ -609,3 +609,17 @@ test "aw app: the board and workflow headless modes read the project once before
         }
     }
 }
+
+test "aw app: a demo pane is titled Agent Workspace Demo and a project picture is titled by its directory" {
+    let pane: ui.terminal.PaneState = ui.terminal.PaneState.new(30u64, 100u64, .Dark)
+    let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+    dm_feed_demo(mut pane, 0u64, mut actions)
+    let last: str = ""
+    for i in 0..actions.len() {
+        if actions[i] is ui.terminal.PaneAction.TitleChanged(t) { last = t.clone() }
+    }
+    assert last == "Agent Workspace Demo"
+
+    assert aw_project_title("/home/dev/code/shop") == "shop"
+    assert aw_project_title("/home/dev/code/shop/") == "shop"
+}

@@ -478,7 +478,7 @@ priv fn awd_workflow_body(root: std.json.DocNode) -> AwWorkflow fails { AwShape 
     }
     AwWorkflow {
         observed_at: awd_str_or_empty(root, ctx, "observed_at")?,
-        groups,
+        groups: aw_order_groups(groups),
         unreadable_sources,
     }
 }

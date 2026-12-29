@@ -748,6 +748,14 @@ priv fn dm_open_transport(mode: DmMode, move auth_header: Option<str>, size: vt.
     dm_open_transport_in(mode, move auth_header, size, "", false, false, mut pane, now_ns, mut actions)
 }
 
+/// Fills a `--demo` pane. The sample is Blood's and titles itself "Blood Terminal Demo", so the title is set
+/// again afterwards: the pane belongs to this app.
+priv fn dm_feed_demo(mut pane: ui.terminal.PaneState, now_ns: u64, mut actions: Vec<ui.terminal.PaneAction>) {
+    let sample: str = ui.terminal.build_demo_sample()
+    pane.feed(sample, now_ns, mut actions)
+    pane.feed("\x1b]2;${dm_DEMO_TITLE}\x07", now_ns, mut actions)
+}
+
 /// Opens a pane transport, returning a formatted (and for WebSocket, URL-redacted) error message
 /// so fatal startup callers can attach the Windows parent console before printing it.
 priv fn dm_open_transport_in(
@@ -766,8 +774,7 @@ priv fn dm_open_transport_in(
     match mode {
         .Demo => {
             dm_zeroize_auth(move auth_header)
-            let sample: str = ui.terminal.build_demo_sample()
-            pane.feed(sample, now_ns, mut actions)
+            dm_feed_demo(mut pane, now_ns, mut actions)
             .Ok(DmTransport.Static)
         }
         .Local { command } => {

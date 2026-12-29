@@ -34,8 +34,9 @@ view; the terminal sessions keep running while another view is shown.
   panel: workflow status, the next action Agent Loop projects (shown, never run), the decision text when a
   human decision is needed, claim, sessions and the card fields. Lanes that do not fit are listed by name
   with their counts.
-- **Workflow:** the tasks in the owner's groups and order (blocked, completed, needs you, agent can
-  continue, unknown), each with run, revision, lane and next action.
+- **Workflow:** the tasks in the owner's groups, in the order Agent Loop declares them (needs you, agent can
+  continue, blocked, completed, unknown), each with run, revision, lane and next action. A group the app
+  does not know is listed after these under the owner's name for it.
 
 Both views say where their data comes from and how old it is, and both show failures instead of hiding
 them: a command that could not be started, timed out, exited with an error, printed something that is not

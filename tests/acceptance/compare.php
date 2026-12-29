@@ -3,7 +3,9 @@
 // usage: php compare.php <snapshot.json> <board-summary.json> <board-render.json> <workflow-status.json>
 // Prints one line per difference and exits 1 when there is any. The expected values are taken from the
 // owner's documents only: lane order is the key order of laneCounts, cards are the owner's cards in the
-// owner's order, groups are the keys of the owner's groups object in the owner's order.
+// owner's order. Groups are compared per key; their order is Agent Loop's declared group order
+// (WorkflowCoordinationProjector::GROUPS), then keys outside it in the order the owner printed them. The key
+// order of the owner's JSON object is alphabetical (canonical JSON) and is not an order to present.
 
 declare(strict_types=1);
 
@@ -87,12 +89,15 @@ foreach ($board['lanes'] ?? [] as $lane) {
 }
 $same('number of cards shown', count($render['cards']), $shown);
 
-// Workflow: groups in the owner's key order, tasks in the owner's order, nothing renamed or regrouped.
+// Workflow: every owner group once, in the documented order, tasks in the owner's order, nothing renamed or regrouped.
 $workflow = $snap['workflow'] ?? null;
 if (!is_array($workflow)) {
     $diffs[] = 'workflow: agent-workspace has none';
 } else {
-    $same('group order', array_map('strval', array_keys($status['groups'])), array_column($workflow['groups'], 'key'));
+    $ownerKeys = array_map('strval', array_keys($status['groups']));
+    $declared = ['human_decision', 'runnable_or_repairable', 'blocked', 'completed', 'unknown'];
+    $groupOrder = array_values(array_merge(array_intersect($declared, $ownerKeys), array_diff($ownerKeys, $declared)));
+    $same('group order', $groupOrder, array_column($workflow['groups'], 'key'));
     foreach ($workflow['groups'] as $group) {
         $key = $group['key'];
         $tasks = $status['groups'][$key] ?? [];

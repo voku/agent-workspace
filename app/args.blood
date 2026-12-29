@@ -327,6 +327,8 @@ priv fn dm_normalize_reveal_path(path: str, is_windows: bool) -> str {
 }
 
 priv const dm_DEFAULT_TITLE: str = "Agent Workspace"
+/// Title of a `--demo` pane.
+priv const dm_DEMO_TITLE: str = "Agent Workspace Demo"
 priv const dm_MAC_TITLEBAR_PT: f32 = 32.0
 priv const dm_MAC_TITLEBAR_FX: i32 = 512i32
 priv const dm_MAC_TRAFFIC_LIGHT_PAD_PT: f32 = 80.0

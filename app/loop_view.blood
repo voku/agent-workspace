@@ -1214,7 +1214,7 @@ priv fn aw_draw_board(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.V
     aw_draw_view(m, pal, w, h, mut v, .Board)
 }
 
-/// The coordination view: the owner's groups in the owner's order, one row per task.
+/// The coordination view: the owner's groups in Agent Loop's declared order, one row per task.
 priv fn aw_draw_workflow(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.View<BtMsg>) {
     aw_draw_view(m, pal, w, h, mut v, .Workflow)
 }

@@ -169,7 +169,7 @@ test "aw view: cards keep the owner's order inside a lane and a lane outside the
     assert node_text_equals(scene, awv_card(5u64, 2u64).child("top").child("id"), "DEMO-3")
 }
 
-test "aw view: the workflow lists the owner's groups in the owner's order with their tasks" {
+test "aw view: the workflow lists the owner's groups in Agent Loop's declared order with their tasks" {
     let m = awv_demo_model()
     m.view = .Workflow
     let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
@@ -178,8 +178,8 @@ test "aw view: the workflow lists the owner's groups in the owner's order with t
     let shell = ui.Window.headless(.Dark)
     let _ = scene.step_with(m, mut shell, ui.OutlineText {}, awv_draw_workflow)
 
-    let labels: [str; 5] = ["Blocked", "Completed", "Needs you", "Agent can continue", "Unknown"]
-    let counts: [str; 5] = ["1", "0", "2", "2", "0"]
+    let labels: [str; 5] = ["Needs you", "Agent can continue", "Blocked", "Completed", "Unknown"]
+    let counts: [str; 5] = ["2", "2", "1", "0", "0"]
     let last_y: f32 = -1.0
     for g in 0u64..5u64 {
         assert node_text_equals(scene, awv_group(g).child("head").child("name"), labels[g])
@@ -188,12 +188,12 @@ test "aw view: the workflow lists the owner's groups in the owner's order with t
         assert r.y > last_y
         last_y = r.y
     }
-    assert node_text_equals(scene, awv_group(0u64).index(0u64).child("top").child("id"), "DEMO-3")
-    assert node_text_equals(scene, awv_group(0u64).index(0u64).child("top").child("state").child("t"), "blocked")
-    assert node_text_equals(scene, awv_group(2u64).index(0u64).child("top").child("id"), "DEMO-2")
-    assert node_text_equals(scene, awv_group(2u64).index(1u64).child("top").child("id"), "DEMO-4")
-    assert node_text_equals(scene, awv_group(2u64).index(0u64).child("facts"), "run task:DEMO-2:planned · revision 1 · card READY")
-    assert scene.rect_of(awv_group(1u64).index(0u64)) is .None
+    assert node_text_equals(scene, awv_group(2u64).index(0u64).child("top").child("id"), "DEMO-3")
+    assert node_text_equals(scene, awv_group(2u64).index(0u64).child("top").child("state").child("t"), "blocked")
+    assert node_text_equals(scene, awv_group(0u64).index(0u64).child("top").child("id"), "DEMO-2")
+    assert node_text_equals(scene, awv_group(0u64).index(1u64).child("top").child("id"), "DEMO-4")
+    assert node_text_equals(scene, awv_group(0u64).index(0u64).child("facts"), "run task:DEMO-2:planned · revision 1 · card READY")
+    assert scene.rect_of(awv_group(3u64).index(0u64)) is .None
 
     let spoken = awv_workflow_spoken(m)
     assert spoken.contains("5 tasks")
@@ -453,11 +453,11 @@ test "aw view: clicking a card, a task, Close and Refresh emits the message, and
     m.view = .Workflow
     scene.invalidate()
     let _ = scene.step_with(m, mut shell, text, awv_draw)
-    let .Some(row) = scene.rect_of(awv_group(2u64).index(1u64)) else { assert false; return }
+    let .Some(row) = scene.rect_of(awv_group(0u64).index(1u64)) else { assert false; return }
     scene.input_with(mut m, .Down { x: row.x + 8.0, y: row.y + 8.0 }, awv_draw, bt_on_msg)
     scene.input_with(mut m, .Up { x: row.x + 8.0, y: row.y + 8.0 }, awv_draw, bt_on_msg)
     assert m.pending_msgs.len() == 1u64
-    assert m.pending_msgs[0u64] == BtMsg.AwSelectTask(AwTaskRef { group: 2u64, index: 1u64 })
+    assert m.pending_msgs[0u64] == BtMsg.AwSelectTask(AwTaskRef { group: 0u64, index: 1u64 })
     aw_apply_msg(mut m, m.pending_msgs[0u64])
     assert m.loop_selected == .Some("DEMO-4")
 

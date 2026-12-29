@@ -503,9 +503,19 @@ priv fn aw_headless_show(
         aw_apply_snapshot(mut app, move snap, at)
     }
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        // The picture is of a project's board or workflow, so the bar names the project, not the demo pane.
+        if app.aw.project is .Some(root) {
+            let active: u64 = app.wins[wi].model.ws.active
+            let _ = ly_rename_tab(mut app.wins[wi].model.ws, active, .Some(aw_project_title(root)))
+        }
         app.wins[wi].model.view = view
         app.wins[wi].model.dirty = true
     }
+}
+
+/// The name of the project directory, as the bar shows it.
+priv fn aw_project_title(root: str) -> str {
+    bt_short_cwd(root, "")
 }
 
 /// `--snapshot-json <path>`: reads the project once and writes the decoded snapshot. Exit 0 also when a

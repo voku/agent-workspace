@@ -1481,6 +1481,39 @@ test "agent-workspace multi-pane mouse routing isolates non-left presses and cle
     }
 }
 
+test "agent-workspace overview keeps an in-progress pointer gesture with its original surface" {
+    let right: u32 = 1u32 << ui.engine.BUTTON_SHIFT
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0u64].model.overview_open = true
+        let p0: PaneId = app.wins[0u64].model.panes[0u64].id
+        assert aw_overview_docked(app.wins[0u64].model)
+        assert !aw_overview_hit(app.wins[0u64].model, 350.0, 200.0)
+        assert aw_overview_hit(app.wins[0u64].model, 100.0, 200.0)
+
+        // A terminal drag must receive its release even if the pointer crosses the panel.
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_DOWN, right, 350i32 * 16i32, 200i32 * 16i32), "", mux, 0u64)
+        assert_pane_captured(app.wins[0u64], 0u64, p0, 2u8, .Right, "terminal before crossing overview")
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_MOVE, 0u32, 100i32 * 16i32, 200i32 * 16i32), "", mux, 0u64)
+        assert_pane_captured(app.wins[0u64], 0u64, p0, 2u8, .Right, "terminal while crossing overview")
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_UP, right, 100i32 * 16i32, 200i32 * 16i32), "", mux, 0u64)
+        assert_pane_idle(app.wins[0u64], 0u64, "terminal release over overview")
+
+        // Conversely a panel press is a scene gesture, not a pane press.
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_DOWN, 0u32, 100i32 * 16i32, 200i32 * 16i32), "", mux, 0u64)
+        assert app.wins[0u64].bar_press_active
+        assert_pane_idle(app.wins[0u64], 0u64, "overview press")
+        let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_MOVE, 0u32, 350i32 * 16i32, 200i32 * 16i32), "", mux, 0u64)
+        assert app.wins[0u64].bar_press_active
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_UP, 0u32, 350i32 * 16i32, 200i32 * 16i32), "", mux, 0u64)
+        assert !app.wins[0u64].bar_press_active
+        assert_pane_idle(app.wins[0u64], 0u64, "overview release over terminal")
+    }
+}
+
 test "agent-workspace multi-pane focus change and SafePaste blur flush captured drag state" {
     let right: u32 = 1u32 << ui.engine.BUTTON_SHIFT
     provide { MultiPaneLayers } {

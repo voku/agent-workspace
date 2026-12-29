@@ -1,8 +1,8 @@
 # agent-workspace (the native app)
 
-A native terminal workspace with tabs and split panes, plus two read-only views of the Agent Loop project
-you are working in: the **Board** (cards in lanes) and the **Workflow** status (what needs you, what the
-agent can continue). It is written in [Blood](https://github.com/anomalyco/blood), entry point
+A native terminal workspace with tabs and split panes, plus read-only views of the Agent Loop project
+you are working in: the **Board** (cards in lanes), the **Workflow** status (what needs you, what the
+agent can continue), and a left **Overview** of those items. It is written in [Blood](https://github.com/anomalyco/blood), entry point
 `agent_workspace.main`, and is adapted from Blood's `apps/bterm` (see
 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)). The terminal, tabs, splits, themes, settings and
 command palette are bterm's.
@@ -21,13 +21,15 @@ and never runs a next action.
     build/agent-workspace --project ~/code/shop    # name the project; the shell starts there too
     build/agent-workspace --project ~/code/shop --snapshot-json -          # what the views would show, as JSON
     build/agent-workspace --demo --project ~/code/shop --headless-mode board --screenshot board.png
+    build/agent-workspace --demo --project ~/code/shop --headless-mode overview --screenshot overview.png
 
 The toolchain setup is in the [repository README](../README.md).
 
 ## The views
 
 The bar at the top of every window has a switch: **Terminal | Board | Workflow**. Each window has its own
-view; the terminal sessions keep running while another view is shown.
+view; the terminal sessions keep running while another view is shown. **Ctrl+Shift+L** (Cmd+Shift+L on
+macOS) opens a left overview beside whichever view is shown.
 
 - **Board:** one column per lane, in the owner's lane order, with the owner's counts. A card shows its id,
   title, priority, claim owner and the workflow group Agent Loop put it in. Click a card for the detail
@@ -37,12 +39,19 @@ view; the terminal sessions keep running while another view is shown.
 - **Workflow:** the tasks in the owner's groups, in the order Agent Loop declares them (needs you, agent can
   continue, blocked, completed, unknown), each with run, revision, lane and next action. A group the app
   does not know is listed after these under the owner's name for it.
+- **Overview:** a toggleable left panel. It lists, from the same three JSON documents, tasks in
+  `human_decision`, `blocked` and `runnable_or_repairable`, sessions nested on those tasks, and cards whose
+  lane is `READY`. A click selects that card or task and opens the existing Board or Workflow detail. The
+  panel shows the owner's next-action text and never runs it. When the window is too narrow for the panel
+  plus a usable main area, the panel overlays the left of the window instead of shrinking the terminal.
+  The open or closed state is stored with the rest of the layout when persistence is on.
 
-Both views say where their data comes from and how old it is, and both show failures instead of hiding
-them: a command that could not be started, timed out, printed something that is not JSON, or printed a
-schema version or shape the app does not know. The exit code is shown with the source. A zero exit code
-alone is never treated as success, and a non-zero exit with valid owner JSON is still shown as that JSON.
-Values the app does not know are shown as they are, as unknown.
+The Board, the Workflow and the Overview say where their data comes from, and they show failures instead of
+hiding them: a command that could not be started, timed out, printed something that is not JSON, or printed
+a schema version or shape the app does not know. The Board and Workflow also show how old the data is. The
+exit code is shown with the source. A zero exit code alone is never treated as success, and a non-zero exit
+with valid owner JSON is still shown as that JSON. Values the app does not know are shown as they are, as
+unknown.
 
 ### Where the data comes from
 
@@ -66,9 +75,10 @@ because setting it is itself the explicit choice. `--snapshot-json` and `--headl
 rule and never prompt; the snapshot JSON names the unused vendored executable in `vendored_unused`.
 
 A background thread runs them, so the window never waits for a subprocess. Data is read when a view is
-opened, when you ask for a refresh, and every `loop_refresh_secs` seconds while a Board or Workflow view is
-open in any window. The periodic refresh does not run while every window shows its terminal. Refresh still
-reads then, and a read that is already running finishes.
+opened, when the overview is opened, when you ask for a refresh, and every `loop_refresh_secs` seconds while
+a Board or Workflow view or the overview is open in any window. The periodic refresh does not run while
+every window shows its terminal with the overview closed. Refresh still reads then, and a read that is
+already running finishes.
 
 ## Flags
 
@@ -76,7 +86,7 @@ reads then, and a read that is already running finishes.
 |---|---|
 | `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
-| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board` or `workflow`. `board` and `workflow` read the project once before drawing. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `workflow` or `overview`. `board`, `workflow` and `overview` read the project once before drawing. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
 | `--demo` | A static terminal showcase instead of a shell. |
 | `--dir <path>` | Start the shell in this directory. Without `--project`, the views also look for a project at or above this directory. |
@@ -99,8 +109,9 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+B` | Show Board | `show_board` |
 | `Ctrl+Shift+G` | Show Workflow | `show_workflow` |
 | `Ctrl+Shift+R` | Refresh Agent Loop Data | `refresh_agent_loop` |
+| `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
 | `Esc` (in Board or Workflow) | Close the detail panel, then go back to the terminal | |
-| `Ctrl+Shift+P` | Command palette (has all four actions under "View") | `toggle_command_palette` |
+| `Ctrl+Shift+P` | Command palette (has the View actions, including Toggle Overview) | `toggle_command_palette` |
 | `Ctrl+Shift+T`, `Ctrl+Shift+O`, `Ctrl+Shift+E` | New tab, split right, split down | |
 | `Ctrl+,` | Settings | |
 
@@ -117,7 +128,7 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 | Key | Default | Meaning |
 |---|---|---|
 | `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
-| `loop_refresh_secs` | `5` | Seconds between refreshes while a view is open. `0` turns the periodic refresh off (opening a view and Refresh still read). At most 3600. |
+| `loop_refresh_secs` | `5` | Seconds between refreshes while a Board or Workflow view or the overview is open. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |
 | `persist_sessions` | `false` | Keep sessions running when the app closes and restore the layout at the next start. Needs tmux. Read at start only. See [Persistent sessions](#persistent-sessions). |
 
 Shortcuts are set in a `[keys]` table, for example `"ctrl+shift+b" = "show_board"`. All other keys (theme,
@@ -234,6 +245,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_fetch.blood` | Project discovery, the three read commands, the snapshot JSON |
 | `loop_trust.blood` | Which project roots may run their own `vendor/bin/agent-loop` |
 | `loop_view.blood` | Drawing of the Board and Workflow views |
+| `loop_overview.blood` | The left overview: sections from the owner JSON, drawing, dock versus overlay |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
 | `persist.blood` | Persistent sessions: the state file format and its checks, the tmux command lines and calls |
 | `persist_app.blood` | Persistent sessions in the app: what closing does, saving the layout, restoring it |

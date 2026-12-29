@@ -53,7 +53,17 @@ Three commands, run with the project root as the working directory, without a sh
     agent-loop workflow status --all --format=json
 
 The executable is `agent_loop_bin` from the config if set, else `<project>/vendor/bin/agent-loop` if that
-file exists, else `agent-loop` from `PATH`. Each command has 20 seconds.
+file exists and the project is trusted (below), else `agent-loop` from `PATH`. Each command has 20 seconds.
+
+### Trusting a project's own agent-loop
+
+A project's `vendor/bin/agent-loop` is code that came with the project: opening a cloned repository must not
+execute it. Until you trust a project, the views read `agent-loop` from `PATH` and show a notice naming the
+vendored executable that was not run, with a **Trust this project** button. Trusting is per project root and
+is remembered in `$XDG_STATE_HOME/agent-workspace/trusted-projects.json` (else under `~/.local/state`); from
+then on the vendored executable is used. A configured `agent_loop_bin` always wins and needs no trust,
+because setting it is itself the explicit choice. `--snapshot-json` and `--headless-mode` follow the same
+rule and never prompt; the snapshot JSON names the unused vendored executable in `vendored_unused`.
 
 A background thread runs them, so the window never waits for a subprocess. Data is read when a view is
 opened, when you ask for a refresh, and every `loop_refresh_secs` seconds while a Board or Workflow view is

@@ -150,6 +150,9 @@ priv struct AwSnapshot {
     summary: AwSource<AwBoardSummary>,
     cards: AwSource<AwCardList>,
     workflow: AwSource<AwWorkflow>,
+    /// A `vendor/bin/agent-loop` that exists but was not run, because the project is not trusted and no
+    /// `agent_loop_bin` is configured. The views say so; `executable` is what ran instead.
+    vendored_unused: Option<str> = .None,
 }
 
 /// A board column. `cards` are indexes into the card list. `configured` is false for a lane the summary did
@@ -186,6 +189,7 @@ priv fn aw_snapshot_not_run(project_root: str, executable: str) -> AwSnapshot {
         summary: aw_not_run<AwBoardSummary>(),
         cards: aw_not_run<AwCardList>(),
         workflow: aw_not_run<AwWorkflow>(),
+        vendored_unused: .None,
     }
 }
 
@@ -739,6 +743,12 @@ priv fn aw_snapshot_json(snap: AwSnapshot) -> str {
     out.push_str(",")
     awj_key(mut out, "executable")
     awj_str(mut out, snap.executable)
+    out.push_str(",")
+    awj_key(mut out, "vendored_unused")
+    match snap.vendored_unused {
+        .Some(p) => awj_str(mut out, p),
+        .None => out.push_str("null"),
+    }
     out.push_str(",")
     awj_key(mut out, "sources")
     out.push_str("{")

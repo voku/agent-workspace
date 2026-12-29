@@ -129,6 +129,7 @@ priv fn aw_apply_msg(mut m: BtWinModel, msg: BtMsg) {
         },
         .AwCloseDetail => m.loop_selected = .None,
         .AwRefresh => m.loop_refresh_requested = true,
+        .AwTrustVendored => m.loop_trust_requested = true,
         _ => return,
     }
     m.dirty = true
@@ -466,8 +467,21 @@ priv fn aw_draw_banner(snap: AwSnapshot, pal: ChPalette, w: f32, mut v: ui.View<
     let unreadable: u64 = if view == .Board { aw_unreadable_count(snap) } else { 0u64 }
     let failures: u64 = aw_banner_failures(snap, view)
     let board_in_body: bool = aw_body_tells_board(snap, view)
-    if failures == 0u64 && unreadable == 0u64 { return }
+    if failures == 0u64 && unreadable == 0u64 && (snap.vendored_unused is .None) { return }
     v.col("banner", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_GAP } }) { mut v =>
+        if snap.vendored_unused is .Some(vendored) {
+            v.col("vendored", aw_banner_box(mut v, pal, .Attention)) { mut v =>
+                v.text("head", "This project ships its own agent-loop, which this app has not run.",
+                    ch_text_style(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_SEMIBOLD))
+                v.text("path", aw_fit(mut v, vendored, 11.5, ui.FACE_MONO, text_w * 1.9),
+                    aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_MONO))
+                v.text("why", aw_fit(mut v, "An executable that came with the project runs only once you trust the project. Until then these views read ${aw_line(snap.executable)} from PATH.", 11.5, ui.FACE_REGULAR, text_w * 1.9),
+                    aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR))
+                v.row("act", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    draw_small_button(mut v, pal, "Trust this project", "Trust this project and use its vendored agent-loop", .AwTrustVendored)
+                }
+            }
+        }
         if failures > 0u64 {
             v.col("failed", aw_banner_box(mut v, pal, .Blocked)) { mut v =>
                 if snap.summary.result is .Err(f) {

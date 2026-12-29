@@ -207,6 +207,8 @@ priv enum BtMsg {
     AwSelectTask(AwItemKey),
     AwCloseDetail,
     AwRefresh,
+    /// Trust this project and use its `vendor/bin/agent-loop` from now on.
+    AwTrustVendored,
 }
 
 /// Active `OSC 9;4` progress bar state retained per pane.
@@ -279,6 +281,8 @@ priv struct BtWinModel {
     priv loop_refreshing: bool = false,
     /// Set by the Refresh control and cleared by whoever starts the fetch.
     priv loop_refresh_requested: bool = false,
+    /// Set by the Trust control and cleared by whoever records the trust (`aw_exec_trust`).
+    priv loop_trust_requested: bool = false,
     /// Monotonic clock reading used for the "fetched … ago" text; drawing itself reads no clock.
     priv loop_now_ns: u64 = 0u64,
     /// No background worker in this run, so nothing can be read without blocking the window.

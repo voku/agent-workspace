@@ -532,6 +532,35 @@ test "aw view: a click means the item it was drawn for, even when a refresh move
     assert m.loop_selected is .None
 }
 
+test "aw view: an untrusted vendored agent-loop is named, and Trust asks the app to record it" {
+    let m = awv_demo_model()
+    // Nothing is said while no vendored executable was skipped.
+    assert !awv_board_spoken(m).contains("ships its own agent-loop")
+    let snap = awv_demo()
+    snap.vendored_unused = .Some("/work/demo/vendor/bin/agent-loop")
+    aw_set_snapshot(mut m, .Some(move snap))
+    let spoken = awv_board_spoken(m)
+    assert spoken.contains("This project ships its own agent-loop, which this app has not run.")
+    assert spoken.contains("/work/demo/vendor/bin/agent-loop")
+    assert spoken.contains("Trust this project")
+    // The data that PATH's agent-loop read is still shown, not hidden behind the notice.
+    assert spoken.contains("DEMO-1")
+
+    let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let _ = scene.step_with(m, mut shell, text, awv_draw)
+    let button = ui.key("aw_board").child("banner").child("vendored").child("act").child("Trust this project")
+    scene.input_with(mut m, .Activate { id: button }, awv_draw, bt_on_msg)
+    assert m.pending_msgs.len() == 1u64
+    assert m.pending_msgs[0u64] == BtMsg.AwTrustVendored
+    assert !m.loop_trust_requested
+    aw_apply_msg(mut m, m.pending_msgs[0u64])
+    assert m.loop_trust_requested
+}
+
 test "aw view: a selection is kept by id across a refresh and says so when the id is gone" {
     let m = awv_demo_model()
     m.loop_selected = .Some("DEMO-5")

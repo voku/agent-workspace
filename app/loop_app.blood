@@ -30,6 +30,10 @@ priv struct AwAppState {
     priv in_flight: bool = false,
     /// When the last fetch was started or finished; 0 before the first one.
     priv last_fetch_ns: u64 = 0u64,
+    /// The trust record (`loop_trust.blood`); empty when no state directory exists.
+    priv trust_path: str = "",
+    /// Roots whose `vendor/bin/agent-loop` may run, read at start and after a trust action.
+    priv trusted_roots: Vec<str> = [],
     /// Persistent sessions; see `persist.blood`.
     priv ps: AwpRuntime = AwpRuntime {},
 }
@@ -37,6 +41,8 @@ priv struct AwAppState {
 priv struct AwFetchReq {
     project_root: str,
     executable: str,
+    /// A vendored executable that exists but is not trusted, so `executable` is PATH's instead.
+    vendored_unused: Option<str>,
     /// Windows to wake when the snapshot is ready.
     hosts: Vec<u64>,
 }
@@ -153,6 +159,7 @@ priv fn aw_worker_main(
                     summary,
                     cards,
                     workflow,
+                    vendored_unused: r.vendored_unused.clone(),
                 }
                 std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
                     stb[0u64].results.push(move snap)
@@ -329,9 +336,11 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
     if app.aw.want_fetch && !app.aw.in_flight {
         app.aw.want_fetch = false
         if app.aw.project is .Some(root) {
+            let trusted: bool = awtr_is_trusted(app.aw.trusted_roots.view_of(), root)
             let req: AwFetchReq = AwFetchReq {
                 project_root: root.clone(),
-                executable: aw_resolve_executable(app.cfg.agent_loop_bin, root),
+                executable: aw_resolve_executable(app.cfg.agent_loop_bin, root, trusted),
+                vendored_unused: aw_unused_vendored(app.cfg.agent_loop_bin, root, trusted),
                 hosts: aw_host_handles(app),
             }
             if aw_send_request(link, move req) {
@@ -401,6 +410,32 @@ priv fn aw_show_view(
     }
 }
 
+/// Reads the trust record at start. Nothing is written here; a missing or broken record only means that no
+/// project is trusted yet.
+priv fn aw_trust_init(mut app: BtApp) needs { std.sys.Env, std.sys.Fs } {
+    app.aw.trust_path = awtr_path(std.sys.Env.var_non_empty("XDG_STATE_HOME"), app.home) ?? ""
+    app.aw.trusted_roots = awtr_load(app.aw.trust_path)
+}
+
+/// Runs the Trust action: records the project as trusted and fetches with its vendored executable. Failures
+/// are said in a toast; silent success would be as wrong here as silent failure.
+priv fn aw_exec_trust(mut app: BtApp, win_id: u64, now_ns: u64) needs { std.sys.Fs } {
+    let .Some(root) = app.aw.project else {
+        bt_set_toast(mut app, win_id, "No Agent Loop project here", now_ns)
+        return
+    }
+    if app.aw.trust_path.is_empty() {
+        bt_set_toast(mut app, win_id, "Could not record the trust: no state directory", now_ns)
+        return
+    }
+    if !awtr_add(app.aw.trust_path, root) {
+        bt_set_toast(mut app, win_id, "Could not write ${app.aw.trust_path}", now_ns)
+        return
+    }
+    app.aw.trusted_roots = awtr_load(app.aw.trust_path)
+    let _ = aw_request_refresh(mut app)
+}
+
 /// Runs the Refresh command and says why when it cannot do anything.
 priv fn aw_exec_refresh(mut app: BtApp, win_id: u64, now_ns: u64) {
     if !aw_request_refresh(mut app) {
@@ -417,7 +452,7 @@ priv fn aw_handle_view_msg(
     msg: BtMsg,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Fs, std.Log } {
     if msg is .SetView(view) {
         aw_show_view(mut app, win_id, view, mux, now_ns)
         return
@@ -427,6 +462,10 @@ priv fn aw_handle_view_msg(
     if app.wins[wi].model.loop_refresh_requested {
         app.wins[wi].model.loop_refresh_requested = false
         aw_exec_refresh(mut app, win_id, now_ns)
+    }
+    if app.wins[wi].model.loop_trust_requested {
+        app.wins[wi].model.loop_trust_requested = false
+        aw_exec_trust(mut app, win_id, now_ns)
     }
 }
 
@@ -499,8 +538,10 @@ priv fn aw_headless_show(
     now_ns: u64,
 ) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if app.aw.project is .Some(root) {
-        let exe: str = aw_resolve_executable(app.cfg.agent_loop_bin, root)
-        let snap: AwSnapshot = aw_fetch_snapshot(root, exe, AW_FETCH_TIMEOUT_MS)
+        let trusted: bool = awtr_is_trusted(app.aw.trusted_roots.view_of(), root)
+        let exe: str = aw_resolve_executable(app.cfg.agent_loop_bin, root, trusted)
+        let unused: Option<str> = aw_unused_vendored(app.cfg.agent_loop_bin, root, trusted)
+        let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS)
         let at: u64 = snap.fetched_at_ns
         aw_apply_snapshot(mut app, move snap, at)
     }
@@ -547,8 +588,12 @@ priv fn aw_run_snapshot_json(parsed: DmArgs, out_path: str) -> u8
         let (cfg, _) = cio_load(cfg_path)
         cfg.agent_loop_bin.clone()
     }
-    let exe: str = aw_resolve_executable(config_bin, root)
-    let snap: AwSnapshot = aw_fetch_snapshot(root, exe, AW_FETCH_TIMEOUT_MS)
+    let home: str = std.sys.Env.var_non_empty("HOME") ?? (std.sys.Env.var_non_empty("USERPROFILE") ?? "")
+    let trust_path: str = awtr_path(std.sys.Env.var_non_empty("XDG_STATE_HOME"), home) ?? ""
+    let trusted: bool = awtr_is_trusted(awtr_load(trust_path).view_of(), root)
+    let exe: str = aw_resolve_executable(config_bin, root, trusted)
+    let unused: Option<str> = aw_unused_vendored(config_bin, root, trusted)
+    let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS)
     let json: str = aw_snapshot_json(snap)
     if out_path == "-" {
         return if dm_write_stdout(json) { 0u8 } else { 1u8 }

@@ -1,0 +1,73 @@
+namespace agent_workspace
+
+priv fn awtrt_case_roundtrip(dir: str) needs { std.sys.Fs, std.test.Asserts } {
+    let path: str = std.path.join(aw_absolute(dir), "state/trusted-projects.json")
+    // The normal first state: no file, nothing trusted, and a trust can be recorded.
+    assert awtr_load(path).len() == 0u64
+    assert !awtr_is_trusted(awtr_load(path).view_of(), "/work/demo")
+    assert awtr_add(path, "/work/demo")
+    assert awtr_is_trusted(awtr_load(path).view_of(), "/work/demo")
+    assert !awtr_is_trusted(awtr_load(path).view_of(), "/work/demo2")
+    assert !awtr_is_trusted(awtr_load(path).view_of(), "/work")
+    // Recording twice keeps one entry; a second root joins the first.
+    assert awtr_add(path, "/work/demo")
+    assert awtr_load(path).len() == 1u64
+    assert awtr_add(path, "/work/other")
+    let roots: Vec<str> = awtr_load(path)
+    assert roots.len() == 2u64
+    assert awtr_is_trusted(roots.view_of(), "/work/demo") && awtr_is_trusted(roots.view_of(), "/work/other")
+    // The empty root is never trusted and never recorded.
+    assert !awtr_is_trusted(roots.view_of(), "")
+    assert !awtr_add(path, "")
+    assert !awtr_add("", "/work/demo")
+}
+
+test "aw trust: the record round-trips, holds each root once and never trusts the empty root" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.with_temp_dir("aw-trust") { dir => awtrt_case_roundtrip(dir) }?
+    }
+}
+
+priv fn awtrt_write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(path, text)?
+}
+
+priv fn awtrt_case_rejects(dir: str) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError } {
+    let path: str = std.path.join(aw_absolute(dir), "trusted-projects.json")
+    // A file this app cannot read as exactly its format trusts nothing: broken JSON, a foreign format, a
+    // version from a newer app, roots of a wrong type.
+    awtrt_write(path, "{")?
+    assert awtr_load(path).len() == 0u64
+    awtrt_write(path, "{\"format\": \"something-else\", \"format_version\": 1, \"roots\": [\"/work/demo\"]}")?
+    assert awtr_load(path).len() == 0u64
+    awtrt_write(path, "{\"format\": \"agent-workspace-trust\", \"format_version\": 2, \"roots\": [\"/work/demo\"]}")?
+    assert awtr_load(path).len() == 0u64
+    awtrt_write(path, "{\"format\": \"agent-workspace-trust\", \"format_version\": 1, \"roots\": \"/work/demo\"}")?
+    assert awtr_load(path).len() == 0u64
+    // A directory at the path reads as nothing rather than failing.
+    let as_dir: str = std.path.join(aw_absolute(dir), "a-directory")
+    std.sys.Fs.make_dir_all(as_dir)?
+    assert awtr_load(as_dir).len() == 0u64
+    // The good format still reads after the bad ones.
+    awtrt_write(path, "{\"format\": \"agent-workspace-trust\", \"format_version\": 1, \"roots\": [\"/work/demo\"]}")?
+    assert awtr_is_trusted(awtr_load(path).view_of(), "/work/demo")
+    // Recording over a rejected file keeps nothing from it.
+    awtrt_write(path, "{\"format\": \"agent-workspace-trust\", \"format_version\": 2, \"roots\": [\"/work/old\"]}")?
+    assert awtr_add(path, "/work/new")
+    let roots: Vec<str> = awtr_load(path)
+    assert roots.len() == 1u64 && awtr_is_trusted(roots.view_of(), "/work/new")
+}
+
+test "aw trust: a file that is not exactly this format trusts nothing and is replaced whole" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        std.test.with_temp_dir("aw-trust-bad") { dir => awtrt_case_rejects(dir)? }?
+    }
+}
+
+test "aw trust: the record lives in the state directory and needs a usable home" {
+    assert awtr_path(.Some("/xdg"), "/home/u") == .Some("/xdg/agent-workspace/trusted-projects.json")
+    assert awtr_path(.None, "/home/u") == .Some("/home/u/.local/state/agent-workspace/trusted-projects.json")
+    // A relative XDG_STATE_HOME is ignored, as the XDG specification says.
+    assert awtr_path(.Some("rel"), "/home/u") == .Some("/home/u/.local/state/agent-workspace/trusted-projects.json")
+    assert awtr_path(.None, "") is .None
+}

@@ -129,21 +129,30 @@ test "aw fetch: the project root is the nearest ancestor with a .agent-loop dire
 
 priv fn awt_case_executable(dir: str) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError } {
     let root: str = aw_absolute(dir)
-    assert aw_resolve_executable("", root) == "agent-loop"
-    assert aw_resolve_executable("   ", root) == "agent-loop"
+    let vendored: str = std.path.join(root, "vendor/bin/agent-loop")
+    assert aw_resolve_executable("", root, false) == "agent-loop"
+    assert aw_resolve_executable("   ", root, true) == "agent-loop"
+    assert aw_unused_vendored("", root, false) is .None
 
     // A directory of that name is not an executable file.
-    std.sys.Fs.make_dir_all(std.path.join(root, "vendor/bin/agent-loop"))?
-    assert aw_resolve_executable("", root) == "agent-loop"
-    std.sys.Fs.remove_tree(std.path.join(root, "vendor/bin/agent-loop"))?
+    std.sys.Fs.make_dir_all(vendored)?
+    assert aw_resolve_executable("", root, true) == "agent-loop"
+    assert aw_unused_vendored("", root, false) is .None
+    std.sys.Fs.remove_tree(vendored)?
 
-    awt_write(std.path.join(root, "vendor/bin/agent-loop"), "#!/bin/sh\n")?
-    assert aw_resolve_executable("", root) == std.path.join(root, "vendor/bin/agent-loop")
-    assert aw_resolve_executable(" /opt/al/bin/agent-loop ", root) == "/opt/al/bin/agent-loop"
-    assert aw_resolve_executable("tools/agent-loop", root) == "tools/agent-loop"
+    awt_write(vendored, "#!/bin/sh\n")?
+    // Code that came with the project runs only for a trusted root; untrusted reads name the unused file.
+    assert aw_resolve_executable("", root, true) == vendored
+    assert aw_resolve_executable("", root, false) == "agent-loop"
+    assert aw_unused_vendored("", root, false) == .Some(vendored.clone())
+    assert aw_unused_vendored("", root, true) is .None
+    // A configured executable is the user's own explicit choice, whatever the trust state.
+    assert aw_resolve_executable(" /opt/al/bin/agent-loop ", root, false) == "/opt/al/bin/agent-loop"
+    assert aw_resolve_executable("tools/agent-loop", root, false) == "tools/agent-loop"
+    assert aw_unused_vendored("/opt/al/bin/agent-loop", root, false) is .None
 }
 
-test "aw fetch: the executable is the configured one, then the project's vendor/bin, then PATH" {
+test "aw fetch: the vendored executable runs only for a trusted project, and PATH is used otherwise" {
     provide { std.sys.SystemFs, std.sys.SystemEnv } {
         std.test.with_temp_dir("aw-exe") { dir => awt_case_executable(dir)? }?
     }
@@ -177,7 +186,7 @@ test "aw fetch: a command runs with its argv as given, in the project root, and 
 
 priv fn awt_case_launch(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.test.Asserts } {
     let root: str = aw_absolute(dir)
-    let snap = aw_fetch_snapshot(root, "/nonexistent/aw/agent-loop", 5_000u64)
+    let snap = aw_fetch_snapshot(root, "/nonexistent/aw/agent-loop", .None, 5_000u64)
     assert snap.project_root == root && snap.executable == "/nonexistent/aw/agent-loop"
     assert snap.fetched_at_ns > 0u64
     assert awt_source_kind(snap.summary) == .Some(.LaunchFailed)
@@ -190,7 +199,7 @@ priv fn awt_case_launch(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.C
     }
     assert message == "Could not run `/nonexistent/aw/agent-loop workflow status --all --format=json` in ${root}: No such file or directory."
 
-    let none = aw_fetch_snapshot(root, "", 5_000u64)
+    let none = aw_fetch_snapshot(root, "", .None, 5_000u64)
     assert awt_source_kind(none.summary) == .Some(.LaunchFailed)
 }
 
@@ -210,7 +219,7 @@ priv fn awt_case_timeout(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.
 
     let slow: str = awt_fake_owner(root, "sleep 5\n")?
     let started: u64 = std.sys.Clock.now()
-    let snap = aw_fetch_snapshot(root, slow, 150u64)
+    let snap = aw_fetch_snapshot(root, slow, .None, 150u64)
     let waited_ms: u64 = (std.sys.Clock.now() - started) / 1_000_000u64
     assert awt_source_kind(snap.summary) == .Some(.TimedOut)
     assert awt_source_kind(snap.cards) == .Some(.TimedOut)
@@ -238,7 +247,7 @@ priv fn awt_case_fake_owner(dir: str) needs { std.sys.Fs, std.sys.Process, std.s
 esac
 "#)?
     let before = awt_tree(root)?
-    let snap = aw_fetch_snapshot(root, fake, 10_000u64)
+    let snap = aw_fetch_snapshot(root, fake, .None, 10_000u64)
     assert std.text.join(awt_tree(root)?, "\n") == std.text.join(before, "\n")
 
     assert awt_source_kind(snap.summary) is .None && snap.summary.exit == .Code(0u8)
@@ -280,7 +289,7 @@ priv fn awt_case_demo_project(dir: str, cli: str) needs { std.sys.Fs, std.sys.Pr
     assert awt_ok(awt_run("git", ["commit", "-qm", "scaffold agent-loop"], root)?)
     assert aw_find_project_root(std.path.join(root, ".agent-loop/todo")) == .Some(root.clone())
 
-    let empty = aw_fetch_snapshot(root, cli, AW_FETCH_TIMEOUT_MS)
+    let empty = aw_fetch_snapshot(root, cli, .None, AW_FETCH_TIMEOUT_MS)
     assert awt_source_kind(empty.summary) is .None && awt_source_kind(empty.cards) is .None
     assert awt_source_kind(empty.workflow) is .None
     let empty_cols = aw_snapshot_columns(empty)
@@ -306,8 +315,8 @@ priv fn awt_case_demo_project(dir: str, cli: str) needs { std.sys.Fs, std.sys.Pr
 
     let before = awt_tree(root)?
     assert before.len() > 20u64
-    let snap = aw_fetch_snapshot(root, cli, AW_FETCH_TIMEOUT_MS)
-    let again = aw_fetch_snapshot(root, cli, AW_FETCH_TIMEOUT_MS)
+    let snap = aw_fetch_snapshot(root, cli, .None, AW_FETCH_TIMEOUT_MS)
+    let again = aw_fetch_snapshot(root, cli, .None, AW_FETCH_TIMEOUT_MS)
     let json: str = aw_snapshot_json(again)
     // Fetching reads only: no file appears, disappears, grows or gets a new mtime.
     assert std.text.join(awt_tree(root)?, "\n") == std.text.join(before, "\n")
@@ -376,7 +385,7 @@ priv fn awt_case_demo_project(dir: str, cli: str) needs { std.sys.Fs, std.sys.Pr
     // One unreadable card: the strict board commands fail with the owner's error, the workflow view
     // still answers and names the file.
     awt_write(std.path.join(root, ".agent-loop/todo/cards/DEMO-7.md"), "# DEMO-7: No lane\n\n- **Ticket:** DEMO-7\n- **Status:** x\n")?
-    let broken = aw_fetch_snapshot(root, cli, AW_FETCH_TIMEOUT_MS)
+    let broken = aw_fetch_snapshot(root, cli, .None, AW_FETCH_TIMEOUT_MS)
     assert awt_source_kind(broken.summary) == .Some(.OwnerError) && broken.summary.exit == .Code(1u8)
     assert awt_source_kind(broken.cards) == .Some(.OwnerError) && broken.cards.exit == .Code(1u8)
     let failure: AwFailure = aw_cards_failure(broken) ?? awt_decoded_ok()
@@ -395,7 +404,7 @@ priv fn awt_case_demo_project(dir: str, cli: str) needs { std.sys.Fs, std.sys.Pr
     assert awt_group_of(bwf, "DEMO-2") == "human_decision"
 
     // From a directory that is not the project root the owner cannot find its board, and says so.
-    let elsewhere = aw_fetch_snapshot(aw_absolute(dir), cli, AW_FETCH_TIMEOUT_MS)
+    let elsewhere = aw_fetch_snapshot(aw_absolute(dir), cli, .None, AW_FETCH_TIMEOUT_MS)
     assert awt_source_kind(elsewhere.summary) == .Some(.OwnerError) && elsewhere.summary.exit == .Code(5u8)
     let efail: AwFailure = aw_summary_failure(elsewhere) ?? awt_decoded_ok()
     assert efail.owner_exception == "ConfigurationException"

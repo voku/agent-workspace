@@ -50,6 +50,8 @@ priv struct AwpWindow {
     height_pt: f32,
     /// "terminal", "board" or "workflow".
     view: str,
+    /// Whether the left overview was open. Missing in older files means closed.
+    overview_open: bool = false,
     active_tab: u64,
     tabs: Vec<AwpTab>,
 }

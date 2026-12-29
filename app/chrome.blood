@@ -287,6 +287,8 @@ priv struct BtWinModel {
     priv loop_now_ns: u64 = 0u64,
     /// No background worker in this run, so nothing can be read without blocking the window.
     priv loop_refresh_off: bool = false,
+    /// Left overview of tasks, sessions and READY cards. Closed until the user opens it.
+    priv overview_open: bool = false,
 }
 
 /// Compact theme snapshot carried across chrome draw helpers.
@@ -1897,6 +1899,7 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .ShowBoard => "rectangle.split.2x1",
         .ShowWorkflow => "rectangle.stack",
         .RefreshLoopData => "arrow.clockwise",
+        .ToggleOverview => "sidebar.left",
         .FontIncrease => "textformat.size.larger",
         .FontDecrease => "textformat.size.smaller",
         .FontReset => "textformat.size",
@@ -3578,11 +3581,28 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             if bar_h > 0.0 {
                 bt_draw_tab_bar(m, pal, bar_h, mut v)
             }
+            let docked: bool = aw_overview_docked(m)
+            let overlay: bool = m.overview_open && !m.is_quick && !docked
+            let panel_w: f32 = aw_overview_width(m)
+            let main_w: f32 = if docked { std.f32.max(0.0, avail_w - panel_w) } else { avail_w }
             v.stack("bt_ws_stack", ui.Box.fill()) { mut v =>
-                match m.view {
-                    .Terminal => bt_draw_workspace(m, pal, avail_w, avail_h, mut v),
-                    .Board => aw_draw_board(m, pal, avail_w, avail_h, mut v),
-                    .Workflow => aw_draw_workflow(m, pal, avail_w, avail_h, mut v),
+                if docked {
+                    v.row("bt_body", ui.Box.fill()) { mut v =>
+                        aw_draw_overview(m, pal, panel_w, avail_h, mut v)
+                        v.stack("bt_main_stack", ui.Box.fill()) { mut v =>
+                            match m.view {
+                                .Terminal => bt_draw_workspace(m, pal, main_w, avail_h, mut v),
+                                .Board => aw_draw_board(m, pal, main_w, avail_h, mut v),
+                                .Workflow => aw_draw_workflow(m, pal, main_w, avail_h, mut v),
+                            }
+                        }
+                    }
+                } else {
+                    match m.view {
+                        .Terminal => bt_draw_workspace(m, pal, avail_w, avail_h, mut v),
+                        .Board => aw_draw_board(m, pal, avail_w, avail_h, mut v),
+                        .Workflow => aw_draw_workflow(m, pal, avail_w, avail_h, mut v),
+                    }
                 }
                 if bar_h <= 0.0 && m.ws.tabs.len() == 1 {
                     if tab_progress(m, m.ws.tabs[0]) is .Some(prog) {
@@ -3598,6 +3618,11 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                         }),
                     })
                     v.decorative()
+                }
+                if overlay {
+                    v.row("aw_overview_overlay", ui.Box.fill()) { mut v =>
+                        aw_draw_overview(m, pal, panel_w, avail_h, mut v)
+                    }
                 }
             }
         }

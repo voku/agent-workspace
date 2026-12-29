@@ -242,6 +242,7 @@ priv fn bt_action_name(action: BtAction) -> Option<str> {
         .ShowBoard => BtAction.ShowBoard,
         .ShowWorkflow => BtAction.ShowWorkflow,
         .RefreshLoopData => BtAction.RefreshLoopData,
+        .ToggleOverview => BtAction.ToggleOverview,
         .SendText(_) => BtAction.SendText(0u64),
     }
     match cli_lookup_action_idx(canonical) {

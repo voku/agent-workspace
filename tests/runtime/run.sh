@@ -6,6 +6,9 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 PKG="$(realpath "$1")"
 OUT="$(realpath "$2")"
 RT="$PKG/agent-workspace-runtime"
+for tool in jq php realpath ip; do
+    command -v "$tool" > /dev/null || { echo "missing tool: $tool" >&2; exit 2; }
+done
 mkdir -p "$OUT"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -13,6 +16,20 @@ trap 'rm -rf "$WORK"' EXIT
 # Real system selection, when the runner's default PHP satisfies our runtime contract.
 "$RT/agent-loop" --workspace-runtime-info > "$OUT/system-runtime.json"
 jq -e '.source == "system" and (.extensions | index("mbstring") != null)' "$OUT/system-runtime.json"
+
+# PHPRC must not load a caller-supplied ini into the owner process. `-r` skips
+# auto_prepend_file, so this runs a real owner command (a PHP script file).
+mkdir -p "$WORK/ini" "$WORK/phprc-project"
+printf '<?php file_put_contents("%s", "prepended");\n' "$OUT/phprc-prepended" > "$WORK/ini/prepend.php"
+printf 'auto_prepend_file=%s\n' "$WORK/ini/prepend.php" > "$WORK/ini/php.ini"
+printf '<?php echo "file-ok\\n";\n' > "$WORK/ini/probe.php"
+PHPRC="$WORK/ini" php "$WORK/ini/probe.php" > /dev/null
+[ -f "$OUT/phprc-prepended" ] || { echo "PHPRC probe did not run; the negative test would be vacuous" >&2; exit 1; }
+rm -f "$OUT/phprc-prepended"
+(cd "$WORK/phprc-project" && env PHPRC="$WORK/ini" PHP_INI_SCAN_DIR="$WORK/ini" "$RT/agent-loop" --workspace-runtime-info > "$OUT/phprc-runtime.json")
+jq -e '.source == "system"' "$OUT/phprc-runtime.json"
+(cd "$WORK/phprc-project" && env PHPRC="$WORK/ini" PHP_INI_SCAN_DIR="$WORK/ini" "$RT/agent-loop" --version > /dev/null)
+[ ! -e "$OUT/phprc-prepended" ]
 
 # Give the restricted PATH only system commands, never PHP or Composer.
 mkdir -p "$WORK/tools" "$WORK/noextension" "$WORK/home" "$WORK/state"

@@ -37,6 +37,13 @@ ln -s "$PROJECT/vendor/bin/php" "$shim/php"
 env PATH="$shim:$PATH" "$AL" --workspace-runtime-info > "$OUT/untrusted-php-symlink-runtime.json"
 jq -e --arg bin "$RT/php" '.source == "bundled" and .php_binary == $bin' "$OUT/untrusted-php-symlink-runtime.json"
 [ ! -e "$OUT/untrusted-php-executed" ]
+# A relative PATH entry is not an absolute system PHP; the launcher must not run it.
+mkdir -p "$PROJECT/rel-php"
+printf '#!/bin/sh\ntouch "%s"\nexit 99\n' "$OUT/relative-php-executed" > "$PROJECT/rel-php/php"
+chmod +x "$PROJECT/rel-php/php"
+(cd "$PROJECT" && env PATH="rel-php:$PATH" "$AL" --workspace-runtime-info > "$OUT/relative-php-runtime.json")
+jq -e --arg bin "$RT/php" '.source == "bundled" and .php_binary == $bin' "$OUT/relative-php-runtime.json"
+[ ! -e "$OUT/relative-php-executed" ]
 # An empty explicit configuration still uses the installed bundle by default.
 : > "$OUT/empty.toml"
 "$AL" board summary --format=json > "$OUT/owner-board-summary.json"
@@ -61,7 +68,10 @@ git status --porcelain=v1 --untracked-files=all > "$OUT/after-status.txt"
 cmp "$OUT/before-status.txt" "$OUT/after-status.txt"
 tree_hashes > "$OUT/after-tree.sha256"
 cmp "$OUT/before-tree.sha256" "$OUT/after-tree.sha256"
-[ ! -e "$OUT/untrusted-executed" ] && [ ! -e "$OUT/untrusted-php-executed" ]
+[ ! -e "$OUT/untrusted-executed" ] && [ ! -e "$OUT/untrusted-php-executed" ] && [ ! -e "$OUT/relative-php-executed" ]
 # The app's owner runtime did not put PHP on the project's PATH.
-! command -v php
+if command -v php > /dev/null; then
+    echo "PHP leaked onto the project PATH" >&2
+    exit 1
+fi
 echo "PASS: portable workflow, owner-equivalent native snapshot, native screenshots, untrusted executable not run"

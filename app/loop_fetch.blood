@@ -63,15 +63,21 @@ priv fn aw_vendored_bin(project_root: str) -> Option<str> needs { std.sys.Fs } {
     if aw_is_file(vendored) { .Some(vendored) } else { .None }
 }
 
+/// The owner launcher staged beside `exe`, when that path is absolute and the launcher is a regular file.
+/// A symlink is not a regular file here (`stat` reports the link itself), so a swapped-in link is ignored.
+priv fn aw_bundled_bin_beside(exe: str) -> Option<str> needs { std.sys.Fs } {
+    if !exe.starts_with("/") { return .None }
+    let dir: str = std.path.parent(exe) catch { NotFound { .. } => return .None }
+    let launcher: str = std.path.join(std.path.join(dir, "agent-workspace-runtime"), AW_DEFAULT_BIN)
+    if aw_is_file(launcher) { .Some(launcher) } else { .None }
+}
+
 /// A Linux installation may carry its owner CLI beside the real executable, not the current project.
 /// The kernel's /proc/self/exe path is independent of argv[0], PATH and the working directory.
 priv fn aw_bundled_bin() -> Option<str> needs { std.sys.Fs } {
     if !(std.os.target() is .Linux) { return .None }
     let exe: str = std.sys.Fs.read_link("/proc/self/exe") catch { std.sys.IoError { .. } => return .None }
-    if !exe.starts_with("/") { return .None }
-    let dir: str = std.path.parent(exe) catch { NotFound { .. } => return .None }
-    let launcher: str = std.path.join(std.path.join(dir, "agent-workspace-runtime"), AW_DEFAULT_BIN)
-    if aw_is_file(launcher) { .Some(launcher) } else { .None }
+    aw_bundled_bin_beside(exe)
 }
 
 /// The owner executable: the configured `agent_loop_bin`, else the project's `vendor/bin/agent-loop` when

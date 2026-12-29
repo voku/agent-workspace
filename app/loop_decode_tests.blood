@@ -513,6 +513,22 @@ test "aw decode: an empty PHP map printed as [] reads as empty, a non-empty list
     assert bad_counts.message.contains("counts")
 }
 
+test "aw decode: broken workflow counts fail the source with empty groups in either PHP spelling" {
+    // Empty groups printed as [] used to skip the counts check, so a broken document read as an empty workflow.
+    let as_list = awt_workflow_fail(r#"{"schema_version": "1.0", "groups": [], "counts": "broken", "unreadable_sources": []}"#)
+    assert as_list.kind == .UnexpectedShape
+    let as_map = awt_workflow_fail(r#"{"schema_version": "1.0", "groups": {}, "counts": "broken", "unreadable_sources": []}"#)
+    assert as_map.kind == .UnexpectedShape
+    assert as_list.message == as_map.message
+    // A count for a group that has no tasks is still checked.
+    let bad_value = awt_workflow_fail(r#"{"schema_version": "1.0", "groups": [], "counts": {"blocked": "x"}, "unreadable_sources": []}"#)
+    assert bad_value.kind == .UnexpectedShape && bad_value.message.contains("counts")
+    assert awt_workflow_fail(r#"{"schema_version": "1.0", "groups": [], "counts": [1], "unreadable_sources": []}"#).kind == .UnexpectedShape
+    // Well-formed counts with empty groups still decode.
+    let ok = awt_workflow(r#"{"schema_version": "1.0", "groups": {}, "counts": {"blocked": 0, "completed": null}, "unreadable_sources": []}"#)?
+    assert ok.groups.len() == 0u64
+}
+
 test "aw decode: a card in a lane the summary does not list gets its own trailing column" {
     let s = awt_summary(awfx_lanes_summary())?
     let moved = awfx_lanes_cards().replace("\"lane\": \"VERIFY\"", "\"lane\": \"In Review\"")

@@ -437,10 +437,18 @@ priv fn awd_workflow_body(root: std.json.DocNode) -> AwWorkflow fails { AwShape 
             fail AwShape { message: "workflow status.command: expected \"workflow status\", found \"${name}\"" }
         }
     }
-    let groups: Vec<AwGroup> = []
-    // `counts` is checked even when `groups` is the empty array PHP prints for an empty map.
-    // Otherwise a broken `counts` would be ignored on an empty workflow.
+    // `counts` is checked before `groups`, shape and every value, so a broken map cannot hide behind the
+    // empty groups list PHP prints for an empty map, or behind a group that has no tasks.
     let has_counts: bool = awd_has_map(root, ctx, "counts", false)?
+    if has_counts {
+        if root.get("counts") is .Some(counts) {
+            let cit = counts.fields()
+            while cit.next(counts) is .Some(cf) {
+                let _ = awd_opt_u64(counts, "counts", cf.key_str())?
+            }
+        }
+    }
+    let groups: Vec<AwGroup> = []
     if awd_has_map(root, ctx, "groups", true)? {
         if root.get("groups") is .Some(map) {
             let it = map.fields()

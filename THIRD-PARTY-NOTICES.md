@@ -63,8 +63,8 @@ and at the pinned commit:
 
 Whoever passes on a copy of `pkg/` or a built binary must pass on Blood's
 [LICENSE](https://github.com/anomalyco/blood/blob/b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3/LICENSE) and these two files with it, unchanged. After `bin/blood-setup` they are in
-`~/.blood/toolchains/v0.0.26/`. They are not copied into this repository, because nothing they
-cover is in it.
+`~/.blood/toolchains/v0.0.26/`. The same texts, taken from the pinned commit, are in
+`licenses/native/blood/`.
 
 ## Libraries a Linux binary loads at run time
 
@@ -92,16 +92,16 @@ MIT, matching this repository's [LICENSE](LICENSE). CI builds one to test it and
 screenshots, logs and build metadata.
 
 A binary that others can run has to bring `libwgpu_native.so`, because no distribution packages
-it. Before that happens, these are still to do:
+it. The notices that binary needs are in `licenses/native/`:
 
-- Add wgpu-native's `LICENSE.MIT` or `LICENSE.APACHE` from the v29.0.1.1 tag. The release zip
-  contains no licence file.
-- Add the notices of the Rust crates that are compiled into `libwgpu_native.so` (wgpu-core,
-  wgpu-hal, naga, ash and others). wgpu-native publishes no such list. It has to be generated from
-  the tagged source.
-- Add Blood's `LICENSE`, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt`, and this file.
-- If any of the distribution libraries in the table is bundled as well, add its licence text. The
-  FTL also asks for a credit to the FreeType Project in the documentation.
+- wgpu-native's `LICENSE.MIT` and `LICENSE.APACHE` from the v29.0.1.1 tag. The release zip
+  contains no licence file. No single licence was chosen, so both texts travel with the notices.
+- The notices of the Rust crates named by that tag's `Cargo.lock`.
+- Blood's `LICENSE`, `THIRD-PARTY-NOTICES.md` and `UNICODE-LICENSE.txt`, and this file.
+
+If any of the distribution libraries in the table is bundled as well, its licence text still has
+to be added. The FTL also asks for a credit to the FreeType Project in the documentation. Those
+libraries are loaded from the system and are not bundled.
 
 ## Portable PHP runtime proof
 
@@ -127,8 +127,10 @@ repository. Apache-2.0 requires that the Apache-2.0 licence text and any NOTICE 
 packages accompany the distribution.
 
 The archive and the locked Composer dependency installation are staged only on CI runners; their
-evidence (not their binaries) is uploaded. Before redistribution, collect the PHP licence text,
-StaticPHP's MIT notice, the notices of libraries statically linked into that archive, and every
-Composer package licence from the lock, including the Apache-2.0 texts and NOTICE files. The
-rolling upstream licence directory alone is not evidence for the pinned revision. Review the
-bundled build's source and security update policy first.
+evidence (not their binaries) is uploaded. Staging copies `licenses/` beside the runtime. That
+directory holds the PHP License 3.01, StaticPHP's MIT notice, the notices of libraries statically
+linked into the pinned archive, and every Composer package licence from the lock, including the
+Apache-2.0 texts and NOTICE files. `bin/check-licences` fails if any lock package has no staged
+licence file. The StaticPHP dump is used only while `version_84.json` still names the pinned
+archive digest and the dump is from that build day. Review the bundled build's source and
+security update policy before a public release.

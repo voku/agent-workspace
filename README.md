@@ -28,9 +28,9 @@ packages and a software Vulkan driver, and puts wgpu-native into `/usr/local`. E
 in [blood-pins.env](blood-pins.env).
 
 A Linux x86_64 feasibility proof can stage a pinned StaticPHP CLI and a Composer-locked Agent Loop
-beside the native binary (`bin/build-runtime-poc`). That runtime is not a release: see
-[app/README.md](app/README.md) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The project
-shell's PATH is left unchanged.
+beside the native binary (`bin/build-runtime-poc`). Staging also copies `licenses/` beside that
+runtime. That runtime is not a release: see [app/README.md](app/README.md) and
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md). The project shell's PATH is left unchanged.
 
 ## Licence
 

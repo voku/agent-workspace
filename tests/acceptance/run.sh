@@ -8,6 +8,8 @@
 #   AW_ACCEPTANCE_OUT             output directory when no argument is given (default: build/acceptance)
 #   AW_ACCEPTANCE_REQUIRE_NETNS=1 fail, instead of skip, when no network namespace can be created
 #   AW_ACCEPTANCE_REQUIRE_BLOOD=1 fail, instead of skip, when `blood` is not on PATH for the PTY tests
+#   AW_ACCEPTANCE_REQUIRE_DISPLAY=1 fail, instead of skip, when the persistence checks cannot open a window
+#                                 (they need Xvfb, xdotool, tmux and ImageMagick's import and convert)
 #
 # Prints one PASS, FAIL or SKIP line per check and exits 1 when any check failed. Screenshots, the JSON that
 # was compared, tree manifests and logs are written to the output directory; results.tsv has the table.
@@ -34,7 +36,8 @@ AL="$(cd "$(dirname "$AL")" && pwd)/$(basename "$AL")"
 export AGENT_LOOP_BIN="$AL"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/aw-acceptance.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+source "$HERE/persistence.sh"
+trap 'ps_display_stop; rm -rf "$WORK"' EXIT
 P="$WORK/demo"
 
 failed=0
@@ -351,6 +354,28 @@ else
   skip AC-15 "no-network run: no network namespace could be created here (unshare refused)"
 fi
 
+# ---- AC-11, AC-12: persistent sessions, with a real window on a private X server --------------------------
+
+ps_unavailable() {
+  if [ "${AW_ACCEPTANCE_REQUIRE_DISPLAY:-0}" = "1" ]; then
+    fail AC-11 "not run: $1"
+    fail AC-12 "not run: $1"
+  else
+    skip AC-11 "persistent session survives closing and reopening the app: $1"
+    skip AC-12 "window, project and split layout restore: $1"
+  fi
+}
+ps_missing="$(ps_missing_tools)"
+if [ -n "$ps_missing" ]; then
+  ps_unavailable "not installed: $ps_missing"
+elif ! ps_display_start; then
+  ps_unavailable "Xvfb did not start (see logs/xvfb.log)"
+else
+  check AC-11 "a process started in a pane keeps running when the app quits; the restarted app attaches to the same tmux session and shows its earlier output" ac11_session_survives
+  check AC-12 "window size, two tabs, a dragged split and a nested split are back after a restart: same state file, same client sizes, same pane boxes on the screen" ac12_layout_restores
+  ps_display_stop
+fi
+
 # ---- AC-03 to AC-06: Blood tests --------------------------------------------------------------------------
 
 ac_pty() {
@@ -377,5 +402,5 @@ skip AC-03 "not run here: the upstream terminal tests are part of 'blood test ap
 
 echo
 echo "$(grep -c "$(printf '\tPASS\t')" "$OUT/results.tsv" || true) passed, $(grep -c "$(printf '\tFAIL\t')" "$OUT/results.tsv" || true) failed, $(grep -c "$(printf '\tSKIP\t')" "$OUT/results.tsv" || true) skipped; table: $OUT/results.tsv"
-echo "not covered in v1: AC-11, AC-12, AC-13 (later phases)"
+echo "not covered: AC-13 (later phase)"
 exit "$failed"

@@ -11,7 +11,8 @@ usage: bin/blood-setup [--system-deps]
   2. Copies pkg/ from the pinned Blood commit.
 
   --system-deps  Also install, with apt and sudo, the C compiler, the UI development packages,
-                 a software Vulkan driver and a font, and wgpu-native into /usr/local.
+                 a software Vulkan driver and a font, tmux and what the acceptance checks
+                 need to open a window without a screen, and wgpu-native into /usr/local.
 
 Pins are in blood-pins.env. Downloads and the Blood source are kept in
 $BLOOD_SETUP_CACHE (default: ~/.cache/agent-workspace).
@@ -156,6 +157,8 @@ install_apt_packages() {
         libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libdbus-1-dev
         # Headless rendering: a software Vulkan driver (lavapipe), the loader and one font.
         mesa-vulkan-drivers libvulkan1 fonts-dejavu-core
+        # Persistent sessions, and their acceptance checks, which open a real window on a private X server.
+        tmux xvfb xdotool imagemagick
     )
     command -v unzip >/dev/null || wanted+=(unzip)
     local missing=() p

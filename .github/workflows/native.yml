@@ -158,9 +158,11 @@ jobs:
           export AW_BIN="$GITHUB_WORKSPACE/$APP_BIN"
           export AGENT_LOOP_BIN="$AGENT_LOOP_HOME/vendor/bin/agent-loop"
           export AW_ACCEPTANCE_OUT="$OUT/acceptance"
-          # In CI a check that cannot run is a failure, not a skip: the no-network run and the PTY tests.
+          # In CI a check that cannot run is a failure, not a skip: the no-network run, the PTY tests and
+          # the persistence checks, which open a window on Xvfb.
           export AW_ACCEPTANCE_REQUIRE_NETNS=1
           export AW_ACCEPTANCE_REQUIRE_BLOOD=1
+          export AW_ACCEPTANCE_REQUIRE_DISPLAY=1
           if [ ! -f tests/acceptance/run.sh ]; then
             echo "::error::tests/acceptance/run.sh is missing"
             exit 1

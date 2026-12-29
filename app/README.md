@@ -140,13 +140,15 @@ The layout is written to one JSON file per project root, or per start directory 
 It holds, per window, the size, the selected view, the tabs and which one is selected, each tab's split tree
 with directions and ratios, and per pane the session id and its last known directory. It is written one
 second after the layout last changed and at exit, through a temporary file and a rename. Session ids are
-stored in it; they are never derived from anything that changes between runs.
+stored in it; they are never derived from anything that changes between runs. A layout has at most 16
+windows; New Window stops there and says so.
 
 At start, each pane attaches to its session. A session that is gone (the machine was restarted, or it was
 killed) is started again under the same id in its last directory, and a toast says how many panes that
-happened to. A state file that is not valid JSON, has another `format_version`, or describes a layout that
-cannot be rebuilt completely is not used at all: the app starts fresh, says why in a toast, and keeps the
-file as `<name>.rejected`. Sessions that file referred to are left running; see "Leftover sessions".
+happened to. A state file that is not valid JSON, has another `format_version`, belongs to another project
+or tmux socket, or describes a layout that cannot be rebuilt completely is not used at all: the app starts
+fresh, says why in a toast, and keeps the file as `<name>.rejected`. Sessions that file referred to are
+left running; see "Leftover sessions". The first window still fails when `--dir` is not a directory.
 
 ### What closing does
 

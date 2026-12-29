@@ -4,3 +4,4 @@
 /pkg/
 /.blood/
 /build/
+/.pkg-staging.*

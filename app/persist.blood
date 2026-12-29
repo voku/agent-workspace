@@ -315,6 +315,40 @@ priv fn awp_state_dir(xdg_state_home: Option<str>, home: str) -> Option<str> {
     .None
 }
 
+/// Holds a per-layout advisory lock until the app exits. Never unlink the sentinel: another process
+/// might still have its inode open. The descriptor is close-on-exec, so surviving tmux sessions do
+/// not keep the lock after the app dies.
+priv fn awp_lock_layout(state_path: str) -> Result<std.os.Fd, str> needs { std.sys.Fs } {
+    let path: str = "${state_path}.lock"
+    cio_ensure_parent_dir(path)?
+    let opened: Result<std.os.Fd, str> = try {
+        .Ok(std.sys.Fs.open(path, .ReadWriteCreateNoFollow)?)
+    } catch {
+        std.sys.IoError { kind, .. } => .Err("cannot open layout lock ${path}: ${std.sys.IoKind.message(kind)}"),
+    }
+    let fd = opened?
+    let problem: Option<str> = try {
+        let st: std.sys.Stat = std.sys.Fs.stat_fd(fd)?
+        if !(st.kind is .File) {
+            .Some("layout lock is not a regular file: ${path}")
+        } else {
+            std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+            .None
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => if kind is .WouldBlock {
+            .Some("another agent-workspace instance owns this layout: ${state_path}")
+        } else {
+            .Some("cannot acquire layout lock ${path}: ${std.sys.IoKind.message(kind)}")
+        },
+    }
+    if problem is .Some(message) {
+        std.sys.Fs.close_quiet(move fd)
+        return .Err(message)
+    }
+    .Ok(move fd)
+}
+
 // --- tmux command lines -------------------------------------------------------------------------------------------
 
 /// Quotes one word for `$SHELL -c`. Single quotes with `'\''` for an embedded quote read the same in sh,

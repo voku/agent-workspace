@@ -6799,6 +6799,19 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
     app.aw.project = move project
     aw_trust_init(mut app)
     awp_start(mut app, parsed)
+    // Refuse a concurrent persistent launch before restoring or attaching any sessions.
+    let layout_lock: Option<std.os.Fd> = if app.aw.ps.enabled {
+        match move awp_lock_layout(app.aw.ps.state_path) {
+            .Ok(fd) => .Some(move fd),
+            .Err(message) => {
+                bt_write_fatal_stderr("agent-workspace: ${message}\n")
+                bt_consume_app(move app)
+                return 1u8
+            },
+        }
+    } else {
+        .None
+    }
     let rc: u8 = 0u8
     // The worker is only for the event loop. Headless runs read once, synchronously, or not at all.
     if !is_headless && (app.aw.project is .Some(_)) && std.tasks.Tasks.width() > 1u64 {
@@ -6834,6 +6847,9 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
         aw_release_link(move off)
     }
     bt_consume_app(move app)
+    if move layout_lock is .Some(fd) {
+        std.sys.Fs.close_quiet(move fd)
+    }
     rc
 }
 

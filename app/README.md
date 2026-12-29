@@ -205,8 +205,10 @@ scrollback and search position, and anything in the drop-down quick terminal, wh
   directory, which the app asks tmux for.
 - A tab is titled by the title its program sets, else by the program's name (`bash`, `vim`).
 - `--cmd` runs, `--demo`, `--screenshot` and `--ws` are never persistent.
-- One app per project at a time. A second one would attach to the same sessions and both would write the
-  same state file.
+- One persistent app per project (or start directory) at a time. A second launch exits with an error
+  before attaching to sessions or writing the layout. Use `--no-persist` for a separate, temporary window.
+  The state directory contains a sibling `.lock` file; the OS releases its lock when the app exits,
+  even after a crash. Do not remove the sentinel while the app is running.
 - Linux and macOS only; tested on Linux.
 
 ### Leftover sessions

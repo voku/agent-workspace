@@ -187,6 +187,15 @@ JOB
   ps_say "session before quit: $before; heartbeat process $job_pid"
   ps_wait 10 "the magenta block on the screen" ac11_block_visible "$shots/ac11-1-before-quit.png" || return 1
 
+  # A second persistent launch must not attach to, replace or alter the first app's sessions.
+  local second_rc=0
+  (cd "$P" && timeout 10s "$AW" --persist --project "$P" --config "$WORK/real.toml") \
+    > "$PS_DIR/second-app.out" 2> "$PS_DIR/second-app.err" || second_rc=$?
+  [ "$second_rc" -eq 1 ] || { ps_say "second app returned $second_rc, expected 1"; return 1; }
+  grep -Fq 'another agent-workspace instance owns this layout' "$PS_DIR/second-app.err" || return 1
+  ps_client_count_is 1 && [ "$(ps_sessions)" = "$before" ] || { ps_say "second launch changed sessions"; return 1; }
+  ps_say "concurrent persistent launch refused without changing sessions"
+
   ps_app_quit || return 1
   ps_client_count_is 0 || { ps_say "a client is still attached after quit"; ps_clients; return 1; }
   [ "$(ps_sessions)" = "$before" ] || { ps_say "the session changed when the app quit:"; ps_sessions; return 1; }

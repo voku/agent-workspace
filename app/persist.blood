@@ -1,0 +1,619 @@
+namespace agent_workspace
+
+// Persistent sessions (off by default): every local pane runs a tmux client attached to its own session on a
+// private tmux server, so closing the app only detaches. The layout of every window is written to a state
+// file, one per project, and rebuilt at the next start; each pane then attaches to its session again.
+//
+// This file holds the state format, the tmux command lines and the calls to the tmux server. The window
+// thread runs the tmux control commands itself. Each is a short-lived client of a local server and is bounded
+// by `AWP_TMUX_TIMEOUT_MS`; none of them runs while the user is typing into a pane.
+
+priv const AWP_FORMAT: str = "agent-workspace-layout"
+priv const AWP_FORMAT_VERSION: u64 = 1u64
+priv const AWP_DEFAULT_SOCKET: str = "agent-workspace"
+priv const AWP_SOCKET_ENV: str = "AGENT_WORKSPACE_TMUX_SOCKET"
+priv const AWP_TMUX_TIMEOUT_MS: u64 = 2_000u64
+priv const AWP_SAVE_DEBOUNCE_NS: u64 = 1_000_000_000u64
+priv const AWP_NOTICE_NS: u64 = 10_000_000_000u64
+priv const AWP_HISTORY_LIMIT: u64 = 50_000u64
+priv const AWP_MAX_WINDOWS: u64 = 16u64
+priv const AWP_MAX_STATE_BYTES: u64 = 1_048_576u64
+priv const AWP_DIR_HORIZONTAL: str = "horizontal"
+priv const AWP_DIR_VERTICAL: str = "vertical"
+
+// --- state file ----------------------------------------------------------------------------------------------------
+
+/// A node of a tab's split tree. `first` and `second` are indices into the tab's `nodes`. `dir` is
+/// "horizontal" (side by side, `first` on the left) or "vertical" (`first` on top). An empty `session` is a
+/// pane that had no live session when the state was written; it gets a new one.
+@derive(std.Json, Eq, Show)
+priv enum AwpNode {
+    Leaf { session: str, cwd: str },
+    Split { dir: str, ratio: f32, first: u64, second: u64 },
+}
+
+@derive(std.Json, Eq, Show)
+priv struct AwpTab {
+    /// The name the user gave the tab; `null` while it follows the program's title.
+    title: Option<str> = .None,
+    /// Index of the focused leaf in `nodes`.
+    focused: u64,
+    root: u64,
+    nodes: Vec<AwpNode>,
+}
+
+@derive(std.Json, Eq, Show)
+priv struct AwpWindow {
+    cols: u64,
+    rows: u64,
+    width_pt: f32,
+    height_pt: f32,
+    /// "terminal", "board" or "workflow".
+    view: str,
+    active_tab: u64,
+    tabs: Vec<AwpTab>,
+}
+
+@derive(std.Json, Eq, Show)
+priv struct AwpState {
+    format: str,
+    format_version: u64,
+    /// The project root, or the start directory when there is no project.
+    root: str,
+    is_project: bool,
+    tmux_socket: str,
+    /// The number the next new session id ends in.
+    next_session: u64,
+    windows: Vec<AwpWindow>,
+}
+
+/// What every version of the file must have, read before anything else.
+@derive(std.Json)
+priv struct AwpHeader {
+    format: str = "",
+    format_version: u64 = 0u64,
+}
+
+priv enum AwpLoad {
+    /// No state file: a first start.
+    Missing,
+    Ok(AwpState),
+    /// The file is there and unusable; the text says why.
+    Rejected(str),
+}
+
+/// Session ids are placed in a shell command line and in tmux targets, so only `[a-z0-9-]` is allowed
+/// (tmux itself rewrites `.` and `:` in names).
+priv fn awp_valid_session(id: str) -> bool {
+    if id.is_empty() || id.len() > 64u64 {
+        return false
+    }
+    let i: u64 = 0u64
+    while i < id.len() {
+        let b: u8 = id.byte(i)
+        let ok: bool = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+        if !ok {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+priv fn awp_dir_name(dir: SplitDir) -> str {
+    match dir {
+        .Horizontal => AWP_DIR_HORIZONTAL.clone(),
+        .Vertical => AWP_DIR_VERTICAL.clone(),
+    }
+}
+
+priv fn awp_dir_parse(name: str) -> Option<SplitDir> {
+    if name == AWP_DIR_HORIZONTAL {
+        .Some(SplitDir.Horizontal)
+    } else if name == AWP_DIR_VERTICAL {
+        .Some(SplitDir.Vertical)
+    } else {
+        .None
+    }
+}
+
+priv fn awp_view_name(view: AwView) -> str {
+    match view {
+        .Terminal => "terminal",
+        .Board => "board",
+        .Workflow => "workflow",
+    }
+}
+
+/// An unknown view name opens the terminal: the view is a convenience, not state anyone can lose.
+priv fn awp_view_parse(name: str) -> AwView {
+    if name == "board" {
+        AwView.Board
+    } else if name == "workflow" {
+        AwView.Workflow
+    } else {
+        AwView.Terminal
+    }
+}
+
+/// The layout shape of a stored tab, or `.None` when a split names a direction this version does not know.
+priv fn awp_tab_shape(tab: AwpTab) -> Option<LyTabShape> {
+    let nodes: Vec<LyShapeNode> = Vec.with_capacity<LyShapeNode>(tab.nodes.len())
+    let i: u64 = 0u64
+    while i < tab.nodes.len() {
+        match tab.nodes[i] {
+            .Leaf { .. } => nodes.push(LyShapeNode.Leaf),
+            .Split { dir, ratio, first, second } => {
+                let .Some(d) = awp_dir_parse(dir) else { return .None }
+                nodes.push(LyShapeNode.Split { dir: d, ratio, first, second })
+            }
+        }
+        i += 1u64
+    }
+    .Some(LyTabShape { root: tab.root, nodes, focused: tab.focused, title: tab.title.clone() })
+}
+
+/// A stored tab from a layout shape; `leaves` gives session and cwd per node index (ignored for splits).
+priv fn awp_tab_from_shape(shape: LyTabShape, leaves: [(str, str)]) -> AwpTab {
+    let nodes: Vec<AwpNode> = Vec.with_capacity<AwpNode>(shape.nodes.len())
+    let i: u64 = 0u64
+    while i < shape.nodes.len() {
+        match shape.nodes[i] {
+            .Leaf => {
+                let (session, cwd) = if i < leaves.len() { leaves[i].clone() } else { ("", "") }
+                nodes.push(AwpNode.Leaf { session, cwd })
+            }
+            .Split { dir, ratio, first, second } => {
+                nodes.push(AwpNode.Split { dir: awp_dir_name(dir), ratio, first, second })
+            }
+        }
+        i += 1u64
+    }
+    AwpTab { title: shape.title.clone(), focused: shape.focused, root: shape.root, nodes }
+}
+
+/// Checks everything a restore relies on, so that a file is used whole or not at all.
+priv fn awp_check(state: AwpState) -> Result<(), str> {
+    if state.windows.len() == 0u64 {
+        return .Err("it has no windows")
+    }
+    if state.windows.len() > AWP_MAX_WINDOWS {
+        return .Err("it has more than ${AWP_MAX_WINDOWS} windows")
+    }
+    if !awp_valid_session(state.tmux_socket) {
+        return .Err("its tmux socket name is not valid")
+    }
+    let seen: Vec<str> = Vec.new<str>()
+    let wi: u64 = 0u64
+    while wi < state.windows.len() {
+        let w: AwpWindow = state.windows[wi].clone()
+        let where_: str = "window ${wi + 1u64}"
+        if w.cols == 0u64 || w.rows == 0u64 || w.cols > 2000u64 || w.rows > 2000u64 {
+            return .Err("${where_} has an impossible size")
+        }
+        if w.tabs.len() == 0u64 || w.tabs.len() > LY_MAX_TABS {
+            return .Err("${where_} has no tabs or too many")
+        }
+        if w.active_tab >= w.tabs.len() {
+            return .Err("${where_} selects a tab it does not have")
+        }
+        let ti: u64 = 0u64
+        while ti < w.tabs.len() {
+            let tab_where: str = "${where_}, tab ${ti + 1u64}"
+            let .Some(shape) = awp_tab_shape(w.tabs[ti]) else {
+                return .Err("${tab_where} has a split with an unknown direction")
+            }
+            if !ly_shape_is_tree(shape) {
+                return .Err("${tab_where} is not a proper split tree")
+            }
+            if !(w.tabs[ti].nodes[w.tabs[ti].focused] is AwpNode.Leaf { .. }) {
+                return .Err("${tab_where} focuses something that is not a pane")
+            }
+            let ni: u64 = 0u64
+            while ni < w.tabs[ti].nodes.len() {
+                if w.tabs[ti].nodes[ni] is .Leaf { session, cwd } {
+                    if cwd.contains("\0") {
+                        return .Err("${tab_where} has a directory with a NUL byte")
+                    }
+                    if !session.is_empty() {
+                        if !awp_valid_session(session) {
+                            return .Err("${tab_where} has a session id that is not valid")
+                        }
+                        if seen.contains(session) {
+                            return .Err("session ${session} is used by two panes")
+                        }
+                        seen.push(session.clone())
+                    }
+                }
+                ni += 1u64
+            }
+            ti += 1u64
+        }
+        wi += 1u64
+    }
+    .Ok(())
+}
+
+priv fn awp_encode(state: AwpState) -> str {
+    let out: str = std.json.encode(state)
+    out.push("\n")
+    out
+}
+
+/// Decodes a state file. The header is read first, so that a file of another version is named as such and
+/// not reported as a missing field.
+priv fn awp_decode(text: str) -> Result<AwpState, str> {
+    let header: AwpHeader = try {
+        std.json.decode<AwpHeader>(text)?
+    } catch {
+        std.json.Bad { .. } => return .Err("it is not valid JSON"),
+    }
+    if header.format != AWP_FORMAT {
+        return .Err("it is not an Agent Workspace layout file")
+    }
+    if header.format_version != AWP_FORMAT_VERSION {
+        return .Err("it has format version ${header.format_version} and this version reads ${AWP_FORMAT_VERSION}")
+    }
+    let state: AwpState = try {
+        std.json.decode<AwpState>(text)?
+    } catch {
+        std.json.Bad { field, expected, .. } => {
+            let name: str = field ?? "?"
+            return .Err("field `${name}` is not ${expected}")
+        }
+    }
+    match awp_check(state) {
+        .Ok(_) => .Ok(move state),
+        .Err(why) => .Err(why),
+    }
+}
+
+// --- names and paths ----------------------------------------------------------------------------------------------
+
+priv fn awp_hex(value: u64, digits: u64) -> str {
+    let out: str = ""
+    let i: u64 = digits
+    while i > 0u64 {
+        i -= 1u64
+        let nibble: u64 = (value >> (i * 4u64)) & 15u64
+        out.push("0123456789abcdef"[nibble..nibble + 1u64])
+    }
+    out
+}
+
+/// A stable number for a project root or start directory. Projects and plain directories are hashed apart,
+/// so a directory that becomes a project later starts with a clean state.
+priv fn awp_root_hash(root: str, is_project: bool) -> u64 {
+    let tagged: str = if is_project { "project:${root}" } else { "dir:${root}" }
+    std.hash.fnv1a(tagged)
+}
+
+priv fn awp_state_file_name(root: str, is_project: bool) -> str {
+    let kind: str = if is_project { "project" } else { "dir" }
+    "${kind}-${awp_hex(awp_root_hash(root, is_project), 16u64)}.json"
+}
+
+/// Session ids are `aw-<root hash>-<n>`: the hash keeps the projects that share the tmux server apart.
+priv fn awp_session_prefix(root: str, is_project: bool) -> str {
+    "aw-${awp_hex(awp_root_hash(root, is_project) & 0xffff_ffffu64, 8u64)}-"
+}
+
+/// `$XDG_STATE_HOME/agent-workspace`, else `~/.local/state/agent-workspace`. A relative `XDG_STATE_HOME`
+/// is ignored, as the XDG specification says.
+priv fn awp_state_dir(xdg_state_home: Option<str>, home: str) -> Option<str> {
+    if xdg_state_home is .Some(x) {
+        if x.starts_with("/") {
+            return .Some(std.path.join(x, "agent-workspace"))
+        }
+    }
+    if home.starts_with("/") {
+        return .Some(std.path.join(std.path.join(std.path.join(home, ".local"), "state"), "agent-workspace"))
+    }
+    .None
+}
+
+// --- tmux command lines -------------------------------------------------------------------------------------------
+
+/// Quotes one word for `$SHELL -c`. Single quotes with `'\''` for an embedded quote read the same in sh,
+/// bash, zsh, dash, ksh and fish.
+priv fn awp_sh_quote(word: str) -> str {
+    "'${word.replace("'", "'\\''")}'"
+}
+
+/// The title a pane reports to the app: what the program set, or the program's name while the title is still
+/// tmux's default, the host name, which would label every tab alike.
+priv const AWP_TITLE_FORMAT: str = "#{?#{==:#{pane_title},#{host}},#{pane_current_command},#{pane_title}}"
+
+/// The server options, as `set-option` argument lists. They are given on every attach, before the session is
+/// created: `history-limit` only applies to panes created after it is set.
+priv fn awp_server_options() -> Vec<Vec<str>> {
+    [
+        ["-g", "history-limit", "${AWP_HISTORY_LIMIT}"],
+        ["-g", "status", "off"],
+        ["-g", "prefix", "None"],
+        ["-g", "prefix2", "None"],
+        ["-g", "mouse", "on"],
+        ["-g", "set-titles", "on"],
+        ["-g", "set-titles-string", AWP_TITLE_FORMAT.clone()],
+        ["-s", "escape-time", "0"],
+        ["-as", "terminal-features", ",xterm-256color:RGB"],
+    ]
+}
+
+/// The command a pane runs: a tmux client that creates the session or attaches to it.
+///
+/// It goes through `$SHELL -c`, so every word is quoted. `env -u` drops `TMUX` (tmux refuses to nest when it
+/// is set) and the agent markers that interactive shells are started without; the first client's environment
+/// becomes the server's. `cwd` and `inner` only matter when the session is created. `-f /dev/null` keeps the
+/// user's tmux.conf out of the private server.
+priv fn awp_attach_command(tmux: str, socket: str, session: str, cwd: str, inner: str) -> str {
+    let words: Vec<str> = ["exec", "env", "-u", "TMUX", "-u", "TMUX_PANE"]
+    let ki: u64 = 0u64
+    while ki < BT_AGENT_ENV_KEYS.len() {
+        words.push("-u")
+        words.push(BT_AGENT_ENV_KEYS[ki].clone())
+        ki += 1u64
+    }
+    words.push(awp_sh_quote(tmux))
+    words.push("-L")
+    words.push(awp_sh_quote(socket))
+    words.push("-f")
+    words.push("/dev/null")
+    words.push("start-server")
+    let options: Vec<Vec<str>> = awp_server_options()
+    let oi: u64 = 0u64
+    while oi < options.len() {
+        words.push("';'")
+        words.push("set-option")
+        let ai: u64 = 0u64
+        while ai < options[oi].len() {
+            words.push(awp_sh_quote(options[oi][ai]))
+            ai += 1u64
+        }
+        oi += 1u64
+    }
+    words.push("';'")
+    words.push("new-session")
+    words.push("-A")
+    words.push("-s")
+    words.push(awp_sh_quote(session))
+    if !cwd.is_empty() {
+        words.push("-c")
+        words.push(awp_sh_quote(cwd))
+    }
+    if !inner.is_empty() {
+        words.push(awp_sh_quote(inner))
+    }
+    std.text.join(words, " ")
+}
+
+priv const AWP_CWD_FORMAT: str = "#{session_name} #{window_active}#{pane_active} #{pane_current_path}"
+
+/// Reads `list-panes -a -F AWP_CWD_FORMAT`: the directory of the active pane of every session. The session
+/// name and the flags have no spaces, so the rest of the line is the path, spaces included (tmux prints
+/// control characters as `_`, which rules out a tab as separator). Lines of another form are skipped.
+priv fn awp_parse_cwds(listing: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = Vec.new<(str, str)>()
+    let lines: Vec<str> = listing.split("\n")
+    let i: u64 = 0u64
+    while i < lines.len() {
+        let parts: Vec<str> = lines[i].split(" ")
+        if parts.len() >= 3u64 && parts[1] == "11" && awp_valid_session(parts[0]) {
+            let path: str = lines[i][parts[0].len() + 4u64..lines[i].len()].clone()
+            if path.starts_with("/") {
+                out.push((parts[0].clone(), path))
+            }
+        }
+        i += 1u64
+    }
+    out
+}
+
+// --- runtime ------------------------------------------------------------------------------------------------------
+
+/// Persistence state of one app run, window thread only.
+priv struct AwpRuntime {
+    /// Panes are started under tmux and the layout is saved. False also when tmux was asked for and is missing.
+    priv enabled: bool = false,
+    priv tmux: str = "tmux",
+    priv socket: str = AWP_DEFAULT_SOCKET,
+    priv state_path: str = "",
+    priv root: str = "",
+    priv is_project: bool = false,
+    priv next_session: u64 = 1u64,
+    /// When the layout first changed since the last save; 0 while the file is current.
+    priv dirty_since_ns: u64 = 0u64,
+    /// Sessions of panes the user closed, ended at the next `awp_tick`.
+    priv kill_queue: Vec<str> = [],
+    /// The last window, kept when it is closed so that the state written at exit still has it.
+    priv parked: Vec<AwpWindow> = [],
+    /// Shown as a toast once there is a window to show it in.
+    priv notice: str = "",
+    priv save_failed: bool = false,
+    /// What the state file holds, so that a layout sync that changed nothing does not rewrite it.
+    priv written: str = "",
+}
+
+priv enum AwpTmuxOut {
+    Ok(str),
+    /// tmux ran and said no: its exit code and what it printed on stderr.
+    Exit(u8, str),
+    /// tmux could not be run or did not answer in time.
+    Failed(str),
+}
+
+priv fn awp_alloc_session(mut ps: AwpRuntime) -> str {
+    let id: str = "${awp_session_prefix(ps.root, ps.is_project)}${ps.next_session}"
+    ps.next_session += 1u64
+    id
+}
+
+/// Runs one tmux control command on the private server: argv, no shell, bounded.
+priv fn awp_tmux(ps: AwpRuntime, args: Vec<str>) -> AwpTmuxOut needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command(ps.tmux)
+    std.sys.arg(mut cmd, "-L")
+    std.sys.arg(mut cmd, ps.socket)
+    let i: u64 = 0u64
+    while i < args.len() {
+        std.sys.arg(mut cmd, args[i])
+        i += 1u64
+    }
+    std.sys.timeout(mut cmd, AWP_TMUX_TIMEOUT_MS * 1_000_000u64)
+    let shown: str = "tmux ${std.text.join(args, " ")}"
+    let ran = try std.sys.Process.run_status(cmd)
+    match ran {
+        .Ok(o) => {
+            if o.timed_out {
+                return .Failed("`${shown}` did not answer within ${AWP_TMUX_TIMEOUT_MS} ms")
+            }
+            match o.status {
+                .Code(code) => if code == 0u8 { .Ok(o.stdout.clone()) } else { .Exit(code, o.stderr.clone()) },
+                _ => .Failed("`${shown}` was killed"),
+            }
+        },
+        .Err(e) => {
+            if e.kind is .TimedOut {
+                return .Failed("`${shown}` did not answer within ${AWP_TMUX_TIMEOUT_MS} ms")
+            }
+            .Failed("could not run `${shown}`: ${std.sys.IoKind.message(e.kind)}")
+        },
+    }
+}
+
+/// The sessions on the private server. No server is no sessions, not an error.
+priv fn awp_live_sessions(ps: AwpRuntime) -> Result<Vec<str>, str> needs { std.sys.Process } {
+    match awp_tmux(ps, ["list-sessions", "-F", "#{session_name}"]) {
+        .Ok(text) => {
+            let out: Vec<str> = Vec.new<str>()
+            let lines: Vec<str> = text.split("\n")
+            let i: u64 = 0u64
+            while i < lines.len() {
+                if !lines[i].trim().is_empty() {
+                    out.push(lines[i].trim().clone())
+                }
+                i += 1u64
+            }
+            .Ok(out)
+        },
+        .Exit(_, _) => .Ok(Vec.new<str>()),
+        .Failed(why) => .Err(why),
+    }
+}
+
+priv fn awp_has_session(ps: AwpRuntime, session: str) -> bool needs { std.sys.Process } {
+    awp_tmux(ps, ["has-session", "-t", "=${session}"]) is .Ok(_)
+}
+
+/// An id for a new pane that no session on the server has. Sessions can be left over from a state file that
+/// was lost or could not be read; a new pane must not attach to one of those by accident.
+priv fn awp_new_session(mut ps: AwpRuntime) -> str needs { std.sys.Process } {
+    let tries: u64 = 0u64
+    while tries < 1000u64 {
+        let id: str = awp_alloc_session(mut ps)
+        if !awp_has_session(ps, id) {
+            return id
+        }
+        tries += 1u64
+    }
+    awp_alloc_session(mut ps)
+}
+
+/// The directory of the program in the session's active pane. tmux does not pass OSC 7 on, so the app cannot
+/// learn this from the pane's output.
+priv fn awp_session_cwd(ps: AwpRuntime, session: str) -> Option<str> needs { std.sys.Process } {
+    match awp_tmux(ps, ["display-message", "-p", "-t", "=${session}:", "#{pane_current_path}"]) {
+        .Ok(text) => {
+            let dir: str = if text.ends_with("\n") { text[0u64..text.len() - 1u64].clone() } else { text.clone() }
+            if dir.starts_with("/") { .Some(dir) } else { .None }
+        },
+        _ => .None,
+    }
+}
+
+priv fn awp_session_cwds(ps: AwpRuntime) -> Vec<(str, str)> needs { std.sys.Process } {
+    match awp_tmux(ps, ["list-panes", "-a", "-F", AWP_CWD_FORMAT.clone()]) {
+        .Ok(text) => awp_parse_cwds(text),
+        _ => Vec.new<(str, str)>(),
+    }
+}
+
+/// Ends a session. A session that is already gone counts as ended.
+priv fn awp_kill_session(ps: AwpRuntime, session: str) -> Result<(), str> needs { std.sys.Process } {
+    match awp_tmux(ps, ["kill-session", "-t", "=${session}"]) {
+        .Ok(_) | .Exit(_, _) => .Ok(()),
+        .Failed(why) => .Err(why),
+    }
+}
+
+/// The first `tmux` on `PATH`, as an absolute path.
+priv fn awp_find_tmux(path_var: str) -> Option<str> needs { std.sys.Fs } {
+    let dirs: Vec<str> = path_var.split(":")
+    let i: u64 = 0u64
+    while i < dirs.len() {
+        if dirs[i].starts_with("/") {
+            let candidate: str = std.path.join(dirs[i], "tmux")
+            if aw_is_file(candidate) {
+                return .Some(candidate)
+            }
+        }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn awp_set_cwds(mut state: AwpState, cwds: [(str, str)]) {
+    let wi: u64 = 0u64
+    while wi < state.windows.len() {
+        let ti: u64 = 0u64
+        while ti < state.windows[wi].tabs.len() {
+            let ni: u64 = 0u64
+            while ni < state.windows[wi].tabs[ti].nodes.len() {
+                if state.windows[wi].tabs[ti].nodes[ni] is .Leaf { session, .. } {
+                    let ci: u64 = 0u64
+                    while ci < cwds.len() {
+                        if cwds[ci].0 == session {
+                            state.windows[wi].tabs[ti].nodes[ni] = AwpNode.Leaf { session: session.clone(), cwd: cwds[ci].1.clone() }
+                            break
+                        }
+                        ci += 1u64
+                    }
+                }
+                ni += 1u64
+            }
+            ti += 1u64
+        }
+        wi += 1u64
+    }
+}
+
+/// Reads the state file. A file that cannot be used is reported, never used in part.
+priv fn awp_load(path: str) -> AwpLoad needs { std.sys.Fs } {
+    if !aw_is_file(path) {
+        return .Missing
+    }
+    let bytes: std.bytes.Bytes = try {
+        std.sys.Fs.read_regular_bounded(path, AWP_MAX_STATE_BYTES)?
+    } catch {
+        std.sys.IoError { kind, .. } => return .Rejected("it could not be read: ${std.sys.IoKind.message(kind)}"),
+    }
+    let text: str = try {
+        std.text.from_utf8_slice(bytes.view_of())?
+    } catch {
+        std.Malformed { .. } => return .Rejected("it is not valid UTF-8"),
+    }
+    match awp_decode(text) {
+        .Ok(state) => .Ok(move state),
+        .Err(why) => .Rejected(why),
+    }
+}
+
+/// Writes the state file through a temporary file and a rename (`std.sys.write_text`), creating the directory.
+priv fn awp_write(path: str, text: str) -> Result<(), str> needs { std.sys.Fs } {
+    cio_ensure_parent_dir(path)?
+    try {
+        std.sys.write_text(path, text)?
+        .Ok(())
+    } catch {
+        std.sys.IoError { kind, .. } => .Err(std.sys.IoKind.message(kind)),
+    }
+}

@@ -891,3 +891,216 @@ priv fn ly_focus_dir(mut ws: LyWorkspace, dir: NavDir, bounds: ui.Rect) -> bool 
     }
     ly_focus_pane(mut ws, best_pane)
 }
+
+/// One node of a tab's split tree without the ids, which are only valid within one run.
+@derive(Copy, Eq, Show)
+priv enum LyShapeNode {
+    Leaf,
+    Split { dir: SplitDir, ratio: f32, first: u64, second: u64 },
+}
+
+/// A tab as it can be stored and rebuilt: the split tree, the node index of the focused leaf and the title.
+@derive(Eq, Show)
+priv struct LyTabShape {
+    priv root: u64,
+    priv nodes: Vec<LyShapeNode>,
+    priv focused: u64,
+    priv title: Option<str>,
+}
+
+/// A workspace rebuilt from shapes. `panes[t][n]` is the pane created for node `n` of shape `t`; entries of
+/// split nodes are `.None`.
+priv struct LyBuilt {
+    priv ws: LyWorkspace,
+    priv panes: Vec<Vec<Option<PaneId>>>,
+}
+
+/// The live nodes of `tab` in tree order (parent, first child, second child): `order[k]` is the index in
+/// `tab.nodes` of the node that a shape lists as node `k`. The arena itself is only in that order after a
+/// pane was closed.
+priv fn ly_tab_preorder(tab: LyTab) -> Vec<u64> {
+    let n: u64 = tab.nodes.len()
+    let order: Vec<u64> = Vec.with_capacity<u64>(n)
+    if n == 0u64 || tab.root >= n {
+        return order
+    }
+    let seen: Vec<bool> = Vec.filled<bool>(n, false)
+    let stack: Vec<u64> = Vec.with_capacity<u64>(n)
+    stack.push(tab.root)
+    while stack.try_pop() is .Some(idx) {
+        if idx >= n || seen[idx] {
+            continue
+        }
+        seen[idx] = true
+        order.push(idx)
+        match tab.nodes[idx] {
+            .Leaf(_) => {}
+            .Split { first, second, .. } => {
+                stack.push(second)
+                stack.push(first)
+            }
+        }
+    }
+    order
+}
+
+/// The shape of `tab`, with its nodes in tree order and the root first. Two tabs that look the same have the
+/// same shape, however their splits came about.
+priv fn ly_tab_shape(tab: LyTab) -> LyTabShape {
+    let order: Vec<u64> = ly_tab_preorder(tab)
+    let remap: Vec<u64> = Vec.filled<u64>(tab.nodes.len(), LY_NO_NODE)
+    let k: u64 = 0u64
+    while k < order.len() {
+        remap[order[k]] = k
+        k += 1u64
+    }
+    let nodes: Vec<LyShapeNode> = Vec.with_capacity<LyShapeNode>(order.len())
+    let focused: u64 = 0u64
+    k = 0u64
+    while k < order.len() {
+        match tab.nodes[order[k]] {
+            .Leaf(pane) => {
+                if pane == tab.focused { focused = k }
+                nodes.push(LyShapeNode.Leaf)
+            }
+            .Split { dir, ratio, first, second, .. } => {
+                let new_first: u64 = if first < remap.len() { remap[first] } else { LY_NO_NODE }
+                let new_second: u64 = if second < remap.len() { remap[second] } else { LY_NO_NODE }
+                nodes.push(LyShapeNode.Split { dir, ratio, first: new_first, second: new_second })
+            }
+        }
+        k += 1u64
+    }
+    LyTabShape { root: 0u64, nodes, focused, title: tab.title.clone() }
+}
+
+/// The pane of every node of `ly_tab_shape(tab)`; `.None` for splits.
+priv fn ly_tab_shape_panes(tab: LyTab) -> Vec<Option<PaneId>> {
+    let order: Vec<u64> = ly_tab_preorder(tab)
+    let out: Vec<Option<PaneId>> = Vec.with_capacity<Option<PaneId>>(order.len())
+    let k: u64 = 0u64
+    while k < order.len() {
+        match tab.nodes[order[k]] {
+            .Leaf(pane) => out.push(.Some(pane)),
+            .Split { .. } => out.push(.None),
+        }
+        k += 1u64
+    }
+    out
+}
+
+/// Whether `shape` is a proper split tree: every node is reached exactly once from the root, every ratio is
+/// a number, and the pane count is within the tab limit.
+priv fn ly_shape_is_tree(shape: LyTabShape) -> bool {
+    let n: u64 = shape.nodes.len()
+    if n == 0u64 || shape.root >= n {
+        return false
+    }
+    let seen: Vec<bool> = Vec.filled<bool>(n, false)
+    let stack: Vec<u64> = Vec.with_capacity<u64>(n)
+    stack.push(shape.root)
+    let reached: u64 = 0u64
+    let leaves: u64 = 0u64
+    while stack.try_pop() is .Some(idx) {
+        if idx >= n || seen[idx] {
+            return false
+        }
+        seen[idx] = true
+        reached += 1u64
+        match shape.nodes[idx] {
+            .Leaf => { leaves += 1u64 }
+            .Split { ratio, first, second, .. } => {
+                if !std.f32.is_finite(ratio) {
+                    return false
+                }
+                stack.push(second)
+                stack.push(first)
+            }
+        }
+    }
+    reached == n && leaves <= LY_MAX_PANES_PER_TAB
+}
+
+/// Builds a workspace from stored tab shapes: the missing counterpart of `ly_tab_shape`. Panes, tabs and
+/// splits get fresh ids in tree order, so the first leaf of the first tab is pane 1 as in `ly_workspace_new`.
+/// Ratios are clamped like `ly_resize_split` does; a focus index that is not a leaf falls back to the first
+/// leaf. `.None` when there is no tab, too many, or a shape that is not a tree: nothing is built in part.
+priv fn ly_workspace_from_shapes(shapes: [LyTabShape], active: u64) -> Option<LyBuilt> {
+    if shapes.len() == 0u64 || shapes.len() > LY_MAX_TABS {
+        return .None
+    }
+    let ws: LyWorkspace = LyWorkspace {
+        tabs: Vec.with_capacity<LyTab>(shapes.len()),
+        active: 0u64,
+        next_pane: 1u64,
+        next_tab: 1u64,
+        next_split: 1u64,
+        next_seq: 1u64,
+    }
+    let panes: Vec<Vec<Option<PaneId>>> = Vec.with_capacity<Vec<Option<PaneId>>>(shapes.len())
+    let t: u64 = 0u64
+    while t < shapes.len() {
+        if !ly_shape_is_tree(shapes[t]) {
+            return .None
+        }
+        let n: u64 = shapes[t].nodes.len()
+        // Pre-order walk: `order[k]` is the stored index of the node that becomes node `k`.
+        let remap: Vec<u64> = Vec.filled<u64>(n, LY_NO_NODE)
+        let order: Vec<u64> = Vec.with_capacity<u64>(n)
+        let stack: Vec<u64> = Vec.with_capacity<u64>(n)
+        stack.push(shapes[t].root)
+        while stack.try_pop() is .Some(idx) {
+            remap[idx] = order.len()
+            order.push(idx)
+            match shapes[t].nodes[idx] {
+                .Leaf => {}
+                .Split { first, second, .. } => {
+                    stack.push(second)
+                    stack.push(first)
+                }
+            }
+        }
+        let tab_panes: Vec<Option<PaneId>> = Vec.filled<Option<PaneId>>(n, .None)
+        let nodes: Vec<LyNode> = Vec.with_capacity<LyNode>(n)
+        let first_leaf: Option<PaneId> = .None
+        let k: u64 = 0u64
+        while k < n {
+            let old: u64 = order[k]
+            match shapes[t].nodes[old] {
+                .Leaf => {
+                    let pane: PaneId = ly_alloc_pane(mut ws)
+                    if first_leaf is .None { first_leaf = .Some(pane) }
+                    tab_panes[old] = .Some(pane)
+                    nodes.push(LyNode.Leaf { pane })
+                }
+                .Split { dir, ratio, first, second } => {
+                    let id: SplitId = ly_alloc_split(mut ws)
+                    nodes.push(LyNode.Split { id, dir, ratio: ly_clamp_ratio(ratio), first: remap[first], second: remap[second] })
+                }
+            }
+            k += 1u64
+        }
+        let .Some(fallback) = first_leaf else { return .None }
+        let focused: PaneId = if shapes[t].focused < n {
+            tab_panes[shapes[t].focused] ?? fallback
+        } else {
+            fallback
+        }
+        let id: TabId = ly_alloc_tab(mut ws)
+        let seq: u64 = ly_alloc_seq(mut ws)
+        ws.tabs.push(LyTab {
+            id,
+            root: 0u64,
+            nodes,
+            focused,
+            zoomed: .None,
+            title: shapes[t].title.clone(),
+            unread: false,
+            mru_seq: seq,
+        })
+        panes.push(move tab_panes)
+        t += 1u64
+    }
+    let _ = ly_select_tab(mut ws, if active < ws.tabs.len() { active } else { 0u64 })
+    .Some(LyBuilt { ws: move ws, panes: move panes })
+}

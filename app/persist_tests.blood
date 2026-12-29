@@ -1,0 +1,533 @@
+namespace agent_workspace
+
+// Persistent sessions, the parts that need no tmux: the state format and its checks, the command line a pane
+// runs, rebuilding a layout from stored shapes, the config key and the flags.
+
+priv fn awpt_leaf(session: str, cwd: str) -> AwpNode {
+    AwpNode.Leaf { session: session.clone(), cwd: cwd.clone() }
+}
+
+priv fn awpt_split(dir: str, ratio: f32, first: u64, second: u64) -> AwpNode {
+    AwpNode.Split { dir: dir.clone(), ratio, first, second }
+}
+
+/// Two windows: one with a nested split and a named second tab, one plain.
+priv fn awpt_state() -> AwpState {
+    let nested: Vec<AwpNode> = [
+        awpt_split("horizontal", 0.35, 1u64, 2u64),
+        awpt_leaf("aw-0a1b2c3d-1", "/home/dev/shop"),
+        awpt_split("vertical", 0.7, 3u64, 4u64),
+        awpt_leaf("aw-0a1b2c3d-2", "/home/dev/shop/it's here"),
+        awpt_leaf("", ""),
+    ]
+    let logs: Vec<AwpNode> = [awpt_leaf("aw-0a1b2c3d-3", "/var/log")]
+    let plain: Vec<AwpNode> = [awpt_leaf("aw-0a1b2c3d-4", "/tmp")]
+    AwpState {
+        format: AWP_FORMAT.clone(),
+        format_version: AWP_FORMAT_VERSION,
+        root: "/home/dev/shop",
+        is_project: true,
+        tmux_socket: "agent-workspace",
+        next_session: 5u64,
+        windows: [
+            AwpWindow {
+                cols: 120u64,
+                rows: 40u64,
+                width_pt: 980.5,
+                height_pt: 700.0,
+                view: "workflow",
+                active_tab: 1u64,
+                tabs: [
+                    AwpTab { title: .None, focused: 3u64, root: 0u64, nodes: nested },
+                    AwpTab { title: .Some("logs \"q\""), focused: 0u64, root: 0u64, nodes: logs },
+                ],
+            },
+            AwpWindow {
+                cols: 80u64,
+                rows: 24u64,
+                width_pt: 640.0,
+                height_pt: 400.0,
+                view: "terminal",
+                active_tab: 0u64,
+                tabs: [AwpTab { title: .None, focused: 0u64, root: 0u64, nodes: plain }],
+            },
+        ],
+    }
+}
+
+priv fn awpt_rejects(text: str, needle: str) -> bool {
+    match awp_decode(text) {
+        .Ok(_) => false,
+        .Err(why) => why.contains(needle),
+    }
+}
+
+test "persist: the state survives encode and decode unchanged" {
+    let state: AwpState = awpt_state()
+    let text: str = awp_encode(state)
+    assert text.starts_with("{\"format\":\"agent-workspace-layout\",\"format_version\":1,")
+    assert text.ends_with("}\n")
+    match awp_decode(text) {
+        .Ok(back) => {
+            assert back == state
+            assert awp_encode(back) == text
+        },
+        .Err(why) => std.test.assert_msg(false, why),
+    }
+}
+
+test "persist: another format version, another format and broken JSON are refused with the reason" {
+    let good: str = awp_encode(awpt_state())
+    assert awpt_rejects(good.replace("\"format_version\":1,", "\"format_version\":2,"), "format version 2 and this version reads 1")
+    assert awpt_rejects(good.replace("\"format_version\":1,", "\"format_version\":0,"), "format version 0")
+    assert awpt_rejects(good.replace("agent-workspace-layout", "something-else"), "not an Agent Workspace layout file")
+    assert awpt_rejects("{\"windows\":[]}", "not an Agent Workspace layout file")
+    assert awpt_rejects(good[0u64..good.len() / 2u64], "not valid JSON")
+    assert awpt_rejects("", "not valid JSON")
+    assert awpt_rejects("[1,2,3]", "not valid JSON") || awpt_rejects("[1,2,3]", "not an Agent Workspace layout file")
+    // The version is right and a field this version needs is gone.
+    assert awpt_rejects(good.replace("\"next_session\":5,", ""), "next_session")
+    // A newer writer may add fields; they are ignored.
+    assert awp_decode(good.replace("\"next_session\":5,", "\"next_session\":5,\"later\":{\"x\":[1]},")) is .Ok(_)
+}
+
+test "persist: a state that cannot be restored whole is refused" {
+    let empty: AwpState = awpt_state()
+    empty.windows = Vec.new<AwpWindow>()
+    assert awp_check(empty) == .Err("it has no windows")
+
+    let bad_id: AwpState = awpt_state()
+    bad_id.windows[1].tabs[0].nodes[0] = awpt_leaf("aw-1; rm -rf ~", "/tmp")
+    assert awp_check(bad_id) == .Err("window 2, tab 1 has a session id that is not valid")
+
+    let twice: AwpState = awpt_state()
+    twice.windows[1].tabs[0].nodes[0] = awpt_leaf("aw-0a1b2c3d-1", "/tmp")
+    assert awp_check(twice) == .Err("session aw-0a1b2c3d-1 is used by two panes")
+
+    let cycle: AwpState = awpt_state()
+    cycle.windows[0].tabs[0].nodes[2] = awpt_split("vertical", 0.7, 3u64, 0u64)
+    assert awp_check(cycle) == .Err("window 1, tab 1 is not a proper split tree")
+
+    let shared_child: AwpState = awpt_state()
+    shared_child.windows[0].tabs[0].nodes[2] = awpt_split("vertical", 0.7, 3u64, 3u64)
+    assert awp_check(shared_child) == .Err("window 1, tab 1 is not a proper split tree")
+
+    let out_of_range: AwpState = awpt_state()
+    out_of_range.windows[0].tabs[0].nodes[0] = awpt_split("horizontal", 0.35, 1u64, 9u64)
+    assert awp_check(out_of_range) == .Err("window 1, tab 1 is not a proper split tree")
+
+    let orphan: AwpState = awpt_state()
+    orphan.windows[1].tabs[0].nodes.push(awpt_leaf("aw-0a1b2c3d-9", "/tmp"))
+    assert awp_check(orphan) == .Err("window 2, tab 1 is not a proper split tree")
+
+    let diagonal: AwpState = awpt_state()
+    diagonal.windows[0].tabs[0].nodes[0] = awpt_split("diagonal", 0.35, 1u64, 2u64)
+    assert awp_check(diagonal) == .Err("window 1, tab 1 has a split with an unknown direction")
+
+    let focus_split: AwpState = awpt_state()
+    focus_split.windows[0].tabs[0].focused = 2u64
+    assert awp_check(focus_split) == .Err("window 1, tab 1 focuses something that is not a pane")
+
+    let no_tab: AwpState = awpt_state()
+    no_tab.windows[0].active_tab = 2u64
+    assert awp_check(no_tab) == .Err("window 1 selects a tab it does not have")
+
+    let no_size: AwpState = awpt_state()
+    no_size.windows[1].cols = 0u64
+    assert awp_check(no_size) == .Err("window 2 has an impossible size")
+
+    let socket: AwpState = awpt_state()
+    socket.tmux_socket = "../other"
+    assert awp_check(socket) == .Err("its tmux socket name is not valid")
+
+    assert awp_check(awpt_state()) is .Ok(_)
+}
+
+test "persist: session ids keep to a-z, 0-9 and the hyphen" {
+    assert awp_valid_session("aw-0a1b2c3d-17")
+    assert awp_valid_session("a")
+    assert !awp_valid_session("")
+    assert !awp_valid_session("AW-1")
+    assert !awp_valid_session("aw_1")
+    assert !awp_valid_session("aw 1")
+    assert !awp_valid_session("aw.1")
+    assert !awp_valid_session("aw:1")
+    assert !awp_valid_session("aw-1'")
+    assert !awp_valid_session("aw-$$(id)")
+    assert !awp_valid_session("aw-\n1")
+    assert !awp_valid_session("aw-é")
+    assert !awp_valid_session("a".repeat(65u64))
+
+    let ps: AwpRuntime = AwpRuntime { root: "/home/dev/shop", is_project: true }
+    let one: str = awp_alloc_session(mut ps)
+    let two: str = awp_alloc_session(mut ps)
+    assert awp_valid_session(one) && awp_valid_session(two) && one != two
+    assert one.starts_with("aw-") && one.ends_with("-1") && two.ends_with("-2")
+    assert ps.next_session == 3u64
+    // Another project on the same tmux server cannot produce the same ids.
+    assert awp_session_prefix("/home/dev/shop", true) != awp_session_prefix("/home/dev/other", true)
+    assert awp_session_prefix("/home/dev/shop", true) != awp_session_prefix("/home/dev/shop", false)
+}
+
+test "persist: one state file per project root, and one per start directory without a project" {
+    let a: str = awp_state_file_name("/home/dev/shop", true)
+    assert a.starts_with("project-") && a.ends_with(".json") && a.len() == "project-".len() + 16u64 + ".json".len()
+    assert a == awp_state_file_name("/home/dev/shop", true)
+    assert a != awp_state_file_name("/home/dev/shop2", true)
+    let d: str = awp_state_file_name("/home/dev/shop", false)
+    assert d.starts_with("dir-") && d["dir-".len()..d.len()] != a["project-".len()..a.len()]
+    assert awp_hex(0xabcu64, 8u64) == "00000abc"
+
+    assert awp_state_dir(.Some("/x/state"), "/home/dev") == .Some("/x/state/agent-workspace")
+    assert awp_state_dir(.None, "/home/dev") == .Some("/home/dev/.local/state/agent-workspace")
+    assert awp_state_dir(.Some("relative/state"), "/home/dev") == .Some("/home/dev/.local/state/agent-workspace")
+    assert awp_state_dir(.None, "") is .None
+}
+
+test "persist: shell quoting keeps every byte of a word" {
+    assert awp_sh_quote("") == "''"
+    assert awp_sh_quote("plain") == "'plain'"
+    assert awp_sh_quote("/tmp/x y") == "'/tmp/x y'"
+    assert awp_sh_quote("it's") == "'it'\\''s'"
+    assert awp_sh_quote("$$HOME `id` \\ \"q\" ; & | * ~") == "'$$HOME `id` \\ \"q\" ; & | * ~'"
+}
+
+/// What the shell makes of the quoted words: each is printed by the shell's own `printf` on its own line pair.
+priv fn awpt_through_shell(shell: str, words: Vec<str>) -> Option<Vec<str>> needs { std.sys.Process } {
+    let line: str = "printf '%s\\0'"
+    let i: u64 = 0u64
+    while i < words.len() {
+        line.push(" ")
+        line.push(awp_sh_quote(words[i]))
+        i += 1u64
+    }
+    let cmd: std.sys.Command = std.sys.command(shell)
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, line)
+    let ran = try std.sys.Process.run_status(cmd)
+    match ran {
+        .Ok(o) => {
+            if !(o.status is .Code(0u8)) { return .None }
+            let parts: Vec<str> = o.stdout.split("\0")
+            let _ = parts.try_pop()
+            .Some(parts)
+        },
+        .Err(_) => .None,
+    }
+}
+
+test "persist: quoted words come back unchanged from sh, and from bash, zsh and fish where installed" {
+    provide { std.sys.SystemProcess } {
+        let words: Vec<str> = [
+            "plain",
+            "",
+            "/tmp/x y/it's \"here\"",
+            "$$HOME $$(id) `id` $${PATH}",
+            "a;b&c|d>e<f(g)h{i}j*k?l~m!n#o",
+            "back\\slash\\",
+            "'",
+            "''",
+            "line one\nline two",
+            "tab\there",
+            "ünïcödé ✓",
+            "-c",
+        ]
+        assert awpt_through_shell("/bin/sh", words) == .Some(words.clone())
+        let tested: u64 = 1u64
+        let others: Vec<str> = ["/bin/bash", "/usr/bin/bash", "/bin/zsh", "/usr/bin/zsh", "/usr/bin/fish", "/bin/dash"]
+        let oi: u64 = 0u64
+        while oi < others.len() {
+            if awpt_through_shell(others[oi], ["probe"]) == .Some(["probe"]) {
+                std.test.assert_msg(awpt_through_shell(others[oi], words) == .Some(words.clone()), others[oi])
+                tested += 1u64
+            }
+            oi += 1u64
+        }
+        assert tested >= 1u64
+    }
+}
+
+test "persist: the pane command attaches to its own session on the private server" {
+    let line: str = awp_attach_command("/usr/bin/tmux", "agent-workspace", "aw-0a1b2c3d-1", "/home/dev/it's here", "")
+    assert line.starts_with("exec env -u TMUX -u TMUX_PANE -u CLAUDECODE ")
+    assert line.contains(" '/usr/bin/tmux' -L 'agent-workspace' -f /dev/null start-server ';' set-option '-g' 'history-limit' '50000' ';' ")
+    assert line.contains(" ';' set-option '-g' 'status' 'off' ';' ")
+    assert line.contains(" ';' set-option '-g' 'prefix' 'None' ';' ")
+    assert line.contains(" ';' set-option '-g' 'set-titles' 'on' ';' set-option '-g' 'set-titles-string' '#{?#{==:#{pane_title},#{host}},#{pane_current_command},#{pane_title}}' ';' ")
+    assert line.contains(" ';' set-option '-s' 'escape-time' '0' ';' ")
+    assert line.ends_with(" ';' new-session '-A' '-s' 'aw-0a1b2c3d-1' '-c' '/home/dev/it'\\''s here'") || line.ends_with(" ';' new-session -A -s 'aw-0a1b2c3d-1' -c '/home/dev/it'\\''s here'")
+    // The options come before the session: history-limit does not reach panes that already exist.
+    assert line.find("history-limit")? < line.find("new-session")?
+
+    // No directory: tmux starts in the app's own. A command: it becomes the session's program.
+    let bare: str = awp_attach_command("tmux", "s", "aw-1", "", "")
+    assert bare.ends_with(" new-session -A -s 'aw-1'") && !bare.contains(" -c ")
+    let with_cmd: str = awp_attach_command("tmux", "s", "aw-1", "/w", "php bin/agent-loop 'x'")
+    assert with_cmd.ends_with(" new-session -A -s 'aw-1' -c '/w' 'php bin/agent-loop '\\''x'\\'''")
+}
+
+test "persist: the directory of each session is read from the tmux listing" {
+    let listing: str = "aw-1 11 /home/dev/shop\naw-1 10 /elsewhere\naw-2 11 /tmp/x  y z\nbroken line\nAW 11 /x\naw-3 11 relative\naw-4 01 /no\naw-5 11\naw-6 11 / \n"
+    let cwds: Vec<(str, str)> = awp_parse_cwds(listing)
+    assert cwds.len() == 3u64
+    assert cwds[0] == ("aw-1", "/home/dev/shop") && cwds[1] == ("aw-2", "/tmp/x  y z") && cwds[2] == ("aw-6", "/ ")
+    assert awp_parse_cwds("").len() == 0u64
+
+    let state: AwpState = awpt_state()
+    let fresh: Vec<(str, str)> = [("aw-0a1b2c3d-2", "/moved"), ("aw-0a1b2c3d-4", "/also moved"), ("aw-unknown", "/x")]
+    awp_set_cwds(mut state, fresh.view_of())
+    assert state.windows[0].tabs[0].nodes[3] == awpt_leaf("aw-0a1b2c3d-2", "/moved")
+    assert state.windows[0].tabs[0].nodes[1] == awpt_leaf("aw-0a1b2c3d-1", "/home/dev/shop")
+    assert state.windows[1].tabs[0].nodes[0] == awpt_leaf("aw-0a1b2c3d-4", "/also moved")
+}
+
+// --- layout rebuild ----------------------------------------------------------------------------------------------
+
+/// A workspace made the way the app makes one: tab 1 has four panes in nested splits with odd ratios, tab 2
+/// is named and has two panes; tab 1 is selected with a pane in the middle focused.
+priv fn awpt_workspace() -> Option<LyWorkspace> {
+    let (ws, p1) = ly_workspace_new()
+    let .Some(p2) = ly_split(mut ws, SplitDir.Horizontal) else { return .None }
+    let .Some(p3) = ly_split(mut ws, SplitDir.Vertical) else { return .None }
+    if !ly_focus_pane(mut ws, p1) { return .None }
+    let .Some(_p4) = ly_split(mut ws, SplitDir.Vertical) else { return .None }
+    let ratios: Vec<f32> = [0.3, 0.65, 0.8]
+    let ri: u64 = 0u64
+    let ni: u64 = 0u64
+    while ni < ws.tabs[0].nodes.len() {
+        if ws.tabs[0].nodes[ni] is .Split { id, .. } {
+            if !ly_resize_split(mut ws, id, ratios[ri]) { return .None }
+            ri += 1u64
+        }
+        ni += 1u64
+    }
+    let .Some(_t2) = ly_new_tab(mut ws) else { return .None }
+    let .Some(_p6) = ly_split(mut ws, SplitDir.Horizontal) else { return .None }
+    if !ly_rename_tab(mut ws, 1u64, .Some("logs")) { return .None }
+    if !ly_select_tab(mut ws, 0u64) { return .None }
+    if !ly_focus_pane(mut ws, p3) { return .None }
+    let _ = p2
+    .Some(move ws)
+}
+
+priv fn awpt_shapes(ws: LyWorkspace) -> Vec<LyTabShape> {
+    let out: Vec<LyTabShape> = Vec.with_capacity<LyTabShape>(ws.tabs.len())
+    let i: u64 = 0u64
+    while i < ws.tabs.len() {
+        out.push(ly_tab_shape(ws.tabs[i]))
+        i += 1u64
+    }
+    out
+}
+
+priv fn awpt_rects(ws: LyWorkspace, tab: u64) -> Vec<ui.Rect> {
+    let copy: LyWorkspace = LyWorkspace {
+        tabs: Vec.new<LyTab>(),
+        active: 0u64,
+        next_pane: ws.next_pane,
+        next_tab: ws.next_tab,
+        next_split: ws.next_split,
+        next_seq: ws.next_seq,
+    }
+    copy.tabs.push(LyTab {
+        id: ws.tabs[tab].id,
+        root: ws.tabs[tab].root,
+        nodes: ws.tabs[tab].nodes.clone(),
+        focused: ws.tabs[tab].focused,
+        zoomed: .None,
+        title: .None,
+        unread: false,
+        mru_seq: 1u64,
+    })
+    let res: LyLayoutResult = ly_compute_rects(copy, ui.Rect { x: 0.0, y: 52.0, w: 1203.0, h: 811.0 }, 1.0)
+    let out: Vec<ui.Rect> = Vec.with_capacity<ui.Rect>(res.panes.len() + res.dividers.len())
+    let i: u64 = 0u64
+    while i < res.panes.len() {
+        out.push(res.panes[i].rect)
+        i += 1u64
+    }
+    i = 0u64
+    while i < res.dividers.len() {
+        out.push(res.dividers[i].rect)
+        i += 1u64
+    }
+    out
+}
+
+test "persist: a layout rebuilt from its shapes is the same layout" {
+    let .Some(ws) = awpt_workspace() else { assert false; return }
+    assert ws.tabs.len() == 2u64 && ly_pane_count(ws.tabs[0]) == 4u64 && ly_pane_count(ws.tabs[1]) == 2u64
+    // Splits append to the node list, so this tab is not stored in tree order; its shape is.
+    assert ly_tab_preorder(ws.tabs[0]) != [0u64, 1u64, 2u64, 3u64, 4u64, 5u64, 6u64]
+    assert ly_tab_preorder(ws.tabs[0]).len() == 7u64
+    let shapes: Vec<LyTabShape> = awpt_shapes(ws)
+    let .Some(built) = ly_workspace_from_shapes(shapes.view_of(), ws.active) else { assert false; return }
+
+    // layout -> shapes -> layout -> shapes: nothing is lost on the way.
+    assert awpt_shapes(built.ws) == shapes
+    assert built.ws.active == ws.active && built.ws.tabs.len() == 2u64
+    assert built.ws.tabs[1].title == .Some("logs") && (built.ws.tabs[0].title is .None)
+    let ti: u64 = 0u64
+    while ti < 2u64 {
+        assert lyt_is_compact_tree(built.ws.tabs[ti])
+        // The same splits, directions and ratios give the same pane and divider rectangles.
+        assert awpt_rects(built.ws, ti) == awpt_rects(ws, ti)
+        assert awpt_rects(ws, ti).len() == 2u64 * ly_pane_count(ws.tabs[ti]) - 1u64
+        ti += 1u64
+    }
+    // The focused pane is the same leaf of the tree.
+    assert ly_tab_shape(built.ws.tabs[0]).focused == ly_tab_shape(ws.tabs[0]).focused
+    assert ly_active_pane(built.ws) == .Some(built.ws.tabs[0].focused)
+
+    // Every leaf has a pane, pane ids are distinct, the first leaf of the first tab is pane 1, and the
+    // counters are past every id, so a later split or tab cannot collide.
+    assert ly_pane_raw(ly_tab_panes(built.ws.tabs[0])[0]) == 1u64
+    let seen: Vec<u64> = Vec.new<u64>()
+    ti = 0u64
+    while ti < 2u64 {
+        assert built.panes[ti].len() == shapes[ti].nodes.len()
+        let ni: u64 = 0u64
+        while ni < shapes[ti].nodes.len() {
+            match shapes[ti].nodes[ni] {
+                .Leaf => {
+                    let .Some(pane) = built.panes[ti][ni] else { assert false; return }
+                    assert !seen.contains(ly_pane_raw(pane)) && ly_pane_raw(pane) < built.ws.next_pane
+                    assert built.ws.tabs[ti].nodes[ni] == LyNode.Leaf { pane }
+                    assert ly_tab_shape_panes(built.ws.tabs[ti])[ni] == .Some(pane)
+                    seen.push(ly_pane_raw(pane))
+                }
+                .Split { .. } => assert built.panes[ti][ni] is .None,
+            }
+            ni += 1u64
+        }
+        ti += 1u64
+    }
+    assert seen.len() == 6u64
+    let rebuilt: LyWorkspace = built.ws
+    let .Some(extra) = ly_split(mut rebuilt, SplitDir.Horizontal) else { assert false; return }
+    assert !seen.contains(ly_pane_raw(extra)) && ly_pane_count(rebuilt.tabs[0]) == 5u64
+    assert lyt_is_compact_tree(rebuilt.tabs[0])
+}
+
+test "persist: a stored tab becomes the same stored tab after a trip through the layout" {
+    let state: AwpState = awpt_state()
+    let compared: u64 = 0u64
+    let wi: u64 = 0u64
+    while wi < state.windows.len() {
+        let shapes: Vec<LyTabShape> = Vec.new<LyTabShape>()
+        let ti: u64 = 0u64
+        while ti < state.windows[wi].tabs.len() {
+            let .Some(shape) = awp_tab_shape(state.windows[wi].tabs[ti]) else { assert false; return }
+            shapes.push(move shape)
+            ti += 1u64
+        }
+        let .Some(built) = ly_workspace_from_shapes(shapes.view_of(), state.windows[wi].active_tab) else { assert false; return }
+        assert built.ws.active == state.windows[wi].active_tab
+        ti = 0u64
+        while ti < state.windows[wi].tabs.len() {
+            let leaves: Vec<(str, str)> = Vec.new<(str, str)>()
+            let ni: u64 = 0u64
+            while ni < state.windows[wi].tabs[ti].nodes.len() {
+                match state.windows[wi].tabs[ti].nodes[ni] {
+                    .Leaf { session, cwd } => leaves.push((session.clone(), cwd.clone())),
+                    .Split { .. } => leaves.push(("", "")),
+                }
+                ni += 1u64
+            }
+            let back: AwpTab = awp_tab_from_shape(ly_tab_shape(built.ws.tabs[ti]), leaves.view_of())
+            assert back == state.windows[wi].tabs[ti]
+            compared += 1u64
+            ti += 1u64
+        }
+        wi += 1u64
+    }
+    assert compared == 3u64
+}
+
+test "persist: shapes stored in another node order are rebuilt compact, and broken shapes are not rebuilt" {
+    // The root is the last node and the children come before their parents.
+    let odd: LyTabShape = LyTabShape {
+        root: 4u64,
+        nodes: [
+            LyShapeNode.Leaf,
+            LyShapeNode.Leaf,
+            LyShapeNode.Split { dir: SplitDir.Vertical, ratio: 0.25, first: 0u64, second: 1u64 },
+            LyShapeNode.Leaf,
+            LyShapeNode.Split { dir: SplitDir.Horizontal, ratio: 5.0, first: 3u64, second: 2u64 },
+        ],
+        focused: 1u64,
+        title: .Some("odd"),
+    }
+    let one: Vec<LyTabShape> = Vec.new<LyTabShape>()
+    one.push(move odd)
+    let .Some(built) = ly_workspace_from_shapes(one.view_of(), 7u64) else { assert false; return }
+    assert built.ws.active == 0u64 && lyt_is_compact_tree(built.ws.tabs[0]) && built.ws.tabs[0].root == 0u64
+    // Tree order: the left pane, then the top and bottom panes of the right half.
+    assert built.panes[0][3] == .Some(PaneId { raw: 1u64 })
+    assert built.panes[0][0] == .Some(PaneId { raw: 2u64 })
+    assert built.panes[0][1] == .Some(PaneId { raw: 3u64 })
+    assert built.ws.tabs[0].focused == PaneId { raw: 3u64 }
+    // A ratio outside the limits is clamped, as a drag would be.
+    match built.ws.tabs[0].nodes[0] {
+        .Split { ratio, .. } => assert ratio == LY_MAX_RATIO,
+        .Leaf(_) => assert false,
+    }
+
+    let none: Vec<LyTabShape> = Vec.new<LyTabShape>()
+    assert ly_workspace_from_shapes(none.view_of(), 0u64) is .None
+    let cyclic: Vec<LyTabShape> = Vec.new<LyTabShape>()
+    cyclic.push(LyTabShape {
+        root: 0u64,
+        nodes: [LyShapeNode.Split { dir: SplitDir.Horizontal, ratio: 0.5, first: 1u64, second: 0u64 }, LyShapeNode.Leaf],
+        focused: 1u64,
+        title: .None,
+    })
+    assert ly_workspace_from_shapes(cyclic.view_of(), 0u64) is .None
+    let nan: Vec<LyTabShape> = Vec.new<LyTabShape>()
+    nan.push(LyTabShape {
+        root: 0u64,
+        nodes: [LyShapeNode.Split { dir: SplitDir.Horizontal, ratio: std.f32.NAN, first: 1u64, second: 2u64 }, LyShapeNode.Leaf, LyShapeNode.Leaf],
+        focused: 1u64,
+        title: .None,
+    })
+    assert ly_workspace_from_shapes(nan.view_of(), 0u64) is .None
+    let good_then_bad: Vec<LyTabShape> = Vec.new<LyTabShape>()
+    good_then_bad.push(LyTabShape { root: 0u64, nodes: [LyShapeNode.Leaf], focused: 0u64, title: .None })
+    good_then_bad.push(LyTabShape { root: 3u64, nodes: [LyShapeNode.Leaf], focused: 0u64, title: .None })
+    assert ly_workspace_from_shapes(good_then_bad.view_of(), 0u64) is .None
+}
+
+// --- config and flags -------------------------------------------------------------------------------------------
+
+test "persist: persist_sessions is off by default and goes through parse, render and clone" {
+    assert !cfg_default().persist_sessions
+    match cfg_parse_toml("persist_sessions = true\n") {
+        .Ok(load) => {
+            assert load.config.persist_sessions && load.warnings.len() == 0u64
+            assert cfg_clone(load.config).persist_sessions
+            assert cfg_render_toml_filtered(load.config, true, cfg_default()).contains("persist_sessions = true\n")
+            assert cfg_render_toml_filtered(load.config, false, cfg_default()) == "persist_sessions = true\n"
+        },
+        .Err(_) => assert false,
+    }
+    assert cfg_render_toml_filtered(cfg_default(), true, cfg_default()).contains("persist_sessions = false\n")
+    assert cfg_render_toml_filtered(cfg_default(), false, cfg_default()) == ""
+    match cfg_parse_toml("persist_sessions = \"yes\"\n") {
+        .Ok(load) => {
+            assert !load.config.persist_sessions
+            assert load.warnings.len() == 1u64 && load.warnings[0].contains("persist_sessions")
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "persist: --persist and --no-persist override the config, and the last one wins" {
+    assert dm_parse_args([]).persist is .None
+    assert dm_parse_args(["--persist"]).persist == .Some(true)
+    assert dm_parse_args(["--no-persist"]).persist == .Some(false)
+    assert dm_parse_args(["--persist", "--no-persist"]).persist == .Some(false)
+    assert dm_parse_args(["--no-persist", "--project", "/p", "--persist"]).persist == .Some(true)
+    assert dm_parse_args(["--persist"]).error is .None
+    let usage: str = dm_help_text()
+    assert usage.contains("--persist ") && usage.contains("--no-persist ") && usage.contains("tmux")
+}

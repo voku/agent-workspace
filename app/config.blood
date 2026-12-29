@@ -53,6 +53,8 @@ priv struct BtConfig {
     priv agent_loop_bin: str = "",
     /// Seconds between background reads while a Board or Workflow view is visible; 0 turns them off.
     priv loop_refresh_secs: u64 = 5,
+    /// Run every local pane inside its own tmux session so that work survives closing the app. Read at start.
+    priv persist_sessions: bool = false,
     priv keys: Vec<BtKeybind> = [],
 }
 
@@ -291,6 +293,9 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
                 }
             },
             _ => warnings.push("invalid value for loop_refresh_secs: expected integer"),
+        },
+        "persist_sessions" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.persist_sessions = v
         },
         "keys" => match val {
             .Table(key_entries) => {
@@ -895,6 +900,7 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         quick_terminal_hotkey,
         agent_loop_bin,
         loop_refresh_secs,
+        persist_sessions,
         keys,
     } = cfg
     let BtConfig {
@@ -921,6 +927,7 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         quick_terminal_hotkey: d_quick_terminal_hotkey,
         agent_loop_bin: d_agent_loop_bin,
         loop_refresh_secs: d_loop_refresh_secs,
+        persist_sessions: d_persist_sessions,
         keys: d_keys,
     } = defaults
     let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(if include_defaults { 512u64 } else { 128u64 })
@@ -1002,6 +1009,9 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
             loop_refresh_secs
         }
         cfg_push_kv_u64(mut out, "loop_refresh_secs", secs)
+    }
+    if include_defaults || persist_sessions != d_persist_sessions {
+        cfg_push_kv_bool(mut out, "persist_sessions", persist_sessions)
     }
     if include_defaults {
         if keys.len() > 0u64 {

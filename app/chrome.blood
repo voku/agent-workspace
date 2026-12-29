@@ -230,6 +230,8 @@ priv struct BtPaneEntry {
     a11y_tracker: DmA11yTracker,
     priv progress: Option<PaneProgress> = .None,
     priv pointer_cursor: Option<ui.PointerCursor> = .None,
+    /// The tmux session this pane is attached to; empty without persistent sessions.
+    priv session: str = "",
 }
 
 priv struct BtWinModel {

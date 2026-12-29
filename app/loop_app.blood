@@ -30,6 +30,8 @@ priv struct AwAppState {
     priv in_flight: bool = false,
     /// When the last fetch was started or finished; 0 before the first one.
     priv last_fetch_ns: u64 = 0u64,
+    /// Persistent sessions; see `persist.blood`.
+    priv ps: AwpRuntime = AwpRuntime {},
 }
 
 priv struct AwFetchReq {

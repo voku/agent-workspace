@@ -69,6 +69,7 @@ open in any window. Nothing is read while every window shows its terminal.
 | `--demo` | A static terminal showcase instead of a shell. |
 | `--dir <path>` | Start the shell in this directory. |
 | `--cmd <command>` | Run a shell command instead of the login shell. |
+| `--persist`, `--no-persist` | Turn [persistent sessions](#persistent-sessions) on or off for this run, whatever `persist_sessions` says. |
 | `--config <path>` | Load and save the configuration at this path. |
 | `--dark`, `--light` | Override the configured theme. |
 | `--cols <n>`, `--rows <n>` | Size of the first terminal (default 100x30). |
@@ -104,10 +105,105 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 |---|---|---|
 | `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop`, else `agent-loop` from `PATH`. |
 | `loop_refresh_secs` | `5` | Seconds between refreshes while a view is open. `0` turns the periodic refresh off (opening a view and Refresh still read). At most 3600. |
+| `persist_sessions` | `false` | Keep sessions running when the app closes and restore the layout at the next start. Needs tmux. Read at start only. See [Persistent sessions](#persistent-sessions). |
 
 Shortcuts are set in a `[keys]` table, for example `"ctrl+shift+b" = "show_board"`. All other keys (theme,
 fonts, padding, opacity, scrollback, shell integration, clipboard, bell, quick terminal) are bterm's and can
 be changed in Settings.
+
+## Persistent sessions
+
+Off by default. With `persist_sessions = true` in the config, or `--persist` on the command line, closing
+the app does not end what runs in its panes, and the next start in the same project brings back the same
+windows, tabs and splits with every pane attached to its work again. It needs `tmux` on `PATH` (tested with
+3.4). If tmux is missing the app starts as usual, without persistence, and says so in a toast.
+
+### How it works
+
+Every pane runs a tmux client attached to a session of its own on a private tmux server:
+
+    tmux -L agent-workspace -f /dev/null ... new-session -A -s aw-<project>-<n> -c <directory>
+
+The app is only a client. The programs belong to the tmux server, which keeps running when the app is
+gone. Your own tmux (the default server) is not touched and is not needed.
+
+The layout is written to one JSON file per project root, or per start directory when there is no project:
+
+    $XDG_STATE_HOME/agent-workspace/project-<hash>.json      (or dir-<hash>.json)
+    ~/.local/state/agent-workspace/...                        when XDG_STATE_HOME is not set
+
+It holds, per window, the size, the selected view, the tabs and which one is selected, each tab's split tree
+with directions and ratios, and per pane the session id and its last known directory. It is written one
+second after the layout last changed and at exit, through a temporary file and a rename. Session ids are
+stored in it; they are never derived from anything that changes between runs.
+
+At start, each pane attaches to its session. A session that is gone (the machine was restarted, or it was
+killed) is started again under the same id in its last directory, and a toast says how many panes that
+happened to. A state file that is not valid JSON, has another `format_version`, or describes a layout that
+cannot be rebuilt completely is not used at all: the app starts fresh, says why in a toast, and keeps the
+file as `<name>.rejected`. Sessions that file referred to are left running; see "Leftover sessions".
+
+### What closing does
+
+| You do | Sessions |
+|---|---|
+| Quit, or close the last window | Keep running. The app detaches and asks nothing, because nothing ends. |
+| Close a pane or a tab | End, after the usual confirmation. You closed it. |
+| Close one window while another is open | End, after the usual confirmation. Nothing would attach to them again. |
+| `exit` in the shell | The session ends by itself and the pane closes, as without persistence. |
+| The app is killed or crashes | Keep running. The layout is the one last written. |
+
+Quitting always means "detach", so there is no separate "detach and quit" command. To quit and end
+everything, close the tabs first, or end the server afterwards (below).
+
+### What survives and what does not
+
+Survives: the running programs, their screen and tmux's scrollback (50,000 lines per pane), each pane's
+directory, the windows' sizes in cells, tabs, tab names set by the app, splits with their ratios, the
+focused pane and selected tab, and which view each window showed.
+
+Does not survive: a restart of the machine (tmux sessions live in memory; the layout comes back and the
+panes start fresh shells in their last directories), the window positions, a zoomed pane, the app's own
+scrollback and search position, and anything in the drop-down quick terminal, which is a plain shell.
+
+### What is different inside a pane
+
+- tmux is configured by the app, not by `~/.tmux.conf`: no status bar, no prefix key, mouse on, no escape
+  delay, titles passed on. This was chosen so that a pane behaves the same on every machine and so that a
+  status bar, a prefix key or plugins from a personal configuration cannot end up inside every pane. The
+  price is that your tmux key bindings and options do not apply here. Options can still be changed on the
+  running server, for example `tmux -L agent-workspace set -g mouse off`; the app sets its own again when
+  the next pane attaches.
+- There is no tmux prefix key, so `Ctrl+B` reaches the program and tmux's own windows, splits and detach
+  keys do not exist. Use the app's tabs and splits.
+- The mouse wheel scrolls tmux's history (tmux copy mode; `q` or `Esc` leaves it). A drag selects in tmux
+  and copies into tmux's paste buffer; tmux also offers the text to the system clipboard, which the app
+  applies under `clipboard_write`. Hold `Shift` while dragging for the app's own selection. tmux draws on
+  the alternate screen, so the app's own scrollback and search only see what is on screen; lines that
+  scrolled away are in tmux's history.
+- `TERM` inside is tmux's default (`tmux-256color` with tmux 3.4), with true colour passed through.
+- The app's shell integration is not loaded, so prompt marks (jump to previous or next prompt) and
+  directory tracking by the shell are not available. New tabs and splits still start in the focused pane's
+  directory, which the app asks tmux for.
+- A tab is titled by the title its program sets, else by the program's name (`bash`, `vim`).
+- `--cmd` runs, `--demo`, `--screenshot` and `--ws` are never persistent.
+- One app per project at a time. A second one would attach to the same sessions and both would write the
+  same state file.
+- Linux and macOS only; tested on Linux.
+
+### Leftover sessions
+
+Sessions can outlive their layout: after a rejected state file, after `tmux detach-client` from outside,
+or when the state file was deleted. New panes never attach to such a session by accident. To see and end
+them:
+
+    tmux -L agent-workspace ls                              # all sessions of all projects
+    tmux -L agent-workspace attach -t aw-1a2b3c4d-3         # look at one in another terminal
+    tmux -L agent-workspace kill-session -t aw-1a2b3c4d-3   # end one
+    tmux -L agent-workspace kill-server                     # end everything
+
+`AGENT_WORKSPACE_TMUX_SOCKET=<name>` (lower-case letters, digits and hyphens) makes the app use another
+server than `agent-workspace`; the tests use it to stay away from real sessions.
 
 ## Files
 
@@ -118,6 +214,8 @@ be changed in Settings.
 | `loop_fetch.blood` | Project discovery, the three read commands, the snapshot JSON |
 | `loop_view.blood` | Drawing of the Board and Workflow views |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
+| `persist.blood` | Persistent sessions: the state file format and its checks, the tmux command lines and calls |
+| `persist_app.blood` | Persistent sessions in the app: what closing does, saving the layout, restoring it |
 | everything else | bterm: `main.blood` (app host), `chrome.blood` (bar, palette, settings), `keymap.blood`, `config*.blood`, `layout.blood`, `transport.blood`, `worker.blood`, `args.blood`, `themes.blood`, `notif.blood`, `redact.blood`, `cli_cmds.blood`, `inspector.blood` |
 
 ## Limits

@@ -279,4 +279,6 @@ CI stages the runtime and tests a real owner-created project with no PHP, Compos
 and no network. It compares all three native snapshot sources to the owner's answers, renders board and
 workflow PNGs, and checks that an untrusted vendored program was not run. It uploads logs, checksums,
 metadata, the dependency lock and screenshots, **not the binary or vendor tree**. This is a feasibility
-proof, not a release; third-party licensing and updates remain prerequisites for shipping.
+proof, not a release. The distribution policy is MIT. Before shipping, bundle the licence texts and
+notices named in [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md), including Apache-2.0 texts and
+any NOTICE files.

@@ -88,5 +88,8 @@ Change a pin in a commit of its own:
 `runtime/php-pins.env` pins the StaticPHP archive and `runtime/composer.lock` pins the installed owner
 CLI and its dependencies. Change a pin in a commit of its own: take the checksum from the release,
 compare it with a second download, then rerun the native CI including the portable-runtime checks.
-Never ship this proof as a binary release until the licence obligations in `THIRD-PARTY-NOTICES.md`
-are addressed. Do not put its PHP or Agent Loop on the project shell's PATH.
+The native app and the staged runtime use the repository's MIT distribution policy. The dual-licensed
+lock packages `voku/portable-utf8` and `voku/portable-utf8-emoji-data` are taken under Apache-2.0;
+`runtime/lock-licences.json` records every chosen licence. Never ship this proof as a binary release
+until the licence texts and notices in `THIRD-PARTY-NOTICES.md` are bundled, including Apache-2.0
+licence text and any NOTICE file. Do not put its PHP or Agent Loop on the project shell's PATH.

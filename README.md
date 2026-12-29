@@ -34,5 +34,6 @@ shell's PATH is left unchanged.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). `app/` is adapted from Blood's `apps/bterm`.
+MIT, see [LICENSE](LICENSE). That is also the distribution policy for the native app and the staged
+portable runtime. `app/` is adapted from Blood's `apps/bterm`.
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says what that means for source and for binaries.

@@ -1,7 +1,8 @@
 # Third-party notices
 
-This repository is released under the MIT License (see [LICENSE](LICENSE)). This file says what in
-it comes from others, and what a build of the native app contains or needs. It is not legal advice.
+This repository is released under the MIT License (see [LICENSE](LICENSE)). The native app and any
+staged portable runtime use the same MIT distribution policy. This file says what in it comes from
+others, and what a build of the native app contains or needs. It is not legal advice.
 
 ## Blood: the source in `app/`
 
@@ -86,8 +87,9 @@ through Fontconfig. No driver and no font is bundled.
 
 ## Binaries
 
-No binaries are distributed yet. CI builds one to test it and uploads only screenshots, logs and
-build metadata.
+No binaries are distributed yet. The release policy for a native binary, when one is shipped, is
+MIT, matching this repository's [LICENSE](LICENSE). CI builds one to test it and uploads only
+screenshots, logs and build metadata.
 
 A binary that others can run has to bring `libwgpu_native.so`, because no distribution packages
 it. Before that happens, these are still to do:
@@ -112,13 +114,21 @@ StaticPHP 3.0.2.
 - StaticPHP itself ([crazywhalecc/static-php-cli](https://github.com/crazywhalecc/static-php-cli))
   is under the MIT License.
 - The locked owner CLI is `voku/agent-loop` 0.24.14 (MIT) and the packages in
-  `runtime/composer.lock`. Most of those packages are MIT; `nikic/php-parser` is BSD-3-Clause;
-  `voku/simple-php-code-parser` is Apache-2.0; `voku/portable-utf8` and
-  `voku/portable-utf8-emoji-data` are dual-licensed Apache-2.0 or GPL-2.0.
+  `runtime/composer.lock`. The chosen licence of every locked package is recorded in
+  `runtime/lock-licences.json`. Most of those packages are MIT; `nikic/php-parser` is BSD-3-Clause;
+  `voku/simple-php-code-parser` is Apache-2.0.
+- `voku/portable-utf8` 7.2.5 is dual-licensed `(Apache-2.0 or GPL-2.0)`. The chosen licence is
+  Apache-2.0.
+- `voku/portable-utf8-emoji-data` 1.1.1 is dual-licensed `(Apache-2.0 OR GPL-2.0-only)`. The
+  chosen licence is Apache-2.0.
+
+The staged runtime, when it is distributed, is released under the same MIT policy as this
+repository. Apache-2.0 requires that the Apache-2.0 licence text and any NOTICE file from those
+packages accompany the distribution.
 
 The archive and the locked Composer dependency installation are staged only on CI runners; their
 evidence (not their binaries) is uploaded. Before redistribution, collect the PHP licence text,
 StaticPHP's MIT notice, the notices of libraries statically linked into that archive, and every
-Composer package licence from the lock. The rolling upstream licence directory alone is not
-evidence for the pinned revision. Review the bundled build's source and security update policy
-first. Dual-licence packages need an explicit choice at ship time.
+Composer package licence from the lock, including the Apache-2.0 texts and NOTICE files. The
+rolling upstream licence directory alone is not evidence for the pinned revision. Review the
+bundled build's source and security update policy first.

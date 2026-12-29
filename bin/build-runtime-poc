@@ -79,6 +79,7 @@ composer --working-dir="$RT/workflow" validate --check-lock --no-interaction --n
 composer --working-dir="$RT/workflow" install --no-dev --no-interaction --no-progress --no-plugins --no-scripts --prefer-dist
 cmp "$ROOT/runtime/composer.lock" "$RT/workflow/composer.lock"
 cp "$RT/workflow/composer.lock" "$OUT/composer.lock"
+cp "$ROOT/runtime/lock-licences.json" "$OUT/lock-licences.json"
 # Run Composer itself with the portable CLI to verify the real (not simulated) platform requirements.
 "$RT/php" -n "$(command -v composer)" --working-dir="$RT/workflow" check-platform-reqs --no-dev --no-plugins --no-interaction | tee "$OUT/platform-check.txt"
 sha256sum "$RT/php" "$RT/workflow/composer.lock" > "$OUT/staged.sha256"

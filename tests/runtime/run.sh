@@ -13,6 +13,15 @@ mkdir -p "$OUT"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
+# The committed lock licence list must match composer.lock, with Apache-2.0 chosen for the dual-licensed packages.
+jq -e --slurpfile lock "$ROOT/runtime/composer.lock" '
+  .distribution_policy == "MIT"
+  and (.packages | length) == ($lock[0].packages | length)
+  and ([.packages[].name] | sort) == ([$lock[0].packages[].name] | sort)
+  and ([.packages[] | select(.name == "voku/portable-utf8" or .name == "voku/portable-utf8-emoji-data") | .chosen_licence] | unique) == ["Apache-2.0"]
+' "$ROOT/runtime/lock-licences.json" > /dev/null
+cp "$ROOT/runtime/lock-licences.json" "$OUT/lock-licences.json"
+
 # Real system selection, when the runner's default PHP satisfies our runtime contract.
 "$RT/agent-loop" --workspace-runtime-info > "$OUT/system-runtime.json"
 jq -e '.source == "system" and (.extensions | index("mbstring") != null)' "$OUT/system-runtime.json"

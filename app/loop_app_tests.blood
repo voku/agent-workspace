@@ -314,7 +314,8 @@ test "aw app: keys and clicks over the Board view do not reach the terminal pane
         assert bt_desired_cursor(app.wins[0]) == ui.PointerCursor.Default
 
         // Esc closes the detail panel first, then goes back to the terminal.
-        bt_handle_msg(mut app, 1u64, BtMsg.AwSelectCard(0u64), mux, 5u64)
+        let first_card: AwItemKey = aw_item_key(app.wins[0].model, "DEMO-1") ?? AwItemKey { key: 9999u64 }
+        bt_handle_msg(mut app, 1u64, BtMsg.AwSelectCard(first_card), mux, 5u64)
         assert app.wins[0].model.loop_selected is .Some(_)
         assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_ESCAPE, 0i32), "", mux, 5u64)
         assert (app.wins[0].model.loop_selected is .None) && app.wins[0].model.view == AwView.Board

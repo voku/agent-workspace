@@ -203,8 +203,8 @@ priv enum BtMsg {
     ConfirmAccept,
     ConfirmCancel,
     SetView(AwView),
-    AwSelectCard(u64),
-    AwSelectTask(AwTaskRef),
+    AwSelectCard(AwItemKey),
+    AwSelectTask(AwItemKey),
     AwCloseDetail,
     AwRefresh,
 }
@@ -268,6 +268,12 @@ priv struct BtWinModel {
     priv loop_snap: Option<AwSnapshot> = .None,
     /// Board columns of `loop_snap`, computed once per snapshot instead of on every draw.
     priv loop_cols: Vec<AwColumn> = [],
+    /// Ids that click messages name by `AwItemKey`. Only ever appended to, so a key keeps naming one id.
+    priv loop_ids: Vec<str> = [],
+    /// `AwItemKey` of each card of `loop_snap`, by card index.
+    priv loop_card_keys: Vec<AwItemKey> = [],
+    /// `AwItemKey` of each task of `loop_snap`, by group, then task index.
+    priv loop_task_keys: Vec<Vec<AwItemKey>> = [],
     /// Id of the card or task in the detail panel. Kept as an id so that it survives a refresh.
     priv loop_selected: Option<str> = .None,
     priv loop_refreshing: bool = false,

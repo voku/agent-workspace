@@ -15,6 +15,13 @@ priv enum AwView { Terminal, Board, Workflow }
 @derive(Copy, Eq, Show)
 priv enum AwTone { Ok, Attention, Blocked, Neutral }
 
+/// Names a card or task id in a click message. `BtMsg` is `Copy` and cannot carry the id text, so the key is an
+/// index into the window's append-only `loop_ids`: it names the same id for the life of the window, whatever
+/// snapshot is current when the click is handled. A position in a list would name whatever item a refresh put
+/// there instead.
+@derive(Copy, Eq, Show)
+priv struct AwItemKey { key: u64 }
+
 priv const AW_PAD: f32 = 12.0
 priv const AW_GAP: f32 = 8.0
 priv const AW_HEADER_H: f32 = 40.0
@@ -34,49 +41,90 @@ priv const AW_CLAIM_NOTE: str = "A live claim or an open session is not proof of
 
 // --- model -----------------------------------------------------------------------------------------------------
 
-/// Stores a new snapshot (`.None`: no project) and the columns derived from it.
+/// The key of `id` in `ids`, appending it when it is new. Entries are never removed or reordered.
+priv fn aw_intern_id(mut ids: Vec<str>, id: str) -> AwItemKey {
+    for i in 0..ids.len() {
+        if ids[i] == id { return AwItemKey { key: i } }
+    }
+    ids.push(id.clone())
+    AwItemKey { key: ids.len() - 1u64 }
+}
+
+/// The key of `id` if this window has given it one.
+priv fn aw_item_key(m: BtWinModel, id: str) -> Option<AwItemKey> {
+    for i in 0..m.loop_ids.len() {
+        if m.loop_ids[i] == id { return .Some(AwItemKey { key: i }) }
+    }
+    .None
+}
+
+/// Stores a new snapshot (`.None`: no project), the columns derived from it and the key of every card and task.
 priv fn aw_set_snapshot(mut m: BtWinModel, move snap: Option<AwSnapshot>) {
     let cols: Vec<AwColumn> = match snap {
         .Some(s) => aw_snapshot_columns(s),
         .None => [],
     }
+    let card_keys: Vec<AwItemKey> = []
+    let task_keys: Vec<Vec<AwItemKey>> = []
+    if snap is .Some(s) {
+        if s.cards.result is .Ok(list) {
+            for i in 0..list.cards.len() {
+                card_keys.push(aw_intern_id(mut m.loop_ids, list.cards[i].id))
+            }
+        }
+        if s.workflow.result is .Ok(wf) {
+            for g in 0..wf.groups.len() {
+                let keys: Vec<AwItemKey> = []
+                for t in 0..wf.groups[g].tasks.len() {
+                    keys.push(aw_intern_id(mut m.loop_ids, wf.groups[g].tasks[t].task_id))
+                }
+                task_keys.push(move keys)
+            }
+        }
+    }
     m.loop_cols = move cols
+    m.loop_card_keys = move card_keys
+    m.loop_task_keys = move task_keys
     m.loop_snap = move snap
     m.dirty = true
 }
 
-priv fn aw_card_id_at(m: BtWinModel, index: u64) -> Option<str> {
+/// The id a click message names, if the current snapshot has a card with it. A card that a refresh removed
+/// selects nothing, never the card that took its place.
+priv fn aw_card_id_for(m: BtWinModel, k: AwItemKey) -> Option<str> {
+    if k.key >= m.loop_ids.len() { return .None }
     let .Some(snap) = m.loop_snap else { return .None }
     match snap.cards.result {
-        .Ok(list) => if index < list.cards.len() { .Some(list.cards[index].id.clone()) } else { .None },
+        .Ok(list) => if aw_card_index(list, m.loop_ids[k.key]) is .Some(_) { .Some(m.loop_ids[k.key].clone()) } else { .None },
         .Err(_) => .None,
     }
 }
 
-priv fn aw_task_id_at(m: BtWinModel, at: AwTaskRef) -> Option<str> {
+/// The id a click message names, if the current snapshot has a task with it.
+priv fn aw_task_id_for(m: BtWinModel, k: AwItemKey) -> Option<str> {
+    if k.key >= m.loop_ids.len() { return .None }
     let .Some(snap) = m.loop_snap else { return .None }
     match snap.workflow.result {
-        .Ok(wf) => {
-            if at.group < wf.groups.len() && at.index < wf.groups[at.group].tasks.len() {
-                .Some(wf.groups[at.group].tasks[at.index].task_id.clone())
-            } else {
-                .None
-            }
-        },
+        .Ok(wf) => if aw_task_ref(wf, m.loop_ids[k.key]) is .Some(_) { .Some(m.loop_ids[k.key].clone()) } else { .None },
         .Err(_) => .None,
     }
+}
+
+/// The key at `index` of a list of keys parallel to a snapshot list, for a click message.
+priv fn aw_key_at(keys: Vec<AwItemKey>, index: u64) -> Option<AwItemKey> {
+    if index < keys.len() { .Some(keys[index]) } else { .None }
 }
 
 /// Applies a view message to the window model. Messages of other kinds are left alone.
 priv fn aw_apply_msg(mut m: BtWinModel, msg: BtMsg) {
     match msg {
         .SetView(view) => m.view = view,
-        .AwSelectCard(index) => {
-            let id = aw_card_id_at(m, index)
+        .AwSelectCard(k) => {
+            let id = aw_card_id_for(m, k)
             if id is .Some(_) { m.loop_selected = move id }
         },
-        .AwSelectTask(at) => {
-            let id = aw_task_id_at(m, at)
+        .AwSelectTask(k) => {
+            let id = aw_task_id_for(m, k)
             if id is .Some(_) { m.loop_selected = move id }
         },
         .AwCloseDetail => m.loop_selected = .None,
@@ -582,6 +630,7 @@ priv fn aw_card_tile(
     snap: AwSnapshot,
     card: AwCard,
     index: u64,
+    key: Option<AwItemKey>,
     selected: bool,
     col_w: f32,
 ) {
@@ -621,7 +670,7 @@ priv fn aw_card_tile(
         border: .Some(rim), border_w: if selected || accent != .Neutral { 1.0 } else { HAIRLINE_PT },
     })
     v.col_ix(index, ui.Box { w: .Fill, gap: 7.0, pad: ui.Insets.xy(AW_CARD_PAD_X, 9.0), style: st }) { mut v =>
-        v.on_click(.AwSelectCard(index))
+        if key is .Some(k) { v.on_click(.AwSelectCard(k)) }
         v.describe(ch_selection(selected), "")
         let who: str = match card.claim {
             .Some(claim) => claim.actor.clone(),
@@ -669,6 +718,7 @@ priv fn aw_column(
     col: AwColumn,
     index: u64,
     selected_card: Option<u64>,
+    card_keys: Vec<AwItemKey>,
     col_w: f32,
 ) {
     let st = v.style(ui.Style {
@@ -704,7 +754,7 @@ priv fn aw_column(
                     for i in 0..col.cards.len() {
                         let ci: u64 = col.cards[i]
                         if ci < list.cards.len() {
-                            aw_card_tile(mut v, pal, snap, list.cards[ci], ci, selected_card == .Some(ci), col_w)
+                            aw_card_tile(mut v, pal, snap, list.cards[ci], ci, aw_key_at(card_keys, ci), selected_card == .Some(ci), col_w)
                         }
                     }
                 },
@@ -793,7 +843,7 @@ priv fn aw_board_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f
                 pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_PAD },
             }) { mut v =>
                 for c in win.first..(win.first + win.count) {
-                    aw_column(mut v, pal, snap, m.loop_cols[c], c, selected_card, win.col_w)
+                    aw_column(mut v, pal, snap, m.loop_cols[c], c, selected_card, m.loop_card_keys, win.col_w)
                 }
             }
         }
@@ -807,6 +857,7 @@ priv fn aw_task_row(
     pal: ChPalette,
     task: AwTask,
     at: AwTaskRef,
+    key: Option<AwItemKey>,
     selected: bool,
     row_w: f32,
 ) {
@@ -824,7 +875,7 @@ priv fn aw_task_row(
     let muted = ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)
     let blocked_ink = ch_text_style(mut v, aw_tone_ink(pal, .Blocked), 11.0, ui.FACE_REGULAR)
     v.col_ix(at.index, ui.Box { w: .Fill, gap: 7.0, pad: ui.Insets.xy(12.0, 10.0), style: st }) { mut v =>
-        v.on_click(.AwSelectTask(at))
+        if key is .Some(k) { v.on_click(.AwSelectTask(k)) }
         v.describe(ch_selection(selected), "")
         v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
             v.text("id", aw_fit(mut v, task.task_id, 12.0, ui.FACE_MONO, text_w * 0.4), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MONO))
@@ -885,6 +936,7 @@ priv fn aw_group_section(
     group: AwGroup,
     index: u64,
     selected: Option<AwTaskRef>,
+    keys: Vec<Vec<AwItemKey>>,
     row_w: f32,
 ) {
     v.col_at("group", index, ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
@@ -898,7 +950,8 @@ priv fn aw_group_section(
         }
         for t in 0..group.tasks.len() {
             let at = AwTaskRef { group: index, index: t }
-            aw_task_row(mut v, pal, group.tasks[t], at, selected == .Some(at), row_w)
+            let key: Option<AwItemKey> = if index < keys.len() { aw_key_at(keys[index], t) } else { .None }
+            aw_task_row(mut v, pal, group.tasks[t], at, key, selected == .Some(at), row_w)
         }
     }
 }
@@ -945,7 +998,7 @@ priv fn aw_workflow_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w
                         v.text("no_groups", "agent-loop reported no groups.", ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
                     }
                     for g in 0..wf.groups.len() {
-                        aw_group_section(mut v, pal, wf.groups[g], g, selected, row_w)
+                        aw_group_section(mut v, pal, wf.groups[g], g, selected, m.loop_task_keys, row_w)
                     }
                 }
             },

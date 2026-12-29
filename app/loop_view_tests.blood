@@ -418,7 +418,8 @@ test "aw view: clicking a card, a task, Close and Refresh emits the message, and
     scene.input_with(mut m, .Down { x: card.x + 8.0, y: card.y + 8.0 }, awv_draw, bt_on_msg)
     scene.input_with(mut m, .Up { x: card.x + 8.0, y: card.y + 8.0 }, awv_draw, bt_on_msg)
     assert m.pending_msgs.len() == 1u64
-    assert m.pending_msgs[0u64] == BtMsg.AwSelectCard(1u64)
+    let .Some(demo2) = aw_item_key(m, "DEMO-2") else { assert false; return }
+    assert m.pending_msgs[0u64] == BtMsg.AwSelectCard(demo2)
     aw_apply_msg(mut m, m.pending_msgs[0u64])
     assert m.loop_selected == .Some("DEMO-2")
     assert m.dirty
@@ -457,19 +458,78 @@ test "aw view: clicking a card, a task, Close and Refresh emits the message, and
     scene.input_with(mut m, .Down { x: row.x + 8.0, y: row.y + 8.0 }, awv_draw, bt_on_msg)
     scene.input_with(mut m, .Up { x: row.x + 8.0, y: row.y + 8.0 }, awv_draw, bt_on_msg)
     assert m.pending_msgs.len() == 1u64
-    assert m.pending_msgs[0u64] == BtMsg.AwSelectTask(AwTaskRef { group: 0u64, index: 1u64 })
+    let .Some(demo4) = aw_item_key(m, "DEMO-4") else { assert false; return }
+    assert m.pending_msgs[0u64] == BtMsg.AwSelectTask(demo4)
     aw_apply_msg(mut m, m.pending_msgs[0u64])
     assert m.loop_selected == .Some("DEMO-4")
 
-    // An index that no longer exists changes nothing.
-    aw_apply_msg(mut m, .AwSelectCard(99u64))
-    aw_apply_msg(mut m, .AwSelectTask(AwTaskRef { group: 9u64, index: 0u64 }))
+    // A key this window never gave out changes nothing.
+    aw_apply_msg(mut m, .AwSelectCard(AwItemKey { key: 9999u64 }))
+    aw_apply_msg(mut m, .AwSelectTask(AwItemKey { key: 9999u64 }))
     assert m.loop_selected == .Some("DEMO-4")
     aw_apply_msg(mut m, .SetView(.Board))
     assert m.view == .Board
     m.dirty = false
     aw_apply_msg(mut m, .NewTab)
     assert !m.dirty
+}
+
+test "aw view: a click means the item it was drawn for, even when a refresh moved or removed it" {
+    let m = awv_demo_model()
+    let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let _ = scene.step_with(m, mut shell, text, awv_draw)
+    // Card 1 of lane 1 is DEMO-2. The click comes from that layout; the snapshot is replaced before it is handled.
+    let .Some(card) = scene.rect_of(awv_card(1u64, 1u64)) else { assert false; return }
+    scene.input_with(mut m, .Down { x: card.x + 8.0, y: card.y + 8.0 }, awv_draw, bt_on_msg)
+    scene.input_with(mut m, .Up { x: card.x + 8.0, y: card.y + 8.0 }, awv_draw, bt_on_msg)
+    assert m.pending_msgs.len() == 1u64
+    let clicked: BtMsg = m.pending_msgs[0u64]
+
+    // DEMO-1 and DEMO-2 swap places: the click still opens DEMO-2.
+    let swapped = awfx_lanes_cards()
+        .replace("\"id\": \"DEMO-1\"", "\"id\": \"SWAP\"")
+        .replace("\"id\": \"DEMO-2\"", "\"id\": \"DEMO-1\"")
+        .replace("\"id\": \"SWAP\"", "\"id\": \"DEMO-2\"")
+    assert aw_card_index(awt_cards(swapped)?, "DEMO-2") == .Some(0u64)
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), swapped, awfx_approval_workflow())))
+    aw_apply_msg(mut m, clicked)
+    assert m.loop_selected == .Some("DEMO-2")
+
+    // DEMO-2 is gone and DEMO-9 has its position: the click selects nothing rather than DEMO-9.
+    m.loop_selected = .None
+    let replaced = awfx_lanes_cards().replace("\"id\": \"DEMO-2\"", "\"id\": \"DEMO-9\"")
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), replaced, awfx_approval_workflow())))
+    aw_apply_msg(mut m, clicked)
+    assert m.loop_selected is .None
+    // The key of an id never changes, and a new id gets a new key.
+    assert clicked == BtMsg.AwSelectCard(aw_item_key(m, "DEMO-2") ?? AwItemKey { key: 9999u64 })
+    assert aw_item_key(m, "DEMO-9") != aw_item_key(m, "DEMO-2")
+
+    // The same for a task row: DEMO-4 sits elsewhere in another workflow and is still the one selected.
+    m = awv_demo_model()
+    m.view = .Workflow
+    scene.invalidate()
+    let _ = scene.step_with(m, mut shell, text, awv_draw)
+    let .Some(row) = scene.rect_of(awv_group(0u64).index(1u64)) else { assert false; return }
+    scene.input_with(mut m, .Down { x: row.x + 8.0, y: row.y + 8.0 }, awv_draw, bt_on_msg)
+    scene.input_with(mut m, .Up { x: row.x + 8.0, y: row.y + 8.0 }, awv_draw, bt_on_msg)
+    assert m.pending_msgs.len() == 1u64
+    let task_click: BtMsg = m.pending_msgs[0u64]
+    let moved = awt_workflow(awfx_lanes_workflow())?
+    assert aw_task_ref(moved, "DEMO-4") is .Some(_)
+    assert aw_task_ref(moved, "DEMO-4") != .Some(AwTaskRef { group: 0u64, index: 1u64 })
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_lanes_workflow())))
+    aw_apply_msg(mut m, task_click)
+    assert m.loop_selected == .Some("DEMO-4")
+    // Without DEMO-4 in the workflow, the click selects nothing.
+    m.loop_selected = .None
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_empty_workflow())))
+    aw_apply_msg(mut m, task_click)
+    assert m.loop_selected is .None
 }
 
 test "aw view: a selection is kept by id across a refresh and says so when the id is gone" {

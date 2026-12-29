@@ -115,8 +115,10 @@ be changed in Settings.
 
 Off by default. With `persist_sessions = true` in the config, or `--persist` on the command line, closing
 the app does not end what runs in its panes, and the next start in the same project brings back the same
-windows, tabs and splits with every pane attached to its work again. It needs `tmux` on `PATH` (tested with
-3.4). If tmux is missing the app starts as usual, without persistence, and says so in a toast.
+windows, tabs and splits with every pane attached to its work again. A window that was showing Board or
+Workflow opens on that view again and reads the project, still without changing it. It needs `tmux` on
+`PATH` (tested with 3.4). If tmux is missing the app starts as usual, without persistence, and says so in a
+toast.
 
 ### How it works
 
@@ -160,7 +162,8 @@ everything, close the tabs first, or end the server afterwards (below).
 
 Survives: the running programs, their screen and tmux's scrollback (50,000 lines per pane), each pane's
 directory, the windows' sizes in cells, tabs, tab names set by the app, splits with their ratios, the
-focused pane and selected tab, and which view each window showed.
+focused pane and selected tab, and which view each window showed. A restored Board or Workflow view reads
+the project again through the same three owner commands.
 
 Does not survive: a restart of the machine (tmux sessions live in memory; the layout comes back and the
 panes start fresh shells in their last directories), the window positions, a zoomed pane, the app's own

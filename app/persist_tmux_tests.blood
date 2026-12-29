@@ -679,6 +679,108 @@ priv fn awpx_case_save(dir: str)
     assert app.wins[0].model.toast == ""
 }
 
+priv fn awpx_view_action(view: AwView) -> BtAction {
+    match view {
+        .Board => BtAction.ShowBoard,
+        .Workflow => BtAction.ShowWorkflow,
+        .Terminal => BtAction.ShowTerminal,
+    }
+}
+
+priv fn awpx_saved_view(dir: str, socket: str) -> str needs { std.sys.Fs } {
+    match awp_load(awpx_runtime(socket, dir).state_path) {
+        .Ok(state) => {
+            if state.windows.len() == 1u64 { state.windows[0].view.clone() } else { "" }
+        },
+        _ => "",
+    }
+}
+
+/// First start: every pane of the default split, then quit with `view` showing. Returns the first session id.
+priv fn awpx_first_view(dir: str, socket: str, mux: view BtMux, view: AwView) -> str
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+{
+    let .Some(app) = pa_app() else { assert false; return "" }
+    defer bt_consume_app(move app)
+    app.aw.ps = awpx_runtime(socket, dir)
+    let ids: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[0])
+    assert ids.len() >= 1u64
+    let start: vt.GridSize = vt.GridSize.new(24u64, 80u64)
+    let i: u64 = 0u64
+    while i < ids.len() {
+        assert bt_spawn_pane(mut app, 1u64, ids[i], start, dir, "", true, mux, std.sys.Clock.now()) is .Ok(_)
+        i += 1u64
+    }
+    bt_sync_window_layout(mut app, 1u64, mux, std.sys.Clock.now(), true)
+    let session: str = awpx_session_of(app, ids[0])
+    assert awp_valid_session(session) && awpx_wait_session(app.aw.ps, session, true)
+    bt_exec_action(mut app, 1u64, awpx_view_action(view), mux, std.sys.Clock.now())
+    assert app.wins[0].model.view == view
+    awp_finish(mut app, std.sys.Clock.now())
+    bt_close_all(mut app, mux)
+    assert app.wins.len() == 0u64 && awp_has_session(awpx_runtime(socket, dir), session)
+    session
+}
+
+/// Restore, require `want`, optionally switch to `then_show`, and quit. The session stays attached.
+priv fn awpx_restore_then(dir: str, socket: str, mux: view BtMux, want: AwView, then_show: Option<AwView>, session: str)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+{
+    let .Some(app) = awpx_empty_app(socket, dir, mux) else { assert false; return }
+    defer bt_consume_app(move app)
+    let opened: Vec<u64> = awp_restore_at_start(mut app, mux, std.sys.Clock.now())
+    assert opened.len() == 1u64 && app.wins.len() == 1u64
+    assert app.wins[0].model.view == want
+    let ids: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[0])
+    assert ids.len() >= 1u64 && awpx_session_of(app, ids[0]) == session
+    assert awp_has_session(app.aw.ps, session)
+    if then_show is .Some(view) {
+        bt_exec_action(mut app, opened[0], awpx_view_action(view), mux, std.sys.Clock.now())
+        assert app.wins[0].model.view == view
+    }
+    awp_finish(mut app, std.sys.Clock.now())
+    bt_close_all(mut app, mux)
+    assert awp_has_session(awpx_runtime(socket, dir), session)
+}
+
+priv fn awpx_case_view(dir_in: str, socket: str)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    fails { std.sys.IoError }
+{
+    let dir: str = aw_absolute(dir_in)
+    let mux: BtMux = BtMux.None
+    defer bt_mux_release(move mux)
+
+    let session: str = awpx_first_view(dir, socket, mux, AwView.Board)
+    assert awpx_saved_view(dir, socket) == "board"
+
+    // Comes back on the Board, then the user switches to Workflow and quits.
+    awpx_restore_then(dir, socket, mux, AwView.Board, .Some(AwView.Workflow), session)
+    assert awpx_saved_view(dir, socket) == "workflow"
+
+    awpx_restore_then(dir, socket, mux, AwView.Workflow, .None, session)
+    assert awpx_saved_view(dir, socket) == "workflow"
+
+    awpx_kill_server(socket)
+}
+
+@timeout(ms: 180000)
+test "persist (tmux): a window that was showing Board or Workflow comes back on that view" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { MultiPaneLayers } {
+        provide { PaLayers } {
+            if !awpx_has_tmux() {
+                std.test.skip("tmux is not installed")
+                return ()
+            }
+            let socket: str = "awt-${std.sys.Process.pid()}-view"
+            awpx_guard_server(socket)
+            defer awpx_kill_server(socket)
+            std.test.with_temp_dir_in("/tmp", "awp-view") { dir => awpx_case_view(dir, socket)? }?
+        }
+    }
+}
+
 test "persist: a changed layout is saved after a pause, atomically, and a failed save is said once" {
     if std.os.target() is .Windows | .Wasm { return () }
     provide { MultiPaneLayers } {

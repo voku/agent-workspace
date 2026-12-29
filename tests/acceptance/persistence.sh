@@ -1,4 +1,4 @@
-# Persistent sessions (AC-11, AC-12): the real binary with a real window on a private X server (Xvfb).
+# Persistent sessions (AC-11, AC-12, AC-13): the real binary with a real window on a private X server (Xvfb).
 #
 # Sourced by run.sh, which provides AW, P, OUT, WORK and the real.toml config. Nothing here is a seam in the
 # app: the window is opened, driven and closed with the shortcuts a user has (Ctrl+Shift+T new tab,
@@ -377,3 +377,126 @@ PAINT
 )
 
 ac12_same_clients() { [ "$(ps_clients)" = "$(cat "$PS_DIR/clients-before.txt")" ]; }
+
+# ---- AC-13 -------------------------------------------------------------------------------------------------
+
+# Magenta painted in the pane: visible on the terminal, hidden while Board or Workflow covers it.
+AC13_COLOUR="rgb(255,0,255)"
+
+ac13_magenta() {
+  ps_shot "$1"
+  colour_pixels "$1" "$AC13_COLOUR"
+}
+
+ac13_terminal_visible() {
+  [ "$(ac13_magenta "$1")" -ge 5000 ]
+}
+
+ac13_view_covers_terminal() {
+  [ "$(ac13_magenta "$1")" -eq 0 ]
+}
+
+ac13_state_view_is() {
+  local f; f="$(ps_state_file)"
+  [ -n "$f" ] && jq -e --arg v "$1" '.windows[0].view == $v' "$f" > /dev/null
+}
+
+# A loaded Board or Workflow picture of the demo project is much larger than the "Reading ..." placeholder
+# (about 21 kB here, against 47 kB and more once the lanes or groups are drawn).
+AC13_LOADED_MIN=35000
+
+ac13_view_loaded() {
+  ac13_view_covers_terminal "$1" && [ "$(stat -c %s "$1")" -ge "$AC13_LOADED_MIN" ]
+}
+
+# Wait until the Board or Workflow view covers the painted pane and has drawn the project.
+ac13_wait_covered() {
+  local png="$1" i
+  for i in $(seq 100); do
+    ac13_view_loaded "$png" && return 0
+    sleep 0.1
+  done
+  ps_say "the view did not cover the pane and load the project on $png ($(stat -c %s "$png" 2> /dev/null || echo missing) bytes)"
+  return 1
+}
+
+ac13_wait_terminal() {
+  local png="$1" i
+  for i in $(seq 50); do
+    ac13_terminal_visible "$png" && return 0
+    sleep 0.1
+  done
+  ps_say "the painted pane did not come back on $png"
+  return 1
+}
+
+ac13_view_restores() (
+  set -euo pipefail
+  ps_enter ac13
+  local job="$WORK/ac13-job" shots="$OUT/screenshots"
+  mkdir -p "$job"
+  cat > "$job/paint.sh" << 'PAINT'
+#!/bin/sh
+i=0
+while [ $i -lt 8 ]; do printf '\033[48;2;255;0;255m%40s\033[0m\n' ''; i=$((i + 1)); done
+while :; do sleep 0.2; done
+PAINT
+
+  tree_manifest "$P" "$OUT/trees/ac13-before.txt"
+
+  ps_app_start
+  ps_wait 20 "one attached client" ps_client_count_is 1 || return 1
+  ps_session_count_is 1 || { ps_say "expected one session"; ps_sessions; return 1; }
+  local session; session="$(ps_tmux list-sessions -F '#{session_name}')"
+  local before; before="$(ps_sessions)"
+  ps_run_in "$session" "sh $job/paint.sh"
+  ps_wait 10 "the magenta block on the terminal" ac13_wait_terminal "$shots/ac13-0-terminal.png" || return 1
+
+  ps_key ctrl+shift+b
+  ps_wait 10 "the Board covering the painted pane" ac13_wait_covered "$shots/ac13-1-board.png" || return 1
+  ps_wait 10 "the state file naming the Board view" ac13_state_view_is board || return 1
+
+  ps_app_quit || return 1
+  ps_client_count_is 0 || { ps_say "a client is still attached after quit"; ps_clients; return 1; }
+  [ "$(ps_sessions)" = "$before" ] || { ps_say "the session changed when the app quit:"; ps_sessions; return 1; }
+  ac13_state_view_is board || { ps_say "the state file does not keep the Board view"; jq . "$(ps_state_file)"; return 1; }
+  cp "$(ps_state_file)" "$OUT/json/ac13-state-after-board-quit.json"
+
+  ps_app_start
+  ps_wait 20 "one attached client after the Board restart" ps_client_count_is 1 || return 1
+  [ "$(ps_tmux list-clients -F '#{client_session}')" = "$session" ] || { ps_say "the client is not attached to $session"; return 1; }
+  [ "$(ps_sessions)" = "$before" ] || { ps_say "not the same session after the Board restart:"; ps_sessions; return 1; }
+  ps_wait 10 "the Board still covering the painted pane after the restart" ac13_wait_covered "$shots/ac13-2-board-after-restart.png" || return 1
+  ac13_state_view_is board || { ps_say "the restarted app did not keep the Board view"; return 1; }
+
+  # The terminal is still behind the view: switching back shows the earlier paint, on the same session.
+  ps_key ctrl+shift+y
+  ps_wait 10 "the earlier magenta block after returning to the terminal" ac13_wait_terminal "$shots/ac13-3-terminal-after-board.png" || return 1
+  [ "$(ps_sessions)" = "$before" ] || { ps_say "returning to the terminal changed the session"; return 1; }
+
+  ps_key ctrl+shift+g
+  ps_wait 10 "the Workflow covering the painted pane" ac13_wait_covered "$shots/ac13-4-workflow.png" || return 1
+  ps_wait 10 "the state file naming the Workflow view" ac13_state_view_is workflow || return 1
+
+  ps_app_quit || return 1
+  ac13_state_view_is workflow || { ps_say "the state file does not keep the Workflow view"; return 1; }
+  cp "$(ps_state_file)" "$OUT/json/ac13-state-after-workflow-quit.json"
+
+  ps_app_start
+  ps_wait 20 "one attached client after the Workflow restart" ps_client_count_is 1 || return 1
+  [ "$(ps_sessions)" = "$before" ] || { ps_say "not the same session after the Workflow restart:"; ps_sessions; return 1; }
+  ps_wait 10 "the Workflow still covering the painted pane after the restart" ac13_wait_covered "$shots/ac13-5-workflow-after-restart.png" || return 1
+  ac13_state_view_is workflow || { ps_say "the restarted app did not keep the Workflow view"; return 1; }
+
+  ps_key ctrl+shift+y
+  ps_wait 10 "the earlier magenta block after returning from Workflow" ac13_wait_terminal "$shots/ac13-6-terminal-after-workflow.png" || return 1
+
+  ps_app_quit || return 1
+  tree_manifest "$P" "$OUT/trees/ac13-after.txt"
+  same_tree "$OUT/trees/ac13-before.txt" "$OUT/trees/ac13-after.txt" \
+    || { ps_say "showing and restoring Board and Workflow changed the project"; return 1; }
+
+  ps_tmux kill-server
+  ! ps_tmux list-sessions 2> /dev/null || { ps_say "the tmux server is still there"; return 1; }
+  ps_say "ok"
+)

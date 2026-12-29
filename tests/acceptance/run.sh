@@ -354,15 +354,17 @@ else
   skip AC-15 "no-network run: no network namespace could be created here (unshare refused)"
 fi
 
-# ---- AC-11, AC-12: persistent sessions, with a real window on a private X server --------------------------
+# ---- AC-11, AC-12, AC-13: persistent sessions, with a real window on a private X server -------------------
 
 ps_unavailable() {
   if [ "${AW_ACCEPTANCE_REQUIRE_DISPLAY:-0}" = "1" ]; then
     fail AC-11 "not run: $1"
     fail AC-12 "not run: $1"
+    fail AC-13 "not run: $1"
   else
     skip AC-11 "persistent session survives closing and reopening the app: $1"
     skip AC-12 "window, project and split layout restore: $1"
+    skip AC-13 "Board and Workflow views restore after a restart: $1"
   fi
 }
 ps_missing="$(ps_missing_tools)"
@@ -373,6 +375,7 @@ elif ! ps_display_start; then
 else
   check AC-11 "a process started in a pane keeps running when the app quits; the restarted app attaches to the same tmux session and shows its earlier output" ac11_session_survives
   check AC-12 "window size, two tabs, a dragged split and a nested split are back after a restart: same state file, same client sizes, same pane boxes on the screen" ac12_layout_restores
+  check AC-13 "a window closed on Board or Workflow opens on that view again, the pane session is the same, and the project tree is unchanged" ac13_view_restores
   ps_display_stop
 fi
 
@@ -402,5 +405,4 @@ skip AC-03 "not run here: the upstream terminal tests are part of 'blood test ap
 
 echo
 echo "$(grep -c "$(printf '\tPASS\t')" "$OUT/results.tsv" || true) passed, $(grep -c "$(printf '\tFAIL\t')" "$OUT/results.tsv" || true) failed, $(grep -c "$(printf '\tSKIP\t')" "$OUT/results.tsv" || true) skipped; table: $OUT/results.tsv"
-echo "not covered: AC-13 (later phase)"
 exit "$failed"

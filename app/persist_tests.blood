@@ -499,6 +499,19 @@ test "persist: shapes stored in another node order are rebuilt compact, and brok
 
 // --- config and flags -------------------------------------------------------------------------------------------
 
+test "persist: board and workflow view names round-trip, and an unknown name opens the terminal" {
+    assert awp_view_name(AwView.Terminal) == "terminal"
+    assert awp_view_name(AwView.Board) == "board"
+    assert awp_view_name(AwView.Workflow) == "workflow"
+    assert awp_view_parse("terminal") == AwView.Terminal
+    assert awp_view_parse("board") == AwView.Board
+    assert awp_view_parse("workflow") == AwView.Workflow
+    // The view is a convenience: a name this version does not know still opens a window.
+    assert awp_view_parse("") == AwView.Terminal
+    assert awp_view_parse("Board") == AwView.Terminal
+    assert awp_view_parse("kanban") == AwView.Terminal
+}
+
 test "persist: persist_sessions is off by default and goes through parse, render and clone" {
     assert !cfg_default().persist_sessions
     match cfg_parse_toml("persist_sessions = true\n") {

@@ -4,11 +4,23 @@ set -eu
 # CDPATH would otherwise make `cd` print the directory and break command substitution.
 CDPATH=''
 # Caller-controlled PHP ini and Composer paths must not redirect the owner process.
-unset PHPRC PHP_INI_SCAN_DIR
-unset COMPOSER COMPOSER_ALLOW_SUPERUSER COMPOSER_AUTH COMPOSER_BIN_DIR \
-    COMPOSER_CACHE_DIR COMPOSER_DISABLE_XDEBUG_WARN COMPOSER_HOME \
-    COMPOSER_HTACCESS_PROTECT COMPOSER_MAX_PARALLEL_HTTP COMPOSER_MIRROR_PATH_REPOS \
-    COMPOSER_PROCESS_TIMEOUT COMPOSER_ROOT_VERSION COMPOSER_VENDOR_DIR
+unset PHPRC PHP_INI_SCAN_DIR COMPOSER
+# Drop every COMPOSER_* name, not a fixed list. Values may contain '=', so split on the first one.
+# `env` is read without a pipeline so `unset` still runs in this shell.
+nl='
+'
+composer_assignments=$(env)
+while [ -n "$composer_assignments" ]; do
+    assignment=${composer_assignments%%"$nl"*}
+    case "$assignment" in
+        COMPOSER_*=*) unset "${assignment%%=*}" ;;
+    esac
+    case "$composer_assignments" in
+        *"$nl"*) composer_assignments=${composer_assignments#*"$nl"} ;;
+        *) composer_assignments= ;;
+    esac
+done
+unset composer_assignments assignment nl
 case "$0" in
     */*) launcher_dir=${0%/*} ;;
     *) echo "agent-workspace: invoke the owner launcher by path" >&2; exit 1 ;;
@@ -36,9 +48,15 @@ esac
 # entry inside cwd and a symlink outside cwd that resolves back into the project.
 project=$(pwd -P)
 if [ -n "$php" ] && [ "$project" != / ]; then
-    resolved=$(/usr/bin/realpath -e -- "$php" 2>/dev/null || true)
-    case "$php" in "$project"/*) php= ;; esac
-    case "$resolved" in ""|"$project"/*) php= ;; esac
+    # Without realpath a symlink into the project cannot be proved safe, so skip system PHP.
+    if [ -x /usr/bin/realpath ]; then
+        resolved=$(/usr/bin/realpath -e -- "$php" 2>/dev/null || true)
+        case "$php" in "$project"/*) php= ;; esac
+        case "$resolved" in ""|"$project"/*) php= ;; esac
+    else
+        echo "agent-workspace: /usr/bin/realpath not found; system PHP skipped" >&2
+        php=
+    fi
 fi
 if [ -z "$php" ] || ! "$php" -d auto_prepend_file= -d auto_append_file= -r "$probe" -- "$platform" >/dev/null 2>&1; then
     php="$base/php"

@@ -1,0 +1,256 @@
+# agent-workspace (the native app)
+
+A native terminal workspace with tabs and split panes, plus two read-only views of the Agent Loop project
+you are working in: the **Board** (cards in lanes) and the **Workflow** status (what needs you, what the
+agent can continue). It is written in [Blood](https://github.com/anomalyco/blood), entry point
+`agent_workspace.main`, and is adapted from Blood's `apps/bterm` (see
+[THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)). The terminal, tabs, splits, themes, settings and
+command palette are bterm's.
+
+Agent Loop owns the workflow. The app only shows what the `agent-loop` CLI prints as JSON. It never reads
+cards or `kanban.config.json` itself, never decides what a human has to do or which lane change is allowed,
+and never runs a next action.
+
+## Building and running
+
+    export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC=clang-19
+    blood test app
+    blood build --dev agent_workspace.main -o build/agent-workspace
+
+    build/agent-workspace                          # project = nearest .agent-loop at or above the working directory
+    build/agent-workspace --project ~/code/shop    # name the project; the shell starts there too
+    build/agent-workspace --project ~/code/shop --snapshot-json -          # what the views would show, as JSON
+    build/agent-workspace --demo --project ~/code/shop --headless-mode board --screenshot board.png
+
+The toolchain setup is in the [repository README](../README.md).
+
+## The views
+
+The bar at the top of every window has a switch: **Terminal | Board | Workflow**. Each window has its own
+view; the terminal sessions keep running while another view is shown.
+
+- **Board:** one column per lane, in the owner's lane order, with the owner's counts. A card shows its id,
+  title, priority, claim owner and the workflow group Agent Loop put it in. Click a card for the detail
+  panel: workflow status, the next action Agent Loop projects (shown, never run), the decision text when a
+  human decision is needed, claim, sessions and the card fields. Lanes that do not fit are listed by name
+  with their counts.
+- **Workflow:** the tasks in the owner's groups, in the order Agent Loop declares them (needs you, agent can
+  continue, blocked, completed, unknown), each with run, revision, lane and next action. A group the app
+  does not know is listed after these under the owner's name for it.
+
+Both views say where their data comes from and how old it is, and both show failures instead of hiding
+them: a command that could not be started, timed out, printed something that is not JSON, or printed a
+schema version or shape the app does not know. The exit code is shown with the source. A zero exit code
+alone is never treated as success, and a non-zero exit with valid owner JSON is still shown as that JSON.
+Values the app does not know are shown as they are, as unknown.
+
+### Where the data comes from
+
+Three commands, run with the project root as the working directory, without a shell:
+
+    agent-loop board summary --format=json
+    agent-loop board render --format=json
+    agent-loop workflow status --all --format=json
+
+The executable is `agent_loop_bin` from the config if set, else `<project>/vendor/bin/agent-loop` if that
+file exists and the project is trusted (below), else `agent-loop` from `PATH`. Each command has 20 seconds.
+
+### Trusting a project's own agent-loop
+
+A project's `vendor/bin/agent-loop` is code that came with the project: opening a cloned repository must not
+execute it. Until you trust a project, the views read `agent-loop` from `PATH` and show a notice naming the
+vendored executable that was not run, with a **Trust this project** button. Trusting is per project root and
+is remembered in `$XDG_STATE_HOME/agent-workspace/trusted-projects.json` (else under `~/.local/state`); from
+then on the vendored executable is used. A configured `agent_loop_bin` always wins and needs no trust,
+because setting it is itself the explicit choice. `--snapshot-json` and `--headless-mode` follow the same
+rule and never prompt; the snapshot JSON names the unused vendored executable in `vendored_unused`.
+
+A background thread runs them, so the window never waits for a subprocess. Data is read when a view is
+opened, when you ask for a refresh, and every `loop_refresh_secs` seconds while a Board or Workflow view is
+open in any window. The periodic refresh does not run while every window shows its terminal. Refresh still
+reads then, and a read that is already running finishes.
+
+## Flags
+
+| Flag | Meaning |
+|---|---|
+| `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
+| `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board` or `workflow`. `board` and `workflow` read the project once before drawing. |
+| `--screenshot <path>` | Render one 2x PNG without a window and exit. |
+| `--demo` | A static terminal showcase instead of a shell. |
+| `--dir <path>` | Start the shell in this directory. Without `--project`, the views also look for a project at or above this directory. |
+| `--cmd <command>` | Run a shell command instead of the login shell. |
+| `--persist`, `--no-persist` | Turn [persistent sessions](#persistent-sessions) on or off for this run, whatever `persist_sessions` says. |
+| `--config <path>` | Load and save the configuration at this path. |
+| `--dark`, `--light` | Override the configured theme. |
+| `--cols <n>`, `--rows <n>` | Size of the first terminal (default 100x30). |
+| `--ws <url>`, `--auth-env <var>`, `--allow-insecure`, `--allow-private-ips` | Attach to a remote PTY over WebSocket (one pane, no views). |
+| `-V`, `--version`, `-h`, `--help` | Print the version or the usage. |
+
+## Keys
+
+The table is the Linux and Windows default. On macOS the view, palette and settings shortcuts use `Cmd` in
+place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `Cmd+Shift+D`.
+
+| Keys | Action | Name in `[keys]` |
+|---|---|---|
+| `Ctrl+Shift+Y` | Show Terminal | `show_terminal` |
+| `Ctrl+Shift+B` | Show Board | `show_board` |
+| `Ctrl+Shift+G` | Show Workflow | `show_workflow` |
+| `Ctrl+Shift+R` | Refresh Agent Loop Data | `refresh_agent_loop` |
+| `Esc` (in Board or Workflow) | Close the detail panel, then go back to the terminal | |
+| `Ctrl+Shift+P` | Command palette (has all four actions under "View") | `toggle_command_palette` |
+| `Ctrl+Shift+T`, `Ctrl+Shift+O`, `Ctrl+Shift+E` | New tab, split right, split down | |
+| `Ctrl+,` | Settings | |
+
+While the Board or Workflow view is shown, nothing you type or click reaches the terminal behind it.
+Shortcuts that act on a pane (copy, paste, find, close pane, focus, resize, clear) do nothing there;
+shortcuts that act on tabs and splits switch back to the terminal first; window and app shortcuts work as
+usual. The palette lists every action with its current shortcut.
+
+## Configuration
+
+`$XDG_CONFIG_HOME/agent-workspace/config.toml`, or `~/.config/agent-workspace/config.toml`, or the path
+given with `--config`. The file is reloaded when it changes. The keys added for the views:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
+| `loop_refresh_secs` | `5` | Seconds between refreshes while a view is open. `0` turns the periodic refresh off (opening a view and Refresh still read). At most 3600. |
+| `persist_sessions` | `false` | Keep sessions running when the app closes and restore the layout at the next start. Needs tmux. Read at start only. See [Persistent sessions](#persistent-sessions). |
+
+Shortcuts are set in a `[keys]` table, for example `"ctrl+shift+b" = "show_board"`. All other keys (theme,
+fonts, padding, opacity, scrollback, shell integration, clipboard, bell, quick terminal) are bterm's and can
+be changed in Settings.
+
+## Persistent sessions
+
+Off by default. With `persist_sessions = true` in the config, or `--persist` on the command line, closing
+the app does not end what runs in its panes, and the next start in the same project brings back the same
+windows, tabs and splits with every pane attached to its work again. A window that was showing Board or
+Workflow opens on that view again and reads the project, still without changing it. It needs `tmux` on
+`PATH` (tested with 3.4). If tmux is missing the app starts as usual, without persistence, and says so in a
+toast.
+
+### How it works
+
+Every pane runs a tmux client attached to a session of its own on a private tmux server:
+
+    tmux -L agent-workspace -f /dev/null ... new-session -A -s aw-<project>-<n> -c <directory>
+
+The app is only a client. The programs belong to the tmux server, which keeps running when the app is
+gone. Your own tmux (the default server) is not touched and is not needed.
+
+The layout is written to one JSON file per project root, or per start directory when there is no project:
+
+    $XDG_STATE_HOME/agent-workspace/project-<hash>.json      (or dir-<hash>.json)
+    ~/.local/state/agent-workspace/...                        when XDG_STATE_HOME is not set
+
+It holds, per window, the size, the selected view, the tabs and which one is selected, each tab's split tree
+with directions and ratios, and per pane the session id and its last known directory. It is written one
+second after the layout last changed and at exit, through a temporary file and a rename. Session ids are
+stored in it; they are never derived from anything that changes between runs. A layout has at most 16
+windows; New Window stops there and says so.
+
+At start, each pane attaches to its session. A session that is gone (the machine was restarted, or it was
+killed) is started again under the same id in its last directory, and a toast says how many panes that
+happened to. A state file that is not valid JSON, has another `format_version`, belongs to another project
+or tmux socket, or describes a layout that cannot be rebuilt completely is not used at all: the app starts
+fresh, says why in a toast, and keeps the file as `<name>.rejected`. Sessions that file referred to are
+left running; see "Leftover sessions". The first window still fails when `--dir` is not a directory.
+
+### What closing does
+
+| You do | Sessions |
+|---|---|
+| Quit, or close the last window | Keep running. The app detaches and asks nothing, because nothing ends. |
+| Close a pane or a tab | End, after the usual confirmation. You closed it. |
+| Close one window while another is open | End, after the usual confirmation. Nothing would attach to them again. |
+| `exit` in the shell | The session ends by itself and the pane closes, as without persistence. |
+| The app is killed or crashes | Keep running. The layout is the one last written. |
+
+Quitting always means "detach", so there is no separate "detach and quit" command. To quit and end
+everything, close the tabs first, or end the server afterwards (below).
+
+### What survives and what does not
+
+Survives: the running programs, their screen and tmux's scrollback (50,000 lines per pane), each pane's
+directory, the windows' sizes in cells, tabs, tab names set by the app, splits with their ratios, the
+focused pane and selected tab, and which view each window showed. A restored Board or Workflow view reads
+the project again through the same three owner commands.
+
+Does not survive: a restart of the machine (tmux sessions live in memory; the layout comes back and the
+panes start fresh shells in their last directories), the window positions, a zoomed pane, the app's own
+scrollback and search position, and anything in the drop-down quick terminal, which is a plain shell.
+
+### What is different inside a pane
+
+- tmux is configured by the app, not by `~/.tmux.conf`: no status bar, no prefix key, mouse on, no escape
+  delay, titles passed on. This was chosen so that a pane behaves the same on every machine and so that a
+  status bar, a prefix key or plugins from a personal configuration cannot end up inside every pane. The
+  price is that your tmux key bindings and options do not apply here. Options can still be changed on the
+  running server, for example `tmux -L agent-workspace set -g mouse off`; the app sets its own again when
+  the next pane attaches.
+- There is no tmux prefix key, so `Ctrl+B` reaches the program and tmux's own windows, splits and detach
+  keys do not exist. Use the app's tabs and splits.
+- The mouse wheel scrolls tmux's history (tmux copy mode; `q` or `Esc` leaves it). A drag selects in tmux
+  and copies into tmux's paste buffer; tmux also offers the text to the system clipboard, which the app
+  applies under `clipboard_write`. Hold `Shift` while dragging for the app's own selection. tmux draws on
+  the alternate screen, so the app's own scrollback and search only see what is on screen; lines that
+  scrolled away are in tmux's history.
+- `TERM` inside is tmux's default (`tmux-256color` with tmux 3.4), with true colour passed through.
+- The app's shell integration is not loaded, so prompt marks (jump to previous or next prompt) and
+  directory tracking by the shell are not available. New tabs and splits still start in the focused pane's
+  directory, which the app asks tmux for.
+- A tab is titled by the title its program sets, else by the program's name (`bash`, `vim`).
+- `--cmd` runs, `--demo`, `--screenshot` and `--ws` are never persistent.
+- One persistent app per project (or start directory) at a time. A second launch exits with an error
+  before attaching to sessions or writing the layout. Use `--no-persist` for a separate, temporary window.
+  The state directory contains a sibling `.lock` file; the OS releases its lock when the app exits,
+  even after a crash. Do not remove the sentinel while the app is running.
+- Linux and macOS only; tested on Linux.
+
+### Leftover sessions
+
+Sessions can outlive their layout: after a rejected state file, after `tmux detach-client` from outside,
+or when the state file was deleted. New panes never attach to such a session by accident. To see and end
+them:
+
+    tmux -L agent-workspace ls                              # all sessions of all projects
+    tmux -L agent-workspace attach -t aw-1a2b3c4d-3         # look at one in another terminal
+    tmux -L agent-workspace kill-session -t aw-1a2b3c4d-3   # end one
+    tmux -L agent-workspace kill-server                     # end everything
+
+`AGENT_WORKSPACE_TMUX_SOCKET=<name>` (lower-case letters, digits and hyphens) makes the app use another
+server than `agent-workspace`; the tests use it to stay away from real sessions.
+
+## Files
+
+| File | Role |
+|---|---|
+| `loop_model.blood` | The data the views show: snapshot, sources, failures |
+| `loop_decode.blood` | Strict decoding of the three JSON documents (schema version and shape) |
+| `loop_fetch.blood` | Project discovery, the three read commands, the snapshot JSON |
+| `loop_trust.blood` | Which project roots may run their own `vendor/bin/agent-loop` |
+| `loop_view.blood` | Drawing of the Board and Workflow views |
+| `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
+| `persist.blood` | Persistent sessions: the state file format and its checks, the tmux command lines and calls |
+| `persist_app.blood` | Persistent sessions in the app: what closing does, saving the layout, restoring it |
+| everything else | bterm: `main.blood` (app host), `chrome.blood` (bar, palette, settings), `keymap.blood`, `config*.blood`, `layout.blood`, `transport.blood`, `worker.blood`, `args.blood`, `themes.blood`, `notif.blood`, `redact.blood`, `cli_cmds.blood`, `inspector.blood` |
+
+## Limits
+
+- Read-only. There is no way to move a card, approve a contract or run a next action from the app; use the
+  terminal for that.
+- One project per app run, chosen at start. It does not follow the shell's working directory.
+- Tested on Linux x86_64 only. The macOS and Windows code paths of bterm are still there but are not built
+  or tested here.
+- The view switch is left out of the bar when the window is too narrow for it (about 290 pt) and in the
+  drop-down quick terminal. The shortcuts and the palette still work.
+- If the platform gives the app no second thread, the views say "Refresh is unavailable" instead of
+  blocking the window; `--snapshot-json` still works there.
+- Quitting while an `agent-loop` command hangs waits for that one command, at most 20 seconds.
+- `--ws` sessions and `--cmd` with `--screenshot` use bterm's single-pane runner and have no views.
+- Supported owner output: board summary and card list with `schemaVersion` 1, workflow status with
+  `schema_version` "1.0". Anything else is shown as an unsupported-schema error.

@@ -1,0 +1,82 @@
+namespace agent_workspace
+
+// Which projects may have their own `vendor/bin/agent-loop` run. Opening a project must not execute code
+// that arrived with the project: a cloned repository could put anything at that path. The user trusts a
+// project once, explicitly; until then the app uses `agent-loop` from PATH, which the user installed, and
+// says so in the views. A configured `agent_loop_bin` needs no entry here, because setting it is itself the explicit choice.
+//
+// The record is one JSON file next to the layout state files. It holds project roots as absolute paths,
+// nothing else: no command lines, nothing executable. A file that cannot be read as exactly this format
+// trusts nothing, so a broken or foreign file can only make the app more careful, never less.
+
+priv const AWTR_FORMAT: str = "agent-workspace-trust"
+priv const AWTR_FORMAT_VERSION: u64 = 1u64
+priv const AWTR_FILE_NAME: str = "trusted-projects.json"
+priv const AWTR_MAX_BYTES: u64 = 1_048_576u64
+
+@derive(std.Json, Eq, Show)
+priv struct AwtrFile {
+    format: str,
+    format_version: u64,
+    roots: Vec<str>,
+}
+
+/// `$XDG_STATE_HOME/agent-workspace/trusted-projects.json`, else under `~/.local/state`; `.None` without a
+/// usable home. Same rules as the layout state files.
+priv fn awtr_path(xdg_state_home: Option<str>, home: str) -> Option<str> {
+    match awp_state_dir(xdg_state_home, home) {
+        .Some(dir) => .Some(std.path.join(dir, AWTR_FILE_NAME)),
+        .None => .None,
+    }
+}
+
+/// The trusted roots. A missing file is the normal first state. A file that is too large, not UTF-8, not
+/// this format or not this version trusts nothing; the caller cannot tell these apart on purpose, because
+/// every one of them must lead to the same careful behaviour.
+priv fn awtr_load(path: str) -> Vec<str> needs { std.sys.Fs } {
+    if path.is_empty() || !aw_is_file(path) { return [] }
+    let bytes: std.bytes.Bytes = try {
+        std.sys.Fs.read_regular_bounded(path, AWTR_MAX_BYTES)?
+    } catch {
+        std.sys.IoError { .. } => return [],
+    }
+    let text: str = try {
+        std.text.from_utf8_slice(bytes.view_of())?
+    } catch {
+        std.Malformed { .. } => return [],
+    }
+    let file: AwtrFile = try {
+        std.json.decode<AwtrFile>(text)?
+    } catch {
+        std.json.Bad { .. } => return [],
+    }
+    if file.format != AWTR_FORMAT || file.format_version != AWTR_FORMAT_VERSION { return [] }
+    file.roots.clone()
+}
+
+priv fn awtr_is_trusted(roots: [str], root: str) -> bool {
+    if root.is_empty() { return false }
+    for r in roots {
+        if r == root { return true }
+    }
+    false
+}
+
+/// Records `root` as trusted, keeping what the file already holds. False when nothing could be written; the
+/// caller says so instead of behaving as if the trust were recorded.
+priv fn awtr_add(path: str, root: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() || root.is_empty() { return false }
+    let roots: Vec<str> = awtr_load(path)
+    if !awtr_is_trusted(roots.view_of(), root) { roots.push(root.clone()) }
+    let file: AwtrFile = AwtrFile {
+        format: AWTR_FORMAT.clone(),
+        format_version: AWTR_FORMAT_VERSION,
+        roots: move roots,
+    }
+    let text: str = std.json.encode(file)
+    text.push("\n")
+    match awp_write(path, text) {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+}

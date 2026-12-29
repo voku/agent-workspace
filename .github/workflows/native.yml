@@ -1,0 +1,220 @@
+name: native
+
+# Builds and tests the native app (app/) on Linux. The PHP workspace tooling is not covered here.
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'claude/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_TEST_TIMEOUT_MS: "120000"
+  APP_ENTRY: agent_workspace.main
+  APP_BIN: build/agent-workspace
+
+jobs:
+  linux:
+    name: check, test, build, render (ubuntu-24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Load pins
+        run: |
+          set -euo pipefail
+          # blood-pins.env is the one place for versions and checksums; later steps read them from the environment.
+          grep -E '^[A-Z0-9_]+=' blood-pins.env >> "$GITHUB_ENV"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          # Everything in OUT is uploaded, also when a step fails.
+          OUT="$RUNNER_TEMP/out"
+          echo "OUT=$OUT" >> "$GITHUB_ENV"
+          # The published voku/agent-loop is installed here, outside the checkout.
+          echo "AGENT_LOOP_HOME=$RUNNER_TEMP/agent-loop-cli" >> "$GITHUB_ENV"
+          mkdir -p "$OUT/screenshots" "$OUT/acceptance" build
+
+      - name: Cache Blood compiler and Blood source
+        # bin/blood-setup checks what the cache restores against the pins before it trusts it.
+        # Blood's build cache (~/.cache/blood/v1) is left out: it grows by gigabytes and a cold build takes about a minute.
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.blood
+            ~/.cache/agent-workspace/blood.git
+          key: native-setup-linux-x86_64-${{ hashFiles('blood-pins.env') }}
+
+      - name: Install compiler, pkg/ and system libraries
+        run: bin/blood-setup --system-deps
+
+      - name: Verify the pins took effect
+        run: |
+          set -euo pipefail
+          toolchain="$HOME/.blood/toolchains/v$BLOOD_VERSION"
+          got="$(cat "$toolchain/.archive-sha256")"
+          if [ "$got" != "$BLOOD_TARBALL_SHA256" ]; then
+            echo "::error::Blood $BLOOD_VERSION was installed from archive $got, pinned is $BLOOD_TARBALL_SHA256"
+            exit 1
+          fi
+          test "$(cat pkg/.blood-commit)" = "$BLOOD_COMMIT"
+          # `blood` must resolve to the pinned version from this directory, whatever the default is.
+          case "$(blood --version | head -n 1)" in
+            "blood $BLOOD_VERSION" | "blood $BLOOD_VERSION "*) ;;
+            *) echo "::error::blood does not run as $BLOOD_VERSION here"; exit 1 ;;
+          esac
+          # Blood probes the C compiler exactly like this; a failing probe silently disables its caches.
+          "$BLOOD_CC" -v > /dev/null 2>&1
+          test -f /usr/local/lib/libwgpu_native.so
+          test ! -L /usr/local/lib/libwgpu_native.so
+
+      - name: Install the published Agent Loop CLI
+        # The published release, not the package checkouts: this is what a user of the app has, and it
+        # needs one Composer install instead of eleven clones of moving main branches.
+        run: |
+          set -euo pipefail
+          php -r 'exit(PHP_VERSION_ID >= 80300 ? 0 : 1);' || { echo "::error::PHP 8.3 or newer is required"; exit 1; }
+          mkdir -p "$AGENT_LOOP_HOME"
+          composer --working-dir="$AGENT_LOOP_HOME" require --no-interaction --no-progress "voku/agent-loop:$AGENT_LOOP_CONSTRAINT"
+          "$AGENT_LOOP_HOME/vendor/bin/agent-loop" --version
+          # The app's integration test looks for the CLI in the package checkout and skips without it.
+          mkdir -p packages
+          ln -sfn "$AGENT_LOOP_HOME/vendor/voku/agent-loop" packages/agent-loop
+          packages/agent-loop/bin/agent-loop --version
+
+      - name: Published CLI still emits the JSON the app reads
+        run: |
+          set -euo pipefail
+          cli="$AGENT_LOOP_HOME/vendor/bin/agent-loop"
+          demo="$RUNNER_TEMP/contract-demo"
+          mkdir -p "$demo" && cd "$demo"
+          git init -q -b main .
+          git config user.name "Demo Dev" && git config user.email demo@example.invalid
+          echo "# demo" > README.md && git add -A && git commit -qm init
+          "$cli" setup scaffold --prefix=DEMO
+          git add -A && git commit -qm scaffold
+          "$cli" board card create DEMO-1 --title="Backlog idea" --lane=BACKLOG --summary="Just an idea"
+          # Only the envelope is checked here. The app's own tests check the content.
+          "$cli" board summary --format=json | tee "$OUT/contract-board-summary.json" \
+            | jq -e '.schemaVersion == 1 and .type == "board-summary" and (.laneCounts | type == "object")' > /dev/null
+          "$cli" board render --format=json | tee "$OUT/contract-board-render.json" \
+            | jq -e '.schemaVersion == 1 and .type == "card-list"' > /dev/null
+          "$cli" workflow status --all --format=json | tee "$OUT/contract-workflow-status.json" \
+            | jq -e '.schema_version == "1.0" and (.groups | type == "object")' > /dev/null
+
+      - name: Check
+        run: |
+          set -euo pipefail
+          blood check app 2>&1 | tee "$OUT/blood-check.log"
+
+      - name: Test
+        run: |
+          set -euo pipefail
+          # Spawns real PTYs (/bin/sh, stty). No display is needed.
+          blood test app 2>&1 | tee "$OUT/blood-test.log"
+          # `refused` counts tests that did not compile.
+          grep -Eq '^ok .* failed=0 .* refused=0$' "$OUT/blood-test.log"
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          blood build --dev "$APP_ENTRY" -o "$APP_BIN" 2>&1 | tee "$OUT/blood-build.log"
+          if grep -q 'cannot verify Clang default config' "$OUT/blood-build.log"; then
+            echo "::error::Blood disabled its compiler caches because the compiler probe failed"
+            exit 1
+          fi
+          # pkg/ui links every UI library as optional: without one the build still succeeds and the
+          # binary can only run headless. So the result is checked, not the exit code.
+          readelf -d "$APP_BIN" > "$OUT/readelf-dynamic.txt"
+          for lib in libwgpu_native.so libharfbuzz.so libfreetype.so libfontconfig.so libwayland-client.so libxkbcommon.so libxcb.so; do
+            grep -q "NEEDED.*\[$lib" "$OUT/readelf-dynamic.txt" \
+              || { echo "::error::$APP_BIN is not linked against $lib"; exit 1; }
+          done
+          "$APP_BIN" --version
+
+      - name: Render screenshots (headless, software Vulkan)
+        run: |
+          set -euo pipefail
+          for mode in terminal splits settings palette; do
+            png="$OUT/screenshots/demo-$mode.png"
+            "$APP_BIN" --demo --headless-mode "$mode" --screenshot "$png"
+            # PNG signature and a plausible size. Pixels differ between font and Mesa versions, so no golden image.
+            [ "$(head -c 8 "$png" | od -An -tx1 | tr -d ' \n')" = "89504e470d0a1a0a" ] || { echo "::error::$png is not a PNG"; exit 1; }
+            [ "$(stat -c %s "$png")" -ge 20000 ] || { echo "::error::$png is suspiciously small"; exit 1; }
+          done
+
+      - name: Acceptance tests
+        run: |
+          set -euo pipefail
+          # What the script may rely on: the built app, the published CLI, and a directory that is uploaded.
+          export AW_BIN="$GITHUB_WORKSPACE/$APP_BIN"
+          export AGENT_LOOP_BIN="$AGENT_LOOP_HOME/vendor/bin/agent-loop"
+          export AW_ACCEPTANCE_OUT="$OUT/acceptance"
+          # In CI a check that cannot run is a failure, not a skip: the no-network run, the PTY tests and
+          # the persistence checks, which open a window on Xvfb.
+          export AW_ACCEPTANCE_REQUIRE_NETNS=1
+          export AW_ACCEPTANCE_REQUIRE_BLOOD=1
+          export AW_ACCEPTANCE_REQUIRE_DISPLAY=1
+          if [ ! -f tests/acceptance/run.sh ]; then
+            echo "::error::tests/acceptance/run.sh is missing"
+            exit 1
+          fi
+          bash tests/acceptance/run.sh 2>&1 | tee "$OUT/acceptance.log"
+
+      - name: Write build metadata
+        if: always()
+        run: |
+          set -uo pipefail
+          mkdir -p "$OUT"
+          sha() { if [ -f "$1" ]; then sha256sum "$1" | cut -d' ' -f1; fi; }
+          first() { "$@" 2> /dev/null | head -n 1 || true; }
+          jq -n \
+            --arg git_sha "$GITHUB_SHA" \
+            --arg git_ref "$GITHUB_REF" \
+            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg runner_image "${ImageOS:-}-${ImageVersion:-}" \
+            --arg pins "$(grep -E '^[A-Z0-9_]+=' blood-pins.env)" \
+            --arg blood_archive_sha256 "$(cat "$HOME/.blood/toolchains/v${BLOOD_VERSION:-}/.archive-sha256" 2>/dev/null)" \
+            --arg pkg_commit "$(cat pkg/.blood-commit 2>/dev/null)" \
+            --arg wgpu_zip_sha256 "$(cat /usr/local/share/agent-workspace/wgpu-native-zip.sha256 2>/dev/null)" \
+            --arg wgpu_so_sha256 "$(sha /usr/local/lib/libwgpu_native.so)" \
+            --arg binary_sha256 "$(sha "$APP_BIN")" \
+            --arg blood "$(first blood --version)" \
+            --arg cc "$(first "${BLOOD_CC:-clang-19}" --version)" \
+            --arg php "$(first php --version)" \
+            --arg composer "$(first composer --version --no-ansi)" \
+            --arg agent_loop "$(first "$AGENT_LOOP_HOME/vendor/bin/agent-loop" --version)" \
+            --arg mesa "$(dpkg-query -W -f='${Version}' mesa-vulkan-drivers 2>/dev/null)" \
+            --arg kernel "$(uname -sr)" \
+            '{
+              git: {sha: $git_sha, ref: $git_ref, run: $run},
+              pins: ($pins | split("\n") | map(capture("^(?<key>[^=]+)=(?<value>.*)$")) | from_entries),
+              checksums: {
+                blood_archive_sha256: $blood_archive_sha256, pkg_commit: $pkg_commit,
+                wgpu_native_zip_sha256: $wgpu_zip_sha256, libwgpu_native_so_sha256: $wgpu_so_sha256,
+                binary_sha256: $binary_sha256
+              },
+              tools: {
+                blood: $blood, cc: $cc, php: $php, composer: $composer, agent_loop: $agent_loop,
+                mesa_vulkan_drivers: $mesa, kernel: $kernel, runner_image: $runner_image
+              }
+            }' > "$OUT/build-metadata.json"
+          cat "$OUT/build-metadata.json"
+
+      - name: Upload screenshots, logs and build metadata
+        if: always()
+        # The binary is not uploaded: handing it out would be a binary distribution, see THIRD-PARTY-NOTICES.md.
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: native-linux-x86_64-${{ github.sha }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          retention-days: 14

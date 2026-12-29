@@ -1,0 +1,182 @@
+namespace agent_workspace
+
+// Finds the Agent Loop project and runs the owner's three read commands. These are the only commands this app
+// ever runs against owner state: fixed argv arrays, no shell, cwd = project root.
+
+priv const AW_FETCH_TIMEOUT_MS: u64 = 20_000u64
+priv const AW_PROJECT_MARKER: str = ".agent-loop"
+priv const AW_DEFAULT_BIN: str = "agent-loop"
+
+priv fn aw_summary_args() -> Vec<str> { ["board", "summary", "--format=json"] }
+
+priv fn aw_cards_args() -> Vec<str> { ["board", "render", "--format=json"] }
+
+priv fn aw_workflow_args() -> Vec<str> { ["workflow", "status", "--all", "--format=json"] }
+
+priv fn aw_is_dir(path: str) -> bool needs { std.sys.Fs } {
+    let st = try std.sys.Fs.stat(path)
+    match st {
+        .Ok(s) => s.kind is .Dir,
+        .Err(_) => false,
+    }
+}
+
+priv fn aw_is_file(path: str) -> bool needs { std.sys.Fs } {
+    let st = try std.sys.Fs.stat(path)
+    match st {
+        .Ok(s) => s.kind is .File,
+        .Err(_) => false,
+    }
+}
+
+priv fn aw_absolute(path: str) -> str needs { std.sys.Fs } {
+    let p: str = if path.is_empty() { "." } else { path.clone() }
+    std.sys.Fs.resolve(p) catch { std.sys.IoError { .. } => p.clone() }
+}
+
+/// The nearest ancestor of `start_dir` (itself included) that contains a `.agent-loop` directory. The owner
+/// CLI does no upward discovery of its own, so the root found here is what it gets as cwd.
+priv fn aw_find_project_root(start_dir: str) -> Option<str> needs { std.sys.Fs } {
+    let dir: str = aw_absolute(start_dir)
+    while true {
+        if aw_is_dir(std.path.join(dir, AW_PROJECT_MARKER)) { return .Some(dir) }
+        let up: str = std.path.parent(dir) catch { NotFound { .. } => return .None }
+        if up.is_empty() || up == dir { return .None }
+        dir = up
+    }
+    .None
+}
+
+/// `--project <dir>` wins and is used as given, even without a `.agent-loop` directory: the owner then says
+/// what is wrong with it. Otherwise the project is discovered from `start_dir`; `None` means there is no
+/// Agent Loop project here, which is a normal state.
+priv fn aw_project_root(project_flag: Option<str>, start_dir: str) -> Option<str> needs { std.sys.Fs } {
+    if project_flag is .Some(p) {
+        if !p.is_empty() { return .Some(aw_absolute(p)) }
+    }
+    aw_find_project_root(start_dir)
+}
+
+/// The project's own `vendor/bin/agent-loop`, when that file exists.
+priv fn aw_vendored_bin(project_root: str) -> Option<str> needs { std.sys.Fs } {
+    let vendored: str = std.path.join(std.path.join(std.path.join(project_root, "vendor"), "bin"), AW_DEFAULT_BIN)
+    if aw_is_file(vendored) { .Some(vendored) } else { .None }
+}
+
+/// The owner executable: the configured `agent_loop_bin`, else the project's `vendor/bin/agent-loop` when
+/// that file exists and the project is trusted, else `agent-loop` from PATH. A configured relative path is
+/// resolved by the launch itself, against the project root.
+///
+/// The vendored executable is code that came with the project, so opening a project must not run it by
+/// itself: `trust_vendored` is true only for a root the user trusted explicitly (`loop_trust.blood`), and
+/// the views say when a vendored executable was left unused.
+priv fn aw_resolve_executable(config_bin: str, project_root: str, trust_vendored: bool) -> str needs { std.sys.Fs } {
+    if !config_bin.trim().is_empty() { return config_bin.trim().clone() }
+    if trust_vendored {
+        if aw_vendored_bin(project_root) is .Some(vendored) { return vendored }
+    }
+    AW_DEFAULT_BIN.clone()
+}
+
+/// The vendored executable that was not used: present, untrusted and not overridden by the config. The views
+/// show it so that reading PATH's agent-loop instead is never silent.
+priv fn aw_unused_vendored(config_bin: str, project_root: str, trust_vendored: bool) -> Option<str> needs { std.sys.Fs } {
+    if !config_bin.trim().is_empty() || trust_vendored { return .None }
+    aw_vendored_bin(project_root)
+}
+
+priv fn aw_exit_of(status: std.sys.Exit) -> AwExit {
+    match status {
+        .Code(code) => .Code(code),
+        .Signal(number) => .Signal(number),
+        .Unknown => .Unknown,
+    }
+}
+
+/// Runs one owner read command to completion. Fails with `LaunchFailed` or `TimedOut`; any exit code is an
+/// observation, not a failure.
+priv fn aw_run_read(
+    executable: str,
+    project_root: str,
+    args: Vec<str>,
+    timeout_ms: u64,
+) -> Result<AwRunObs, AwFailure> needs { std.sys.Process } {
+    let shown: str = "${executable} ${std.text.join(args, " ")}"
+    if executable.is_empty() {
+        return .Err(aw_failure(.LaunchFailed, "No agent-loop executable is configured."))
+    }
+    let cmd: std.sys.Command = std.sys.command(executable)
+    let i: u64 = 0u64
+    while i < args.len() {
+        std.sys.arg(mut cmd, args[i])
+        i += 1u64
+    }
+    std.sys.in_dir(mut cmd, project_root)
+    if timeout_ms > 0u64 { std.sys.timeout(mut cmd, timeout_ms * 1_000_000u64) }
+    let ran = try std.sys.Process.run_status(cmd)
+    match ran {
+        .Ok(o) => {
+            if o.timed_out {
+                return .Err(aw_failure(.TimedOut, "`${shown}` did not finish within ${timeout_ms} ms."))
+            }
+            .Ok(AwRunObs {
+                stdout: o.stdout.clone(),
+                stderr: o.stderr.clone(),
+                exit: aw_exit_of(o.status),
+                elapsed_ms: o.elapsed_ms,
+            })
+        },
+        .Err(e) => {
+            if e.kind is .TimedOut {
+                return .Err(aw_failure(.TimedOut, "`${shown}` did not finish within ${timeout_ms} ms."))
+            }
+            .Err(aw_failure(
+                .LaunchFailed,
+                "Could not run `${shown}` in ${project_root}: ${std.sys.IoKind.message(e.kind)}.",
+            ))
+        },
+    }
+}
+
+priv fn aw_fetch_summary(project_root: str, executable: str, timeout_ms: u64) -> AwSource<AwBoardSummary> needs { std.sys.Process } {
+    match aw_run_read(executable, project_root, aw_summary_args(), timeout_ms) {
+        .Ok(obs) => aw_summary_source(obs),
+        .Err(f) => aw_failed_source<AwBoardSummary>(f),
+    }
+}
+
+priv fn aw_fetch_cards(project_root: str, executable: str, timeout_ms: u64) -> AwSource<AwCardList> needs { std.sys.Process } {
+    match aw_run_read(executable, project_root, aw_cards_args(), timeout_ms) {
+        .Ok(obs) => aw_cards_source(obs),
+        .Err(f) => aw_failed_source<AwCardList>(f),
+    }
+}
+
+priv fn aw_fetch_workflow(project_root: str, executable: str, timeout_ms: u64) -> AwSource<AwWorkflow> needs { std.sys.Process } {
+    match aw_run_read(executable, project_root, aw_workflow_args(), timeout_ms) {
+        .Ok(obs) => aw_workflow_source(obs),
+        .Err(f) => aw_failed_source<AwWorkflow>(f),
+    }
+}
+
+/// Runs the three owner read commands one after another and decodes each on its own, so one failing source
+/// never hides the others. Blocks for up to three times `timeout_ms`; call it off the UI thread.
+priv fn aw_fetch_snapshot(
+    project_root: str,
+    executable: str,
+    vendored_unused: Option<str>,
+    timeout_ms: u64,
+) -> AwSnapshot needs { std.sys.Process, std.sys.Clock } {
+    let summary: AwSource<AwBoardSummary> = aw_fetch_summary(project_root, executable, timeout_ms)
+    let cards: AwSource<AwCardList> = aw_fetch_cards(project_root, executable, timeout_ms)
+    let workflow: AwSource<AwWorkflow> = aw_fetch_workflow(project_root, executable, timeout_ms)
+    AwSnapshot {
+        project_root: project_root.clone(),
+        executable: executable.clone(),
+        fetched_at_ns: std.sys.Clock.now(),
+        summary,
+        cards,
+        workflow,
+        vendored_unused: vendored_unused.clone(),
+    }
+}

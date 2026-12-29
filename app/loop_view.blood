@@ -1,0 +1,1287 @@
+namespace agent_workspace
+
+// Native, read-only Board and Workflow views of an Agent Loop snapshot. Drawing is pure: it reads the window
+// model and emits nodes, nothing else. Every owner string is shown as the owner wrote it; this file decides
+// only where text goes and which of four tones a known state word gets.
+//
+// pkg/ui has no horizontal scroll container. When the lanes do not fit, the board shows as many columns as
+// fit at `AW_COL_MIN_W`, starting so that the selected card's lane is among them, and names the lanes it
+// leaves out.
+
+@derive(Copy, Eq, Show)
+priv enum AwView { Terminal, Board, Workflow }
+
+/// agent-ui's four presentation tones.
+@derive(Copy, Eq, Show)
+priv enum AwTone { Ok, Attention, Blocked, Neutral }
+
+/// Names a card or task id in a click message. `BtMsg` is `Copy` and cannot carry the id text, so the key is an
+/// index into the window's append-only `loop_ids`: it names the same id for the life of the window, whatever
+/// snapshot is current when the click is handled. A position in a list would name whatever item a refresh put
+/// there instead.
+@derive(Copy, Eq, Show)
+priv struct AwItemKey { key: u64 }
+
+priv const AW_PAD: f32 = 12.0
+priv const AW_GAP: f32 = 8.0
+priv const AW_HEADER_H: f32 = 40.0
+priv const AW_FOOTER_H: f32 = 26.0
+priv const AW_COL_MIN_W: f32 = 148.0
+priv const AW_COL_MAX_W: f32 = 340.0
+priv const AW_CARD_PAD_X: f32 = 10.0
+priv const AW_COL_PAD: f32 = 6.0
+priv const AW_DETAIL_PAD: f32 = 14.0
+priv const AW_KEY_W: f32 = 84.0
+/// Lines of one multi-line owner text that are drawn; the rest is counted, not silently dropped.
+priv const AW_MAX_LINES: u64 = 240u64
+
+priv const AW_READ_ONLY_NOTE: str = "Decisions are taken with the agent-loop CLI in a terminal. This view is read-only and runs nothing."
+priv const AW_REFRESH_OFF_NOTE: str = "This run has no background worker thread, and the app never runs agent-loop on the window's own thread. Nothing was read. Use agent-loop in a terminal."
+priv const AW_CLAIM_NOTE: str = "A live claim or an open session is not proof of a running agent."
+
+// --- model -----------------------------------------------------------------------------------------------------
+
+/// The key of `id` in `ids`, appending it when it is new. Entries are never removed or reordered.
+priv fn aw_intern_id(mut ids: Vec<str>, id: str) -> AwItemKey {
+    for i in 0..ids.len() {
+        if ids[i] == id { return AwItemKey { key: i } }
+    }
+    ids.push(id.clone())
+    AwItemKey { key: ids.len() - 1u64 }
+}
+
+/// The key of `id` if this window has given it one.
+priv fn aw_item_key(m: BtWinModel, id: str) -> Option<AwItemKey> {
+    for i in 0..m.loop_ids.len() {
+        if m.loop_ids[i] == id { return .Some(AwItemKey { key: i }) }
+    }
+    .None
+}
+
+/// Stores a new snapshot (`.None`: no project), the columns derived from it and the key of every card and task.
+priv fn aw_set_snapshot(mut m: BtWinModel, move snap: Option<AwSnapshot>) {
+    let cols: Vec<AwColumn> = match snap {
+        .Some(s) => aw_snapshot_columns(s),
+        .None => [],
+    }
+    let card_keys: Vec<AwItemKey> = []
+    let task_keys: Vec<Vec<AwItemKey>> = []
+    if snap is .Some(s) {
+        if s.cards.result is .Ok(list) {
+            for i in 0..list.cards.len() {
+                card_keys.push(aw_intern_id(mut m.loop_ids, list.cards[i].id))
+            }
+        }
+        if s.workflow.result is .Ok(wf) {
+            for g in 0..wf.groups.len() {
+                let keys: Vec<AwItemKey> = []
+                for t in 0..wf.groups[g].tasks.len() {
+                    keys.push(aw_intern_id(mut m.loop_ids, wf.groups[g].tasks[t].task_id))
+                }
+                task_keys.push(move keys)
+            }
+        }
+    }
+    m.loop_cols = move cols
+    m.loop_card_keys = move card_keys
+    m.loop_task_keys = move task_keys
+    m.loop_snap = move snap
+    m.dirty = true
+}
+
+/// The id a click message names, if the current snapshot has a card with it. A card that a refresh removed
+/// selects nothing, never the card that took its place.
+priv fn aw_card_id_for(m: BtWinModel, k: AwItemKey) -> Option<str> {
+    if k.key >= m.loop_ids.len() { return .None }
+    let .Some(snap) = m.loop_snap else { return .None }
+    match snap.cards.result {
+        .Ok(list) => if aw_card_index(list, m.loop_ids[k.key]) is .Some(_) { .Some(m.loop_ids[k.key].clone()) } else { .None },
+        .Err(_) => .None,
+    }
+}
+
+/// The id a click message names, if the current snapshot has a task with it.
+priv fn aw_task_id_for(m: BtWinModel, k: AwItemKey) -> Option<str> {
+    if k.key >= m.loop_ids.len() { return .None }
+    let .Some(snap) = m.loop_snap else { return .None }
+    match snap.workflow.result {
+        .Ok(wf) => if aw_task_ref(wf, m.loop_ids[k.key]) is .Some(_) { .Some(m.loop_ids[k.key].clone()) } else { .None },
+        .Err(_) => .None,
+    }
+}
+
+/// The key at `index` of a list of keys parallel to a snapshot list, for a click message.
+priv fn aw_key_at(keys: Vec<AwItemKey>, index: u64) -> Option<AwItemKey> {
+    if index < keys.len() { .Some(keys[index]) } else { .None }
+}
+
+/// Applies a view message to the window model. Messages of other kinds are left alone.
+priv fn aw_apply_msg(mut m: BtWinModel, msg: BtMsg) {
+    match msg {
+        .SetView(view) => m.view = view,
+        .AwSelectCard(k) => {
+            let id = aw_card_id_for(m, k)
+            if id is .Some(_) { m.loop_selected = move id }
+        },
+        .AwSelectTask(k) => {
+            let id = aw_task_id_for(m, k)
+            if id is .Some(_) { m.loop_selected = move id }
+        },
+        .AwCloseDetail => m.loop_selected = .None,
+        .AwRefresh => m.loop_refresh_requested = true,
+        .AwTrustVendored => m.loop_trust_requested = true,
+        _ => return,
+    }
+    m.dirty = true
+}
+
+// --- presentation rules ------------------------------------------------------------------------------------------
+
+/// Tone of an owner state word, as agent-ui's Presentation table has it. Anything not listed is neutral.
+priv fn aw_tone(state: str) -> AwTone {
+    let word: str = std.text.ascii_lower_str(state)
+    match word {
+        "ok" | "ready" | "ready_to_close" | "complete" | "approved" | "applied" | "acknowledged" | "consolidated"
+            | "current" | "compiled" | "active" | "decided" | "passed" | "satisfied" | "accepted_risk" | "linked"
+            | "present" | "done" | "not_required" | "run_bound" | "completed" | "pass" | "findings_recorded"
+            | "no_durable_learning" => .Ok,
+        "incomplete" | "warn" | "stale" | "unacknowledged" | "pending_recall" | "pending_approval" | "candidate"
+            | "validated" | "changes_required" | "needs_clarification" | "follow_up_required"
+            | "decision_required" | "host_work" => .Attention,
+        "blocked" | "failed" | "fail" | "invalid" | "invalidated" | "rejected" | "superseded" => .Blocked,
+        _ => .Neutral,
+    }
+}
+
+/// agent-ui shows the group that waits for a human in the attention tone; the others follow the table.
+priv fn aw_group_tone(key: str) -> AwTone {
+    if key == "human_decision" { .Attention } else { aw_tone(key) }
+}
+
+/// agent-ui's hint for a next-action kind, verbatim.
+priv fn aw_kind_hint(kind: str) -> str {
+    match kind {
+        "command" => "Run this exactly as written.",
+        "command_template" => "A command whose placeholders a coding agent fills from the actual request and repository evidence.",
+        "host_work" => "Irreducible implementation work. This is a description, not a command.",
+        "decision_required" => "A human decision is required before this can run.",
+        "none" => "Nothing further is required.",
+        _ => "See agent-loop for how to treat this action.",
+    }
+}
+
+priv fn aw_tone_ink(pal: ChPalette, tone: AwTone) -> ui.Color {
+    match tone {
+        .Ok => ch_tone_ink(pal, .Info),
+        .Attention => ch_tone_ink(pal, .Warning),
+        .Blocked => ch_tone_ink(pal, .Error),
+        .Neutral => ch_quiet(pal),
+    }
+}
+
+priv fn aw_tone_wash(pal: ChPalette, tone: AwTone) -> ui.Color {
+    ui.Color.over_srgb(card_fill(pal), aw_tone_ink(pal, tone), if pal.is_dark { 0.17 } else { 0.11 })
+}
+
+priv fn aw_age_text(fetched_at_ns: u64, now_ns: u64) -> str {
+    if fetched_at_ns == 0u64 { return "not fetched yet" }
+    if now_ns <= fetched_at_ns { return "fetched just now" }
+    let secs: u64 = (now_ns - fetched_at_ns) / 1_000_000_000u64
+    if secs < 2u64 { return "fetched just now" }
+    if secs < 120u64 { return "fetched ${secs} s ago" }
+    let mins: u64 = secs / 60u64
+    if mins < 120u64 { return "fetched ${mins} min ago" }
+    "fetched ${mins / 60u64} h ago"
+}
+
+/// The owner's count next to what the list holds. The two are shown side by side when they differ: this app
+/// does not decide which one is right.
+priv fn aw_count_text(owner: Option<u64>, listed: u64) -> str {
+    match owner {
+        .Some(n) => if n == listed { "${n}" } else { "${n} · ${listed} listed" },
+        .None => "${listed} listed",
+    }
+}
+
+/// Which lanes are drawn when not all of them fit.
+@derive(Copy, Eq, Show)
+priv struct AwColWindow { first: u64, count: u64, col_w: f32 }
+
+priv fn aw_col_window(lanes: u64, avail_w: f32, selected: Option<u64>) -> AwColWindow {
+    if lanes == 0u64 { return AwColWindow { first: 0u64, count: 0u64, col_w: 0.0 } }
+    let room: f32 = if std.f32.is_finite(avail_w) && avail_w > 0.0 { avail_w } else { 0.0 }
+    let fit: u64 = std.f32.floor((room + AW_GAP) / (AW_COL_MIN_W + AW_GAP)).to_u64()
+    let count: u64 = if fit < 1u64 { 1u64 } else if fit > lanes { lanes } else { fit }
+    let first: u64 = match selected {
+        .Some(col) => {
+            let last_first: u64 = lanes - count
+            if col < count { 0u64 } else if col + 1u64 - count > last_first { last_first } else { col + 1u64 - count }
+        },
+        .None => 0u64,
+    }
+    let raw: f32 = (room - AW_GAP * (count - 1u64).to_f32()) / count.to_f32()
+    AwColWindow { first, count, col_w: ch_clamp_f32(raw, AW_COL_MIN_W, AW_COL_MAX_W) }
+}
+
+/// Width of the detail panel. A pending decision gets more room because the owner wraps its brief at a
+/// fixed number of columns.
+priv fn aw_detail_width(w: f32, wide: bool) -> f32 {
+    if wide { ch_clamp_f32(w * 0.52, 360.0, 620.0) } else { ch_clamp_f32(w * 0.40, 320.0, 420.0) }
+}
+
+// --- text ------------------------------------------------------------------------------------------------------
+
+/// One clean line: control and direction characters cannot break the layout or reorder what is shown.
+priv fn aw_line(s: str) -> str {
+    dm_sanitize_line_bounded(s, 2048u64, true)
+}
+
+/// `s` on one line, cut with an ellipsis to at most `max_pt` wide.
+priv fn aw_fit(mut v: ui.View<BtMsg>, s: str, size: f32, face: u8, max_pt: f32) -> str {
+    let clean: str = ch_truncate_utf8(aw_line(s), 400u64)
+    if clean.is_empty() { return clean }
+    let font = ui.Font.sized(size, face)
+    if v.measure_text(clean, font) <= max_pt { return clean }
+    let n: u64 = clean.len()
+    let lo: u64 = 0u64
+    let hi: u64 = n
+    while lo < hi {
+        let mid: u64 = ui.snap_utf8_cluster(clean, 0u64, n, (lo + hi + 1u64) / 2u64)
+        if mid <= lo { break }
+        if v.measure_text(std.text.concat(clean[0u64..mid], "…"), font) <= max_pt {
+            lo = mid
+        } else {
+            hi = mid - 1u64
+        }
+    }
+    std.text.concat(clean[0u64..lo].trim_end(), "…")
+}
+
+/// Style for text that may wrap.
+priv fn aw_para(mut v: ui.View<BtMsg>, ink: ui.Color, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(ink) })
+}
+
+/// Owner text with its own line breaks kept. Each line is one text node, so it is announced as written.
+priv fn aw_lines(mut v: ui.View<BtMsg>, key: str, text: str, style: ui.StyleId) {
+    v.col(key, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+        let lines = text.split("\n")
+        let shown: u64 = if lines.len() > AW_MAX_LINES { AW_MAX_LINES } else { lines.len() }
+        for i in 0..shown {
+            let line: str = dm_sanitize_line_bounded(lines[i], 2048u64, false)
+            if line.trim().is_empty() {
+                v.spacer("s${i}", .Fill, .Fixed { pt: 5.0 })
+            } else {
+                v.text("l${i}", line, style)
+            }
+        }
+        if lines.len() > shown {
+            v.text("more", "… ${lines.len() - shown} more lines not shown", style)
+        }
+    }
+}
+
+priv fn aw_pill(mut v: ui.View<BtMsg>, key: str, pal: ChPalette, label: str, tone: AwTone) {
+    let st: ui.Style = if tone == .Neutral {
+        ui.Style { corners: .Capsule, border: .Some(rim_color(pal, 0.16, 0.30)), border_w: HAIRLINE_PT }
+    } else {
+        ui.Style { corners: .Capsule, bg: .Some(aw_tone_wash(pal, tone)) }
+    }
+    v.row(key, ui.Box {
+        w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0), style: v.style(st),
+    }) { mut v =>
+        v.text("t", label, ch_text_style(mut v, aw_tone_ink(pal, tone), 11.0, ui.FACE_MEDIUM))
+    }
+}
+
+/// A label and its value in the detail panel. The value wraps and keeps the owner's line breaks.
+priv fn aw_kv(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, label: str, value: str, face: u8 = ui.FACE_REGULAR) {
+    v.row(key, ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        v.text_box("k", label, .Fixed { pt: AW_KEY_W }, .Hug, aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+        aw_lines(mut v, "v", value, aw_para(mut v, ch_ink(pal), 11.5, face))
+    }
+}
+
+priv fn aw_kv_opt(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, label: str, value: Option<str>) {
+    if value is .Some(text) {
+        if !text.is_empty() { aw_kv(mut v, pal, key, label, text) }
+    }
+}
+
+priv fn aw_kv_some(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, label: str, value: str) {
+    if !value.is_empty() { aw_kv(mut v, pal, key, label, value) }
+}
+
+priv fn aw_section(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, title: str, owner: str) {
+    v.row(key, ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.text("t", title, ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_SEMIBOLD))
+        if !owner.is_empty() {
+            v.text("o", owner, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+        }
+    }
+    ch_hairline_h(mut v, "${key}_line", pal, 0.9)
+}
+
+priv fn aw_claim_text(claim: AwClaim) -> str {
+    let out: str = "${aw_line(claim.actor)} since ${aw_line(claim.claimed_at)}"
+    if claim.expires_at is .Some(until) { out.push(", expires ${aw_line(until)}") }
+    match claim.expired {
+        .Some(true) => out.push(" (expired)"),
+        .Some(false) => out.push(" (not expired)"),
+        .None => {},
+    }
+    out
+}
+
+priv fn aw_session_text(s: AwSession) -> str {
+    let out: str = "${aw_line(s.session_id)}: ${aw_line(s.status)}"
+    if s.claimed_by is .Some(by) { out.push(", claimed by ${aw_line(by)}") }
+    if s.ephemeral is .Some(true) { out.push(", ephemeral") }
+    if !s.updated_at.is_empty() { out.push(", updated ${aw_line(s.updated_at)}") }
+    out
+}
+
+priv fn aw_finding_text(f: AwFinding) -> str {
+    if f.owner.is_empty() { f.message.clone() } else { "${f.owner}: ${f.message}" }
+}
+
+// --- failures and states -----------------------------------------------------------------------------------------
+
+priv fn aw_failure_head(source: str, exit: AwExit, f: AwFailure) -> str {
+    "${source} · ${aw_fail_kind_label(f.kind)} · ${aw_exit_text(exit)}"
+}
+
+/// The complete account of one failed source: what was run, how it ended, and the owner's own words.
+priv fn aw_failure_block(
+    mut v: ui.View<BtMsg>,
+    pal: ChPalette,
+    key: str,
+    source: str,
+    exit: AwExit,
+    stderr: str,
+    f: AwFailure,
+) {
+    v.col(key, ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+        v.text("head", aw_failure_head(source, exit, f), aw_para(mut v, aw_tone_ink(pal, .Blocked), 12.0, ui.FACE_SEMIBOLD))
+        aw_lines(mut v, "msg", f.message, aw_para(mut v, ch_ink(pal), 12.0, ui.FACE_REGULAR))
+        if !stderr.trim().is_empty() {
+            aw_lines(mut v, "stderr", "stderr: ${stderr.trim()}", aw_para(mut v, ch_quiet(pal), 11.0, ui.FACE_MONO))
+        }
+    }
+}
+
+/// A centred message for a view that has nothing to list.
+priv fn aw_state(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, title: str, detail: str) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(24.0) }) { mut v =>
+        v.text("title", title, aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+        if !detail.is_empty() {
+            v.col("wrap", ui.Box { w: .Fill, max_w: 520.0, align: .Center }) { mut v =>
+                v.text("detail", detail, v.style(ui.Style {
+                    font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: .Some(ch_quiet(pal)),
+                }))
+            }
+        }
+    }
+}
+
+priv fn aw_waiting_state(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, what: str) {
+    if m.loop_refreshing {
+        aw_state(mut v, pal, "state", "Reading ${what} from agent-loop…", "")
+    } else if m.loop_refresh_off {
+        aw_state(mut v, pal, "state", "Refresh is unavailable", AW_REFRESH_OFF_NOTE)
+    } else {
+        aw_state(mut v, pal, "state", "Not fetched yet", "The ${what} has not been read from agent-loop in this window.")
+    }
+}
+
+priv fn aw_is_not_run(f: AwFailure) -> bool {
+    f.kind == .NotRun
+}
+
+/// A failed source in the banner: who failed and how on one line, the reason cut to about two lines. The
+/// full text is in the view that has nothing else to show for that source.
+priv fn aw_banner_failure(
+    mut v: ui.View<BtMsg>,
+    pal: ChPalette,
+    key: str,
+    source: str,
+    exit: AwExit,
+    f: AwFailure,
+    text_w: f32,
+) {
+    v.col(key, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        v.text("head", aw_fit(mut v, aw_failure_head(source, exit, f), 11.5, ui.FACE_SEMIBOLD, text_w),
+            ch_text_style(mut v, aw_tone_ink(pal, .Blocked), 11.5, ui.FACE_SEMIBOLD))
+        v.text("msg", aw_fit(mut v, f.message, 11.5, ui.FACE_REGULAR, text_w * 1.9),
+            aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR))
+    }
+}
+
+priv fn aw_banner_box(mut v: ui.View<BtMsg>, pal: ChPalette, tone: AwTone) -> ui.Box {
+    ui.Box {
+        w: .Fill, gap: 8.0, pad: ui.Insets.xy(12.0, 10.0),
+        style: v.style(ui.Style {
+            bg: .Some(aw_tone_wash(pal, tone)), corners: .Squircle, radius: 10.0,
+            border: .Some(aw_tone_ink(pal, tone).with_alpha(if pal.is_dark { 0.22 } else { 0.30 })), border_w: HAIRLINE_PT,
+            clip_children: true,
+        }),
+    }
+}
+
+/// True when the view's body already gives the full account of that failed source, so the banner skips it.
+priv fn aw_body_tells_board(snap: AwSnapshot, view: AwView) -> bool {
+    view == .Board && snap.summary.result is .Err(_) && snap.cards.result is .Err(_)
+}
+
+priv fn aw_banner_failures(snap: AwSnapshot, view: AwView) -> u64 {
+    let n: u64 = 0u64
+    if !aw_body_tells_board(snap, view) {
+        if snap.summary.result is .Err(f) { if !aw_is_not_run(f) { n += 1u64 } }
+        if snap.cards.result is .Err(f) { if !aw_is_not_run(f) { n += 1u64 } }
+    }
+    if view != .Workflow {
+        if snap.workflow.result is .Err(f) { if !aw_is_not_run(f) { n += 1u64 } }
+    }
+    n
+}
+
+priv fn aw_has_failures(snap: AwSnapshot) -> bool {
+    let n: u64 = 0u64
+    if snap.summary.result is .Err(f) { if !aw_is_not_run(f) { n += 1u64 } }
+    if snap.cards.result is .Err(f) { if !aw_is_not_run(f) { n += 1u64 } }
+    if snap.workflow.result is .Err(f) { if !aw_is_not_run(f) { n += 1u64 } }
+    n > 0u64
+}
+
+priv fn aw_unreadable_count(snap: AwSnapshot) -> u64 {
+    match snap.workflow.result {
+        .Ok(wf) => wf.unreadable_sources.len(),
+        .Err(_) => 0u64,
+    }
+}
+
+/// Failed sources, and on the board also the sources agent-loop could not read. The Workflow view lists the
+/// latter in full in its body instead.
+priv fn aw_draw_banner(snap: AwSnapshot, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>, view: AwView) {
+    let text_w: f32 = std.f32.max(120.0, w - AW_PAD * 2.0 - 24.0)
+    let unreadable: u64 = if view == .Board { aw_unreadable_count(snap) } else { 0u64 }
+    let failures: u64 = aw_banner_failures(snap, view)
+    let board_in_body: bool = aw_body_tells_board(snap, view)
+    if failures == 0u64 && unreadable == 0u64 && (snap.vendored_unused is .None) { return }
+    v.col("banner", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_GAP } }) { mut v =>
+        if snap.vendored_unused is .Some(vendored) {
+            v.col("vendored", aw_banner_box(mut v, pal, .Attention)) { mut v =>
+                v.text("head", "This project ships its own agent-loop, which this app has not run.",
+                    ch_text_style(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_SEMIBOLD))
+                v.text("path", aw_fit(mut v, vendored, 11.5, ui.FACE_MONO, text_w * 1.9),
+                    aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_MONO))
+                v.text("why", aw_fit(mut v, "An executable that came with the project runs only once you trust the project. Until then these views read ${aw_line(snap.executable)} from PATH.", 11.5, ui.FACE_REGULAR, text_w * 1.9),
+                    aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR))
+                v.row("act", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    draw_small_button(mut v, pal, "Trust this project", "Trust this project and use its vendored agent-loop", .AwTrustVendored)
+                }
+            }
+        }
+        if failures > 0u64 {
+            v.col("failed", aw_banner_box(mut v, pal, .Blocked)) { mut v =>
+                if snap.summary.result is .Err(f) {
+                    if !aw_is_not_run(f) && !board_in_body { aw_banner_failure(mut v, pal, "summary", AW_SRC_SUMMARY, snap.summary.exit, f, text_w) }
+                }
+                if snap.cards.result is .Err(f) {
+                    if !aw_is_not_run(f) && !board_in_body { aw_banner_failure(mut v, pal, "cards", AW_SRC_CARDS, snap.cards.exit, f, text_w) }
+                }
+                if snap.workflow.result is .Err(f) {
+                    if !aw_is_not_run(f) && view != .Workflow { aw_banner_failure(mut v, pal, "workflow", AW_SRC_WORKFLOW, snap.workflow.exit, f, text_w) }
+                }
+            }
+        }
+        if unreadable > 0u64 {
+            if snap.workflow.result is .Ok(wf) {
+                v.col("unreadable", aw_banner_box(mut v, pal, .Attention)) { mut v =>
+                    v.text("head", "agent-loop could not read everything; this board may be incomplete.",
+                        ch_text_style(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_SEMIBOLD))
+                    let shown: u64 = if unreadable > 3u64 { 3u64 } else { unreadable }
+                    for i in 0..shown {
+                        let u = wf.unreadable_sources[i]
+                        v.text("u${i}", aw_fit(mut v, "${u.source}: ${u.error}", 11.5, ui.FACE_REGULAR, text_w * 1.9),
+                            aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR))
+                    }
+                    if unreadable > shown {
+                        v.text("more", "+ ${unreadable - shown} more, listed in full in the Workflow view",
+                            ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- header and footer -------------------------------------------------------------------------------------------
+
+priv fn aw_board_subtitle(snap: AwSnapshot) -> str {
+    let out: str = ""
+    if snap.summary.result is .Ok(s) {
+        out.push(aw_line(s.project_prefix))
+        if s.total_cards is .Some(n) {
+            if !out.is_empty() { out.push(" · ") }
+            out.push("total ${n}")
+        }
+        if s.done_count is .Some(n) {
+            if !out.is_empty() { out.push(" · ") }
+            out.push("done ${n}")
+        }
+    }
+    out
+}
+
+priv fn aw_workflow_subtitle(snap: AwSnapshot) -> str {
+    match snap.workflow.result {
+        .Ok(wf) => {
+            let n: u64 = aw_task_count(wf)
+            if n == 1u64 { "1 task" } else { "${n} tasks" }
+        },
+        .Err(_) => "",
+    }
+}
+
+priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, view: AwView, note: str) {
+    let title: str = if view == .Board { "Board" } else { "Workflow" }
+    let sub: str = match m.loop_snap {
+        .Some(snap) => if view == .Board { aw_board_subtitle(snap) } else { aw_workflow_subtitle(snap) },
+        .None => "",
+    }
+    v.row("header", ui.Box {
+        w: .Fill, h: .Fixed { pt: AW_HEADER_H }, gap: 10.0, align: .Center, pad: ui.Insets.xy(AW_PAD + 2.0, 0.0),
+    }) { mut v =>
+        v.text("title", title, ch_text_style(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+        v.describe_heading()
+        if !sub.is_empty() {
+            v.text("sub", sub, ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+        }
+        v.space()
+        if !note.is_empty() {
+            v.text("note", note, ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+        }
+        if m.loop_snap is .Some(_) {
+            draw_small_button(mut v, pal, "Refresh", "Refresh Agent Loop data", .AwRefresh)
+        }
+    }
+}
+
+priv fn aw_owner_time(snap: AwSnapshot, view: AwView) -> str {
+    if view == .Board {
+        if snap.cards.result is .Ok(list) {
+            if !list.generated_at.is_empty() { return "board as of ${aw_line(list.generated_at)}" }
+        }
+        if snap.summary.result is .Ok(s) {
+            if !s.generated_at.is_empty() { return "board as of ${aw_line(s.generated_at)}" }
+        }
+        return ""
+    }
+    if snap.workflow.result is .Ok(wf) {
+        if !wf.observed_at.is_empty() { return "observed ${aw_line(wf.observed_at)}" }
+    }
+    ""
+}
+
+/// Status strip: where the data comes from, the owner's own timestamp, and how old this app's copy is.
+priv fn aw_draw_footer(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>, view: AwView) {
+    let quiet = ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)
+    ch_hairline_h(mut v, "footer_line", pal, 0.9)
+    v.row("footer", ui.Box {
+        w: .Fill, h: .Fixed { pt: AW_FOOTER_H }, gap: 14.0, align: .Center, pad: ui.Insets.xy(AW_PAD + 2.0, 0.0),
+    }) { mut v =>
+        match m.loop_snap {
+            .None => v.text("project", "no Agent Loop project", quiet),
+            .Some(snap) => {
+                let path_cols: u64 = (std.f32.max(120.0, w * 0.42) / 6.4).to_u64()
+                v.text("project", ch_sanitize_long_middle(snap.project_root, path_cols), quiet)
+                v.space()
+                let owner_time: str = aw_owner_time(snap, view)
+                if !owner_time.is_empty() { v.text("owner_time", owner_time, quiet) }
+                v.text("age", aw_age_text(snap.fetched_at_ns, m.loop_now_ns), quiet)
+                if m.loop_refreshing {
+                    v.text("refreshing", "refreshing…", ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_MEDIUM))
+                    v.describe_live_polite()
+                } else if m.loop_refresh_off {
+                    v.text("refresh_off", "refresh unavailable", ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_MEDIUM))
+                }
+            },
+        }
+    }
+}
+
+// --- board -------------------------------------------------------------------------------------------------------
+
+/// What agent-loop says about the task with a card's id, in the short form a tile has room for.
+priv fn aw_card_flow(mut v: ui.View<BtMsg>, pal: ChPalette, group_key: str, task: AwTask, text_w: f32) {
+    let waits: bool = group_key == "human_decision"
+    let blocked_ink = ch_text_style(mut v, aw_tone_ink(pal, .Blocked), 11.0, ui.FACE_REGULAR)
+    if !waits && task.disagreements.is_empty() {
+        let shown: u64 = if task.blockers.len() > 2u64 { 2u64 } else { task.blockers.len() }
+        for i in 0..shown {
+            v.text("b${i}", aw_fit(mut v, task.blockers[i].message, 11.0, ui.FACE_REGULAR, text_w), blocked_ink)
+        }
+        if task.blockers.len() > shown {
+            v.text("bmore", "+ ${task.blockers.len() - shown} more blockers", blocked_ink)
+        }
+    }
+    if task.error is .Some(error) {
+        v.text("error", aw_fit(mut v, error, 11.0, ui.FACE_REGULAR, text_w), blocked_ink)
+    }
+    if !task.disagreements.is_empty() {
+        let first: str = "Board ≠ workflow · ${aw_finding_text(task.disagreements[0u64])}"
+        v.text("disagree", aw_fit(mut v, first, 11.0, ui.FACE_REGULAR, text_w), blocked_ink)
+        if task.disagreements.len() > 1u64 {
+            v.text("dmore", "+ ${task.disagreements.len() - 1u64} more disagreements", blocked_ink)
+        }
+    }
+}
+
+priv fn aw_card_tile(
+    mut v: ui.View<BtMsg>,
+    pal: ChPalette,
+    snap: AwSnapshot,
+    card: AwCard,
+    index: u64,
+    key: Option<AwItemKey>,
+    selected: bool,
+    col_w: f32,
+) {
+    let text_w: f32 = std.f32.max(40.0, col_w - AW_COL_PAD * 2.0 - AW_CARD_PAD_X * 2.0)
+    let at: Option<AwTaskRef> = match snap.workflow.result {
+        .Ok(wf) => aw_task_ref(wf, card.id),
+        .Err(_) => .None,
+    }
+    let accent: AwTone = match snap.workflow.result {
+        .Ok(wf) => match at {
+            .Some(r) => {
+                if wf.groups[r.group].key == "human_decision" {
+                    .Attention
+                } else if !wf.groups[r.group].tasks[r.index].disagreements.is_empty() {
+                    .Blocked
+                } else {
+                    .Neutral
+                }
+            },
+            .None => .Neutral,
+        },
+        .Err(_) => .Neutral,
+    }
+    let base: ui.Color = card_fill(pal)
+    let rim: ui.Color = if selected {
+        ch_ink(pal).with_alpha(if pal.is_dark { 0.55 } else { 0.60 })
+    } else if accent == .Neutral {
+        rim_color(pal, 0.020, 0.14)
+    } else {
+        aw_tone_ink(pal, accent).with_alpha(if pal.is_dark { 0.45 } else { 0.60 })
+    }
+    let st = v.style(ui.Style {
+        corners: .Squircle, radius: 8.0, clip_children: true,
+        bg: .Some(if selected { filled(pal, base, FILL_ON) } else { base }),
+        hover_bg: .Some(filled(pal, base, if selected { FILL_ON_HOVER } else { FILL_HOVER })),
+        pressed_bg: .Some(filled(pal, base, FILL_PRESS)),
+        border: .Some(rim), border_w: if selected || accent != .Neutral { 1.0 } else { HAIRLINE_PT },
+    })
+    v.col_ix(index, ui.Box { w: .Fill, gap: 7.0, pad: ui.Insets.xy(AW_CARD_PAD_X, 9.0), style: st }) { mut v =>
+        if key is .Some(k) { v.on_click(.AwSelectCard(k)) }
+        v.describe(ch_selection(selected), "")
+        let who: str = match card.claim {
+            .Some(claim) => claim.actor.clone(),
+            .None => match card.assignee {
+                .Some(name) => name.clone(),
+                .None => "",
+            },
+        }
+        v.row("top", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            v.text("id", aw_fit(mut v, card.id, 11.0, ui.FACE_MONO, text_w * 0.6), ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_MONO))
+            if card.priority is .Some(p) {
+                v.text("prio", "P${p}", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_MEDIUM))
+            }
+            v.space()
+            if !who.is_empty() {
+                v.text("who", aw_fit(mut v, who, 11.0, ui.FACE_REGULAR, text_w * 0.4), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+            }
+        }
+        // About three lines at this width; the full title is in the detail panel.
+        let title_chars: u64 = std.f32.max(24.0, std.f32.floor(text_w / 6.4) * 3.0).to_u64()
+        v.text("title", ch_truncate_utf8(aw_line(card.title), title_chars), aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_MEDIUM))
+        if !card.status.is_empty() {
+            v.text("status", aw_fit(mut v, card.status, 11.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_REGULAR))
+        }
+        match snap.workflow.result {
+            .Ok(wf) => match at {
+                .Some(r) => {
+                    let key: str = wf.groups[r.group].key.clone()
+                    let label: str = aw_fit(mut v, aw_group_label(key), 11.0, ui.FACE_MEDIUM, text_w - 16.0)
+                    aw_pill(mut v, "group", pal, label, aw_group_tone(key))
+                    aw_card_flow(mut v, pal, key, wf.groups[r.group].tasks[r.index], text_w)
+                },
+                .None => v.text("group", "no workflow projection", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)),
+            },
+            // Without the workflow source nothing is known about this card's task; say nothing rather than "none".
+            .Err(_) => {},
+        }
+    }
+}
+
+priv fn aw_column(
+    mut v: ui.View<BtMsg>,
+    pal: ChPalette,
+    snap: AwSnapshot,
+    col: AwColumn,
+    index: u64,
+    selected_card: Option<u64>,
+    card_keys: Vec<AwItemKey>,
+    col_w: f32,
+) {
+    let st = v.style(ui.Style {
+        bg: .Some(pane_fill(pal)), corners: .Squircle, radius: 10.0, clip_children: true,
+        border: .Some(rim_color(pal, 0.012, 0.08)), border_w: HAIRLINE_PT,
+    })
+    v.col_at("lane", index, ui.Box { w: .Fixed { pt: col_w }, h: .Fill, style: st }) { mut v =>
+        v.row("head", ui.Box {
+            w: .Fill, h: .Fixed { pt: 34.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(AW_COL_PAD + 6.0, 0.0),
+        }) { mut v =>
+            let count: str = aw_count_text(col.owner_count, col.cards.len())
+            let count_w: f32 = v.measure_text(count, ui.Font.sized(11.0, ui.FACE_REGULAR))
+            let name_w: f32 = std.f32.max(30.0, col_w - AW_COL_PAD * 2.0 - 18.0 - count_w)
+            v.text("name", aw_fit(mut v, col.lane, 11.5, ui.FACE_SEMIBOLD, name_w), ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_SEMIBOLD))
+            v.describe_heading()
+            v.text("count", count, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+            if !col.configured {
+                v.space()
+                v.text("extra", "not in summary", ch_text_style(mut v, ch_muted(pal), 10.5, ui.FACE_REGULAR))
+            }
+        }
+        v.scroll("cards", ui.Box {
+            w: .Fill, h: .Fill, gap: 6.0,
+            pad: ui.Insets { left: AW_COL_PAD, top: 0.0, right: AW_COL_PAD, bottom: AW_COL_PAD },
+        }) { mut v =>
+            match snap.cards.result {
+                .Ok(list) => {
+                    if col.cards.is_empty() {
+                        v.text("empty", "No cards", v.style(ui.Style {
+                            font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ch_muted(pal)), pad: ui.Insets.xy(6.0, 4.0),
+                        }))
+                    }
+                    for i in 0..col.cards.len() {
+                        let ci: u64 = col.cards[i]
+                        if ci < list.cards.len() {
+                            aw_card_tile(mut v, pal, snap, list.cards[ci], ci, aw_key_at(card_keys, ci), selected_card == .Some(ci), col_w)
+                        }
+                    }
+                },
+                .Err(_) => v.text("empty", "Cards not available", v.style(ui.Style {
+                    font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ch_muted(pal)), pad: ui.Insets.xy(6.0, 4.0),
+                })),
+            }
+        }
+    }
+}
+
+priv fn aw_selected_card(m: BtWinModel, snap: AwSnapshot) -> Option<u64> {
+    let .Some(id) = m.loop_selected else { return .None }
+    match snap.cards.result {
+        .Ok(list) => aw_card_index(list, id),
+        .Err(_) => .None,
+    }
+}
+
+priv fn aw_column_of_card(cols: Vec<AwColumn>, card: u64) -> Option<u64> {
+    for c in 0..cols.len() {
+        for i in 0..cols[c].cards.len() {
+            if cols[c].cards[i] == card { return .Some(c) }
+        }
+    }
+    .None
+}
+
+priv fn aw_board_window(m: BtWinModel, snap: AwSnapshot, main_w: f32) -> AwColWindow {
+    let sel_col: Option<u64> = match aw_selected_card(m, snap) {
+        .Some(card) => aw_column_of_card(m.loop_cols, card),
+        .None => .None,
+    }
+    aw_col_window(m.loop_cols.len(), main_w - AW_PAD * 2.0, sel_col)
+}
+
+/// Names the lanes that are not drawn, with the owner's count for each, so nothing is hidden without a word.
+priv fn aw_hidden_lanes_note(cols: Vec<AwColumn>, win: AwColWindow) -> str {
+    if win.count >= cols.len() { return "" }
+    let out: str = "Not shown, widen the window:"
+    for c in 0..cols.len() {
+        if c < win.first || c >= win.first + win.count {
+            out.push(" ${aw_line(cols[c].lane)} ${aw_count_text(cols[c].owner_count, cols[c].cards.len())},")
+        }
+    }
+    out[0u64..out.len() - 1u64].clone()
+}
+
+priv fn aw_board_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f32, mut v: ui.View<BtMsg>) {
+    v.col("main", ui.Box { w: .Fixed { pt: main_w }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let summary_failed: bool = snap.summary.result is .Err(_)
+        let cards_failed: bool = snap.cards.result is .Err(_)
+        if summary_failed && cards_failed {
+            let waiting: bool = !aw_has_failures(snap)
+            if waiting {
+                aw_waiting_state(m, mut v, pal, "board")
+            } else {
+                v.scroll("state", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.xy(AW_PAD + 12.0, 12.0) }) { mut v =>
+                    v.text("title", "No board to show", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+                    if snap.summary.result is .Err(f) {
+                        aw_failure_block(mut v, pal, "summary", AW_SRC_SUMMARY, snap.summary.exit, snap.summary.stderr, f)
+                    }
+                    if snap.cards.result is .Err(f) {
+                        aw_failure_block(mut v, pal, "cards", AW_SRC_CARDS, snap.cards.exit, snap.cards.stderr, f)
+                    }
+                }
+            }
+        } else {
+            let win: AwColWindow = aw_board_window(m, snap, main_w)
+            let selected_card: Option<u64> = aw_selected_card(m, snap)
+            let quiet = ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR)
+            let note_box = ui.Box { w: .Fill, pad: ui.Insets { left: AW_PAD + 2.0, top: 0.0, right: AW_PAD, bottom: AW_GAP } }
+            if snap.cards.result is .Ok(list) {
+                if list.cards.is_empty() {
+                    v.col("no_cards", note_box) { mut v => v.text("t", "This board has no cards yet.", quiet) }
+                }
+            }
+            let hidden: str = aw_hidden_lanes_note(m.loop_cols, win)
+            if !hidden.is_empty() {
+                v.col("hidden_lanes", note_box) { mut v =>
+                    v.text("t", aw_fit(mut v, hidden, 11.5, ui.FACE_REGULAR, main_w - AW_PAD * 2.0 - 4.0), quiet)
+                }
+            }
+            v.row("lanes", ui.Box {
+                w: .Fill, h: .Fill, gap: AW_GAP,
+                pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_PAD },
+            }) { mut v =>
+                for c in win.first..(win.first + win.count) {
+                    aw_column(mut v, pal, snap, m.loop_cols[c], c, selected_card, m.loop_card_keys, win.col_w)
+                }
+            }
+        }
+    }
+}
+
+// --- workflow ----------------------------------------------------------------------------------------------------
+
+priv fn aw_task_row(
+    mut v: ui.View<BtMsg>,
+    pal: ChPalette,
+    task: AwTask,
+    at: AwTaskRef,
+    key: Option<AwItemKey>,
+    selected: bool,
+    row_w: f32,
+) {
+    let text_w: f32 = std.f32.max(80.0, row_w - 24.0)
+    let base: ui.Color = card_fill(pal)
+    let st = v.style(ui.Style {
+        corners: .Squircle, radius: 8.0, clip_children: true,
+        bg: .Some(if selected { filled(pal, base, FILL_ON) } else { base }),
+        hover_bg: .Some(filled(pal, base, if selected { FILL_ON_HOVER } else { FILL_HOVER })),
+        pressed_bg: .Some(filled(pal, base, FILL_PRESS)),
+        border: .Some(if selected { ch_ink(pal).with_alpha(if pal.is_dark { 0.55 } else { 0.60 }) } else { rim_color(pal, 0.020, 0.14) }),
+        border_w: if selected { 1.0 } else { HAIRLINE_PT },
+    })
+    let quiet = ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_REGULAR)
+    let muted = ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)
+    let blocked_ink = ch_text_style(mut v, aw_tone_ink(pal, .Blocked), 11.0, ui.FACE_REGULAR)
+    v.col_ix(at.index, ui.Box { w: .Fill, gap: 7.0, pad: ui.Insets.xy(12.0, 10.0), style: st }) { mut v =>
+        if key is .Some(k) { v.on_click(.AwSelectTask(k)) }
+        v.describe(ch_selection(selected), "")
+        v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.text("id", aw_fit(mut v, task.task_id, 12.0, ui.FACE_MONO, text_w * 0.4), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MONO))
+            match task.state {
+                .Some(state) => aw_pill(mut v, "state", pal, aw_fit(mut v, state, 11.0, ui.FACE_MEDIUM, 160.0), aw_tone(state)),
+                .None => v.text("state", "no state reported", muted),
+            }
+        }
+        let facts: str = ""
+        if task.run_id is .Some(run) { facts.push("run ${aw_line(run)}") }
+        if task.contract_revision is .Some(rev) {
+            if !facts.is_empty() { facts.push(" · ") }
+            facts.push("revision ${rev}")
+        }
+        if task.board is .Some(board) {
+            if !facts.is_empty() { facts.push(" · ") }
+            facts.push("card ${aw_line(board.lane)}")
+        }
+        if !facts.is_empty() { v.text("facts", aw_fit(mut v, facts, 11.0, ui.FACE_REGULAR, text_w), muted) }
+        let kind: str = match task.next_action_kind {
+        .Some(k) => k.clone(),
+        .None => "",
+    }
+        if task.human_decision is .Some(_) {
+            // The owner's next action for a pending decision is the command of one of the choices. Printing
+            // it here would present that choice as the answer.
+            let line: str = if kind.is_empty() { "A human decision is pending." } else { "next [${aw_line(kind)}]: ${aw_kind_hint(kind)}" }
+            v.text("next", aw_fit(mut v, line, 11.0, ui.FACE_REGULAR, text_w), quiet)
+        } else if task.next_action is .Some(action) {
+            let line: str = if kind.is_empty() { "next: ${action}" } else { "next [${kind}]: ${action}" }
+            v.text("next", aw_fit(mut v, line, 11.0, ui.FACE_REGULAR, text_w), quiet)
+        } else if !kind.is_empty() {
+            v.text("next", aw_fit(mut v, "next [${kind}]", 11.0, ui.FACE_REGULAR, text_w), quiet)
+        }
+        let shown: u64 = if task.blockers.len() > 2u64 { 2u64 } else { task.blockers.len() }
+        for i in 0..shown {
+            v.text("b${i}", aw_fit(mut v, "blocker · ${task.blockers[i].message}", 11.0, ui.FACE_REGULAR, text_w), blocked_ink)
+        }
+        if task.blockers.len() > shown {
+            v.text("bmore", "+ ${task.blockers.len() - shown} more blockers", blocked_ink)
+        }
+        if task.error is .Some(error) {
+            v.text("error", aw_fit(mut v, "error · ${error}", 11.0, ui.FACE_REGULAR, text_w), blocked_ink)
+        }
+        let people: str = ""
+        if task.claim is .Some(claim) { people.push("claim ${aw_claim_text(claim)}") }
+        if !task.sessions.is_empty() {
+            if !people.is_empty() { people.push(" · ") }
+            people.push(if task.sessions.len() == 1u64 { "1 session" } else { "${task.sessions.len()} sessions" })
+        }
+        if !people.is_empty() { v.text("people", aw_fit(mut v, people, 11.0, ui.FACE_REGULAR, text_w), muted) }
+    }
+}
+
+priv fn aw_group_section(
+    mut v: ui.View<BtMsg>,
+    pal: ChPalette,
+    group: AwGroup,
+    index: u64,
+    selected: Option<AwTaskRef>,
+    keys: Vec<Vec<AwItemKey>>,
+    row_w: f32,
+) {
+    v.col_at("group", index, ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
+            ch_dot(mut v, "dot", 7.0, aw_tone_ink(pal, aw_group_tone(group.key)).with_alpha(if group.tasks.is_empty() { 0.45 } else { 1.0 }))
+            v.decorative()
+            v.text("name", aw_fit(mut v, aw_group_label(group.key), 12.5, ui.FACE_SEMIBOLD, row_w * 0.6),
+                ch_text_style(mut v, if group.tasks.is_empty() { ch_quiet(pal) } else { ch_ink(pal) }, 12.5, ui.FACE_SEMIBOLD))
+            v.describe_heading()
+            v.text("count", aw_count_text(group.owner_count, group.tasks.len()), ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+        }
+        for t in 0..group.tasks.len() {
+            let at = AwTaskRef { group: index, index: t }
+            let key: Option<AwItemKey> = if index < keys.len() { aw_key_at(keys[index], t) } else { .None }
+            aw_task_row(mut v, pal, group.tasks[t], at, key, selected == .Some(at), row_w)
+        }
+    }
+}
+
+priv fn aw_selected_task(m: BtWinModel, snap: AwSnapshot) -> Option<AwTaskRef> {
+    let .Some(id) = m.loop_selected else { return .None }
+    match snap.workflow.result {
+        .Ok(wf) => aw_task_ref(wf, id),
+        .Err(_) => .None,
+    }
+}
+
+priv fn aw_workflow_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f32, mut v: ui.View<BtMsg>) {
+    v.col("main", ui.Box { w: .Fixed { pt: main_w }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        match snap.workflow.result {
+            .Err(f) => {
+                if aw_is_not_run(f) {
+                    aw_waiting_state(m, mut v, pal, "workflow status")
+                } else {
+                    v.scroll("state", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.xy(AW_PAD + 12.0, 12.0) }) { mut v =>
+                        v.text("title", "No workflow status to show", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+                        aw_failure_block(mut v, pal, "workflow", AW_SRC_WORKFLOW, snap.workflow.exit, snap.workflow.stderr, f)
+                    }
+                }
+            },
+            .Ok(wf) => {
+                let row_w: f32 = main_w - AW_PAD * 2.0
+                let selected: Option<AwTaskRef> = aw_selected_task(m, snap)
+                v.scroll("groups", ui.Box {
+                    w: .Fill, h: .Fill, gap: 14.0,
+                    pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_PAD },
+                }) { mut v =>
+                    if !wf.unreadable_sources.is_empty() {
+                        v.col("unreadable", aw_banner_box(mut v, pal, .Attention)) { mut v =>
+                            v.text("head", "agent-loop could not read everything; this list may be incomplete.",
+                                aw_para(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_SEMIBOLD))
+                            for i in 0..wf.unreadable_sources.len() {
+                                let u = wf.unreadable_sources[i]
+                                aw_lines(mut v, "u${i}", "${u.source}: ${u.error}", aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR))
+                            }
+                        }
+                    }
+                    if wf.groups.is_empty() {
+                        v.text("no_groups", "agent-loop reported no groups.", ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+                    }
+                    for g in 0..wf.groups.len() {
+                        aw_group_section(mut v, pal, wf.groups[g], g, selected, m.loop_task_keys, row_w)
+                    }
+                }
+            },
+        }
+    }
+}
+
+// --- detail panel ------------------------------------------------------------------------------------------------
+
+priv fn aw_detail_card(mut v: ui.View<BtMsg>, pal: ChPalette, card: AwCard) {
+    aw_section(mut v, pal, "card", "Card", "agent-kanban")
+    aw_kv(mut v, pal, "lane", "Lane", card.lane)
+    aw_kv(mut v, pal, "status", "Status", if card.status.is_empty() { "none" } else { card.status.clone() })
+    aw_kv(mut v, pal, "priority", "Priority", match card.priority {
+        .Some(p) => "${p}",
+        .None => "none",
+    })
+    aw_kv(mut v, pal, "assignee", "Assignee", match card.assignee {
+        .Some(name) => name.clone(),
+        .None => "none",
+    })
+    aw_kv(mut v, pal, "claim", "Claim", match card.claim {
+        .Some(claim) => aw_claim_text(claim),
+        .None => "none",
+    })
+    aw_kv_opt(mut v, pal, "domain", "Domain", card.domain)
+    aw_kv_some(mut v, pal, "wave", "Wave", card.wave)
+    aw_kv_some(mut v, pal, "summary", "Summary", card.summary)
+    aw_kv_some(mut v, pal, "brief", "Task brief", card.task_brief)
+    aw_kv_some(mut v, pal, "next", "Next action", card.next_action)
+    aw_kv_some(mut v, pal, "validation", "Validation", card.validation)
+    aw_kv_some(mut v, pal, "handoff", "Handoff notes", card.handoff_notes)
+    if card.external_system is .Some(system) {
+        let key: str = match card.external_key {
+            .Some(k) => k.clone(),
+            .None => "",
+        }
+        aw_kv(mut v, pal, "external", "External", "${system} ${key}")
+    }
+    for i in 0..card.extension_fields.len() {
+        aw_kv(mut v, pal, "ext${i}", ch_truncate_utf8(aw_line(card.extension_fields[i].key), 24u64), card.extension_fields[i].value)
+    }
+    aw_kv_opt(mut v, pal, "created", "Created", card.created_at)
+    aw_kv_opt(mut v, pal, "updated", "Updated", card.updated_at)
+    aw_kv_some(mut v, pal, "file", "Source file", card.source_file)
+    aw_kv_some(mut v, pal, "revision", "Revision", card.revision)
+}
+
+priv fn aw_detail_findings(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, title: str, items: Vec<AwFinding>) {
+    if items.is_empty() { return }
+    aw_section(mut v, pal, key, "${title} (${items.len()})", "")
+    for i in 0..items.len() {
+        v.col("${key}${i}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            aw_lines(mut v, "msg", aw_finding_text(items[i]), aw_para(mut v, aw_tone_ink(pal, .Blocked), 11.5, ui.FACE_REGULAR))
+            if !items[i].code.is_empty() {
+                v.text("code", aw_line(items[i].code), aw_para(mut v, ch_muted(pal), 10.5, ui.FACE_MONO))
+            }
+        }
+    }
+}
+
+priv fn aw_detail_decision(mut v: ui.View<BtMsg>, pal: ChPalette, decision: AwDecision) {
+    aw_section(mut v, pal, "decision", "Decision needed", if decision.kind.is_empty() { "agent-loop" } else { "agent-loop · ${aw_line(decision.kind)}" })
+    if decision.unreadable is .Some(reason) {
+        v.col("decision_unreadable", aw_banner_box(mut v, pal, .Attention)) { mut v =>
+            v.text("head", "agent-loop reports a pending decision that this app cannot read.",
+                aw_para(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_SEMIBOLD))
+            aw_lines(mut v, "why", reason, aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR))
+        }
+    } else {
+        let brief_st = v.style(ui.Style {
+            bg: .Some(well_fill(pal, .Sheet)), corners: .Squircle, radius: 8.0, clip_children: true,
+            border: .Some(rim_color(pal, 0.012, 0.08)), border_w: HAIRLINE_PT,
+        })
+        v.col("brief", ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 10.0), style: brief_st }) { mut v =>
+            let mono = aw_para(mut v, ch_ink(pal), 11.0, ui.FACE_MONO)
+            let shown: u64 = if decision.lines.len() > AW_MAX_LINES { AW_MAX_LINES } else { decision.lines.len() }
+            v.col("lines", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                for i in 0..shown {
+                    let line: str = dm_sanitize_line_bounded(decision.lines[i], 2048u64, false)
+                    if line.trim().is_empty() {
+                        v.spacer("s${i}", .Fill, .Fixed { pt: 5.0 })
+                    } else {
+                        v.text("l${i}", line, mono)
+                    }
+                }
+                if decision.lines.len() > shown {
+                    v.text("more", "… ${decision.lines.len() - shown} more lines not shown", mono)
+                }
+            }
+        }
+        if !decision.choices.is_empty() {
+            v.text("choices_head", "Choices", ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_SEMIBOLD))
+            for i in 0..decision.choices.len() {
+                let choice = decision.choices[i]
+                v.col("choice${i}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    v.text("label", if choice.label.is_empty() { aw_line(choice.id) } else { aw_line(choice.label) },
+                        aw_para(mut v, ch_ink(pal), 12.0, ui.FACE_SEMIBOLD))
+                    if !choice.effect.is_empty() {
+                        aw_lines(mut v, "effect", choice.effect, aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
+                    }
+                }
+            }
+        }
+    }
+    v.text("read_only", AW_READ_ONLY_NOTE, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+}
+
+priv fn aw_detail_task(mut v: ui.View<BtMsg>, pal: ChPalette, group_key: str, task: AwTask) {
+    aw_section(mut v, pal, "workflow", "Workflow", "agent-loop")
+    v.row("pills", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        aw_pill(mut v, "group", pal, ch_truncate_utf8(aw_line(aw_group_label(group_key)), 40u64), aw_group_tone(group_key))
+        match task.state {
+            .Some(state) => aw_pill(mut v, "state", pal, ch_truncate_utf8(aw_line(state), 40u64), aw_tone(state)),
+            .None => v.text("state", "no state reported", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)),
+        }
+    }
+    aw_kv_opt(mut v, pal, "run", "Run", task.run_id)
+    if task.contract_revision is .Some(rev) { aw_kv(mut v, pal, "contract", "Contract", "revision ${rev}") }
+    if task.board is .Some(board) {
+        aw_kv(mut v, pal, "board", "Card seen", "${board.card_id} in ${board.lane}")
+    }
+    let kind: str = match task.next_action_kind {
+        .Some(k) => k.clone(),
+        .None => "",
+    }
+    if !kind.is_empty() {
+        aw_kv(mut v, pal, "kind", "Next action", "${kind}\n${aw_kind_hint(kind)}")
+    }
+    if task.human_decision is .None {
+        if task.next_action is .Some(action) {
+            let face: u8 = if kind == "command" || kind == "command_template" { ui.FACE_MONO } else { ui.FACE_REGULAR }
+            aw_kv(mut v, pal, "action", if kind.is_empty() { "Next action" } else { "" }, action, face)
+        }
+    }
+    if task.error is .Some(error) {
+        v.row("error", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            v.text_box("k", "Error", .Fixed { pt: AW_KEY_W }, .Hug, aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+            aw_lines(mut v, "v", error, aw_para(mut v, aw_tone_ink(pal, .Blocked), 11.5, ui.FACE_REGULAR))
+        }
+    }
+    if task.claim is .Some(claim) { aw_kv(mut v, pal, "claim", "Claim", aw_claim_text(claim)) }
+    for i in 0..task.sessions.len() {
+        aw_kv(mut v, pal, "session${i}", if i == 0u64 { "Sessions" } else { "" }, aw_session_text(task.sessions[i]))
+    }
+    if task.claim is .Some(_) || !task.sessions.is_empty() {
+        v.text("claim_note", AW_CLAIM_NOTE, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+    }
+    if task.human_decision is .Some(decision) { aw_detail_decision(mut v, pal, decision) }
+    aw_detail_findings(mut v, pal, "blocker", "Blockers", task.blockers)
+    aw_detail_findings(mut v, pal, "disagreement", "Board ≠ workflow", task.disagreements)
+}
+
+/// True when the selected task has a pending decision, which the panel gives more width.
+priv fn aw_selection_has_decision(m: BtWinModel, snap: AwSnapshot) -> bool {
+    let .Some(at) = aw_selected_task(m, snap) else { return false }
+    match snap.workflow.result {
+        .Ok(wf) => wf.groups[at.group].tasks[at.index].human_decision is .Some(_),
+        .Err(_) => false,
+    }
+}
+
+/// The right-hand panel for the selected id: the card with that id and the task with that id, each from
+/// its own owner. Joining them by id is for display only.
+priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str, detail_w: f32, mut v: ui.View<BtMsg>) {
+    let card_ix: Option<u64> = aw_selected_card(m, snap)
+    let task_at: Option<AwTaskRef> = aw_selected_task(m, snap)
+    let st = v.style(ui.Style { bg: .Some(ch_panel(pal)), clip_children: true })
+    v.row("detail", ui.Box { w: .Fixed { pt: detail_w }, h: .Fill, style: st }) { mut v =>
+        v.rect("edge", ui.Box { w: .Fixed { pt: HAIRLINE_PT }, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_line(pal, 0.9)) }) })
+        v.decorative()
+        v.col("panel", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("head", ui.Box {
+                w: .Fill, h: .Fixed { pt: 44.0 }, gap: 8.0, align: .Center,
+                pad: ui.Insets { left: AW_DETAIL_PAD, top: 0.0, right: 10.0, bottom: 0.0 },
+            }) { mut v =>
+                v.text("id", aw_fit(mut v, id, 12.5, ui.FACE_MONO, detail_w - 120.0), ch_text_style(mut v, ch_ink(pal), 12.5, ui.FACE_MONO))
+                v.describe_heading()
+                v.space()
+                draw_small_button(mut v, pal, "Close", "Close details", .AwCloseDetail)
+            }
+            ch_hairline_h(mut v, "head_line", pal, 0.9)
+            v.scroll("body", ui.Box {
+                w: .Fill, h: .Fill, gap: 9.0,
+                pad: ui.Insets { left: AW_DETAIL_PAD, top: 12.0, right: AW_DETAIL_PAD, bottom: 16.0 },
+            }) { mut v =>
+                if card_ix is .None && task_at is .None {
+                    v.text("gone", "${aw_line(id)} is not in what agent-loop reported last.", aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+                }
+                if card_ix is .Some(ci) {
+                    if snap.cards.result is .Ok(list) {
+                        v.text("title", aw_line(list.cards[ci].title), aw_para(mut v, ch_ink(pal), 14.0, ui.FACE_SEMIBOLD))
+                    }
+                }
+                // A pending decision comes first: it is what the human opened the panel for.
+                match snap.workflow.result {
+                    .Ok(wf) => match task_at {
+                        .Some(at) => aw_detail_task(mut v, pal, wf.groups[at.group].key, wf.groups[at.group].tasks[at.index]),
+                        .None => {
+                            aw_section(mut v, pal, "workflow", "Workflow", "agent-loop")
+                            v.text("no_task", "no workflow projection", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+                        },
+                    },
+                    .Err(_) => {
+                        aw_section(mut v, pal, "workflow", "Workflow", "agent-loop")
+                        v.text("no_task", "The workflow status is not available.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+                    },
+                }
+                if card_ix is .Some(ci) {
+                    if snap.cards.result is .Ok(list) { aw_detail_card(mut v, pal, list.cards[ci]) }
+                }
+            }
+        }
+    }
+}
+
+// --- entry points ------------------------------------------------------------------------------------------------
+
+priv fn aw_draw_view(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.View<BtMsg>, view: AwView) {
+    let root_key: str = if view == .Board { "aw_board" } else { "aw_workflow" }
+    let width: f32 = if std.f32.is_finite(w) && w > 0.0 { w } else { 0.0 }
+    let st = v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true })
+    v.col(root_key, ui.Box { w: .Fill, h: .Fill, style: st }) { mut v =>
+        match m.loop_snap {
+            .None => {
+                aw_draw_header(m, pal, mut v, view, "")
+                aw_state(mut v, pal, "state", "No Agent Loop project here",
+                    "No .agent-loop directory was found in the start directory or above it. Start the app inside a project, or pass --project <dir>. The terminal works as usual.")
+            },
+            .Some(snap) => {
+                let detail_w: f32 = match m.loop_selected {
+                    .Some(_) => std.f32.min(aw_detail_width(width, aw_selection_has_decision(m, snap)), std.f32.max(0.0, width - 160.0)),
+                    .None => 0.0,
+                }
+                let main_w: f32 = std.f32.max(0.0, width - detail_w)
+                let note: str = if view == .Board && !m.loop_cols.is_empty() {
+                    let win: AwColWindow = aw_board_window(m, snap, main_w)
+                    if win.count < m.loop_cols.len() {
+                        "lanes ${win.first + 1u64}–${win.first + win.count} of ${m.loop_cols.len()}"
+                    } else {
+                        ""
+                    }
+                } else {
+                    ""
+                }
+                aw_draw_header(m, pal, mut v, view, note)
+                aw_draw_banner(snap, pal, width, mut v, view)
+                v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    if view == .Board {
+                        aw_board_body(m, snap, pal, main_w, mut v)
+                    } else {
+                        aw_workflow_body(m, snap, pal, main_w, mut v)
+                    }
+                    if m.loop_selected is .Some(id) {
+                        if detail_w > 0.0 { aw_draw_detail(m, snap, pal, id, detail_w, mut v) }
+                    }
+                }
+            },
+        }
+        aw_draw_footer(m, pal, width, mut v, view)
+    }
+}
+
+/// The Kanban board: one column per lane in the owner's order, cards in the owner's order.
+priv fn aw_draw_board(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    aw_draw_view(m, pal, w, h, mut v, .Board)
+}
+
+/// The coordination view: the owner's groups in Agent Loop's declared order, one row per task.
+priv fn aw_draw_workflow(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    aw_draw_view(m, pal, w, h, mut v, .Workflow)
+}

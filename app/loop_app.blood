@@ -1,0 +1,612 @@
+namespace agent_workspace
+
+// Glue between the app and the Agent Loop data: which project is shown, the background worker that runs the
+// owner's read commands, handing its results to every window, view switching and input for the two views.
+//
+// The window thread never runs a subprocess in the event loop. It asks the worker and goes back to polling;
+// the worker posts a wake event when a snapshot is ready. Only the one-shot headless paths
+// (`--headless-mode board|workflow`, `--snapshot-json`) fetch synchronously, and they have no event loop.
+
+priv const AW_AGE_TICK_NS: u64 = 1_000_000_000u64
+priv const AW_FETCH_GIVE_UP_NS: u64 = (3u64 * AW_FETCH_TIMEOUT_MS + 10_000u64) * 1_000_000u64
+
+@derive(Copy, Eq, Show)
+priv enum AwWorker {
+    /// No worker in this run and none wanted (headless one-shot runs).
+    NotStarted,
+    /// A worker was wanted and no thread was available. Refresh is reported as unavailable.
+    Unavailable,
+    Running,
+}
+
+/// App-wide Agent Loop state, window thread only.
+priv struct AwAppState {
+    /// Project root, or `.None` when there is no Agent Loop project here.
+    priv project: Option<str> = .None,
+    /// Last snapshot, kept so that a window opened later starts with it.
+    priv snap: Option<AwSnapshot> = .None,
+    priv worker: AwWorker = .NotStarted,
+    priv want_fetch: bool = false,
+    priv in_flight: bool = false,
+    /// When the last fetch was started or finished; 0 before the first one.
+    priv last_fetch_ns: u64 = 0u64,
+    /// The trust record (`loop_trust.blood`); empty when no state directory exists.
+    priv trust_path: str = "",
+    /// Roots whose `vendor/bin/agent-loop` may run, read at start and after a trust action.
+    priv trusted_roots: Vec<str> = [],
+    /// Persistent sessions; see `persist.blood`.
+    priv ps: AwpRuntime = AwpRuntime {},
+}
+
+priv struct AwFetchReq {
+    project_root: str,
+    executable: str,
+    /// A vendored executable that exists but is not trusted, so `executable` is PATH's instead.
+    vendored_unused: Option<str>,
+    /// Windows to wake when the snapshot is ready.
+    hosts: Vec<u64>,
+}
+
+priv struct AwShared {
+    request: Option<AwFetchReq>,
+    results: Vec<AwSnapshot>,
+    shutdown: bool,
+    inline_fallback: bool,
+}
+
+priv enum AwLink {
+    None,
+    Active {
+        shared: std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>,
+        /// One token per request, so the worker sleeps until there is work.
+        wake: std.sync.Sink<u64>,
+    },
+}
+
+// --- worker ------------------------------------------------------------------------------------------------------
+
+priv fn aw_new_shared() -> std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> {
+    let boxed: Vec<AwShared> = Vec.with_capacity<AwShared>(1u64)
+    boxed.push(AwShared { request: .None, results: Vec.new<AwSnapshot>(), shutdown: false, inline_fallback: false })
+    std.sync.Shared.new_mutex<Vec<AwShared>>(move boxed)
+}
+
+priv fn aw_release_shared(move shared: std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>) {
+    std.sync.Shared.release_mutex_with<Vec<AwShared>>(move shared, |move _stb| {})
+}
+
+priv fn aw_release_link(move link: AwLink) {
+    match move link {
+        .None => {}
+        .Active { shared, wake } => {
+            std.sync.Sink.release(move wake)
+            aw_release_shared(move shared)
+        }
+    }
+}
+
+priv fn aw_worker_stopping(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>) -> bool {
+    std.sync.Shared.with_mutex<Vec<AwShared>, bool>(shared, |mut stb: Vec<AwShared>| -> bool { stb[0u64].shutdown })
+}
+
+priv fn aw_worker_is_inline(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>) -> bool {
+    std.sync.Shared.with_mutex<Vec<AwShared>, bool>(shared, |mut stb: Vec<AwShared>| -> bool { stb[0u64].inline_fallback })
+}
+
+/// Tells the worker to stop. A command that is running finishes or times out first; the ones after it are
+/// skipped.
+priv fn aw_signal_shutdown(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, wake: std.sync.Channel<u64>) {
+    std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].shutdown = true })
+    std.sync.Channel.close(wake)
+}
+
+priv fn aw_take_results(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>) -> Vec<AwSnapshot> {
+    std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwSnapshot>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwSnapshot> {
+        std.mem.replace(mut stb[0u64].results, Vec.new<AwSnapshot>())
+    })
+}
+
+/// Queues a fetch. A request that the worker has not picked up yet is replaced: only the newest matters.
+priv fn aw_send_request(link: view AwLink, move req: AwFetchReq) -> bool {
+    match link {
+        .Active { shared, wake } => {
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
+                stb[0u64].request = .Some(move req)
+            })
+            let _ = std.sync.Sink.send(wake, 1u64)
+            true
+        }
+        .None => false,
+    }
+}
+
+/// Body of the worker thread: waits for a request, runs the three owner read commands, stores the snapshot
+/// and wakes the windows. It returns at once when `fork` ran it on the caller's thread, because the caller is
+/// the window thread and must never wait for a subprocess.
+priv fn aw_worker_main(
+    parent_tid: u64,
+    move shared: std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>,
+    wake: std.sync.Channel<u64>,
+    timeout_ms: u64,
+) needs { std.sys.Process, std.sys.Clock, DmHostPostSys } {
+    if std.perf.thread_id() == parent_tid {
+        std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].inline_fallback = true })
+        aw_release_shared(move shared)
+        return
+    }
+    while !aw_worker_stopping(shared) {
+        let req: Option<AwFetchReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Option<AwFetchReq>>(shared, |mut stb: Vec<AwShared>| -> Option<AwFetchReq> {
+            std.mem.replace(mut stb[0u64].request, .None)
+        })
+        match move req {
+            .Some(r) => {
+                let summary: AwSource<AwBoardSummary> = aw_fetch_summary(r.project_root, r.executable, timeout_ms)
+                let cards: AwSource<AwCardList> = if aw_worker_stopping(shared) {
+                    aw_not_run<AwCardList>()
+                } else {
+                    aw_fetch_cards(r.project_root, r.executable, timeout_ms)
+                }
+                let workflow: AwSource<AwWorkflow> = if aw_worker_stopping(shared) {
+                    aw_not_run<AwWorkflow>()
+                } else {
+                    aw_fetch_workflow(r.project_root, r.executable, timeout_ms)
+                }
+                if aw_worker_stopping(shared) { break }
+                let snap: AwSnapshot = AwSnapshot {
+                    project_root: r.project_root.clone(),
+                    executable: r.executable.clone(),
+                    fetched_at_ns: std.sys.Clock.now(),
+                    summary,
+                    cards,
+                    workflow,
+                    vendored_unused: r.vendored_unused.clone(),
+                }
+                std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
+                    stb[0u64].results.push(move snap)
+                })
+                let hi: u64 = 0u64
+                while hi < r.hosts.len() {
+                    let _ = dm_wake_ui(r.hosts[hi])
+                    hi += 1u64
+                }
+            }
+            .None => {
+                let _ = std.sync.Channel.recv(wake) catch { std.sync.ChannelClosed { .. } => break }
+            }
+        }
+    }
+    aw_release_shared(move shared)
+}
+
+// --- app state ---------------------------------------------------------------------------------------------------
+
+priv fn aw_any_view_open(app: BtApp) -> bool {
+    let wi: u64 = 0u64
+    while wi < app.wins.len() {
+        if !(app.wins[wi].model.view is AwView.Terminal) { return true }
+        wi += 1u64
+    }
+    false
+}
+
+priv fn aw_refresh_period_ns(cfg: BtConfig) -> u64 {
+    cfg.loop_refresh_secs.saturating_mul(1_000_000_000u64)
+}
+
+/// Asks for a fetch. It starts at the next `aw_pump`; returns false when there is no project to read.
+priv fn aw_request_refresh(mut app: BtApp) -> bool {
+    if app.aw.project is .None { return false }
+    app.aw.want_fetch = true
+    true
+}
+
+/// The snapshot a new window starts with, and whether refresh works in this run.
+priv fn aw_init_window_model(app: BtApp, mut m: BtWinModel) {
+    let snap: Option<AwSnapshot> = match app.aw.snap {
+        .Some(s) => .Some(s.clone()),
+        .None => match app.aw.project {
+            .Some(root) => .Some(aw_snapshot_not_run(root, "")),
+            .None => .None,
+        },
+    }
+    aw_set_snapshot(mut m, move snap)
+    m.loop_refreshing = app.aw.in_flight
+    m.loop_refresh_off = app.aw.worker is AwWorker.Unavailable
+}
+
+/// Hands a finished snapshot to every window and marks each for a redraw.
+priv fn aw_apply_snapshot(mut app: BtApp, move snap: AwSnapshot, now_ns: u64) {
+    let wi: u64 = 0u64
+    while wi < app.wins.len() {
+        aw_set_snapshot(mut app.wins[wi].model, .Some(snap.clone()))
+        app.wins[wi].model.loop_refreshing = false
+        app.wins[wi].model.loop_now_ns = now_ns
+        wi += 1u64
+    }
+    app.aw.snap = .Some(move snap)
+    app.aw.in_flight = false
+    app.aw.last_fetch_ns = now_ns
+}
+
+priv fn aw_mark_refreshing(mut app: BtApp, on: bool) {
+    let wi: u64 = 0u64
+    while wi < app.wins.len() {
+        if app.wins[wi].model.loop_refreshing != on {
+            app.wins[wi].model.loop_refreshing = on
+            app.wins[wi].model.dirty = true
+        }
+        wi += 1u64
+    }
+}
+
+priv fn aw_mark_refresh_off(mut app: BtApp) {
+    app.aw.worker = .Unavailable
+    let wi: u64 = 0u64
+    while wi < app.wins.len() {
+        if !app.wins[wi].model.loop_refresh_off {
+            app.wins[wi].model.loop_refresh_off = true
+            app.wins[wi].model.dirty = true
+        }
+        wi += 1u64
+    }
+}
+
+priv fn aw_periodic_due(app: BtApp, now_ns: u64) -> bool {
+    let period: u64 = aw_refresh_period_ns(app.cfg)
+    period > 0u64 && (app.aw.project is .Some(_)) && (app.aw.worker is AwWorker.Running) && !app.aw.in_flight
+        && aw_any_view_open(app)
+        && (app.aw.last_fetch_ns == 0u64 || dm_elapsed_ns(app.aw.last_fetch_ns, now_ns) >= period)
+}
+
+/// When the event loop has to wake for Agent Loop work even without input: a waiting request, the next
+/// periodic refresh, or the next change of the "fetched … ago" text.
+priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
+    if app.aw.want_fetch && !app.aw.in_flight { return .Some(now_ns) }
+    if !aw_any_view_open(app) { return .None }
+    let next: Option<u64> = .None
+    let period: u64 = aw_refresh_period_ns(app.cfg)
+    if period > 0u64 && (app.aw.project is .Some(_)) && (app.aw.worker is AwWorker.Running) && !app.aw.in_flight {
+        next = .Some(if app.aw.last_fetch_ns == 0u64 { now_ns } else { app.aw.last_fetch_ns.saturating_add(period) })
+    }
+    let wi: u64 = 0u64
+    while wi < app.wins.len() {
+        if !(app.wins[wi].model.view is AwView.Terminal) && aw_model_has_age(app.wins[wi].model) {
+            let tick: u64 = app.wins[wi].model.loop_now_ns.saturating_add(AW_AGE_TICK_NS)
+            next = match next {
+                .Some(n) => .Some(if tick < n { tick } else { n }),
+                .None => .Some(tick),
+            }
+        }
+        wi += 1u64
+    }
+    next
+}
+
+priv fn aw_model_has_age(m: BtWinModel) -> bool {
+    match m.loop_snap {
+        .Some(s) => s.fetched_at_ns != 0u64,
+        .None => false,
+    }
+}
+
+priv fn aw_host_handles(app: BtApp) -> Vec<u64> needs { ui.WindowHost } {
+    let handles: Vec<u64> = Vec.with_capacity<u64>(app.wins.len())
+    let wi: u64 = 0u64
+    while wi < app.wins.len() {
+        let h: u64 = app.wins[wi].sh.host_handle()
+        if h != 0u64 { handles.push(h) }
+        wi += 1u64
+    }
+    handles
+}
+
+/// Takes finished snapshots from the worker. Returns true when one was applied.
+priv fn aw_drain_results(mut app: BtApp, link: view AwLink, now_ns: u64) -> bool {
+    let results: Vec<AwSnapshot> = match link {
+        .Active { shared, .. } => aw_take_results(shared),
+        .None => Vec.new<AwSnapshot>(),
+    }
+    let last: Option<AwSnapshot> = .None
+    for snap in move results {
+        last = .Some(move snap)
+    }
+    match move last {
+        .Some(snap) => {
+            aw_apply_snapshot(mut app, move snap, now_ns)
+            true
+        }
+        .None => false,
+    }
+}
+
+/// One step of Agent Loop work on the window thread; nothing here blocks. Applies finished snapshots, starts
+/// a fetch when one was asked for or the refresh interval has passed, and keeps the age text current.
+priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.WindowHost, std.sys.Fs } {
+    let _ = aw_drain_results(mut app, link, now_ns)
+    // Three commands with a timeout each bound a fetch. A request that is still open long after that will
+    // never be answered, so stop showing it as in progress.
+    if app.aw.in_flight && dm_elapsed_ns(app.aw.last_fetch_ns, now_ns) > AW_FETCH_GIVE_UP_NS {
+        app.aw.in_flight = false
+        aw_mark_refreshing(mut app, false)
+        aw_mark_refresh_off(mut app)
+    }
+    if aw_periodic_due(app, now_ns) {
+        app.aw.want_fetch = true
+    }
+    if app.aw.want_fetch && !app.aw.in_flight {
+        app.aw.want_fetch = false
+        if app.aw.project is .Some(root) {
+            let trusted: bool = awtr_is_trusted(app.aw.trusted_roots.view_of(), root)
+            let req: AwFetchReq = AwFetchReq {
+                project_root: root.clone(),
+                executable: aw_resolve_executable(app.cfg.agent_loop_bin, root, trusted),
+                vendored_unused: aw_unused_vendored(app.cfg.agent_loop_bin, root, trusted),
+                hosts: aw_host_handles(app),
+            }
+            if aw_send_request(link, move req) {
+                app.aw.in_flight = true
+                app.aw.last_fetch_ns = now_ns
+                aw_mark_refreshing(mut app, true)
+            } else {
+                aw_mark_refresh_off(mut app)
+            }
+        }
+    }
+    let wi: u64 = 0u64
+    while wi < app.wins.len() {
+        if !(app.wins[wi].model.view is AwView.Terminal) && aw_model_has_age(app.wins[wi].model)
+            && dm_elapsed_ns(app.wins[wi].model.loop_now_ns, now_ns) >= AW_AGE_TICK_NS
+        {
+            app.wins[wi].model.loop_now_ns = now_ns
+            app.wins[wi].model.dirty = true
+        }
+        wi += 1u64
+    }
+}
+
+// --- views -------------------------------------------------------------------------------------------------------
+
+/// How an action behaves while a Board or Workflow view covers the terminal.
+@derive(Copy, Eq, Show)
+priv enum AwActionScope {
+    /// Works the same in every view.
+    Global,
+    /// Changes tabs or splits, so the terminal is shown first.
+    ShowsTerminal,
+    /// Acts on the focused pane, which is hidden: ignored.
+    PaneOnly,
+}
+
+priv fn aw_action_scope(action: BtAction) -> AwActionScope {
+    match action {
+        .Unbound | .CloseWindow | .QuitApp | .NewWindow | .ToggleQuickTerminal | .OpenSettings | .OpenPalette
+        | .FontIncrease | .FontDecrease | .FontReset | .ReloadConfig
+        | .ShowTerminal | .ShowBoard | .ShowWorkflow | .RefreshLoopData => .Global,
+        .NewTab | .NextTab | .PrevTab | .SelectTab(_) | .MoveTabLeft | .MoveTabRight | .SplitRight | .SplitDown => .ShowsTerminal,
+        .CloseTab | .ClosePane | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .EqualizeSplits | .ToggleZoom
+        | .ResizeLeft | .ResizeRight | .ResizeUp | .ResizeDown | .OpenFind | .Copy | .Paste
+        | .JumpPrevPrompt | .JumpNextPrompt | .ClearScrollback | .SendText(_) => .PaneOnly,
+    }
+}
+
+/// Switches what a window shows under the bar. Opening a Board or Workflow view asks for fresh data.
+priv fn aw_show_view(
+    mut app: BtApp,
+    win_id: u64,
+    view: AwView,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if app.wins[wi].model.view == view { return }
+    bt_clear_win_pointer_state(mut app.wins[wi])
+    app.wins[wi].model.view = view
+    app.wins[wi].model.loop_now_ns = now_ns
+    app.wins[wi].ime_has_state = false
+    app.wins[wi].model.dirty = true
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+    if !(view is AwView.Terminal) {
+        let _ = aw_request_refresh(mut app)
+    }
+}
+
+/// Reads the trust record at start. Nothing is written here; a missing or broken record only means that no
+/// project is trusted yet.
+priv fn aw_trust_init(mut app: BtApp) needs { std.sys.Env, std.sys.Fs } {
+    app.aw.trust_path = awtr_path(std.sys.Env.var_non_empty("XDG_STATE_HOME"), app.home) ?? ""
+    app.aw.trusted_roots = awtr_load(app.aw.trust_path)
+}
+
+/// Runs the Trust action: records the project as trusted and fetches with its vendored executable. Failures
+/// are said in a toast; silent success would be as wrong here as silent failure.
+priv fn aw_exec_trust(mut app: BtApp, win_id: u64, now_ns: u64) needs { std.sys.Fs } {
+    let .Some(root) = app.aw.project else {
+        bt_set_toast(mut app, win_id, "No Agent Loop project here", now_ns)
+        return
+    }
+    if app.aw.trust_path.is_empty() {
+        bt_set_toast(mut app, win_id, "Could not record the trust: no state directory", now_ns)
+        return
+    }
+    if !awtr_add(app.aw.trust_path, root) {
+        bt_set_toast(mut app, win_id, "Could not write ${app.aw.trust_path}", now_ns)
+        return
+    }
+    app.aw.trusted_roots = awtr_load(app.aw.trust_path)
+    let _ = aw_request_refresh(mut app)
+}
+
+/// Runs the Refresh command and says why when it cannot do anything.
+priv fn aw_exec_refresh(mut app: BtApp, win_id: u64, now_ns: u64) {
+    if !aw_request_refresh(mut app) {
+        bt_set_toast(mut app, win_id, "No Agent Loop project here", now_ns)
+    } else if app.aw.worker is AwWorker.Unavailable {
+        bt_set_toast(mut app, win_id, "Refresh is unavailable in this run", now_ns)
+    }
+}
+
+/// Applies one of the view messages from the scene.
+priv fn aw_handle_view_msg(
+    mut app: BtApp,
+    win_id: u64,
+    msg: BtMsg,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Fs, std.Log } {
+    if msg is .SetView(view) {
+        aw_show_view(mut app, win_id, view, mux, now_ns)
+        return
+    }
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    aw_apply_msg(mut app.wins[wi].model, msg)
+    if app.wins[wi].model.loop_refresh_requested {
+        app.wins[wi].model.loop_refresh_requested = false
+        aw_exec_refresh(mut app, win_id, now_ns)
+    }
+    if app.wins[wi].model.loop_trust_requested {
+        app.wins[wi].model.loop_trust_requested = false
+        aw_exec_trust(mut app, win_id, now_ns)
+    }
+}
+
+/// Input while a Board or Workflow view is shown, after the keymap had its turn. Pointer and scroll go to the
+/// scene. Esc closes the detail panel, then returns to the terminal. Every other key ends here: the terminal
+/// pane behind the view must not receive what is typed over a board.
+priv fn aw_handle_view_event(
+    mut app: BtApp,
+    win_id: u64,
+    ev: ui.engine.HostEvent,
+    mux: view BtMux,
+    now_ns: u64,
+) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
+    if ev.kind == ui.engine.EV_MODS {
+        bt_sync_tracker_mods(mut app.wins[wi].tracker, ev, app.platform)
+        return false
+    }
+    if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
+        let px: f32 = ev.a.to_f32() / 16.0
+        let py: f32 = ev.b.to_f32() / 16.0
+        app.wins[wi].has_ptr = true
+        app.wins[wi].pointer_x = px
+        app.wins[wi].pointer_y = py
+        if bt_scene_input(mut app.wins[wi], ev, px, py) {
+            app.wins[wi].model.dirty = true
+            bt_drain_win_msgs(mut app, win_id, mux, now_ns)
+        }
+        return true
+    }
+    if ev.kind == ui.engine.EV_SCROLL {
+        let px: f32 = app.wins[wi].pointer_x
+        let py: f32 = app.wins[wi].pointer_y
+        if bt_scene_input(mut app.wins[wi], ev, px, py) {
+            app.wins[wi].model.dirty = true
+            bt_drain_win_msgs(mut app, win_id, mux, now_ns)
+        }
+        return true
+    }
+    if ev.kind == ui.engine.EV_KEY {
+        if ev.a == ui.engine.HOST_KEY_ESCAPE {
+            if (ev.mods & ui.engine.MOD_REPEAT) != 0u32 { return true }
+            if app.wins[wi].model.loop_selected is .Some(_) {
+                aw_handle_view_msg(mut app, win_id, BtMsg.AwCloseDetail, mux, now_ns)
+            } else {
+                aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns)
+            }
+            return true
+        }
+        // Tab, Enter and Space move and press the scene's keyboard focus.
+        let px: f32 = app.wins[wi].pointer_x
+        let py: f32 = app.wins[wi].pointer_y
+        if bt_scene_input(mut app.wins[wi], ev, px, py) {
+            app.wins[wi].model.dirty = true
+            bt_drain_win_msgs(mut app, win_id, mux, now_ns)
+        }
+        return true
+    }
+    ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
+}
+
+// --- one-shot runs -----------------------------------------------------------------------------------------------
+
+/// `--headless-mode board|workflow`: one synchronous read, then the view is drawn. There is no event loop on
+/// this path, so nothing else can be kept waiting.
+priv fn aw_headless_show(
+    mut app: BtApp,
+    win_id: u64,
+    view: AwView,
+    now_ns: u64,
+) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if app.aw.project is .Some(root) {
+        let trusted: bool = awtr_is_trusted(app.aw.trusted_roots.view_of(), root)
+        let exe: str = aw_resolve_executable(app.cfg.agent_loop_bin, root, trusted)
+        let unused: Option<str> = aw_unused_vendored(app.cfg.agent_loop_bin, root, trusted)
+        let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS)
+        let at: u64 = snap.fetched_at_ns
+        aw_apply_snapshot(mut app, move snap, at)
+    }
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        // The picture is of a project's board or workflow, so the bar names the project, not the demo pane.
+        if app.aw.project is .Some(root) {
+            let active: u64 = app.wins[wi].model.ws.active
+            let _ = ly_rename_tab(mut app.wins[wi].model.ws, active, .Some(aw_project_title(root)))
+        }
+        app.wins[wi].model.view = view
+        app.wins[wi].model.dirty = true
+    }
+}
+
+/// The name of the project directory, as the bar shows it.
+priv fn aw_project_title(root: str) -> str {
+    bt_short_cwd(root, "")
+}
+
+/// `--snapshot-json <path>`: reads the project once and writes the decoded snapshot. Exit 0 also when a
+/// source failed, because the failure is in the document; 1 when there is no project or the file cannot be
+/// written.
+priv fn aw_run_snapshot_json(parsed: DmArgs, out_path: str) -> u8
+    needs { BtConsoleHost, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio }
+{
+    let start_dir: str = match parsed.cwd {
+        .Some(d) => d.clone(),
+        .None => "",
+    }
+    let .Some(root) = aw_project_root(parsed.project, start_dir) else {
+        bt_write_fatal_stderr("agent-workspace: no Agent Loop project here: no .agent-loop directory in the working directory or above it, and no --project\n")
+        return 1u8
+    }
+    let cfg_path: str = match parsed.config_path {
+        .Some(p) => p.clone(),
+        .None => match cio_default_config_path() {
+            .Some(p) => p,
+            .None => "",
+        },
+    }
+    let config_bin: str = if cfg_path.is_empty() {
+        ""
+    } else {
+        let (cfg, _) = cio_load(cfg_path)
+        cfg.agent_loop_bin.clone()
+    }
+    let home: str = std.sys.Env.var_non_empty("HOME") ?? (std.sys.Env.var_non_empty("USERPROFILE") ?? "")
+    let trust_path: str = awtr_path(std.sys.Env.var_non_empty("XDG_STATE_HOME"), home) ?? ""
+    let trusted: bool = awtr_is_trusted(awtr_load(trust_path).view_of(), root)
+    let exe: str = aw_resolve_executable(config_bin, root, trusted)
+    let unused: Option<str> = aw_unused_vendored(config_bin, root, trusted)
+    let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS)
+    let json: str = aw_snapshot_json(snap)
+    if out_path == "-" {
+        return if dm_write_stdout(json) { 0u8 } else { 1u8 }
+    }
+    let wrote: bool = try {
+        std.sys.Fs.write_atomic(out_path, json)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+    if !wrote {
+        bt_write_fatal_stderr("agent-workspace: could not write ${out_path}\n")
+        return 1u8
+    }
+    0u8
+}

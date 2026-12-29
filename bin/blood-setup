@@ -1,0 +1,216 @@
+#!/usr/bin/env bash
+# Prepare this checkout for building the native app. Safe to rerun: every step first checks
+# whether its result is already in place, and every download is checked against blood-pins.env.
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: bin/blood-setup [--system-deps]
+
+  1. Installs the pinned Blood compiler into ~/.blood (linux x86_64 only).
+  2. Copies pkg/ from the pinned Blood commit.
+
+  --system-deps  Also install, with apt and sudo, the C compiler, the UI development packages,
+                 a software Vulkan driver and a font, tmux and what the acceptance checks
+                 need to open a window without a screen, and wgpu-native into /usr/local.
+
+Pins are in blood-pins.env. Downloads and the Blood source are kept in
+$BLOOD_SETUP_CACHE (default: ~/.cache/agent-workspace).
+USAGE
+}
+
+system_deps=0
+for arg in "$@"; do
+    case "$arg" in
+        --system-deps) system_deps=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "blood-setup: unknown option: $arg" >&2; usage >&2; exit 2 ;;
+    esac
+done
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# shellcheck source=../blood-pins.env
+source "$root/blood-pins.env"
+
+cache=${BLOOD_SETUP_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-workspace}
+blood_git=$cache/blood.git
+downloads=$cache/downloads
+# Only for trying this script without touching the system. pkg/ui looks in /usr/local.
+prefix=${BLOOD_SETUP_PREFIX:-/usr/local}
+
+say() { printf 'blood-setup: %s\n' "$*"; }
+die() { printf 'blood-setup: error: %s\n' "$*" >&2; exit 1; }
+
+sudo_cmd=()
+if [ "$(id -u)" != 0 ]; then sudo_cmd=(sudo); fi
+
+tmp=$(mktemp -d)
+stage=""
+cleanup() { rm -rf "$tmp" ${stage:+"$stage"}; }
+trap cleanup EXIT
+
+sha256_of() { sha256sum "$1" | cut -d' ' -f1; }
+
+# download URL FILE SHA256: leaves a verified FILE, reusing one that is already there and correct.
+download() {
+    local url=$1 file=$2 want=$3 got
+    if [ -f "$file" ] && [ "$(sha256_of "$file")" = "$want" ]; then
+        say "using verified download $file"
+        return
+    fi
+    mkdir -p "$(dirname "$file")"
+    say "downloading $url"
+    curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$file.part" "$url"
+    got=$(sha256_of "$file.part")
+    if [ "$got" != "$want" ]; then
+        rm -f "$file.part"
+        die "checksum mismatch for $url: got $got, pinned $want"
+    fi
+    mv -f "$file.part" "$file"
+}
+
+# A bare, shallow repository that holds exactly the pinned commit. Git checks the content
+# against the commit id, so nothing read from it needs a second checksum.
+fetch_blood_source() {
+    if git -C "$blood_git" cat-file -e "$BLOOD_COMMIT^{commit}" 2>/dev/null; then
+        return
+    fi
+    say "fetching anomalyco/blood at $BLOOD_COMMIT"
+    rm -rf "$blood_git"
+    git init -q --bare "$blood_git"
+    git -C "$blood_git" fetch -q --depth 1 https://github.com/anomalyco/blood.git "$BLOOD_COMMIT"
+    git -C "$blood_git" cat-file -e "$BLOOD_COMMIT^{commit}" || die "fetch did not deliver $BLOOD_COMMIT"
+}
+
+check_workspace_pin() {
+    grep -Eq "^[[:space:]]*toolchain:[[:space:]]*\"$BLOOD_VERSION\"" "$root/workspace.blood" \
+        || die "workspace.blood does not pin toolchain \"$BLOOD_VERSION\", the version in blood-pins.env"
+}
+
+install_toolchain() {
+    local blood_home=$HOME/.blood
+    local dir=$blood_home/toolchains/v$BLOOD_VERSION
+    local recorded=""
+    if [ -e "$dir" ]; then
+        # Blood's installer records the digest of the archive it unpacked.
+        if [ -f "$dir/.archive-sha256" ]; then recorded=$(cat "$dir/.archive-sha256"); fi
+        [ "$recorded" = "$BLOOD_TARBALL_SHA256" ] || die "$dir was not installed from the pinned archive \
+(recorded digest: ${recorded:-none}, pinned: $BLOOD_TARBALL_SHA256). Move it away and rerun."
+        say "Blood $BLOOD_VERSION is installed from the pinned archive ($dir)"
+        case ":$PATH:" in
+            *":$blood_home/bin:"*) ;;
+            *) say "add $blood_home/bin to PATH to run blood" ;;
+        esac
+    else
+        [ "$(uname -sm)" = "Linux x86_64" ] \
+            || die "only the linux x86_64 Blood archive is pinned; this host is $(uname -sm)"
+        local name=blood-$BLOOD_VERSION-linux-x86_64.tar.gz
+        download "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$name" \
+            "$downloads/$name" "$BLOOD_TARBALL_SHA256"
+        fetch_blood_source
+        git -C "$blood_git" show "$BLOOD_COMMIT:tools/install/install.sh" > "$tmp/install.sh"
+        # The installer verifies the archive against this file again before it unpacks anything.
+        printf '%s  %s\n' "$BLOOD_TARBALL_SHA256" "$name" > "$tmp/SHA256SUMS.txt"
+        local keep_default=()
+        if [ -e "$blood_home/bin/blood" ]; then
+            # Another version is the default here. `blood` picks the version from workspace.blood anyway.
+            keep_default=(--no-default)
+        fi
+        sh "$tmp/install.sh" --root "$blood_home" --version "$BLOOD_VERSION" \
+            --archive "$downloads/$name" --checksums "$tmp/SHA256SUMS.txt" "${keep_default[@]}"
+        [ "$(cat "$dir/.archive-sha256")" = "$BLOOD_TARBALL_SHA256" ] \
+            || die "$dir does not record the pinned archive digest after installing"
+    fi
+    local version
+    version=$("$dir/blood" --version | head -n 1)
+    case "$version" in
+        "blood $BLOOD_VERSION"|"blood $BLOOD_VERSION "*) ;;
+        *) die "$dir/blood reports '$version', expected blood $BLOOD_VERSION" ;;
+    esac
+}
+
+populate_pkg() {
+    local have=""
+    if [ -f "$root/pkg/.blood-commit" ]; then have=$(cat "$root/pkg/.blood-commit"); fi
+    if [ "$have" = "$BLOOD_COMMIT" ]; then
+        say "pkg/ is already at Blood $BLOOD_COMMIT"
+        return
+    fi
+    fetch_blood_source
+    # Build the new tree next to pkg/ so that the swap is two renames on one filesystem.
+    stage=$(mktemp -d "$root/.pkg-staging.XXXXXX")
+    git -C "$blood_git" archive "$BLOOD_COMMIT" pkg | tar -x -C "$stage"
+    printf '%s\n' "$BLOOD_COMMIT" > "$stage/pkg/.blood-commit"
+    if [ -e "$root/pkg" ] || [ -L "$root/pkg" ]; then
+        mv "$root/pkg" "$stage/old"
+    fi
+    mv "$stage/pkg" "$root/pkg"
+    rm -rf "$stage"
+    stage=""
+    say "pkg/ replaced with Blood $BLOOD_COMMIT (was: ${have:-unknown})"
+}
+
+install_apt_packages() {
+    local wanted=(
+        "$BLOOD_CC" "lld-${BLOOD_CC#clang-}"
+        libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev
+        libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libdbus-1-dev
+        # Headless rendering: a software Vulkan driver (lavapipe), the loader and one font.
+        mesa-vulkan-drivers libvulkan1 fonts-dejavu-core
+        # Persistent sessions, and their acceptance checks, which open a real window on a private X server.
+        tmux xvfb xdotool imagemagick
+    )
+    command -v unzip >/dev/null || wanted+=(unzip)
+    local missing=() p
+    for p in "${wanted[@]}"; do
+        dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'install ok installed' || missing+=("$p")
+    done
+    if [ "${#missing[@]}" -eq 0 ]; then
+        say "apt packages are already installed"
+        return
+    fi
+    say "installing apt packages: ${missing[*]}"
+    "${sudo_cmd[@]}" apt-get update -qq
+    "${sudo_cmd[@]}" apt-get install -y -qq --no-install-recommends "${missing[@]}"
+}
+
+# install_file MODE SOURCE TARGET: the target appears complete or not at all.
+install_file() {
+    "${sudo_cmd[@]}" install -m "$1" "$2" "$3.blood-setup-new"
+    "${sudo_cmd[@]}" mv -f "$3.blood-setup-new" "$3"
+}
+
+install_wgpu_native() {
+    local stamp=$prefix/share/agent-workspace/wgpu-native-zip.sha256
+    local so=$prefix/lib/libwgpu_native.so
+    if [ -f "$so" ] && [ ! -L "$so" ] && [ -f "$prefix/include/webgpu/webgpu.h" ] \
+        && [ -f "$prefix/include/webgpu/wgpu.h" ] \
+        && [ "$(cat "$stamp" 2>/dev/null)" = "$WGPU_NATIVE_ZIP_SHA256" ]; then
+        say "wgpu-native $WGPU_NATIVE_TAG is already installed in $prefix"
+        return
+    fi
+    local zip=$downloads/wgpu-native-$WGPU_NATIVE_TAG-linux-x86_64.zip
+    download "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU_NATIVE_TAG/wgpu-linux-x86_64-release.zip" \
+        "$zip" "$WGPU_NATIVE_ZIP_SHA256"
+    mkdir "$tmp/wgpu"
+    unzip -q "$zip" -d "$tmp/wgpu"
+    [ "$(cat "$tmp/wgpu/wgpu-native-meta/wgpu-native-git-tag")" = "$WGPU_NATIVE_TAG" ] \
+        || die "the wgpu-native archive does not say it is $WGPU_NATIVE_TAG"
+    "${sudo_cmd[@]}" install -d "$prefix/include/webgpu" "$prefix/lib" "$(dirname "$stamp")"
+    install_file 0644 "$tmp/wgpu/include/webgpu/webgpu.h" "$prefix/include/webgpu/webgpu.h"
+    install_file 0644 "$tmp/wgpu/include/webgpu/wgpu.h" "$prefix/include/webgpu/wgpu.h"
+    # Only the shared library: without the .a next to it the link cannot quietly become static.
+    install_file 0755 "$tmp/wgpu/lib/libwgpu_native.so" "$so"
+    printf '%s\n' "$WGPU_NATIVE_ZIP_SHA256" > "$tmp/wgpu.stamp"
+    install_file 0644 "$tmp/wgpu.stamp" "$stamp"
+    say "installed wgpu-native $WGPU_NATIVE_TAG into $prefix (headers and libwgpu_native.so)"
+}
+
+check_workspace_pin
+if [ "$system_deps" -eq 1 ]; then
+    install_apt_packages
+    install_wgpu_native
+fi
+install_toolchain
+populate_pkg
+say "done. Build with: blood build --dev agent_workspace.main -o build/agent-workspace"

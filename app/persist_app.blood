@@ -1,0 +1,540 @@
+namespace agent_workspace
+
+// Persistent sessions in the app: when panes run under tmux, what closing a pane, a window or the app does to
+// the sessions, saving the layout and rebuilding it at the next start. Formats and tmux calls are in
+// `persist.blood`.
+
+/// Decides at start whether this run persists its sessions and where its state file is. When persistence was
+/// asked for and cannot be had, the reason is kept as a notice for the first window.
+priv fn awp_start(mut app: BtApp, parsed: DmArgs) needs { std.sys.Env, std.sys.Fs } {
+    let wanted: bool = parsed.persist ?? app.cfg.persist_sessions
+    if !wanted || app.is_demo || app.is_headless {
+        return
+    }
+    if !(std.os.target() is .Linux | .MacOs) {
+        app.aw.ps.notice = "Sessions are not persistent: not supported on this system"
+        return
+    }
+    if !app.initial_cmd.is_empty() {
+        app.aw.ps.notice = "Sessions are not persistent in a --cmd run"
+        return
+    }
+    let .Some(tmux) = awp_find_tmux(std.sys.Env.var("PATH") ?? "") else {
+        app.aw.ps.notice = "Sessions are not persistent: tmux was not found"
+        return
+    }
+    let socket: str = match std.sys.Env.var_non_empty(AWP_SOCKET_ENV) {
+        .Some(name) => {
+            if !awp_valid_session(name) {
+                app.aw.ps.notice = "Sessions are not persistent: bad ${AWP_SOCKET_ENV}"
+                return
+            }
+            name
+        },
+        .None => AWP_DEFAULT_SOCKET.clone(),
+    }
+    let root: str = match app.aw.project {
+        .Some(p) => p.clone(),
+        .None => aw_absolute(app.initial_cwd),
+    }
+    let .Some(dir) = awp_state_dir(std.sys.Env.var_non_empty("XDG_STATE_HOME"), app.home) else {
+        app.aw.ps.notice = "Sessions are not persistent: no home directory"
+        return
+    }
+    app.aw.ps.is_project = app.aw.project is .Some(_)
+    app.aw.ps.state_path = std.path.join(dir, awp_state_file_name(root, app.aw.ps.is_project))
+    app.aw.ps.root = root
+    app.aw.ps.tmux = tmux
+    app.aw.ps.socket = socket
+    app.aw.ps.enabled = true
+}
+
+/// Whether a pane opened in this window runs under tmux. The drop-down quick terminal does not: it is one
+/// throwaway shell and is not part of the layout.
+priv fn awp_pane_persists(app: BtApp, m: BtWinModel) -> bool {
+    app.aw.ps.enabled && !app.is_demo && !m.is_quick
+}
+
+priv fn awp_mark_dirty(mut ps: AwpRuntime, now_ns: u64) {
+    if ps.enabled {
+        // The save waits until the layout has been still for a second, so each change restarts the pause.
+        ps.dirty_since_ns = if now_ns == 0u64 { 1u64 } else { now_ns }
+    }
+}
+
+/// How many windows the next save would write: the open standard windows and the parked ones. The quick
+/// terminal is not part of the layout.
+priv fn awp_saved_window_count(app: BtApp) -> u64 {
+    let n: u64 = app.aw.ps.parked.len()
+    let wi: u64 = 0u64
+    while wi < app.wins.len() {
+        if !app.wins[wi].model.is_quick {
+            n += 1u64
+        }
+        wi += 1u64
+    }
+    n
+}
+
+priv fn awp_next_deadline_ns(ps: AwpRuntime) -> Option<u64> {
+    if !ps.enabled {
+        return .None
+    }
+    if ps.kill_queue.len() > 0u64 {
+        return .Some(0u64)
+    }
+    if ps.dirty_since_ns != 0u64 {
+        return .Some(ps.dirty_since_ns.saturating_add(AWP_SAVE_DEBOUNCE_NS))
+    }
+    .None
+}
+
+/// The user closed this pane, so its session ends too. The tmux call is made by the next `awp_tick`.
+priv fn awp_end_session(mut ps: AwpRuntime, session: str) {
+    if ps.enabled && !session.is_empty() {
+        ps.kill_queue.push(session.clone())
+    }
+}
+
+/// Drops the session id of a pane whose client left by itself, so that closing the pane ends nothing.
+priv fn awp_forget_session(mut app: BtApp, win_id: u64, pane_id: PaneId) {
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) is .Some(pi) {
+            app.wins[wi].model.panes[pi].session = ""
+        }
+    }
+}
+
+/// Closing this window only detaches: it is the last standard window, or the app is quitting. Closing one
+/// window of several ends its sessions instead, because nothing would bring them back.
+priv fn awp_window_detaches(app: BtApp, wi: u64) -> bool {
+    if !app.aw.ps.enabled || app.wins[wi].model.is_quick {
+        return false
+    }
+    if app.quitting {
+        return true
+    }
+    let i: u64 = 0u64
+    while i < app.wins.len() {
+        if i != wi && !app.wins[i].model.is_quick {
+            return false
+        }
+        i += 1u64
+    }
+    true
+}
+
+/// Running panes that closing the window would really end: those without a session.
+priv fn awp_count_ending_in_win(m: BtWinModel) -> u64 {
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < m.panes.len() {
+        if m.panes[i].running && m.panes[i].session.is_empty() {
+            count += 1u64
+        }
+        i += 1u64
+    }
+    count
+}
+
+priv fn awp_count_ending_all(wins: [BtWin]) -> u64 {
+    let count: u64 = 0u64
+    let i: u64 = 0u64
+    while i < wins.len() {
+        count += awp_count_ending_in_win(wins[i].model)
+        i += 1u64
+    }
+    count
+}
+
+/// What the state file says about one window, or `.None` for a window without tabs.
+priv fn awp_window_state(app: BtApp, wi: u64) -> Option<AwpWindow> needs { ui.WindowHost } {
+    if app.wins[wi].model.ws.tabs.len() == 0u64 {
+        return .None
+    }
+    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
+    let bounds: ui.Rect = bt_ws_bounds(app.wins[wi].model)
+    let grid: vt.GridSize = metrics.grid_for(bounds.w, bounds.h)
+    let tabs: Vec<AwpTab> = Vec.with_capacity<AwpTab>(app.wins[wi].model.ws.tabs.len())
+    let ti: u64 = 0u64
+    while ti < app.wins[wi].model.ws.tabs.len() {
+        let shape_panes: Vec<Option<PaneId>> = ly_tab_shape_panes(app.wins[wi].model.ws.tabs[ti])
+        let leaves: Vec<(str, str)> = Vec.with_capacity<(str, str)>(shape_panes.len())
+        let ni: u64 = 0u64
+        while ni < shape_panes.len() {
+            let leaf: (str, str) = ("", "")
+            if shape_panes[ni] is .Some(pane) {
+                if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) is .Some(pi) {
+                    leaf = (app.wins[wi].model.panes[pi].session.clone(), app.wins[wi].model.panes[pi].cwd.clone())
+                }
+            }
+            leaves.push(move leaf)
+            ni += 1u64
+        }
+        tabs.push(awp_tab_from_shape(ly_tab_shape(app.wins[wi].model.ws.tabs[ti]), leaves.view_of()))
+        ti += 1u64
+    }
+    let active: u64 = app.wins[wi].model.ws.active
+    .Some(AwpWindow {
+        cols: grid.cols,
+        rows: grid.rows,
+        width_pt: app.wins[wi].model.win_w,
+        height_pt: app.wins[wi].model.win_h,
+        view: awp_view_name(app.wins[wi].model.view),
+        active_tab: if active < tabs.len() { active } else { 0u64 },
+        tabs,
+    })
+}
+
+/// Called before a window is removed: its sessions end, or the window is kept for the state file.
+priv fn awp_on_close_window(mut app: BtApp, wi: u64) needs { ui.WindowHost } {
+    if !app.aw.ps.enabled || app.wins[wi].model.is_quick {
+        return
+    }
+    if awp_window_detaches(app, wi) {
+        if awp_window_state(app, wi) is .Some(w) {
+            app.aw.ps.parked.push(move w)
+        }
+        return
+    }
+    let i: u64 = 0u64
+    while i < app.wins[wi].model.panes.len() {
+        let session: str = app.wins[wi].model.panes[i].session.clone()
+        awp_end_session(mut app.aw.ps, session)
+        i += 1u64
+    }
+}
+
+/// The directory a new tab, split or window starts in: the one of the program in the focused pane. Under
+/// tmux it has to be asked for.
+priv fn awp_focused_cwd(app: BtApp, win_id: u64) -> str needs { std.sys.Process } {
+    if app.aw.ps.enabled {
+        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {
+                if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) {
+                    if !app.wins[wi].model.panes[pi].session.is_empty() {
+                        if awp_session_cwd(app.aw.ps, app.wins[wi].model.panes[pi].session) is .Some(dir) {
+                            return dir
+                        }
+                    }
+                }
+            }
+        }
+    }
+    bt_focused_cwd(app, win_id)
+}
+
+priv fn awp_snapshot(app: BtApp) -> AwpState needs { ui.WindowHost } {
+    let windows: Vec<AwpWindow> = Vec.new<AwpWindow>()
+    let wi: u64 = 0u64
+    while wi < app.wins.len() {
+        if !app.wins[wi].model.is_quick {
+            if awp_window_state(app, wi) is .Some(w) {
+                windows.push(move w)
+            }
+        }
+        wi += 1u64
+    }
+    let pi: u64 = 0u64
+    while pi < app.aw.ps.parked.len() {
+        windows.push(app.aw.ps.parked[pi].clone())
+        pi += 1u64
+    }
+    AwpState {
+        format: AWP_FORMAT.clone(),
+        format_version: AWP_FORMAT_VERSION,
+        root: app.aw.ps.root.clone(),
+        is_project: app.aw.ps.is_project,
+        tmux_socket: app.aw.ps.socket.clone(),
+        next_session: app.aw.ps.next_session,
+        windows,
+    }
+}
+
+/// A toast that stays long enough to be read: these say that something the user relies on did not happen.
+priv fn awp_toast(mut app: BtApp, msg: str, now_ns: u64) {
+    if app.wins.len() == 0u64 {
+        app.aw.ps.notice = msg.clone()
+        return
+    }
+    let wi: u64 = bt_find_win_idx(app.wins.view_of(), app.focused_win_id) ?? 0u64
+    app.wins[wi].model.toast = msg.clone()
+    app.wins[wi].toast_until_ns = now_ns.saturating_add(AWP_NOTICE_NS)
+    app.wins[wi].model.dirty = true
+}
+
+priv fn awp_show_notice(mut app: BtApp, now_ns: u64) {
+    if app.aw.ps.notice.is_empty() || app.wins.len() == 0u64 {
+        return
+    }
+    let msg: str = std.mem.replace(mut app.aw.ps.notice, "")
+    awp_toast(mut app, msg, now_ns)
+}
+
+/// Keeps the directories tmux just reported as each pane's last known directory, so a later save that cannot
+/// list tmux still writes the last observation.
+priv fn awp_remember_cwds(mut app: BtApp, cwds: [(str, str)]) {
+    let wi: u64 = 0u64
+    while wi < app.wins.len() {
+        let pi: u64 = 0u64
+        while pi < app.wins[wi].model.panes.len() {
+            let session: str = app.wins[wi].model.panes[pi].session.clone()
+            if !session.is_empty() {
+                let ci: u64 = 0u64
+                while ci < cwds.len() {
+                    if cwds[ci].0 == session {
+                        app.wins[wi].model.panes[pi].cwd = cwds[ci].1.clone()
+                        break
+                    }
+                    ci += 1u64
+                }
+            }
+            pi += 1u64
+        }
+        wi += 1u64
+    }
+}
+
+/// Writes the layout with the directories tmux reports now. With no window left to describe, the file is
+/// removed: there is nothing to come back to.
+priv fn awp_save(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
+    app.aw.ps.dirty_since_ns = 0u64
+    let cwds: Vec<(str, str)> = if app.aw.ps.enabled { awp_session_cwds(app.aw.ps) } else { Vec.new<(str, str)>() }
+    awp_remember_cwds(mut app, cwds.view_of())
+    let state: AwpState = awp_snapshot(app)
+    if state.windows.len() == 0u64 {
+        if aw_is_file(app.aw.ps.state_path) {
+            let _ = try std.sys.Fs.remove(app.aw.ps.state_path)
+        }
+        app.aw.ps.written = ""
+        return
+    }
+    awp_set_cwds(mut state, cwds.view_of())
+    let text: str = awp_encode(state)
+    if text == app.aw.ps.written {
+        return
+    }
+    match awp_write(app.aw.ps.state_path, text) {
+        .Ok(_) => {
+            app.aw.ps.save_failed = false
+            app.aw.ps.written = text
+        },
+        .Err(why) => {
+            // Said once, not on every layout change.
+            if !app.aw.ps.save_failed {
+                app.aw.ps.save_failed = true
+                awp_toast(mut app, "Could not save the layout: ${why}", now_ns)
+            }
+        },
+    }
+}
+
+/// Ends the sessions of panes the user closed.
+priv fn awp_flush_kills(mut app: BtApp, now_ns: u64) needs { std.sys.Process } {
+    if app.aw.ps.kill_queue.len() == 0u64 {
+        return
+    }
+    let queue: Vec<str> = std.mem.replace(mut app.aw.ps.kill_queue, Vec.new<str>())
+    let failed: Option<str> = .None
+    let i: u64 = 0u64
+    while i < queue.len() {
+        if awp_kill_session(app.aw.ps, queue[i]) is .Err(why) {
+            failed = .Some(why)
+        }
+        i += 1u64
+    }
+    if failed is .Some(why) {
+        awp_toast(mut app, "Could not end a tmux session: ${why}", now_ns)
+    }
+}
+
+/// Once per turn of the event loop: ends closed panes' sessions and saves a changed layout after a pause.
+priv fn awp_tick(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
+    if !app.aw.ps.enabled {
+        return
+    }
+    awp_flush_kills(mut app, now_ns)
+    if app.aw.ps.dirty_since_ns != 0u64 && dm_elapsed_ns(app.aw.ps.dirty_since_ns, now_ns) >= AWP_SAVE_DEBOUNCE_NS {
+        awp_save(mut app, now_ns)
+    }
+}
+
+/// Before the windows are torn down at exit: the last save, after which closing them only detaches.
+priv fn awp_finish(mut app: BtApp, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
+    if !app.aw.ps.enabled {
+        return
+    }
+    awp_flush_kills(mut app, now_ns)
+    awp_save(mut app, now_ns)
+    app.aw.ps.enabled = false
+}
+
+/// The grid a pane has in its tab's layout, whether or not that tab is the selected one.
+priv fn awp_pane_grid(mut app: BtApp, win_id: u64, pane: PaneId) -> Option<vt.GridSize> needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return .None }
+    let .Some(loc) = ly_find_pane(app.wins[wi].model.ws, pane) else { return .None }
+    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
+    let bounds: ui.Rect = bt_ws_bounds(app.wins[wi].model)
+    // `ly_compute_rects` lays out the selected tab only.
+    let selected: u64 = app.wins[wi].model.ws.active
+    app.wins[wi].model.ws.active = loc.tab_idx
+    let res: LyLayoutResult = ly_compute_rects(app.wins[wi].model.ws, bounds, BT_DIVIDER_PT)
+    app.wins[wi].model.ws.active = selected
+    let i: u64 = 0u64
+    while i < res.panes.len() {
+        if res.panes[i].pane == pane {
+            return .Some(metrics.grid_for(res.panes[i].rect.w, res.panes[i].rect.h))
+        }
+        i += 1u64
+    }
+    .None
+}
+
+/// Closes what a failed restore opened without ending or recording anything.
+priv fn awp_abort_restore(mut app: BtApp, opened: Vec<u64>, mux: view BtMux) needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let i: u64 = 0u64
+    while i < opened.len() {
+        if bt_find_win_idx(app.wins.view_of(), opened[i]) is .Some(wi) {
+            let pi: u64 = 0u64
+            while pi < app.wins[wi].model.panes.len() {
+                app.wins[wi].model.panes[pi].session = ""
+                pi += 1u64
+            }
+        }
+        bt_close_window_force(mut app, opened[i], mux)
+        i += 1u64
+    }
+    app.aw.ps.parked.clear()
+    app.aw.ps.kill_queue.clear()
+}
+
+/// Rebuilds every stored window: its size, tabs and splits, with each pane attached to its session. A session
+/// that is gone is started again under the same id in its last directory. On success returns what to tell
+/// the user, which is empty when every session was still there. On failure nothing stays open.
+priv fn awp_restore(
+    mut app: BtApp,
+    state: AwpState,
+    mux: view BtMux,
+    now_ns: u64,
+) -> Result<str, str> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let live: Vec<str> = awp_live_sessions(app.aw.ps)?
+    if state.next_session > app.aw.ps.next_session {
+        app.aw.ps.next_session = state.next_session
+    }
+    let opened: Vec<u64> = Vec.new<u64>()
+    let total: u64 = 0u64
+    let restarted: u64 = 0u64
+    let wi: u64 = 0u64
+    while wi < state.windows.len() {
+        let shapes: Vec<LyTabShape> = Vec.with_capacity<LyTabShape>(state.windows[wi].tabs.len())
+        let ti: u64 = 0u64
+        while ti < state.windows[wi].tabs.len() {
+            let .Some(shape) = awp_tab_shape(state.windows[wi].tabs[ti]) else {
+                awp_abort_restore(mut app, opened, mux)
+                return .Err("a split has an unknown direction")
+            }
+            shapes.push(move shape)
+            ti += 1u64
+        }
+        let .Some(built) = ly_workspace_from_shapes(shapes.view_of(), state.windows[wi].active_tab) else {
+            awp_abort_restore(mut app, opened, mux)
+            return .Err("a tab is not a proper split tree")
+        }
+        let LyBuilt { ws, panes } = move built
+        let leaves: Vec<(PaneId, str, str)> = Vec.new<(PaneId, str, str)>()
+        // The window opens with pane 1, which is the first leaf of the first tab of the rebuilt workspace.
+        let first: u64 = 0u64
+        ti = 0u64
+        while ti < state.windows[wi].tabs.len() {
+            let ni: u64 = 0u64
+            while ni < state.windows[wi].tabs[ti].nodes.len() {
+                if panes[ti][ni] is .Some(pane) {
+                    if state.windows[wi].tabs[ti].nodes[ni] is .Leaf { session, cwd } {
+                        if ly_pane_raw(pane) == 1u64 { first = leaves.len() }
+                        total += 1u64
+                        if session.is_empty() || !live.contains(session) { restarted += 1u64 }
+                        leaves.push((pane, session.clone(), cwd.clone()))
+                    }
+                }
+                ni += 1u64
+            }
+            ti += 1u64
+        }
+        if leaves.len() == 0u64 {
+            awp_abort_restore(mut app, opened, mux)
+            return .Err("a window has no panes")
+        }
+        let win_id: u64 = match bt_open_window_session(mut app, mux, false, state.windows[wi].cols, state.windows[wi].rows, leaves[first].2, "", true, leaves[first].1, .Some(move ws), now_ns) {
+            .Ok(id) => id,
+            .Err(why) => {
+                awp_abort_restore(mut app, opened, mux)
+                return .Err(why)
+            },
+        }
+        opened.push(win_id)
+        let fallback: vt.GridSize = vt.GridSize.new(state.windows[wi].rows, state.windows[wi].cols)
+        let li: u64 = 0u64
+        while li < leaves.len() {
+            if li != first {
+                let size: vt.GridSize = awp_pane_grid(mut app, win_id, leaves[li].0) ?? fallback
+                if bt_spawn_pane_in(mut app, win_id, leaves[li].0, size, leaves[li].2, "", true, leaves[li].1, mux, now_ns) is .Err(why) {
+                    awp_abort_restore(mut app, opened, mux)
+                    return .Err(why)
+                }
+            }
+            li += 1u64
+        }
+        aw_show_view(mut app, win_id, awp_view_parse(state.windows[wi].view), mux, now_ns)
+        bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+        wi += 1u64
+    }
+    if restarted == 0u64 {
+        .Ok("")
+    } else if restarted == total {
+        .Ok("No session was left: ${total} ${if total == 1u64 { "pane starts" } else { "panes start" }} fresh")
+    } else {
+        .Ok("Restarted ${restarted} of ${total} panes: their sessions had ended")
+    }
+}
+
+/// Restores the stored layout when there is one. Returns the windows it opened; none means the caller opens
+/// the usual first window. A file that cannot be used is set aside as `<name>.rejected` and named in a toast.
+priv fn awp_restore_at_start(
+    mut app: BtApp,
+    mux: view BtMux,
+    now_ns: u64,
+) -> Vec<u64> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let none: Vec<u64> = Vec.new<u64>()
+    if !app.aw.ps.enabled {
+        return none
+    }
+    let problem: str = match awp_load(app.aw.ps.state_path) {
+        .Missing => return none,
+        .Rejected(why) => why,
+        .Ok(state) => {
+            if state.root != app.aw.ps.root || state.is_project != app.aw.ps.is_project {
+                "it belongs to ${state.root}"
+            } else if state.tmux_socket != app.aw.ps.socket {
+                "it belongs to tmux socket ${state.tmux_socket}"
+            } else {
+                match awp_restore(mut app, state, mux, now_ns) {
+                    .Ok(msg) => {
+                        app.aw.ps.notice = msg
+                        let ids: Vec<u64> = Vec.with_capacity<u64>(app.wins.len())
+                        let i: u64 = 0u64
+                        while i < app.wins.len() {
+                            ids.push(app.wins[i].model.win_id)
+                            i += 1u64
+                        }
+                        return ids
+                    },
+                    .Err(why) => why,
+                }
+            }
+        },
+    }
+    let aside: str = "${app.aw.ps.state_path}.rejected"
+    let _ = try std.sys.Fs.rename(app.aw.ps.state_path, aside)
+    app.aw.ps.notice = "Ignored the saved layout: ${problem}"
+    none
+}

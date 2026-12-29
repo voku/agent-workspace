@@ -1,3 +1,7 @@
 /packages/
 /.logs/
 /.floors/
+/pkg/
+/.blood/
+/build/
+/.pkg-staging.*

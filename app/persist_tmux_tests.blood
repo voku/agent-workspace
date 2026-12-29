@@ -1,0 +1,802 @@
+namespace agent_workspace
+
+// Persistent sessions against a real tmux, through the app's own pane layer (as `pty_acceptance_tests.blood`
+// does for plain shells): panes are started with `bt_spawn_pane`, typed into with host events, torn down the
+// way quit does it (`awp_finish`, then `bt_close_all`) and brought back with `awp_restore_at_start`.
+//
+// Each test uses a tmux server of its own (`-L awt-<pid>-<name>`), killed when the test ends, so neither a
+// user's own tmux nor the app's "agent-workspace" server is touched. Without tmux the tests are skipped.
+
+priv fn awpx_has_tmux() -> bool needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command("tmux")
+    std.sys.arg(mut cmd, "-V")
+    let ran = try std.sys.Process.run_status(cmd)
+    match ran {
+        .Ok(o) => o.status is .Code(0u8),
+        .Err(_) => false,
+    }
+}
+
+priv fn awpx_runtime(socket: str, dir: str) -> AwpRuntime {
+    AwpRuntime {
+        enabled: true,
+        tmux: "tmux",
+        socket: socket.clone(),
+        state_path: std.path.join(dir, "state.json"),
+        root: dir.clone(),
+        is_project: false,
+    }
+}
+
+priv fn awpx_kill_server(socket: str) needs { std.sys.Process } {
+    let ps: AwpRuntime = AwpRuntime { socket: socket.clone() }
+    let _ = awp_tmux(ps, ["kill-server"])
+}
+
+/// A failed assert ends the test process before any `defer` runs. This leaves a shell behind that waits for
+/// the test process to go away and then ends the server, so a failing test does not leave one running
+/// either. Test socket names are `[a-z0-9-]`.
+priv fn awpx_guard_server(socket: str) needs { std.sys.Process } {
+    let pid: u32 = std.sys.Process.pid()
+    let cmd: std.sys.Command = std.sys.command("/bin/sh")
+    std.sys.arg(mut cmd, "-c")
+    std.sys.arg(mut cmd, "(while kill -0 ${pid} 2>/dev/null; do sleep 1; done; tmux -L ${socket} kill-server) </dev/null >/dev/null 2>&1 &")
+    let _ = try std.sys.Process.run_status(cmd)
+}
+
+priv fn awpx_file_len(path: str) -> u64 needs { std.sys.Fs } {
+    let read = try std.sys.Fs.read(path)
+    match read {
+        .Ok(bytes) => bytes.len(),
+        .Err(_) => 0u64,
+    }
+}
+
+/// Whether the file at `path` gets longer within three seconds.
+priv fn awpx_grows(path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let before: u64 = awpx_file_len(path)
+    let tries: u64 = 0u64
+    while tries < 30u64 {
+        std.sys.Clock.sleep(std.time.millis(100i64))
+        if awpx_file_len(path) > before { return true }
+        tries += 1u64
+    }
+    false
+}
+
+priv fn awpx_wait_session(ps: AwpRuntime, session: str, want: bool) -> bool needs { std.sys.Process, std.sys.Clock } {
+    let tries: u64 = 0u64
+    while tries < 100u64 {
+        if awp_has_session(ps, session) == want { return true }
+        std.sys.Clock.sleep(std.time.millis(50i64))
+        tries += 1u64
+    }
+    false
+}
+
+priv fn awpx_session_of(app: BtApp, pane: PaneId) -> str {
+    match bt_find_pane_idx(app.wins[0].model.panes.view_of(), pane) {
+        .Some(pi) => app.wins[0].model.panes[pi].session.clone(),
+        .None => "",
+    }
+}
+
+priv fn awpx_option(ps: AwpRuntime, scope: str, name: str) -> str needs { std.sys.Process } {
+    match awp_tmux(ps, ["show-options", scope.clone(), name.clone()]) {
+        .Ok(text) => text.trim().clone(),
+        .Exit(_, err) => "exit: ${err}",
+        .Failed(why) => "failed: ${why}",
+    }
+}
+
+/// An app without windows, ready to restore into.
+priv fn awpx_empty_app(socket: str, dir: str, mux: view BtMux) -> Option<BtApp> needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
+    let .Some(app) = pa_app() else { return .None }
+    bt_close_window_force(mut app, 1u64, mux)
+    app.aw.ps = awpx_runtime(socket, dir)
+    .Some(move app)
+}
+
+/// First run: two panes side by side, the left one runs a loop that appends to `hb` five times a second.
+/// Returns the two session ids after the app was torn down as on quit.
+priv fn awpx_first_run(dir: str, socket: str, mux: view BtMux) -> (str, str)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+{
+    let .Some(app) = pa_app() else { assert false; return ("", "") }
+    defer bt_consume_app(move app)
+    app.aw.ps = awpx_runtime(socket, dir)
+    let sub: str = std.path.join(dir, "sub dir")
+    let ids: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[0])
+    let left: PaneId = ids[0]
+    let right: PaneId = ids[1]
+    let start: vt.GridSize = vt.GridSize.new(24u64, 80u64)
+    assert bt_spawn_pane(mut app, 1u64, left, start, dir, "", true, mux, std.sys.Clock.now()) is .Ok(_)
+    assert bt_spawn_pane(mut app, 1u64, right, start, dir, "", true, mux, std.sys.Clock.now()) is .Ok(_)
+    bt_sync_window_layout(mut app, 1u64, mux, std.sys.Clock.now(), true)
+    let s_left: str = awpx_session_of(app, left)
+    let s_right: str = awpx_session_of(app, right)
+    assert awp_valid_session(s_left) && awp_valid_session(s_right) && s_left != s_right
+    assert s_left.starts_with(awp_session_prefix(dir, false)) && app.aw.ps.next_session == 3u64
+    pa_pump_for(mut app, mux, 100u64)
+    assert awpx_wait_session(app.aw.ps, s_left, true) && awpx_wait_session(app.aw.ps, s_right, true)
+
+    // The tab is titled by the program in the pane, not by the host name tmux starts with.
+    let host: str = match awp_tmux(app.aw.ps, ["display-message", "-p", "-t", "=${s_left}:", "#{host}"]) {
+        .Ok(text) => text.trim().clone(),
+        _ => "",
+    }
+    let tries: u64 = 0u64
+    while tries < 500u64 && app.wins[0].model.panes[0].title == dm_DEFAULT_TITLE {
+        pa_pump(mut app, mux)
+        std.sys.Clock.sleep(std.time.millis(10i64))
+        tries += 1u64
+    }
+    let title: str = app.wins[0].model.panes[0].title.clone()
+    assert !host.is_empty() && !title.is_empty() && title != dm_DEFAULT_TITLE && title != host
+
+    // The private server has the options the README promises, and they reached the first pane.
+    assert awpx_option(app.aw.ps, "-g", "history-limit") == "history-limit 50000"
+    assert awpx_option(app.aw.ps, "-g", "status") == "status off"
+    assert awpx_option(app.aw.ps, "-g", "prefix") == "prefix None"
+    assert awpx_option(app.aw.ps, "-g", "mouse") == "mouse on"
+    assert awpx_option(app.aw.ps, "-g", "set-titles") == "set-titles on"
+    assert awpx_option(app.aw.ps, "-s", "escape-time") == "escape-time 0"
+    assert awp_tmux(app.aw.ps, ["display-message", "-p", "-t", "=${s_left}:", "#{history_limit}"]) is .Ok(limit) && limit.trim() == "50000"
+
+    // tmux is where the directory of a pane comes from: both sessions started in the directory given, and a
+    // `cd` in the right pane is seen although no OSC 7 reaches the app.
+    assert awp_session_cwd(app.aw.ps, s_left) == .Some(dir.clone())
+    assert awp_session_cwd(app.aw.ps, s_right) == .Some(dir.clone())
+    assert pa_focus(mut app, mux, BtAction.FocusRight, right)
+    pa_type_line(mut app, mux, "cd 'sub dir' && echo moved-$$((40+2))")
+    assert pa_wait(mut app, mux, right, "moved-42")
+    assert awp_focused_cwd(app, 1u64) == sub
+    assert awp_session_cwds(app.aw.ps).contains((s_right.clone(), sub.clone()))
+    // What the app itself last heard is still the start directory; the state file gets tmux's answer.
+    assert bt_focused_cwd(app, 1u64) == dir
+    awp_save(mut app, 0u64)
+    assert bt_focused_cwd(app, 1u64) == sub
+    assert pa_focus(mut app, mux, BtAction.FocusLeft, left)
+    assert awp_focused_cwd(app, 1u64) == dir
+
+    // Long-lived work in the left pane, typed through the window like a user would.
+    assert ly_active_pane(app.wins[0].model.ws) == .Some(left)
+    pa_type_line(mut app, mux, "echo mark-$$((40+2)); while :; do echo x >> hb; sleep 0.2; done")
+    assert pa_wait(mut app, mux, left, "mark-42")
+    assert awpx_grows(std.path.join(dir, "hb"))
+
+    // Quit asks nothing: every running pane has a session that keeps running.
+    app.cfg.confirm_close = true
+    bt_request_quit(mut app, mux, std.sys.Clock.now())
+    assert app.quitting && (app.wins[0].model.overlay is BtOverlay.None)
+
+    // Quit: save, then every window and PTY goes.
+    awp_finish(mut app, std.sys.Clock.now())
+    bt_close_all(mut app, mux)
+    assert app.wins.len() == 0u64 && app.inline_locals.len() == 0u64
+    (s_left, s_right)
+}
+
+/// Second run: restore, see the earlier output, split with the directory tmux reports, close the left pane.
+/// Returns the session of the pane added by the split.
+priv fn awpx_second_run(dir: str, socket: str, s_left: str, s_right: str, mux: view BtMux) -> str
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+{
+    let .Some(app) = awpx_empty_app(socket, dir, mux) else { assert false; return "" }
+    defer bt_consume_app(move app)
+    let opened: Vec<u64> = awp_restore_at_start(mut app, mux, std.sys.Clock.now())
+    assert opened.len() == 1u64 && app.wins.len() == 1u64
+    // Every session was still there, so there is nothing to tell the user.
+    assert app.aw.ps.notice == ""
+    assert app.aw.ps.next_session == 3u64
+    let win_id: u64 = opened[0]
+    assert win_id == app.wins[0].model.win_id
+    let shape: LyTabShape = ly_tab_shape(app.wins[0].model.ws.tabs[0])
+    assert shape.nodes.len() == 3u64 && shape.nodes[0] == LyShapeNode.Split { dir: SplitDir.Horizontal, ratio: 0.5, first: 1u64, second: 2u64 }
+    let ids: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[0])
+    assert ids.len() == 2u64 && app.wins[0].model.panes.len() == 2u64
+    let left: PaneId = ids[0]
+    let right: PaneId = ids[1]
+    assert awpx_session_of(app, left) == s_left && awpx_session_of(app, right) == s_right
+    assert ly_active_pane(app.wins[0].model.ws) == .Some(left)
+
+    // The pane shows what its session printed before the app was closed, and the loop is still going.
+    assert pa_wait(mut app, mux, left, "mark-42")
+    // Each pane attached at the size its place in the layout gives it, so tmux drew each session once.
+    let (rows, cols) = pa_grid(app, left)
+    assert cols > 10u64 && cols < 60u64 && (rows, cols) == pa_grid(app, right)
+    assert awp_tmux(app.aw.ps, ["display-message", "-p", "-t", "=${s_left}:", "#{window_width}x#{window_height}"]) is .Ok(size) && size.trim() == "${cols}x${rows}"
+    assert awpx_grows(std.path.join(dir, "hb"))
+
+    // A split of the right pane starts where that pane's shell is, which only tmux knows.
+    assert ly_focus_pane(mut app.wins[0].model.ws, right)
+    let sub: str = std.path.join(dir, "sub dir")
+    assert awp_focused_cwd(app, win_id) == sub
+    // The next id is taken by a session left on the server (as after a lost state file). The new pane gets
+    // the id after it and the stranger is left alone.
+    let stray: str = "${awp_session_prefix(dir, false)}3"
+    assert awp_tmux(app.aw.ps, ["new-session", "-d", "-s", stray.clone()]) is .Ok(_)
+    bt_exec_split(mut app, win_id, SplitDir.Vertical, mux, std.sys.Clock.now())
+    let after: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[0])
+    assert after.len() == 3u64
+    let added: PaneId = after[2]
+    let s_added: str = awpx_session_of(app, added)
+    assert awp_valid_session(s_added) && s_added != s_left && s_added != s_right && s_added.ends_with("-4")
+    assert awp_tmux(app.aw.ps, ["display-message", "-p", "-t", "=${stray}:", "#{session_attached}"]) is .Ok(n) && n.trim() == "0"
+    assert awp_kill_session(app.aw.ps, stray) is .Ok(_)
+    assert awpx_wait_session(app.aw.ps, s_added, true)
+    assert awp_session_cwd(app.aw.ps, s_added) == .Some(sub.clone())
+
+    // Closing a pane is the user's word that its work is over: the session ends, the others stay.
+    bt_close_pane_force(mut app, win_id, left, mux, std.sys.Clock.now())
+    assert app.aw.ps.kill_queue.len() == 1u64
+    awp_tick(mut app, std.sys.Clock.now())
+    assert app.aw.ps.kill_queue.len() == 0u64
+    assert awpx_wait_session(app.aw.ps, s_left, false)
+    assert awp_has_session(app.aw.ps, s_right) && awp_has_session(app.aw.ps, s_added)
+    std.sys.Clock.sleep(std.time.millis(500i64))
+    assert !awpx_grows(std.path.join(dir, "hb"))
+
+    awp_finish(mut app, std.sys.Clock.now())
+    bt_close_all(mut app, mux)
+    s_added
+}
+
+/// Third run: one of the two saved sessions is gone. It is started again under its id and the user is told.
+/// Closing the tab then ends both, and with no window left there is no state to come back to.
+priv fn awpx_third_run(dir: str, socket: str, s_right: str, s_added: str, mux: view BtMux)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+{
+    let .Some(app) = awpx_empty_app(socket, dir, mux) else { assert false; return }
+    defer bt_consume_app(move app)
+    assert awp_kill_session(app.aw.ps, s_right) is .Ok(_)
+    assert awpx_wait_session(app.aw.ps, s_right, false)
+    let opened: Vec<u64> = awp_restore_at_start(mut app, mux, std.sys.Clock.now())
+    assert opened.len() == 1u64
+    assert app.aw.ps.notice == "Restarted 1 of 2 panes: their sessions had ended"
+    awp_show_notice(mut app, 5u64)
+    assert app.wins[0].model.toast == "Restarted 1 of 2 panes: their sessions had ended"
+    assert app.wins[0].toast_until_ns == 5u64 + AWP_NOTICE_NS && app.aw.ps.notice == ""
+    let ids: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[0])
+    assert ids.len() == 2u64
+    assert awpx_session_of(app, ids[0]) == s_right && awpx_session_of(app, ids[1]) == s_added
+    // The second pane was focused when the layout was saved.
+    assert ly_active_pane(app.wins[0].model.ws) == .Some(ids[1])
+    pa_pump_for(mut app, mux, 100u64)
+    assert awpx_wait_session(app.aw.ps, s_right, true)
+    // The restarted pane is in its last directory.
+    assert awp_session_cwd(app.aw.ps, s_right) == .Some(std.path.join(dir, "sub dir"))
+
+    bt_close_tab_force(mut app, opened[0], 0u64, mux, std.sys.Clock.now())
+    assert app.wins.len() == 0u64 && app.aw.ps.kill_queue.len() == 2u64
+    awp_finish(mut app, std.sys.Clock.now())
+    assert awpx_wait_session(app.aw.ps, s_right, false) && awpx_wait_session(app.aw.ps, s_added, false)
+    assert !aw_is_file(std.path.join(dir, "state.json"))
+    bt_close_all(mut app, mux)
+}
+
+priv fn awpx_case(dir_in: str, socket: str)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    fails { std.sys.IoError }
+{
+    // tmux reports resolved paths.
+    let dir: str = aw_absolute(dir_in)
+    std.sys.Fs.make_dir_all(std.path.join(dir, "sub dir"))?
+    let mux: BtMux = BtMux.None
+    defer bt_mux_release(move mux)
+
+    let (s_left, s_right) = awpx_first_run(dir, socket, mux)
+    let ps: AwpRuntime = awpx_runtime(socket, dir)
+    // The app is gone and the work is not.
+    assert awp_has_session(ps, s_left) && awp_has_session(ps, s_right)
+    // tmux leaves the socket file of a server that has ended; the test removes its own at the end.
+    let socket_path: str = match awp_tmux(ps, ["display-message", "-p", "-t", "=${s_left}:", "#{socket_path}"]) {
+        .Ok(text) => text.trim().clone(),
+        _ => "",
+    }
+    assert socket_path.starts_with("/") && socket_path.ends_with("/${socket}")
+    assert awpx_grows(std.path.join(dir, "hb"))
+    let saved: AwpState = match awp_load(ps.state_path) {
+        .Ok(state) => move state,
+        .Missing => { assert false; return },
+        .Rejected(why) => { std.test.assert_msg(false, why); return },
+    }
+    assert saved.root == dir && !saved.is_project && saved.tmux_socket == socket && saved.next_session == 3u64
+    assert saved.windows.len() == 1u64 && saved.windows[0].tabs.len() == 1u64 && saved.windows[0].view == "terminal"
+    assert saved.windows[0].cols > 0u64 && saved.windows[0].rows > 0u64
+    assert saved.windows[0].width_pt == 800.0 && saved.windows[0].height_pt == 600.0
+    assert saved.windows[0].tabs[0].nodes == [
+        AwpNode.Split { dir: "horizontal", ratio: 0.5, first: 1u64, second: 2u64 },
+        AwpNode.Leaf { session: s_left.clone(), cwd: dir.clone() },
+        AwpNode.Leaf { session: s_right.clone(), cwd: std.path.join(dir, "sub dir") },
+    ]
+    // Written through a temporary file: nothing else is left in the directory.
+    let names: Vec<str> = Vec.new<str>()
+    for entry in std.sys.Fs.list(dir)? {
+        names.push(entry.name.clone())
+    }
+    names.sort()
+    assert names == ["hb", "state.json", "sub dir"]
+
+    let s_added: str = awpx_second_run(dir, socket, s_left, s_right, mux)
+    assert !awp_has_session(ps, s_left) && awp_has_session(ps, s_right) && awp_has_session(ps, s_added)
+
+    awpx_third_run(dir, socket, s_right, s_added, mux)
+    assert awp_live_sessions(ps) == .Ok(Vec.new<str>())
+    awpx_kill_server(socket)
+    let _ = try std.sys.Fs.remove(socket_path)
+}
+
+@timeout(ms: 180000)
+test "persist (tmux): work survives closing the app, panes re-attach with their output, and closing a pane ends its session" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { MultiPaneLayers } {
+        provide { PaLayers } {
+            if !awpx_has_tmux() {
+                std.test.skip("tmux is not installed")
+                return ()
+            }
+            let socket: str = "awt-${std.sys.Process.pid()}-life"
+            awpx_guard_server(socket)
+            defer awpx_kill_server(socket)
+            std.test.with_temp_dir_in("/tmp", "awp-life") { dir => awpx_case(dir, socket)? }?
+        }
+    }
+}
+
+priv fn awpx_case_rejected(dir: str, socket: str)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    fails { std.sys.IoError, std.Malformed }
+{
+    let mux: BtMux = BtMux.None
+    defer bt_mux_release(move mux)
+    let .Some(app) = awpx_empty_app(socket, dir, mux) else { assert false; return }
+    defer bt_consume_app(move app)
+    let path: str = app.aw.ps.state_path.clone()
+    let aside: str = "${path}.rejected"
+    let good: AwpState = awpt_state()
+    good.root = dir.clone()
+    good.is_project = false
+
+    // A version this build does not read.
+    let newer: str = awp_encode(good).replace("\"format_version\":1,", "\"format_version\":2,")
+    std.sys.write_text(path, newer)?
+    assert awp_restore_at_start(mut app, mux, 0u64).len() == 0u64
+    assert app.wins.len() == 0u64
+    assert app.aw.ps.notice == "Ignored the saved layout: it has format version 2 and this version reads 1"
+    // The file is kept under another name, so a newer version of the app can still read it.
+    assert !aw_is_file(path) && std.sys.Fs.read_text(aside)? == newer
+    // The user is told in the first window that opens.
+    app.wins.push(dmtm_bt_multi_win() ?? { assert false; return })
+    app.focused_win_id = app.wins[0].model.win_id
+    awp_show_notice(mut app, 7u64)
+    assert app.wins[0].model.toast.starts_with("Ignored the saved layout: it has format version 2")
+    assert ch_toast_tone(app.wins[0].model.toast) is ChTone.Warning
+    assert app.aw.ps.enabled
+    app.aw.ps.enabled = false
+    bt_close_window_force(mut app, app.wins[0].model.win_id, mux)
+    app.aw.ps.enabled = true
+
+    // Not JSON at all.
+    std.sys.write_text(path, "{\"format\":\"agent-workspace-layout\",\"format_version\":1,\"windows\":[{")?
+    assert awp_restore_at_start(mut app, mux, 0u64).len() == 0u64
+    assert app.wins.len() == 0u64 && app.aw.ps.notice == "Ignored the saved layout: it is not valid JSON"
+    assert !aw_is_file(path)
+
+    // Well-formed, and half of it cannot be restored: nothing is.
+    let half: AwpState = awpt_state()
+    half.root = dir.clone()
+    half.is_project = false
+    half.windows[1].tabs[0].nodes[0] = AwpNode.Split { dir: "horizontal", ratio: 0.5, first: 0u64, second: 0u64 }
+    std.sys.write_text(path, awp_encode(half))?
+    assert awp_restore_at_start(mut app, mux, 0u64).len() == 0u64
+    assert app.wins.len() == 0u64 && app.aw.ps.notice == "Ignored the saved layout: window 2, tab 1 is not a proper split tree"
+
+    // The layout of another directory, as after a hash collision or a copied file.
+    let other: AwpState = awpt_state()
+    std.sys.write_text(path, awp_encode(other))?
+    assert awp_restore_at_start(mut app, mux, 0u64).len() == 0u64
+    assert app.wins.len() == 0u64 && app.aw.ps.notice == "Ignored the saved layout: it belongs to /home/dev/shop"
+
+    // Same directory, another tmux socket: attaching would look on the wrong server.
+    let other_socket: AwpState = awpt_state()
+    other_socket.root = dir.clone()
+    other_socket.is_project = false
+    other_socket.tmux_socket = "other-socket"
+    std.sys.write_text(path, awp_encode(other_socket))?
+    assert awp_restore_at_start(mut app, mux, 0u64).len() == 0u64
+    assert app.wins.len() == 0u64 && app.aw.ps.notice == "Ignored the saved layout: it belongs to tmux socket other-socket"
+
+    // No file is a first start, with nothing to say.
+    app.aw.ps.notice = ""
+    assert awp_restore_at_start(mut app, mux, 0u64).len() == 0u64
+    assert app.aw.ps.notice == "" && app.aw.ps.kill_queue.len() == 0u64 && app.aw.ps.parked.len() == 0u64
+}
+
+test "persist: a state file that cannot be used is set aside and named in a toast, and nothing is restored" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { MultiPaneLayers } {
+        provide { PaLayers } {
+            std.test.with_temp_dir_in("/tmp", "awp-rejected") { dir => awpx_case_rejected(dir, "awt-unused")? }?
+        }
+    }
+}
+
+test "persist: asked for without tmux, the app starts without persistence and says so" {
+    provide { MultiPaneLayers } {
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.is_headless = false
+        // Off unless asked for.
+        awp_start(mut app, dm_parse_args([]))
+        assert !app.aw.ps.enabled && app.aw.ps.notice == ""
+        // Asked for by flag; this file system has no tmux anywhere.
+        std.sys.Env.TestControl.set("PATH", "/usr/bin:/bin")
+        awp_start(mut app, dm_parse_args(["--persist"]))
+        assert !app.aw.ps.enabled
+        assert app.aw.ps.notice == "Sessions are not persistent: tmux was not found"
+        awp_show_notice(mut app, 1u64)
+        assert app.wins[0].model.toast == "Sessions are not persistent: tmux was not found"
+        assert app.wins[0].toast_until_ns == 1u64 + AWP_NOTICE_NS
+        // Asked for by config: the same. The flag can turn it off again.
+        app.cfg.persist_sessions = true
+        awp_start(mut app, dm_parse_args([]))
+        assert !app.aw.ps.enabled && app.aw.ps.notice == "Sessions are not persistent: tmux was not found"
+        app.aw.ps.notice = ""
+        awp_start(mut app, dm_parse_args(["--no-persist"]))
+        assert !app.aw.ps.enabled && app.aw.ps.notice == ""
+        // Panes are plain shells then: no session, the old command line.
+        assert !awp_pane_persists(app, app.wins[0].model)
+    }
+}
+
+test "persist: with tmux on PATH the run gets its state file and socket from the environment" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { MultiPaneLayers } {
+        provide { std.sys.SystemFs, std.sys.SystemProcess } {
+            if !awpx_has_tmux() {
+                std.test.skip("tmux is not installed")
+                return ()
+            }
+            let .Some(app) = dmtm_bt_app() else { assert false; return }
+            defer bt_consume_app(move app)
+            app.is_headless = false
+            app.home = "/home/dev"
+            app.initial_cwd = "/tmp"
+            std.sys.Env.TestControl.set("PATH", "/nonexistent:/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin")
+            awp_start(mut app, dm_parse_args(["--persist"]))
+            assert app.aw.ps.enabled && app.aw.ps.notice == ""
+            assert app.aw.ps.tmux.starts_with("/") && app.aw.ps.tmux.ends_with("/tmux")
+            assert app.aw.ps.socket == "agent-workspace"
+            assert app.aw.ps.root == aw_absolute("/tmp") && !app.aw.ps.is_project
+            assert app.aw.ps.state_path == "/home/dev/.local/state/agent-workspace/${awp_state_file_name(app.aw.ps.root, false)}"
+            assert awp_pane_persists(app, app.wins[0].model)
+            app.wins[0].model.is_quick = true
+            assert !awp_pane_persists(app, app.wins[0].model)
+            app.wins[0].model.is_quick = false
+
+            // A project keys the file by its root; XDG_STATE_HOME and the socket override are honoured.
+            app.aw.ps = AwpRuntime {}
+            app.aw.project = .Some("/home/dev/shop")
+            std.sys.Env.TestControl.set("XDG_STATE_HOME", "/x/state")
+            std.sys.Env.TestControl.set(AWP_SOCKET_ENV, "aw-ci-7")
+            awp_start(mut app, dm_parse_args([]))
+            assert !app.aw.ps.enabled
+            app.cfg.persist_sessions = true
+            awp_start(mut app, dm_parse_args([]))
+            assert app.aw.ps.enabled && app.aw.ps.is_project && app.aw.ps.root == "/home/dev/shop"
+            assert app.aw.ps.socket == "aw-ci-7"
+            assert app.aw.ps.state_path == "/x/state/agent-workspace/${awp_state_file_name("/home/dev/shop", true)}"
+
+            // A socket name that could not be quoted safely turns persistence off, visibly.
+            app.aw.ps = AwpRuntime {}
+            std.sys.Env.TestControl.set(AWP_SOCKET_ENV, "../evil socket")
+            awp_start(mut app, dm_parse_args([]))
+            assert !app.aw.ps.enabled && app.aw.ps.notice == "Sessions are not persistent: bad AGENT_WORKSPACE_TMUX_SOCKET"
+
+            // A --cmd run is a one-off and is never persistent; so are demo and screenshot runs.
+            app.aw.ps = AwpRuntime {}
+            std.sys.Env.TestControl.unset(AWP_SOCKET_ENV)
+            app.initial_cmd = "make test"
+            awp_start(mut app, dm_parse_args(["--persist"]))
+            assert !app.aw.ps.enabled && app.aw.ps.notice == "Sessions are not persistent in a --cmd run"
+            app.aw.ps = AwpRuntime {}
+            app.initial_cmd = ""
+            app.is_headless = true
+            awp_start(mut app, dm_parse_args(["--persist"]))
+            assert !app.aw.ps.enabled && app.aw.ps.notice == ""
+        }
+    }
+}
+
+test "persist: quitting and closing the last window only ask about panes that would really end" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.cfg.confirm_close = true
+        app.wins[0].visible = true
+        app.focused_win_id = app.wins[0].model.win_id
+        let win_id: u64 = app.wins[0].model.win_id
+        // The panes of this fixture have no PTY behind them.
+        app.wins[0].model.panes[0].mux_id = 0u64
+        app.wins[0].model.panes[1].mux_id = 0u64
+
+        // Without persistence: as before, both running panes are counted.
+        bt_request_quit(mut app, mux, 0u64)
+        assert !app.quitting
+        assert app.wins[0].model.overlay is BtOverlay.Confirm { kind: BtConfirmKind.QuitApp, running_count: 2u64, .. }
+        app.wins[0].model.overlay = BtOverlay.None
+        bt_request_close_window(mut app, win_id, mux)
+        assert app.wins[0].model.overlay is BtOverlay.Confirm { kind: BtConfirmKind.CloseWindow, running_count: 2u64, .. }
+        app.wins[0].model.overlay = BtOverlay.None
+
+        // With persistence, a pane without a session (its tmux client failed, say) is still asked about.
+        app.aw.ps.enabled = true
+        app.wins[0].model.panes[0].session = "aw-1"
+        bt_request_quit(mut app, mux, 0u64)
+        assert !app.quitting
+        assert app.wins[0].model.overlay is BtOverlay.Confirm { kind: BtConfirmKind.QuitApp, running_count: 1u64, .. }
+        app.wins[0].model.overlay = BtOverlay.None
+        bt_request_close_window(mut app, win_id, mux)
+        assert app.wins[0].model.overlay is BtOverlay.Confirm { kind: BtConfirmKind.CloseWindow, running_count: 1u64, .. }
+        app.wins[0].model.overlay = BtOverlay.None
+
+        // Closing a pane or a tab ends sessions, so that still asks.
+        let panes: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[0])
+        bt_request_close_pane(mut app, win_id, panes[0], mux, 0u64)
+        assert app.wins[0].model.overlay is BtOverlay.Confirm { kind: BtConfirmKind.ClosePane(_), running_count: 1u64, .. }
+        app.wins[0].model.overlay = BtOverlay.None
+        app.wins[0].model.panes[1].session = "aw-2"
+        bt_request_close_tab(mut app, win_id, 0u64, mux, 0u64)
+        assert app.wins[0].model.overlay is BtOverlay.Confirm { kind: BtConfirmKind.CloseTab(_), running_count: 2u64, .. }
+        app.wins[0].model.overlay = BtOverlay.None
+        assert app.aw.ps.kill_queue.len() == 0u64
+
+        // Every pane has a session: closing the last window detaches without a question, and the window is
+        // kept for the state written at exit.
+        bt_request_close_window(mut app, win_id, mux)
+        assert app.wins.len() == 0u64
+        assert app.aw.ps.kill_queue.len() == 0u64 && app.aw.ps.parked.len() == 1u64
+        assert app.aw.ps.parked[0].tabs[0].nodes == [
+            AwpNode.Split { dir: "horizontal", ratio: 0.5, first: 1u64, second: 2u64 },
+            AwpNode.Leaf { session: "aw-1", cwd: "" },
+            AwpNode.Leaf { session: "aw-2", cwd: "" },
+        ]
+        let state: AwpState = awp_snapshot(app)
+        assert state.windows.len() == 1u64 && awp_check(state) is .Ok(_)
+    }
+}
+
+test "persist: closing one window of several ends its sessions, and a pane whose shell exited ends nothing" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let .Some(second) = dmtm_bt_multi_win() else { assert false; return }
+        second.model.win_id = 2u64
+        app.wins.push(move second)
+        app.next_win_id = 3u64
+        app.aw.ps.enabled = true
+        for wi in 0u64..2u64 {
+            for pi in 0u64..2u64 {
+                app.wins[wi].model.panes[pi].mux_id = 0u64
+                app.wins[wi].model.panes[pi].session = "aw-${wi * 2u64 + pi + 1u64}"
+            }
+        }
+        // Another standard window stays open, so nothing would ever attach to these sessions again.
+        bt_close_window_force(mut app, 2u64, mux)
+        assert app.wins.len() == 1u64 && app.aw.ps.parked.len() == 0u64
+        assert app.aw.ps.kill_queue == ["aw-3", "aw-4"]
+        app.aw.ps.kill_queue.clear()
+
+        // The shell of pane 1 exited: its client is gone and so is its session.
+        let panes: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[0])
+        awp_forget_session(mut app, 1u64, panes[0])
+        bt_close_pane_force(mut app, 1u64, panes[0], mux, 0u64)
+        assert app.aw.ps.kill_queue.len() == 0u64 && app.wins[0].model.panes.len() == 1u64
+        // The user closes pane 2: that ends its session.
+        bt_close_pane_force(mut app, 1u64, panes[1], mux, 0u64)
+        assert app.aw.ps.kill_queue == ["aw-2"]
+        // That was the last pane, so the window went with it and there is no layout left to keep.
+        assert app.wins.len() == 0u64 && app.aw.ps.parked.len() == 0u64
+        assert awp_snapshot(app).windows.len() == 0u64
+
+        // A layout change is saved after a pause, a closed pane's session is ended at once.
+        assert awp_next_deadline_ns(app.aw.ps) == .Some(0u64)
+        app.aw.ps.kill_queue.clear()
+        app.aw.ps.dirty_since_ns = 0u64
+        assert awp_next_deadline_ns(app.aw.ps) is .None
+        awp_mark_dirty(mut app.aw.ps, 500u64)
+        awp_mark_dirty(mut app.aw.ps, 900u64)
+        assert awp_next_deadline_ns(app.aw.ps) == .Some(900u64 + AWP_SAVE_DEBOUNCE_NS)
+        app.aw.ps.enabled = false
+        assert awp_next_deadline_ns(app.aw.ps) is .None
+    }
+}
+
+priv fn awpx_case_save(dir: str)
+    needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Fs, std.sys.Process, std.test.Asserts }
+    fails { std.sys.IoError }
+{
+    let .Some(app) = dmtm_bt_app() else { assert false; return }
+    defer bt_consume_app(move app)
+    // No tmux answers here, so the directories are the ones the app last knew.
+    app.aw.ps = AwpRuntime {
+        enabled: true,
+        tmux: std.path.join(dir, "no-tmux-here"),
+        socket: "awt-unused",
+        state_path: std.path.join(std.path.join(std.path.join(dir, "deep"), "er"), "state.json"),
+        root: dir.clone(),
+        is_project: true,
+        next_session: 3u64,
+    }
+    app.wins[0].model.panes[0].session = "aw-1"
+    app.wins[0].model.panes[0].cwd = "/home/dev/shop"
+    app.wins[0].model.panes[1].session = "aw-2"
+    app.wins[0].model.view = AwView.Board
+    awp_mark_dirty(mut app.aw.ps, 10u64)
+
+    // Not yet: the layout may still be changing.
+    awp_tick(mut app, 10u64 + AWP_SAVE_DEBOUNCE_NS - 1u64)
+    assert !aw_is_file(app.aw.ps.state_path) && app.aw.ps.dirty_since_ns == 10u64
+    awp_tick(mut app, 10u64 + AWP_SAVE_DEBOUNCE_NS)
+    assert app.aw.ps.dirty_since_ns == 0u64
+    let saved: AwpState = match awp_load(app.aw.ps.state_path) {
+        .Ok(state) => move state,
+        .Missing => { assert false; return },
+        .Rejected(why) => { std.test.assert_msg(false, why); return },
+    }
+    assert saved == awp_snapshot(app)
+    assert saved.root == dir && saved.is_project && saved.next_session == 3u64 && saved.windows.len() == 1u64
+    assert saved.windows[0].view == "board" && saved.windows[0].active_tab == 0u64
+    assert saved.windows[0].width_pt == 800.0 && saved.windows[0].height_pt == 600.0
+    assert saved.windows[0].tabs[0].focused == 1u64
+    assert saved.windows[0].tabs[0].nodes == [
+        AwpNode.Split { dir: "horizontal", ratio: 0.5, first: 1u64, second: 2u64 },
+        AwpNode.Leaf { session: "aw-1", cwd: "/home/dev/shop" },
+        AwpNode.Leaf { session: "aw-2", cwd: "" },
+    ]
+    // The directories were created and the temporary file was renamed away.
+    let names: Vec<str> = Vec.new<str>()
+    for entry in std.sys.Fs.list(std.path.join(std.path.join(dir, "deep"), "er"))? {
+        names.push(entry.name.clone())
+    }
+    assert names == ["state.json"]
+
+    // A sync that changed nothing does not write again.
+    std.sys.Fs.remove(app.aw.ps.state_path)?
+    awp_save(mut app, 0u64)
+    assert !aw_is_file(app.aw.ps.state_path)
+    // A change does.
+    assert ly_resize_split(mut app.wins[0].model.ws, SplitId { raw: 1u64 }, 0.25)
+    awp_save(mut app, 0u64)
+    match awp_load(app.aw.ps.state_path) {
+        .Ok(state) => assert state.windows[0].tabs[0].nodes[0] == AwpNode.Split { dir: "horizontal", ratio: 0.25, first: 1u64, second: 2u64 },
+        _ => assert false,
+    }
+
+    // A state file that cannot be written is reported, once.
+    app.aw.ps.state_path = std.path.join(std.path.join(app.aw.ps.state_path, "under-a-file"), "state.json")
+    assert ly_resize_split(mut app.wins[0].model.ws, SplitId { raw: 1u64 }, 0.5)
+    awp_save(mut app, 4u64)
+    assert app.wins[0].model.toast.starts_with("Could not save the layout: ")
+    assert ch_toast_tone(app.wins[0].model.toast) is ChTone.Error
+    assert app.wins[0].toast_until_ns == 4u64 + AWP_NOTICE_NS
+    app.wins[0].model.toast = ""
+    awp_save(mut app, 5u64)
+    assert app.wins[0].model.toast == ""
+}
+
+priv fn awpx_view_action(view: AwView) -> BtAction {
+    match view {
+        .Board => BtAction.ShowBoard,
+        .Workflow => BtAction.ShowWorkflow,
+        .Terminal => BtAction.ShowTerminal,
+    }
+}
+
+priv fn awpx_saved_view(dir: str, socket: str) -> str needs { std.sys.Fs } {
+    match awp_load(awpx_runtime(socket, dir).state_path) {
+        .Ok(state) => {
+            if state.windows.len() == 1u64 { state.windows[0].view.clone() } else { "" }
+        },
+        _ => "",
+    }
+}
+
+/// First start: every pane of the default split, then quit with `view` showing. Returns the first session id.
+priv fn awpx_first_view(dir: str, socket: str, mux: view BtMux, view: AwView) -> str
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+{
+    let .Some(app) = pa_app() else { assert false; return "" }
+    defer bt_consume_app(move app)
+    app.aw.ps = awpx_runtime(socket, dir)
+    let ids: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[0])
+    assert ids.len() >= 1u64
+    let start: vt.GridSize = vt.GridSize.new(24u64, 80u64)
+    let i: u64 = 0u64
+    while i < ids.len() {
+        assert bt_spawn_pane(mut app, 1u64, ids[i], start, dir, "", true, mux, std.sys.Clock.now()) is .Ok(_)
+        i += 1u64
+    }
+    bt_sync_window_layout(mut app, 1u64, mux, std.sys.Clock.now(), true)
+    let session: str = awpx_session_of(app, ids[0])
+    assert awp_valid_session(session) && awpx_wait_session(app.aw.ps, session, true)
+    bt_exec_action(mut app, 1u64, awpx_view_action(view), mux, std.sys.Clock.now())
+    assert app.wins[0].model.view == view
+    awp_finish(mut app, std.sys.Clock.now())
+    bt_close_all(mut app, mux)
+    assert app.wins.len() == 0u64 && awp_has_session(awpx_runtime(socket, dir), session)
+    session
+}
+
+/// Restore, require `want`, optionally switch to `then_show`, and quit. The session stays attached.
+priv fn awpx_restore_then(dir: str, socket: str, mux: view BtMux, want: AwView, then_show: Option<AwView>, session: str)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+{
+    let .Some(app) = awpx_empty_app(socket, dir, mux) else { assert false; return }
+    defer bt_consume_app(move app)
+    let opened: Vec<u64> = awp_restore_at_start(mut app, mux, std.sys.Clock.now())
+    assert opened.len() == 1u64 && app.wins.len() == 1u64
+    assert app.wins[0].model.view == want
+    let ids: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[0])
+    assert ids.len() >= 1u64 && awpx_session_of(app, ids[0]) == session
+    assert awp_has_session(app.aw.ps, session)
+    if then_show is .Some(view) {
+        bt_exec_action(mut app, opened[0], awpx_view_action(view), mux, std.sys.Clock.now())
+        assert app.wins[0].model.view == view
+    }
+    awp_finish(mut app, std.sys.Clock.now())
+    bt_close_all(mut app, mux)
+    assert awp_has_session(awpx_runtime(socket, dir), session)
+}
+
+priv fn awpx_case_view(dir_in: str, socket: str)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    fails { std.sys.IoError }
+{
+    let dir: str = aw_absolute(dir_in)
+    let mux: BtMux = BtMux.None
+    defer bt_mux_release(move mux)
+
+    let session: str = awpx_first_view(dir, socket, mux, AwView.Board)
+    assert awpx_saved_view(dir, socket) == "board"
+
+    // Comes back on the Board, then the user switches to Workflow and quits.
+    awpx_restore_then(dir, socket, mux, AwView.Board, .Some(AwView.Workflow), session)
+    assert awpx_saved_view(dir, socket) == "workflow"
+
+    awpx_restore_then(dir, socket, mux, AwView.Workflow, .None, session)
+    assert awpx_saved_view(dir, socket) == "workflow"
+
+    awpx_kill_server(socket)
+}
+
+@timeout(ms: 180000)
+test "persist (tmux): a window that was showing Board or Workflow comes back on that view" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { MultiPaneLayers } {
+        provide { PaLayers } {
+            if !awpx_has_tmux() {
+                std.test.skip("tmux is not installed")
+                return ()
+            }
+            let socket: str = "awt-${std.sys.Process.pid()}-view"
+            awpx_guard_server(socket)
+            defer awpx_kill_server(socket)
+            std.test.with_temp_dir_in("/tmp", "awp-view") { dir => awpx_case_view(dir, socket)? }?
+        }
+    }
+}
+
+test "persist: a changed layout is saved after a pause, atomically, and a failed save is said once" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { MultiPaneLayers } {
+        provide { std.sys.SystemFs, std.sys.SystemProcess } {
+            std.test.with_temp_dir_in("/tmp", "awp-save") { dir => awpx_case_save(dir)? }?
+        }
+    }
+}

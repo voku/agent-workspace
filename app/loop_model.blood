@@ -1,0 +1,880 @@
+namespace agent_workspace
+
+// Typed, read-only model of what the Agent Loop owner CLI reported. Every value here is the owner's own text:
+// states, groups, lanes and action kinds stay plain strings so that a value this app has never seen is shown
+// as-is instead of being mapped onto a known one.
+
+/// Why a source has no data. `NotRun` is the state before the first fetch.
+@derive(Copy, Eq, Show)
+priv enum AwFailKind { NotRun, LaunchFailed, TimedOut, InvalidJson, UnsupportedSchema, OwnerError, UnexpectedShape }
+
+/// How the owner command ended. This is an observation that is shown, never a verdict: a source is usable
+/// only when its JSON validated, whatever the exit code was.
+@derive(Copy, Eq, Show)
+priv enum AwExit { NotObserved, Code { code: u8 }, Signal { number: u8 }, Unknown }
+
+/// `owner_exception` and `owner_message` are the owner's own words, verbatim, and are only set for `OwnerError`.
+priv struct AwFailure {
+    kind: AwFailKind,
+    message: str,
+    owner_exception: str = "",
+    owner_message: str = "",
+}
+
+/// One owner read command: what was observed, and either its validated data or the reason there is none.
+priv struct AwSource<T> {
+    exit: AwExit,
+    elapsed_ms: u64,
+    /// Start of the command's stderr (bounded), shown next to a failure.
+    stderr: str,
+    result: Result<T, AwFailure>,
+}
+
+priv struct AwLaneCount { lane: str, count: u64 }
+
+/// `board summary --format=json`. `lanes` keeps the key order of the owner's `laneCounts`, which is the
+/// configured lane order.
+priv struct AwBoardSummary {
+    generated_at: str,
+    project_prefix: str,
+    lanes: Vec<AwLaneCount>,
+    total_cards: Option<u64>,
+    done_count: Option<u64>,
+}
+
+/// A claim as reported by either source. `expired` only exists in `workflow status`.
+priv struct AwClaim {
+    actor: str,
+    claimed_at: str,
+    expires_at: Option<str>,
+    revision_at_claim: str,
+    expired: Option<bool>,
+}
+
+priv struct AwKeyValue { key: str, value: str }
+
+priv struct AwCard {
+    id: str,
+    title: str,
+    lane: str,
+    status: str,
+    domain: Option<str>,
+    assignee: Option<str>,
+    created_at: Option<str>,
+    updated_at: Option<str>,
+    summary: str,
+    next_action: str,
+    validation: str,
+    priority: Option<i64>,
+    wave: str,
+    task_brief: str,
+    handoff_notes: str,
+    claim: Option<AwClaim>,
+    external_system: Option<str>,
+    external_key: Option<str>,
+    extension_fields: Vec<AwKeyValue>,
+    revision: str,
+    source_file: str,
+}
+
+/// `board render --format=json`, cards in the owner's order (lane by lane).
+priv struct AwCardList {
+    generated_at: str,
+    count: Option<u64>,
+    cards: Vec<AwCard>,
+}
+
+/// A blocker or disagreement.
+priv struct AwFinding { code: str, message: str, owner: str }
+
+priv struct AwSession {
+    session_id: str,
+    status: str,
+    ephemeral: Option<bool>,
+    claimed_by: Option<str>,
+    updated_at: str,
+}
+
+priv struct AwBoardRef { card_id: str, lane: str, revision: str }
+
+/// A choice of a pending human decision. The owner's `command` is deliberately not kept: this app neither
+/// shows nor runs it.
+priv struct AwChoice { id: str, label: str, effect: str }
+
+/// A pending human decision, for display only. When `unreadable` is set the decision exists but its schema
+/// or shape is not one this app reads; `lines` and `choices` are then empty rather than partial.
+priv struct AwDecision {
+    schema_version: str,
+    kind: str,
+    action: str,
+    lines: Vec<str>,
+    choices: Vec<AwChoice>,
+    unreadable: Option<str>,
+}
+
+/// One task of `workflow status --all`. `next_action` is text to show; nothing in this app executes it.
+priv struct AwTask {
+    task_id: str,
+    run_id: Option<str>,
+    contract_revision: Option<i64>,
+    board: Option<AwBoardRef>,
+    claim: Option<AwClaim>,
+    sessions: Vec<AwSession>,
+    state: Option<str>,
+    next_action_kind: Option<str>,
+    next_action: Option<str>,
+    blockers: Vec<AwFinding>,
+    disagreements: Vec<AwFinding>,
+    human_decision: Option<AwDecision>,
+    error: Option<str>,
+}
+
+/// `key` is the owner's group key verbatim; `owner_count` is the owner's `counts[key]` when it reported one.
+priv struct AwGroup { key: str, owner_count: Option<u64>, tasks: Vec<AwTask> }
+
+priv struct AwUnreadable { source: str, error: str }
+
+/// `workflow status --all --format=json`, groups in presentation order (see `aw_order_groups`).
+priv struct AwWorkflow {
+    observed_at: str,
+    groups: Vec<AwGroup>,
+    unreadable_sources: Vec<AwUnreadable>,
+}
+
+/// Everything one fetch observed. The three sources are independent: any of them may have failed.
+priv struct AwSnapshot {
+    project_root: str,
+    executable: str,
+    /// Monotonic clock reading (`std.sys.Clock.now()`) when the fetch finished; 0 before the first fetch.
+    fetched_at_ns: u64,
+    summary: AwSource<AwBoardSummary>,
+    cards: AwSource<AwCardList>,
+    workflow: AwSource<AwWorkflow>,
+    /// A `vendor/bin/agent-loop` that exists but was not run, because the project is not trusted and no
+    /// `agent_loop_bin` is configured. The views say so; `executable` is what ran instead.
+    vendored_unused: Option<str> = .None,
+}
+
+/// A board column. `cards` are indexes into the card list. `configured` is false for a lane the summary did
+/// not list; `owner_count` is the summary's count for the lane.
+priv struct AwColumn { lane: str, configured: bool, owner_count: Option<u64>, cards: Vec<u64> }
+
+/// Position of a task: index of its group, then its index inside the group.
+@derive(Copy, Eq, Show)
+priv struct AwTaskRef { group: u64, index: u64 }
+
+priv const AW_SRC_SUMMARY: str = "board summary"
+priv const AW_SRC_CARDS: str = "board render"
+priv const AW_SRC_WORKFLOW: str = "workflow status"
+
+priv fn aw_failure(kind: AwFailKind, message: str) -> AwFailure {
+    AwFailure { kind, message: message.clone() }
+}
+
+priv fn aw_not_run<T>() -> AwSource<T> {
+    AwSource {
+        exit: .NotObserved,
+        elapsed_ms: 0u64,
+        stderr: "",
+        result: .Err(aw_failure(.NotRun, "not fetched yet")),
+    }
+}
+
+/// The snapshot before any fetch: all three sources are `NotRun`.
+priv fn aw_snapshot_not_run(project_root: str, executable: str) -> AwSnapshot {
+    AwSnapshot {
+        project_root: project_root.clone(),
+        executable: executable.clone(),
+        fetched_at_ns: 0u64,
+        summary: aw_not_run<AwBoardSummary>(),
+        cards: aw_not_run<AwCardList>(),
+        workflow: aw_not_run<AwWorkflow>(),
+        vendored_unused: .None,
+    }
+}
+
+priv fn aw_summary_data(snap: AwSnapshot) -> Option<AwBoardSummary> {
+    match snap.summary.result {
+        .Ok(s) => .Some(s.clone()),
+        .Err(_) => .None,
+    }
+}
+
+priv fn aw_cards_data(snap: AwSnapshot) -> Option<AwCardList> {
+    match snap.cards.result {
+        .Ok(c) => .Some(c.clone()),
+        .Err(_) => .None,
+    }
+}
+
+priv fn aw_workflow_data(snap: AwSnapshot) -> Option<AwWorkflow> {
+    match snap.workflow.result {
+        .Ok(w) => .Some(w.clone()),
+        .Err(_) => .None,
+    }
+}
+
+priv fn aw_summary_failure(snap: AwSnapshot) -> Option<AwFailure> {
+    match snap.summary.result {
+        .Ok(_) => .None,
+        .Err(f) => .Some(f.clone()),
+    }
+}
+
+priv fn aw_cards_failure(snap: AwSnapshot) -> Option<AwFailure> {
+    match snap.cards.result {
+        .Ok(_) => .None,
+        .Err(f) => .Some(f.clone()),
+    }
+}
+
+priv fn aw_workflow_failure(snap: AwSnapshot) -> Option<AwFailure> {
+    match snap.workflow.result {
+        .Ok(_) => .None,
+        .Err(f) => .Some(f.clone()),
+    }
+}
+
+/// Stable machine name of a failure kind, used in the snapshot JSON.
+priv fn aw_fail_kind_id(kind: AwFailKind) -> str {
+    match kind {
+        .NotRun => "not_run",
+        .LaunchFailed => "launch_failed",
+        .TimedOut => "timed_out",
+        .InvalidJson => "invalid_json",
+        .UnsupportedSchema => "unsupported_schema",
+        .OwnerError => "owner_error",
+        .UnexpectedShape => "unexpected_shape",
+    }
+}
+
+priv fn aw_fail_kind_label(kind: AwFailKind) -> str {
+    match kind {
+        .NotRun => "Not fetched yet",
+        .LaunchFailed => "Could not start",
+        .TimedOut => "Timed out",
+        .InvalidJson => "Invalid JSON",
+        .UnsupportedSchema => "Unsupported schema",
+        .OwnerError => "Owner reported an error",
+        .UnexpectedShape => "Unexpected shape",
+    }
+}
+
+priv fn aw_exit_text(exit: AwExit) -> str {
+    match exit {
+        .NotObserved => "no exit observed",
+        .Code(code) => "exit code ${code}",
+        .Signal(number) => "killed by signal ${number}",
+        .Unknown => "unknown exit",
+    }
+}
+
+/// Where a group is presented: Agent Loop's declared order (`WorkflowCoordinationProjector::GROUPS`, which
+/// agent-ui follows too), then any key this app does not know. The key order of the JSON object is not an
+/// order the owner chose: canonical JSON sorts keys alphabetically.
+priv fn aw_group_rank(key: str) -> u64 {
+    match key {
+        "human_decision" => 0u64,
+        "runnable_or_repairable" => 1u64,
+        "blocked" => 2u64,
+        "completed" => 3u64,
+        "unknown" => 4u64,
+        _ => 5u64,
+    }
+}
+
+/// Puts decoded groups in presentation order. Groups with an unrecognised key keep the order they arrived in,
+/// after the known ones. Nothing is added, dropped or renamed.
+priv fn aw_order_groups(received: Vec<AwGroup>) -> Vec<AwGroup> {
+    let out: Vec<AwGroup> = []
+    let rank: u64 = 0u64
+    while rank <= 5u64 {
+        let i: u64 = 0u64
+        while i < received.len() {
+            if aw_group_rank(received[i].key) == rank {
+                out.push(AwGroup {
+                    key: received[i].key.clone(),
+                    owner_count: received[i].owner_count,
+                    tasks: received[i].tasks.clone(),
+                })
+            }
+            i += 1u64
+        }
+        rank += 1u64
+    }
+    out
+}
+
+/// The label agent-ui uses for a known group key; any other key is returned verbatim.
+priv fn aw_group_label(key: str) -> str {
+    match key {
+        "human_decision" => "Needs you",
+        "runnable_or_repairable" => "Agent can continue",
+        "blocked" => "Blocked",
+        "completed" => "Completed",
+        "unknown" => "Unknown",
+        _ => key.clone(),
+    }
+}
+
+priv fn aw_column_index(cols: Vec<AwColumn>, lane: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < cols.len() {
+        if cols[i].lane == lane { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Board columns from whatever the two board sources gave. Lanes come from the summary in the owner's order;
+/// a card whose lane the summary did not list gets its own trailing column named by the card's lane verbatim.
+/// With no summary the columns are the cards' lanes in order of first appearance, so cards are never hidden.
+priv fn aw_board_columns(summary: Option<AwBoardSummary>, cards: Option<AwCardList>) -> Vec<AwColumn> {
+    let cols: Vec<AwColumn> = []
+    if summary is .Some(s) {
+        let i: u64 = 0u64
+        while i < s.lanes.len() {
+            // A repeated key cannot be told apart from the first one by a card, so it adds no column.
+            if aw_column_index(cols, s.lanes[i].lane) is .None {
+                cols.push(AwColumn {
+                    lane: s.lanes[i].lane.clone(),
+                    configured: true,
+                    owner_count: .Some(s.lanes[i].count),
+                    cards: [],
+                })
+            }
+            i += 1u64
+        }
+    }
+    if cards is .Some(list) {
+        let ci: u64 = 0u64
+        while ci < list.cards.len() {
+            let at: u64 = match aw_column_index(cols, list.cards[ci].lane) {
+                .Some(found) => found,
+                .None => {
+                    cols.push(AwColumn {
+                        lane: list.cards[ci].lane.clone(),
+                        configured: false,
+                        owner_count: .None,
+                        cards: [],
+                    })
+                    cols.len() - 1u64
+                },
+            }
+            cols[at].cards.push(ci)
+            ci += 1u64
+        }
+    }
+    cols
+}
+
+/// Columns of a snapshot; see `aw_board_columns`.
+priv fn aw_snapshot_columns(snap: AwSnapshot) -> Vec<AwColumn> {
+    aw_board_columns(aw_summary_data(snap), aw_cards_data(snap))
+}
+
+/// The workflow entry with this task id. The join with a card id is for display only.
+priv fn aw_task_ref(wf: AwWorkflow, task_id: str) -> Option<AwTaskRef> {
+    let g: u64 = 0u64
+    while g < wf.groups.len() {
+        let t: u64 = 0u64
+        while t < wf.groups[g].tasks.len() {
+            if wf.groups[g].tasks[t].task_id == task_id { return .Some(AwTaskRef { group: g, index: t }) }
+            t += 1u64
+        }
+        g += 1u64
+    }
+    .None
+}
+
+priv fn aw_task_at(wf: AwWorkflow, at: AwTaskRef) -> Option<AwTask> {
+    if at.group >= wf.groups.len() { return .None }
+    if at.index >= wf.groups[at.group].tasks.len() { return .None }
+    .Some(wf.groups[at.group].tasks[at.index].clone())
+}
+
+priv fn aw_task_count(wf: AwWorkflow) -> u64 {
+    let n: u64 = 0u64
+    let g: u64 = 0u64
+    while g < wf.groups.len() {
+        n += wf.groups[g].tasks.len()
+        g += 1u64
+    }
+    n
+}
+
+/// The task at position `flat` when all groups are laid out one after another in presentation order.
+priv fn aw_task_ref_flat(wf: AwWorkflow, flat: u64) -> Option<AwTaskRef> {
+    let left: u64 = flat
+    let g: u64 = 0u64
+    while g < wf.groups.len() {
+        let n: u64 = wf.groups[g].tasks.len()
+        if left < n { return .Some(AwTaskRef { group: g, index: left }) }
+        left -= n
+        g += 1u64
+    }
+    .None
+}
+
+/// Index of the card with this id in the card list.
+priv fn aw_card_index(list: AwCardList, id: str) -> Option<u64> {
+    let i: u64 = 0u64
+    while i < list.cards.len() {
+        if list.cards[i].id == id { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+// --- snapshot JSON -------------------------------------------------------------------------------------------
+
+priv fn awj_str(mut out: std.bytes.Bytes, s: str) {
+    std.json.push_str(mut out, s)
+}
+
+priv fn awj_key(mut out: std.bytes.Bytes, key: str) {
+    std.json.push_str(mut out, key)
+    out.push_str(":")
+}
+
+priv fn awj_opt_str(mut out: std.bytes.Bytes, s: Option<str>) {
+    match s {
+        .Some(v) => awj_str(mut out, v),
+        .None => out.push_str("null"),
+    }
+}
+
+priv fn awj_opt_u64(mut out: std.bytes.Bytes, v: Option<u64>) {
+    match v {
+        .Some(n) => out.push_u64(n),
+        .None => out.push_str("null"),
+    }
+}
+
+priv fn awj_opt_i64(mut out: std.bytes.Bytes, v: Option<i64>) {
+    match v {
+        .Some(n) => out.push_i64(n),
+        .None => out.push_str("null"),
+    }
+}
+
+priv fn awj_bool(mut out: std.bytes.Bytes, v: bool) {
+    if v { out.push_str("true") } else { out.push_str("false") }
+}
+
+priv fn awj_source(mut out: std.bytes.Bytes, exit: AwExit, stderr: str, failure: Option<AwFailure>) {
+    out.push_str("{")
+    awj_key(mut out, "ok")
+    awj_bool(mut out, failure is .None)
+    out.push_str(",")
+    awj_key(mut out, "exit")
+    match exit {
+        .NotObserved => {
+            out.push_str("\"not_observed\",")
+            awj_key(mut out, "exit_value")
+            out.push_str("null")
+        },
+        .Code(code) => {
+            out.push_str("\"code\",")
+            awj_key(mut out, "exit_value")
+            out.push_u64(code.to_u64())
+        },
+        .Signal(number) => {
+            out.push_str("\"signal\",")
+            awj_key(mut out, "exit_value")
+            out.push_u64(number.to_u64())
+        },
+        .Unknown => {
+            out.push_str("\"unknown\",")
+            awj_key(mut out, "exit_value")
+            out.push_str("null")
+        },
+    }
+    out.push_str(",")
+    awj_key(mut out, "stderr")
+    awj_str(mut out, stderr)
+    out.push_str(",")
+    awj_key(mut out, "failure")
+    match failure {
+        .None => out.push_str("null"),
+        .Some(f) => {
+            out.push_str("{")
+            awj_key(mut out, "kind")
+            awj_str(mut out, aw_fail_kind_id(f.kind))
+            out.push_str(",")
+            awj_key(mut out, "message")
+            awj_str(mut out, f.message)
+            out.push_str(",")
+            awj_key(mut out, "owner_exception")
+            awj_str(mut out, f.owner_exception)
+            out.push_str(",")
+            awj_key(mut out, "owner_message")
+            awj_str(mut out, f.owner_message)
+            out.push_str("}")
+        },
+    }
+    out.push_str("}")
+}
+
+priv fn awj_findings(mut out: std.bytes.Bytes, items: Vec<AwFinding>) {
+    out.push_str("[")
+    let i: u64 = 0u64
+    while i < items.len() {
+        if i > 0u64 { out.push_str(",") }
+        out.push_str("{")
+        awj_key(mut out, "code")
+        awj_str(mut out, items[i].code)
+        out.push_str(",")
+        awj_key(mut out, "owner")
+        awj_str(mut out, items[i].owner)
+        out.push_str(",")
+        awj_key(mut out, "message")
+        awj_str(mut out, items[i].message)
+        out.push_str("}")
+        i += 1u64
+    }
+    out.push_str("]")
+}
+
+priv fn awj_card(mut out: std.bytes.Bytes, card: AwCard, workflow: Option<AwWorkflow>) {
+    out.push_str("{")
+    awj_key(mut out, "id")
+    awj_str(mut out, card.id)
+    out.push_str(",")
+    awj_key(mut out, "title")
+    awj_str(mut out, card.title)
+    out.push_str(",")
+    awj_key(mut out, "lane")
+    awj_str(mut out, card.lane)
+    out.push_str(",")
+    awj_key(mut out, "status")
+    awj_str(mut out, card.status)
+    out.push_str(",")
+    awj_key(mut out, "priority")
+    awj_opt_i64(mut out, card.priority)
+    out.push_str(",")
+    awj_key(mut out, "assignee")
+    awj_opt_str(mut out, card.assignee)
+    out.push_str(",")
+    awj_key(mut out, "claim_actor")
+    match card.claim {
+        .Some(c) => awj_str(mut out, c.actor),
+        .None => out.push_str("null"),
+    }
+    out.push_str(",")
+    awj_key(mut out, "revision")
+    awj_str(mut out, card.revision)
+    out.push_str(",")
+    awj_key(mut out, "workflow_group")
+    let group: Option<str> = match workflow {
+        .Some(wf) => match aw_task_ref(wf, card.id) {
+            .Some(at) => .Some(wf.groups[at.group].key.clone()),
+            .None => .None,
+        },
+        .None => .None,
+    }
+    awj_opt_str(mut out, group)
+    out.push_str("}")
+}
+
+priv fn awj_task(mut out: std.bytes.Bytes, task: AwTask) {
+    out.push_str("{")
+    awj_key(mut out, "task_id")
+    awj_str(mut out, task.task_id)
+    out.push_str(",")
+    awj_key(mut out, "state")
+    awj_opt_str(mut out, task.state)
+    out.push_str(",")
+    awj_key(mut out, "run_id")
+    awj_opt_str(mut out, task.run_id)
+    out.push_str(",")
+    awj_key(mut out, "contract_revision")
+    awj_opt_i64(mut out, task.contract_revision)
+    out.push_str(",")
+    awj_key(mut out, "lane")
+    match task.board {
+        .Some(b) => awj_str(mut out, b.lane),
+        .None => out.push_str("null"),
+    }
+    out.push_str(",")
+    awj_key(mut out, "next_action_kind")
+    awj_opt_str(mut out, task.next_action_kind)
+    out.push_str(",")
+    awj_key(mut out, "next_action")
+    awj_opt_str(mut out, task.next_action)
+    out.push_str(",")
+    awj_key(mut out, "error")
+    awj_opt_str(mut out, task.error)
+    out.push_str(",")
+    awj_key(mut out, "claim_actor")
+    match task.claim {
+        .Some(c) => awj_str(mut out, c.actor),
+        .None => out.push_str("null"),
+    }
+    out.push_str(",")
+    awj_key(mut out, "sessions")
+    out.push_str("[")
+    let si: u64 = 0u64
+    while si < task.sessions.len() {
+        if si > 0u64 { out.push_str(",") }
+        out.push_str("{")
+        awj_key(mut out, "session_id")
+        awj_str(mut out, task.sessions[si].session_id)
+        out.push_str(",")
+        awj_key(mut out, "status")
+        awj_str(mut out, task.sessions[si].status)
+        out.push_str("}")
+        si += 1u64
+    }
+    out.push_str("],")
+    awj_key(mut out, "blockers")
+    awj_findings(mut out, task.blockers)
+    out.push_str(",")
+    awj_key(mut out, "disagreements")
+    awj_findings(mut out, task.disagreements)
+    out.push_str(",")
+    awj_key(mut out, "human_decision")
+    match task.human_decision {
+        .None => out.push_str("null"),
+        .Some(d) => {
+            out.push_str("{")
+            awj_key(mut out, "type")
+            awj_str(mut out, d.kind)
+            out.push_str(",")
+            awj_key(mut out, "action")
+            awj_str(mut out, d.action)
+            out.push_str(",")
+            awj_key(mut out, "unreadable")
+            awj_opt_str(mut out, d.unreadable)
+            out.push_str(",")
+            awj_key(mut out, "lines")
+            out.push_str("[")
+            let li: u64 = 0u64
+            while li < d.lines.len() {
+                if li > 0u64 { out.push_str(",") }
+                awj_str(mut out, d.lines[li])
+                li += 1u64
+            }
+            out.push_str("],")
+            awj_key(mut out, "choices")
+            out.push_str("[")
+            let ci: u64 = 0u64
+            while ci < d.choices.len() {
+                if ci > 0u64 { out.push_str(",") }
+                out.push_str("{")
+                awj_key(mut out, "id")
+                awj_str(mut out, d.choices[ci].id)
+                out.push_str(",")
+                awj_key(mut out, "label")
+                awj_str(mut out, d.choices[ci].label)
+                out.push_str(",")
+                awj_key(mut out, "effect")
+                awj_str(mut out, d.choices[ci].effect)
+                out.push_str("}")
+                ci += 1u64
+            }
+            out.push_str("]}")
+        },
+    }
+    out.push_str("}")
+}
+
+/// Encodes a snapshot as a pretty-printed JSON document (2-space indent, trailing newline). The document
+/// contains owner data and observations only, no clock reading of this app, so two fetches of an unchanged
+/// project differ only where the owner's own output differs (`generated_at`, `observed_at`).
+///
+/// ```text
+/// {
+///   "format": "agent-workspace-snapshot",
+///   "format_version": 1,
+///   "project_root": str,
+///   "executable": str,
+///   "sources": {                       // always these three keys, in this order
+///     "board_summary" | "board_render" | "workflow_status": {
+///       "ok": bool,                    // true only when the owner JSON validated
+///       "exit": "code" | "signal" | "unknown" | "not_observed",
+///       "exit_value": int | null,      // the exit code or signal number
+///       "stderr": str,
+///       "failure": null | {
+///         "kind": "not_run" | "launch_failed" | "timed_out" | "invalid_json" | "unsupported_schema"
+///               | "owner_error" | "unexpected_shape",
+///         "message": str, "owner_exception": str, "owner_message": str }
+///     }
+///   },
+///   "board": {
+///     "generated_at": str | null,      // from board summary; null when that source failed
+///     "project_prefix": str | null,
+///     "total_cards": int | null, "done_count": int | null,
+///     "lanes": [                       // owner lane order, then lanes only cards name
+///       { "lane": str, "configured": bool, "count": int | null,   // count = owner's laneCounts value
+///         "cards": [ { "id", "title", "lane", "status": str, "priority": int | null,
+///                      "assignee": str | null, "claim_actor": str | null, "revision": str,
+///                      "workflow_group": str | null } ] }           // group key of the task with the same id
+///     ]
+///   },
+///   "workflow": null | {               // null when workflow status failed
+///     "observed_at": str,
+///     "groups": [                      // Agent Loop's declared group order, then unknown keys as received
+///       { "key": str, "label": str, "count": int | null,          // count = owner's counts value
+///         "tasks": [ { "task_id": str, "state", "run_id": str | null, "contract_revision": int | null,
+///                      "lane", "next_action_kind", "next_action", "error", "claim_actor": str | null,
+///                      "sessions": [ { "session_id": str, "status": str } ],
+///                      "blockers" and "disagreements": [ { "code", "owner", "message": str } ],
+///                      "human_decision": null | { "type": str, "action": str, "unreadable": str | null,
+///                          "lines": [str], "choices": [ { "id", "label", "effect": str } ] } } ] }
+///     ],
+///     "unreadable_sources": [ { "source": str, "error": str } ]
+///   }
+/// }
+/// ```
+priv fn aw_snapshot_json(snap: AwSnapshot) -> str {
+    let summary: Option<AwBoardSummary> = aw_summary_data(snap)
+    let cards: Option<AwCardList> = aw_cards_data(snap)
+    let workflow: Option<AwWorkflow> = aw_workflow_data(snap)
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("{")
+    awj_key(mut out, "format")
+    awj_str(mut out, "agent-workspace-snapshot")
+    out.push_str(",")
+    awj_key(mut out, "format_version")
+    out.push_str("1,")
+    awj_key(mut out, "project_root")
+    awj_str(mut out, snap.project_root)
+    out.push_str(",")
+    awj_key(mut out, "executable")
+    awj_str(mut out, snap.executable)
+    out.push_str(",")
+    awj_key(mut out, "vendored_unused")
+    match snap.vendored_unused {
+        .Some(p) => awj_str(mut out, p),
+        .None => out.push_str("null"),
+    }
+    out.push_str(",")
+    awj_key(mut out, "sources")
+    out.push_str("{")
+    awj_key(mut out, "board_summary")
+    awj_source(mut out, snap.summary.exit, snap.summary.stderr, aw_summary_failure(snap))
+    out.push_str(",")
+    awj_key(mut out, "board_render")
+    awj_source(mut out, snap.cards.exit, snap.cards.stderr, aw_cards_failure(snap))
+    out.push_str(",")
+    awj_key(mut out, "workflow_status")
+    awj_source(mut out, snap.workflow.exit, snap.workflow.stderr, aw_workflow_failure(snap))
+    out.push_str("},")
+
+    awj_key(mut out, "board")
+    out.push_str("{")
+    awj_key(mut out, "generated_at")
+    match summary {
+        .Some(s) => {
+            awj_str(mut out, s.generated_at)
+            out.push_str(",")
+            awj_key(mut out, "project_prefix")
+            awj_str(mut out, s.project_prefix)
+            out.push_str(",")
+            awj_key(mut out, "total_cards")
+            awj_opt_u64(mut out, s.total_cards)
+            out.push_str(",")
+            awj_key(mut out, "done_count")
+            awj_opt_u64(mut out, s.done_count)
+        },
+        .None => {
+            out.push_str("null,")
+            awj_key(mut out, "project_prefix")
+            out.push_str("null,")
+            awj_key(mut out, "total_cards")
+            out.push_str("null,")
+            awj_key(mut out, "done_count")
+            out.push_str("null")
+        },
+    }
+    out.push_str(",")
+    awj_key(mut out, "lanes")
+    out.push_str("[")
+    let cols: Vec<AwColumn> = aw_board_columns(summary, cards)
+    let li: u64 = 0u64
+    while li < cols.len() {
+        if li > 0u64 { out.push_str(",") }
+        out.push_str("{")
+        awj_key(mut out, "lane")
+        awj_str(mut out, cols[li].lane)
+        out.push_str(",")
+        awj_key(mut out, "configured")
+        awj_bool(mut out, cols[li].configured)
+        out.push_str(",")
+        awj_key(mut out, "count")
+        awj_opt_u64(mut out, cols[li].owner_count)
+        out.push_str(",")
+        awj_key(mut out, "cards")
+        out.push_str("[")
+        if cards is .Some(list) {
+            let ci: u64 = 0u64
+            while ci < cols[li].cards.len() {
+                if ci > 0u64 { out.push_str(",") }
+                awj_card(mut out, list.cards[cols[li].cards[ci]], workflow)
+                ci += 1u64
+            }
+        }
+        out.push_str("]}")
+        li += 1u64
+    }
+    out.push_str("]},")
+
+    awj_key(mut out, "workflow")
+    match workflow {
+        .None => out.push_str("null"),
+        .Some(wf) => {
+            out.push_str("{")
+            awj_key(mut out, "observed_at")
+            awj_str(mut out, wf.observed_at)
+            out.push_str(",")
+            awj_key(mut out, "groups")
+            out.push_str("[")
+            let gi: u64 = 0u64
+            while gi < wf.groups.len() {
+                if gi > 0u64 { out.push_str(",") }
+                out.push_str("{")
+                awj_key(mut out, "key")
+                awj_str(mut out, wf.groups[gi].key)
+                out.push_str(",")
+                awj_key(mut out, "label")
+                awj_str(mut out, aw_group_label(wf.groups[gi].key))
+                out.push_str(",")
+                awj_key(mut out, "count")
+                awj_opt_u64(mut out, wf.groups[gi].owner_count)
+                out.push_str(",")
+                awj_key(mut out, "tasks")
+                out.push_str("[")
+                let ti: u64 = 0u64
+                while ti < wf.groups[gi].tasks.len() {
+                    if ti > 0u64 { out.push_str(",") }
+                    awj_task(mut out, wf.groups[gi].tasks[ti])
+                    ti += 1u64
+                }
+                out.push_str("]}")
+                gi += 1u64
+            }
+            out.push_str("],")
+            awj_key(mut out, "unreadable_sources")
+            out.push_str("[")
+            let ui_: u64 = 0u64
+            while ui_ < wf.unreadable_sources.len() {
+                if ui_ > 0u64 { out.push_str(",") }
+                out.push_str("{")
+                awj_key(mut out, "source")
+                awj_str(mut out, wf.unreadable_sources[ui_].source)
+                out.push_str(",")
+                awj_key(mut out, "error")
+                awj_str(mut out, wf.unreadable_sources[ui_].error)
+                out.push_str("}")
+                ui_ += 1u64
+            }
+            out.push_str("]}")
+        },
+    }
+    out.push_str("}")
+    let compact: str = out.into_str_lossy()
+    let pretty: str = std.json.format_pretty(compact) catch { std.json.Bad { .. } => compact.clone() }
+    pretty.push("\n")
+    pretty
+}

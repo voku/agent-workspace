@@ -1,0 +1,430 @@
+#!/usr/bin/env bash
+# Acceptance checks for agent-workspace v1 against a real Agent Loop project built with the owner CLI.
+#
+# usage: tests/acceptance/run.sh [output-dir]
+#
+#   AW_BIN                        the built app                 (default: build/agent-workspace)
+#   AGENT_LOOP_BIN or AGENT_LOOP  the owner CLI                 (default: packages/agent-loop/bin/agent-loop)
+#   AW_ACCEPTANCE_OUT             output directory when no argument is given (default: build/acceptance)
+#   AW_ACCEPTANCE_REQUIRE_NETNS=1 fail, instead of skip, when no network namespace can be created
+#   AW_ACCEPTANCE_REQUIRE_BLOOD=1 fail, instead of skip, when `blood` is not on PATH for the PTY tests
+#   AW_ACCEPTANCE_REQUIRE_DISPLAY=1 fail, instead of skip, when the persistence checks cannot open a window
+#                                 (they need Xvfb, xdotool, tmux and ImageMagick's import and convert)
+#
+# Prints one PASS, FAIL or SKIP line per check and exits 1 when any check failed. Screenshots, the JSON that
+# was compared, tree manifests and logs are written to the output directory; results.tsv has the table.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+HERE="$ROOT/tests/acceptance"
+OUT="${1:-${AW_ACCEPTANCE_OUT:-$ROOT/build/acceptance}}"
+AW="${AW_BIN:-$ROOT/build/agent-workspace}"
+AL="${AGENT_LOOP_BIN:-${AGENT_LOOP:-$ROOT/packages/agent-loop/bin/agent-loop}}"
+
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)"
+mkdir -p "$OUT/screenshots" "$OUT/json" "$OUT/logs" "$OUT/trees"
+: > "$OUT/results.tsv"
+
+for tool in php jq git readelf sha256sum; do
+  command -v "$tool" > /dev/null || { echo "run.sh: $tool is not installed" >&2; exit 2; }
+done
+[ -x "$AW" ] || { echo "run.sh: app binary not found at $AW (build it, or set AW_BIN)" >&2; exit 2; }
+[ -e "$AL" ] || { echo "run.sh: agent-loop not found at $AL (set AGENT_LOOP_BIN)" >&2; exit 2; }
+AW="$(cd "$(dirname "$AW")" && pwd)/$(basename "$AW")"
+AL="$(cd "$(dirname "$AL")" && pwd)/$(basename "$AL")"
+export AGENT_LOOP_BIN="$AL"
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/aw-acceptance.XXXXXX")"
+source "$HERE/persistence.sh"
+trap 'ps_display_stop; rm -rf "$WORK"' EXIT
+P="$WORK/demo"
+
+failed=0
+pass() { printf 'PASS  %-6s %s\n' "$1" "$2"; printf '%s\tPASS\t%s\n' "$1" "$2" >> "$OUT/results.tsv"; }
+fail() { printf 'FAIL  %-6s %s\n' "$1" "$2"; printf '%s\tFAIL\t%s\n' "$1" "$2" >> "$OUT/results.tsv"; failed=1; }
+skip() { printf 'SKIP  %-6s %s\n' "$1" "$2"; printf '%s\tSKIP\t%s\n' "$1" "$2" >> "$OUT/results.tsv"; }
+# check <criterion> <description> <command...>: the command's output goes to a log named after the check.
+checks=0
+check() {
+  local id="$1" what="$2"; shift 2
+  checks=$((checks + 1))
+  local log; log="$OUT/logs/$(printf '%02d' "$checks")-$id.log"
+  if "$@" > "$log" 2>&1; then pass "$id" "$what"; else fail "$id" "$what (see logs/$(basename "$log"))"; fi
+}
+
+# none_match <grep-args...>: succeed only when grep finds nothing. Exit 1 from grep is "no match".
+# Any other grep status is a tool failure, so a missing file cannot look like a clean negative check.
+none_match() {
+  local status=0
+  grep "$@" || status=$?
+  if [ "$status" -eq 1 ]; then
+    return 0
+  fi
+  if [ "$status" -eq 0 ]; then
+    return 1
+  fi
+  echo "grep failed with status $status" >&2
+  return 1
+}
+
+# ---- helpers ---------------------------------------------------------------------------------------------
+
+# A config file that names the executable the app runs as "agent-loop".
+config_for() { printf 'agent_loop_bin = "%s"\n' "$2" > "$1"; }
+
+# snapshot <project> <config> <out.json>: one read of the project through the app.
+snapshot() { "$AW" --project "$1" --config "$2" --snapshot-json "$3"; }
+
+# shot <project> <config> <board|workflow> <out.png>
+shot() { "$AW" --demo --project "$1" --config "$2" --headless-mode "$3" --screenshot "$4"; }
+
+is_png() {
+  [ -f "$1" ] || { echo "$1 is missing"; return 1; }
+  [ "$(head -c 8 "$1" | od -An -tx1 | tr -d ' \n')" = "89504e470d0a1a0a" ] || { echo "$1 is not a PNG"; return 1; }
+  [ "$(stat -c %s "$1")" -gt 20000 ] || { echo "$1 is smaller than 20 kB"; return 1; }
+}
+
+# The owner's own answers, straight from the CLI, for the comparison.
+owner_json() {
+  local dir="$1" prefix="$2"
+  (cd "$dir" && "$AL" board summary --format=json) > "$prefix-board-summary.json"
+  (cd "$dir" && "$AL" board render --format=json) > "$prefix-board-render.json"
+  (cd "$dir" && "$AL" workflow status --all --format=json) > "$prefix-workflow-status.json"
+}
+
+# snapshot + owner documents + comparison, all kept under json/<name>-*.
+compare_with_owner() {
+  local name="$1" dir="$2"
+  snapshot "$dir" "$WORK/real.toml" "$OUT/json/$name-snapshot.json"
+  owner_json "$dir" "$OUT/json/$name-owner"
+  php "$HERE/compare.php" "$OUT/json/$name-snapshot.json" "$OUT/json/$name-owner-board-summary.json" \
+    "$OUT/json/$name-owner-board-render.json" "$OUT/json/$name-owner-workflow-status.json"
+}
+
+# Every path of the tree, .git included, with type and mode, size, mtime and content hash.
+tree_manifest() {
+  (
+    cd "$1"
+    find . -print0 | sort -z | xargs -0 stat --printf '%n\t%f\t%s\t%Y\n'
+    find . -type f -print0 | sort -z | xargs -0 sha256sum
+  ) > "$2"
+}
+
+same_tree() { diff -u "$1" "$2"; }
+
+# all_kinds <snapshot.json> <kind>: every source failed with that kind, nothing is shown as a board or workflow.
+all_failed_as() {
+  jq -e --arg kind "$2" '
+    ([.sources[] | (.ok == false and .failure.kind == $kind)] | all)
+    and (.board.lanes == []) and (.board.total_cards == null) and (.workflow == null)' "$1" > /dev/null \
+    || { echo "expected every source to fail as $2 with no board and no workflow:"; jq '.sources, .board, .workflow' "$1"; return 1; }
+}
+
+# Runs a command without any network, in a new network namespace.
+netless_mode=""
+if unshare -n true 2> /dev/null; then netless_mode="unshare"
+elif unshare -rn true 2> /dev/null; then netless_mode="userns"
+elif command -v sudo > /dev/null && sudo -n unshare -n true 2> /dev/null; then netless_mode="sudo"
+fi
+netless() {
+  case "$netless_mode" in
+    unshare) unshare -n -- "$@" ;;
+    userns) unshare -rn -- "$@" ;;
+    sudo) sudo -n unshare -n -- sudo -n -u "#$(id -u)" env PATH="$PATH" HOME="$HOME" "$@" ;;
+    *) return 1 ;;
+  esac
+}
+
+# ---- the project -----------------------------------------------------------------------------------------
+
+echo "app:        $AW"
+echo "agent-loop: $AL ($("$AL" --version 2> /dev/null | head -n 1 || true))"
+echo "output:     $OUT"
+bash "$HERE/demo-project.sh" "$P" > "$OUT/logs/00-demo-project.log" 2>&1 \
+  || { echo "run.sh: could not build the demo project (see $OUT/logs/00-demo-project.log)" >&2; exit 2; }
+config_for "$WORK/real.toml" "$AL"
+tree_manifest "$P" "$OUT/trees/1-before-reading.txt"
+
+# ---- AC-02: split terminal screenshot --------------------------------------------------------------------
+
+ac02() {
+  "$AW" --demo --headless-mode splits --screenshot "$OUT/screenshots/ac02-splits.png" && is_png "$OUT/screenshots/ac02-splits.png"
+}
+check AC-02 "split panes render (screenshots/ac02-splits.png)" ac02
+
+# ---- AC-07: the native board and workflow are the owner's projection --------------------------------------
+
+check AC-07 "lanes, lane order, cards per lane and workflow groups equal the owner's JSON" compare_with_owner ac07 "$P"
+ac07_shots() {
+  shot "$P" "$WORK/real.toml" board "$OUT/screenshots/ac07-board.png" && is_png "$OUT/screenshots/ac07-board.png" \
+    && shot "$P" "$WORK/real.toml" workflow "$OUT/screenshots/ac07-workflow.png" && is_png "$OUT/screenshots/ac07-workflow.png"
+}
+check AC-07 "board and workflow render from the real project (screenshots/ac07-*.png)" ac07_shots
+ac07_decision() {
+  jq -e '
+    (.workflow.groups[] | select(.key == "human_decision") | .label == "Needs you" and ([.tasks[].task_id] | index("DEMO-2") != null))
+    and ([.board.lanes[].cards[] | select(.id == "DEMO-2") | .workflow_group] == ["human_decision"])' \
+    "$OUT/json/ac07-snapshot.json"
+}
+check AC-07 "the Contract waiting for approval is listed under 'Needs you'" ac07_decision
+
+# ---- AC-10 (first half): everything read so far left the project untouched --------------------------------
+
+ac10_reads() {
+  local i
+  for i in 1 2 3; do snapshot "$P" "$WORK/real.toml" "$WORK/again-$i.json" || return 1; done
+  tree_manifest "$P" "$OUT/trees/2-after-reading.txt"
+  same_tree "$OUT/trees/1-before-reading.txt" "$OUT/trees/2-after-reading.txt"
+}
+check AC-10 "5 fetches and 2 screenshots changed no path, mode, size, mtime or content, .git included" ac10_reads
+
+# ---- AC-14: a successful exit is not a passed gate --------------------------------------------------------
+
+printf '#!/bin/sh\nexit 0\n' > "$WORK/stub-silent"
+printf '#!/bin/sh\necho "All checks passed. Approved."\nexit 0\n' > "$WORK/stub-cheerful"
+printf '#!/bin/sh\necho %s\nexit 0\n' "'{\"ok\": true, \"status\": \"approved\", \"groups\": {\"completed\": [\"DEMO-2\"]}}'" > "$WORK/stub-lying"
+chmod +x "$WORK"/stub-*
+for name in silent cheerful lying; do config_for "$WORK/$name.toml" "$WORK/stub-$name"; done
+
+ac14_exit0() {
+  snapshot "$P" "$WORK/silent.toml" "$OUT/json/ac14-exit0-silent.json" && all_failed_as "$OUT/json/ac14-exit0-silent.json" invalid_json \
+    && snapshot "$P" "$WORK/cheerful.toml" "$OUT/json/ac14-exit0-text.json" && all_failed_as "$OUT/json/ac14-exit0-text.json" invalid_json \
+    && jq -e '[.sources[] | .exit == "code" and .exit_value == 0] | all' "$OUT/json/ac14-exit0-text.json"
+}
+check AC-14 "an owner command that exits 0 without valid JSON gives failed sources and no board" ac14_exit0
+ac14_lying() {
+  snapshot "$P" "$WORK/lying.toml" "$OUT/json/ac14-exit0-wrong-document.json"
+  jq -e '
+    ([.sources[] | .ok == false and (.failure.kind == "unsupported_schema" or .failure.kind == "unexpected_shape")] | all)
+    and (.board.lanes == []) and (.workflow == null)' "$OUT/json/ac14-exit0-wrong-document.json"
+}
+check AC-14 "exit 0 with JSON that is not the owner's versioned document is rejected, not shown" ac14_lying
+ac14_terminal() {
+  # A command in the app's own terminal, in the project directory, that claims success and exits 0.
+  "$AW" --project "$P" --cmd "pwd > '$WORK/terminal-cwd.txt'; echo 'DEMO-2 approved, all gates passed'; exit 0" \
+    --screenshot "$OUT/screenshots/ac14-terminal-exit0.png" || return 1
+  [ "$(cat "$WORK/terminal-cwd.txt")" = "$(cd "$P" && pwd -P)" ] || { echo "the terminal did not run in the project"; return 1; }
+  snapshot "$P" "$WORK/real.toml" "$OUT/json/ac14-after-terminal-snapshot.json"
+  jq -e '
+    [.workflow.groups[] | select(.key == "human_decision") | .tasks[] | select(.task_id == "DEMO-2")
+      | .next_action_kind == "decision_required" and .human_decision.type == "contract_approval"] == [true]' \
+    "$OUT/json/ac14-after-terminal-snapshot.json" || return 1
+  jq -e '[.workflow.groups[] | select(.key != "human_decision") | .tasks[].task_id] | index("DEMO-2") == null' \
+    "$OUT/json/ac14-after-terminal-snapshot.json" || return 1
+  tree_manifest "$P" "$OUT/trees/3-after-terminal-command.txt"
+  same_tree "$OUT/trees/1-before-reading.txt" "$OUT/trees/3-after-terminal-command.txt"
+}
+check AC-14 "after a terminal command exits 0 the pending approval is still under 'Needs you' and the project is unchanged" ac14_terminal
+
+# ---- AC-08: changes made outside the app appear on the next read ------------------------------------------
+
+ac08() {
+  (cd "$P" && "$AL" board card create DEMO-7 --title="Created outside the app" --lane=BACKLOG > /dev/null \
+    && "$AL" board card move DEMO-5 --to=READY > /dev/null) || return 1
+  compare_with_owner ac08 "$P" || return 1
+  jq -e '
+    ([.board.lanes[] | select(.lane == "BACKLOG") | .cards[].id] | index("DEMO-7") != null)
+    and ([.board.lanes[] | select(.lane == "READY") | .cards[].id] | index("DEMO-5") != null)
+    and ([.board.lanes[] | select(.lane == "BLOCKED") | .cards[].id] | index("DEMO-5") == null)' \
+    "$OUT/json/ac08-snapshot.json" || return 1
+  # The earlier read did not have them, so this is a new read and not a remembered one.
+  jq -e '[.board.lanes[].cards[].id] | index("DEMO-7") == null' "$OUT/json/ac07-snapshot.json" || return 1
+  shot "$P" "$WORK/real.toml" board "$OUT/screenshots/ac08-board-after-external-change.png" \
+    && is_png "$OUT/screenshots/ac08-board-after-external-change.png"
+}
+check AC-08 "a card created and a card moved with the owner CLI are in the next read, again equal to the owner" ac08
+
+ac10_after_change() {
+  tree_manifest "$P" "$OUT/trees/4-after-owner-change.txt"
+  snapshot "$P" "$WORK/real.toml" "$WORK/again-4.json" || return 1
+  shot "$P" "$WORK/real.toml" workflow "$OUT/screenshots/ac08-workflow-after-external-change.png" || return 1
+  tree_manifest "$P" "$OUT/trees/5-after-reading-again.txt"
+  same_tree "$OUT/trees/4-after-owner-change.txt" "$OUT/trees/5-after-reading-again.txt"
+}
+check AC-10 "reading the project with uncommitted owner changes leaves it untouched too" ac10_after_change
+
+# ---- AC-09: invalid JSON and unsupported schemas fail visibly ---------------------------------------------
+
+printf '#!/bin/sh\necho "<<< this is not JSON >>>"\n' > "$WORK/stub-garbage"
+printf '#!/bin/sh\necho "{\\"schemaVersion\\": 1, \\"type\\": \\"board-su"\n' > "$WORK/stub-truncated"
+printf '#!/bin/sh\necho "boom" >&2\nexit 3\n' > "$WORK/stub-exit3"
+# The owner's real documents with only the schema version raised.
+jq '.schemaVersion = 2' "$OUT/json/ac08-owner-board-summary.json" > "$WORK/v2-summary.json"
+jq '.schemaVersion = 2' "$OUT/json/ac08-owner-board-render.json" > "$WORK/v2-render.json"
+jq '.schema_version = "2.0"' "$OUT/json/ac08-owner-workflow-status.json" > "$WORK/v2-status.json"
+cat > "$WORK/stub-schema2" << STUB
+#!/bin/sh
+case "\$1 \$2" in
+  "board summary") cat "$WORK/v2-summary.json" ;;
+  "board render") cat "$WORK/v2-render.json" ;;
+  "workflow status") cat "$WORK/v2-status.json" ;;
+  *) exit 64 ;;
+esac
+STUB
+# The real owner for everything except `board render`.
+cat > "$WORK/stub-one-bad" << STUB
+#!/bin/sh
+if [ "\$1 \$2" = "board render" ]; then echo "not json"; exit 0; fi
+exec "$AL" "\$@"
+STUB
+chmod +x "$WORK"/stub-*
+for name in garbage truncated exit3 schema2 one-bad; do config_for "$WORK/$name.toml" "$WORK/stub-$name"; done
+config_for "$WORK/missing.toml" "$WORK/no-such-agent-loop"
+
+ac09_invalid_json() {
+  snapshot "$P" "$WORK/garbage.toml" "$OUT/json/ac09-invalid-json.json" && all_failed_as "$OUT/json/ac09-invalid-json.json" invalid_json \
+    && snapshot "$P" "$WORK/truncated.toml" "$OUT/json/ac09-truncated-json.json" && all_failed_as "$OUT/json/ac09-truncated-json.json" invalid_json \
+    && jq -e '[.sources[] | .failure.message | length > 0] | all' "$OUT/json/ac09-invalid-json.json"
+}
+check AC-09 "invalid and truncated JSON: every source fails as invalid_json, no board is shown" ac09_invalid_json
+ac09_schema() {
+  snapshot "$P" "$WORK/schema2.toml" "$OUT/json/ac09-unsupported-schema.json" \
+    && all_failed_as "$OUT/json/ac09-unsupported-schema.json" unsupported_schema
+}
+check AC-09 "the owner's documents with schema version 2: every source fails as unsupported_schema" ac09_schema
+ac09_exit() {
+  snapshot "$P" "$WORK/exit3.toml" "$OUT/json/ac09-exit-3.json" \
+    && jq -e '[.sources[] | .ok == false and .exit_value == 3 and (.stderr | contains("boom"))] | all' "$OUT/json/ac09-exit-3.json" \
+    && snapshot "$P" "$WORK/missing.toml" "$OUT/json/ac09-launch-failed.json" \
+    && all_failed_as "$OUT/json/ac09-launch-failed.json" launch_failed
+}
+check AC-09 "a non-zero exit and a missing executable are reported per source with exit code and stderr" ac09_exit
+ac09_one_bad() {
+  snapshot "$P" "$WORK/one-bad.toml" "$OUT/json/ac09-one-source-bad.json"
+  jq -e '
+    .sources.board_summary.ok and .sources.workflow_status.ok
+    and (.sources.board_render.ok == false) and (.sources.board_render.failure.kind == "invalid_json")
+    and ([.board.lanes[].lane] | length > 0) and ([.board.lanes[].cards[]] == [])
+    and (.workflow.groups | length > 0)' "$OUT/json/ac09-one-source-bad.json"
+}
+check AC-09 "one failing source is reported and does not hide the two that are fine" ac09_one_bad
+ac09_owner_error() {
+  cp -a "$P" "$WORK/bad-config"
+  printf '{"projectPrefix": "DEMO", "lanes": "nope"' > "$WORK/bad-config/.agent-loop/todo/kanban.config.json"
+  snapshot "$WORK/bad-config" "$WORK/real.toml" "$OUT/json/ac09-corrupted-kanban-config.json"
+  jq -e '
+    ([.sources.board_summary, .sources.board_render
+      | .ok == false and .failure.kind == "owner_error" and (.failure.owner_message | length > 0) and .exit_value != 0] | all)
+    and (.board.lanes == [])' "$OUT/json/ac09-corrupted-kanban-config.json"
+}
+check AC-09 "a corrupted kanban.config.json: the owner's own error is shown, the board is not guessed" ac09_owner_error
+ac09_shots() {
+  local name
+  for name in garbage schema2 missing one-bad; do
+    shot "$P" "$WORK/$name.toml" board "$OUT/screenshots/ac09-$name-board.png" && is_png "$OUT/screenshots/ac09-$name-board.png" || return 1
+  done
+  shot "$P" "$WORK/schema2.toml" workflow "$OUT/screenshots/ac09-schema2-workflow.png" || return 1
+  shot "$WORK/bad-config" "$WORK/real.toml" board "$OUT/screenshots/ac09-corrupted-kanban-config-board.png" || return 1
+  shot "$WORK/bad-config" "$WORK/real.toml" workflow "$OUT/screenshots/ac09-corrupted-kanban-config-workflow.png" || return 1
+  # A failed read must not look like the healthy board.
+  local good; good="$(sha256sum < "$OUT/screenshots/ac08-board-after-external-change.png")"
+  for name in garbage schema2 missing one-bad corrupted-kanban-config; do
+    [ "$(sha256sum < "$OUT/screenshots/ac09-$name-board.png")" != "$good" ] || { echo "ac09-$name-board.png equals the healthy board"; return 1; }
+  done
+}
+check AC-09 "each failure renders its own error state (screenshots/ac09-*.png)" ac09_shots
+
+# ---- AC-15: native views, no HTML, WebView or HTTP server -------------------------------------------------
+
+ac15_libs() {
+  readelf -d "$AW" > "$OUT/logs/readelf-dynamic.txt"
+  grep NEEDED "$OUT/logs/readelf-dynamic.txt" > "$OUT/logs/needed-libraries.txt"
+  [ -s "$OUT/logs/needed-libraries.txt" ] || { echo "no NEEDED libraries found"; return 1; }
+  none_match -Eiq 'webkit|webview|javascriptcore|gtk|libsoup|chromium|libcef|electron|qt[0-9]|nss3|microhttpd' "$OUT/logs/needed-libraries.txt"
+}
+check AC-15 "the binary links no WebView, browser, GTK or HTTP server library" ac15_libs
+ac15_no_listener() {
+  # Without listen, accept and bind the process cannot serve anything; socket and connect are what the
+  # Wayland/X11 clients and the optional --ws terminal attach use.
+  readelf --dyn-syms -W "$AW" | awk '$7 == "UND" { sub(/@.*/, "", $8); print $8 }' | sort -u > "$OUT/logs/imported-symbols.txt"
+  [ -s "$OUT/logs/imported-symbols.txt" ] || { echo "no imported symbols found"; return 1; }
+  none_match -Ex 'listen|accept|accept4|bind' "$OUT/logs/imported-symbols.txt"
+}
+check AC-15 "the binary imports no listen, accept or bind: it cannot be a server" ac15_no_listener
+ac15_sources() {
+  # The view code draws with pkg/ui only: no markup, no web view, no listener, in any file of the app.
+  local sources="$OUT/logs/ac15-sources.txt"
+  find "$ROOT/app" -name '*.blood' ! -name '*_tests.blood' | sort > "$sources"
+  [ -s "$sources" ] || { echo "no app sources found"; return 1; }
+  local files=()
+  mapfile -t files < "$sources"
+  none_match -En 'tcp_listen|unix_listen|Libc\.listen|Libc\.accept|std\.os\.accept|<html|<!DOCTYPE|text/html|WebView|webview' \
+    "${files[@]}" \
+    && none_match -En 'http\.|std\.sys\.Net|WebSocket' \
+      "$ROOT/app/loop_model.blood" "$ROOT/app/loop_decode.blood" "$ROOT/app/loop_fetch.blood" "$ROOT/app/loop_view.blood"
+}
+if [ -d "$ROOT/app" ]; then
+  check AC-15 "the app sources have no listener and no HTML; the files that read and draw the views use no network API" ac15_sources
+else
+  skip AC-15 "app sources not present next to this script"
+fi
+ac15_netless() {
+  netless "$AW" --project "$P" --config "$WORK/real.toml" --snapshot-json "$OUT/json/ac15-no-network-snapshot.json" || return 1
+  netless "$AW" --demo --project "$P" --config "$WORK/real.toml" --headless-mode board --screenshot "$OUT/screenshots/ac15-no-network-board.png" || return 1
+  netless "$AW" --demo --project "$P" --config "$WORK/real.toml" --headless-mode workflow --screenshot "$OUT/screenshots/ac15-no-network-workflow.png" || return 1
+  is_png "$OUT/screenshots/ac15-no-network-board.png" && is_png "$OUT/screenshots/ac15-no-network-workflow.png" || return 1
+  owner_json "$P" "$OUT/json/ac15-owner"
+  php "$HERE/compare.php" "$OUT/json/ac15-no-network-snapshot.json" "$OUT/json/ac15-owner-board-summary.json" \
+    "$OUT/json/ac15-owner-board-render.json" "$OUT/json/ac15-owner-workflow-status.json"
+}
+if [ -n "$netless_mode" ]; then
+  check AC-15 "board and workflow read and render in a network namespace with no interfaces up ($netless_mode)" ac15_netless
+elif [ "${AW_ACCEPTANCE_REQUIRE_NETNS:-0}" = "1" ]; then
+  fail AC-15 "no network namespace could be created (unshare -n, unshare -rn and sudo -n unshare -n all refused)"
+else
+  skip AC-15 "no-network run: no network namespace could be created here (unshare refused)"
+fi
+
+# ---- AC-11, AC-12, AC-13: persistent sessions, with a real window on a private X server -------------------
+
+ps_unavailable() {
+  if [ "${AW_ACCEPTANCE_REQUIRE_DISPLAY:-0}" = "1" ]; then
+    fail AC-11 "not run: $1"
+    fail AC-12 "not run: $1"
+    fail AC-13 "not run: $1"
+  else
+    skip AC-11 "persistent session survives closing and reopening the app: $1"
+    skip AC-12 "window, project and split layout restore: $1"
+    skip AC-13 "Board and Workflow views restore after a restart: $1"
+  fi
+}
+ps_missing="$(ps_missing_tools)"
+if [ -n "$ps_missing" ]; then
+  ps_unavailable "not installed: $ps_missing"
+elif ! ps_display_start; then
+  ps_unavailable "Xvfb did not start (see logs/xvfb.log)"
+else
+  check AC-11 "a process started in a pane keeps running when the app quits; the restarted app attaches to the same tmux session and shows its earlier output" ac11_session_survives
+  check AC-12 "window size, two tabs, a dragged split and a nested split are back after a restart: same state file, same client sizes, same pane boxes on the screen" ac12_layout_restores
+  check AC-13 "a window closed on Board or Workflow opens on that view again, the pane session is the same, and the project tree is unchanged" ac13_view_restores
+  ps_display_stop
+fi
+
+# ---- AC-03 to AC-06: Blood tests --------------------------------------------------------------------------
+
+ac_pty() {
+  (cd "$ROOT" && BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "pty acceptance") 2>&1 | tee "$OUT/logs/blood-pty-acceptance.txt"
+  grep -Eq 'executed=2 passed=2 failed=0 skipped=0 refused=0' "$OUT/logs/blood-pty-acceptance.txt"
+}
+if command -v blood > /dev/null && [ -f "$ROOT/app/pty_acceptance_tests.blood" ]; then
+  check AC-04 "two panes with real PTYs execute independently (blood test app -k 'pty acceptance')" ac_pty
+  if tail -n 1 "$OUT/results.tsv" | grep -q "PASS"; then
+    pass AC-05 "a pane resize reaches the real PTY: the child's stty size is the pane's grid (same test run)"
+    pass AC-06 "Ctrl+C reaches only the focused pane's subprocess (same test run)"
+  else
+    fail AC-05 "not shown: the PTY acceptance tests did not pass"
+    fail AC-06 "not shown: the PTY acceptance tests did not pass"
+  fi
+elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
+  fail AC-04 "blood is not on PATH, so app/pty_acceptance_tests.blood was not run"
+else
+  skip AC-04 "AC-04, AC-05, AC-06: blood is not on PATH; run: blood test app -k 'pty acceptance'"
+fi
+skip AC-03 "not run here: the upstream terminal tests are part of 'blood test app' (all tests, 0 failed, 0 refused)"
+
+# ---- summary ---------------------------------------------------------------------------------------------
+
+echo
+echo "$(grep -c "$(printf '\tPASS\t')" "$OUT/results.tsv" || true) passed, $(grep -c "$(printf '\tFAIL\t')" "$OUT/results.tsv" || true) failed, $(grep -c "$(printf '\tSKIP\t')" "$OUT/results.tsv" || true) skipped; table: $OUT/results.tsv"
+exit "$failed"

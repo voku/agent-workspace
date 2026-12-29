@@ -1,0 +1,12 @@
+{
+    "approved_at": "2026-12-29T11:54:32+00:00",
+    "approved_by": "Lars Moelleken",
+    "kind": "governed_run_supersession",
+    "recorded_at": "2026-12-29T11:54:35+00:00",
+    "replacement_contract_revision": 4,
+    "replacement_run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+    "schema_version": "1.0",
+    "superseded_contract_revision": 3,
+    "superseded_run_id": "run:AW-6025280392601335061:4c464a66d7494616",
+    "task_id": "AW-6025280392601335061"
+}

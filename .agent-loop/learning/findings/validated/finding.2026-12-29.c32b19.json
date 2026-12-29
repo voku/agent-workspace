@@ -1,0 +1,62 @@
+{
+    "id": "finding.2026-12-29.c32b19",
+    "task_id": "AW-6025280392601335061",
+    "session": "2026-12-29-aw-6025280392601335061-r4-4838fbf6",
+    "created_at": "2026-12-29T12:02:51+00:00",
+    "created_by": "cursor-agent",
+    "scope": [
+        "app/loop_overview.blood",
+        "app/loop_overview_tests.blood",
+        "app/loop_view.blood",
+        "app/loop_app.blood",
+        "app/loop_app_tests.blood",
+        "app/chrome.blood",
+        "app/keymap.blood",
+        "app/cli_cmds.blood",
+        "app/persist.blood",
+        "app/persist_app.blood",
+        "app/persist_tests.blood",
+        "app/args.blood",
+        "app/args_tests.blood",
+        "app/main.blood",
+        "app/README.md",
+        "tests/acceptance/run.sh",
+        ".github/workflows/native.yml",
+        "docs/dogfood/agent-loop-blood-gaps.md",
+        "AGENTS.md",
+        "app/keymap_tests.blood"
+    ],
+    "observation": "agent-loop map build --languages=php,blood returned Unknown language: blood. Supported: php, typescript. agent-loop map query aw_draw_view --format=json returned match_type none. blood test app is an opaque shell string with no adapter for failed=0 and refused=0.",
+    "evidence": [
+        {
+            "type": "test_result",
+            "command": "blood check app",
+            "summary": "Reused, not executed: recorded passed with exit code 0 for implementation sha256:7466b4a3416a42693ab2cfd033ae865522412fdd989ba5f9c9e68ab4b07bd2b2 by agent-loop.finish.reused. reused, not executed: pre-review-validation attempt 2 passed it on the accepted candidate and the identity is unchanged (execution-evidence:sha256:a24264a101b5226312f38e76bb140c0ad4a5bcc0a5b2cb1c863aa0e31989ae9a)"
+        },
+        {
+            "type": "test_result",
+            "command": "blood test app",
+            "summary": "Reused, not executed: recorded passed with exit code 0 for implementation sha256:7466b4a3416a42693ab2cfd033ae865522412fdd989ba5f9c9e68ab4b07bd2b2 by agent-loop.finish.reused. reused, not executed: pre-review-validation attempt 2 passed it on the accepted candidate and the identity is unchanged (execution-evidence:sha256:aa28e8878080d3492e1f286950044bde9ce734dd95b3072cfee2841d4058e6b4)"
+        },
+        {
+            "type": "test_result",
+            "command": "blood build --dev agent_workspace.main -o build/agent-workspace",
+            "summary": "Reused, not executed: recorded passed with exit code 0 for implementation sha256:7466b4a3416a42693ab2cfd033ae865522412fdd989ba5f9c9e68ab4b07bd2b2 by agent-loop.finish.reused. reused, not executed: pre-review-validation attempt 2 passed it on the accepted candidate and the identity is unchanged (execution-evidence:sha256:7cc6cab136f9e594ce0a9360ecd8a1667db6671cf2c5112c01f4d21717623c51)"
+        },
+        {
+            "type": "test_result",
+            "command": "bash tests/acceptance/run.sh",
+            "summary": "Reused, not executed: recorded passed with exit code 0 for implementation sha256:7466b4a3416a42693ab2cfd033ae865522412fdd989ba5f9c9e68ab4b07bd2b2 by agent-loop.finish.reused. reused, not executed: pre-review-validation attempt 2 passed it on the accepted candidate and the identity is unchanged (execution-evidence:sha256:dbae7f7050da597bbed842567796dc5e8021b3e8b60c394baea9a18db0866e59)"
+        },
+        {
+            "type": "manual_verification",
+            "summary": "Exact blind-spot report acknowledged: sha256:2f634b3e37c1a920a5c8b35f6e22b94dea54abc250a63bc184d415588ac2991a."
+        }
+    ],
+    "hypothesis": "Map, edit, recall, skills and validation assume PHP or TypeScript, so a Blood repository cannot use the same governed loop without language adapters.",
+    "validated_conclusion": "Agent Loop needs a LanguageAdapter for index, edit targets and validation verdicts. Unknown languages must be a declared skip. Blood validation passes only when blood test ends with failed=0 and refused=0.",
+    "confidence": "high",
+    "validation_status": "validated",
+    "status": "validated",
+    "sensitivity": "internal"
+}

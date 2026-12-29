@@ -1,0 +1,16 @@
+{
+    "attempt": 1,
+    "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:083a6059e7af599a542aabde8baae16cc5faa933",
+    "contract_revision": 4,
+    "evidence_kind": "validation_identity",
+    "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+    "kind": "execution_evidence",
+    "recorded_at": "2026-12-29T11:54:58+00:00",
+    "reference": "execution-evidence:sha256:3d71f2795b4af0b870a6dd7c06eb25ea5d2ac931646927229313322c16bbabeb",
+    "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+    "schema_version": "1.0",
+    "source_digest": "sha256:3b6ca380c5d6aed0cb4d8ed1059bcc081eaac9a19599e167707c5086dd29c263",
+    "source_reference": "blood test app",
+    "stage_id": "pre-review-validation",
+    "task_id": "AW-6025280392601335061"
+}

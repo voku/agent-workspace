@@ -1,0 +1,68 @@
+{
+    "acceptance_criteria": [
+        "blood test app ends with failed=0 and refused=0, including tests that the overview lists human_decision, blocked and runnable_or_repairable tasks from a decoded workflow snapshot and READY cards from board render.",
+        "A click on an overview item selects that card or task id and opens the existing Board or Workflow detail; the panel does not execute the owner's next_action text.",
+        "Ctrl+Shift+L (Cmd+Shift+L on macOS) and a View palette entry toggle the panel; the open or closed state is stored in the persistent layout file when persistence is on.",
+        "When the window is narrower than the panel plus a usable main area, the panel overlays or collapses instead of shrinking the terminal below a usable width.",
+        "tests/acceptance/run.sh records a new AC that writes a headless overview screenshot and checks the snapshot still matches the three owner JSON documents.",
+        "docs/dogfood/agent-loop-blood-gaps.md lists each observed Blood/language gap with the command, the result, and the language-agnostic interface it needs."
+    ],
+    "acceptance_observations": [],
+    "approved_at": "2026-12-29T11:54:32+00:00",
+    "approved_by": "Lars Moelleken",
+    "approved_contract_sha256": "sha256:d2a79fb9c47aa578452517a4098a7822db95f4cb657c10b55306742ae6b8bf8c",
+    "authority_evidence": {
+        "status": "self_asserted"
+    },
+    "base_commit": "393c340527b3a921e9d5e10955ac6a20dd846975",
+    "behavior_anchors": [],
+    "created_at": "2026-12-29T11:54:29+00:00",
+    "goal": "Add a toggleable left overview panel to the native Blood app that lists, from the existing owner JSON only, tasks and sessions that need human feedback, work the agent can continue, blocked items, and next tasks, with click-through to the existing Board or Workflow detail.",
+    "kind": "task_contract",
+    "non_goals": [
+        "Do not parse card files or kanban.config.json.",
+        "Do not run next actions or infer which decision a human must take.",
+        "Do not add a fourth owner command unless a published --format=json read already exists and the three current reads cannot supply the panel."
+    ],
+    "operating_prompt_manifest": null,
+    "operating_prompts": [],
+    "planned_by": "cursor-agent",
+    "recorded_by": "cursor-agent",
+    "rejected_at": null,
+    "rejected_by": null,
+    "rejection_reason": null,
+    "revision": 4,
+    "schema_version": "1.0",
+    "scope": [
+        "app/loop_overview.blood",
+        "app/loop_overview_tests.blood",
+        "app/loop_view.blood",
+        "app/loop_app.blood",
+        "app/loop_app_tests.blood",
+        "app/chrome.blood",
+        "app/keymap.blood",
+        "app/cli_cmds.blood",
+        "app/persist.blood",
+        "app/persist_app.blood",
+        "app/persist_tests.blood",
+        "app/args.blood",
+        "app/args_tests.blood",
+        "app/main.blood",
+        "app/README.md",
+        "tests/acceptance/run.sh",
+        ".github/workflows/native.yml",
+        "docs/dogfood/agent-loop-blood-gaps.md",
+        "AGENTS.md",
+        "app/keymap_tests.blood"
+    ],
+    "status": "approved",
+    "tags": [],
+    "task_id": "AW-6025280392601335061",
+    "updated_at": "2026-12-29T11:54:32+00:00",
+    "validation": [
+        "blood check app",
+        "blood test app",
+        "blood build --dev agent_workspace.main -o build/agent-workspace",
+        "bash tests/acceptance/run.sh"
+    ]
+}

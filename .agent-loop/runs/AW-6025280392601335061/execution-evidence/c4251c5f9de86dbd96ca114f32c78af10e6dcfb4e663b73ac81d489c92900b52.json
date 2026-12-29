@@ -1,0 +1,16 @@
+{
+    "attempt": 2,
+    "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+    "contract_revision": 4,
+    "evidence_kind": "artifact",
+    "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+    "kind": "execution_evidence",
+    "recorded_at": "2026-12-29T12:00:24+00:00",
+    "reference": "execution-evidence:sha256:c4251c5f9de86dbd96ca114f32c78af10e6dcfb4e663b73ac81d489c92900b52",
+    "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+    "schema_version": "1.0",
+    "source_digest": "sha256:66b3ce6b59dbc08ae41a930d70454c9529acd0ee97a546c487ec5b6ee6918350",
+    "source_reference": "workspace-file:app/persist.blood",
+    "stage_id": "build",
+    "task_id": "AW-6025280392601335061"
+}

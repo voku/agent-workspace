@@ -1,0 +1,16 @@
+{
+    "attempt": 2,
+    "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+    "contract_revision": 4,
+    "evidence_kind": "artifact",
+    "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+    "kind": "execution_evidence",
+    "recorded_at": "2026-12-29T12:02:21+00:00",
+    "reference": "execution-evidence:sha256:287e38da6905f9613a5824aa4322f4e3f631dbd149292331934c28448ef0154b",
+    "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+    "schema_version": "1.0",
+    "source_digest": "sha256:df2a9523d71cbecb2d6d76bb2027e82ad983cf7caca185cbbdab1e43ba793797",
+    "source_reference": "workspace-file:app/keymap.blood",
+    "stage_id": "blindspot-review",
+    "task_id": "AW-6025280392601335061"
+}

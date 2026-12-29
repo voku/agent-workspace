@@ -49,7 +49,7 @@ priv struct BtConfig {
     priv bell_haptic: bool = true,
     priv cursor_blink: bool = true,
     priv quick_terminal_hotkey: str = "",
-    /// Path of the agent-loop executable; empty means the project's vendor/bin, then PATH.
+    /// Path of the agent-loop executable; empty means the project's vendor/bin once trusted, then PATH.
     priv agent_loop_bin: str = "",
     /// Seconds between background reads while a Board or Workflow view is visible; 0 turns them off.
     priv loop_refresh_secs: u64 = 5,

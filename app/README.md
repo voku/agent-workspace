@@ -116,7 +116,7 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 
 | Key | Default | Meaning |
 |---|---|---|
-| `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop`, else `agent-loop` from `PATH`. |
+| `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
 | `loop_refresh_secs` | `5` | Seconds between refreshes while a view is open. `0` turns the periodic refresh off (opening a view and Refresh still read). At most 3600. |
 | `persist_sessions` | `false` | Keep sessions running when the app closes and restore the layout at the next start. Needs tmux. Read at start only. See [Persistent sessions](#persistent-sessions). |
 
@@ -230,6 +230,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_model.blood` | The data the views show: snapshot, sources, failures |
 | `loop_decode.blood` | Strict decoding of the three JSON documents (schema version and shape) |
 | `loop_fetch.blood` | Project discovery, the three read commands, the snapshot JSON |
+| `loop_trust.blood` | Which project roots may run their own `vendor/bin/agent-loop` |
 | `loop_view.blood` | Drawing of the Board and Workflow views |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
 | `persist.blood` | Persistent sessions: the state file format and its checks, the tmux command lines and calls |

@@ -621,6 +621,7 @@ test "aw model: the snapshot JSON lists lanes, cards, groups and per-source resu
     assert awt_text(root, "format") == "agent-workspace-snapshot"
     assert (awt_node(root, "format_version")?.as_u64() ?? 0u64) == 1u64
     assert awt_text(root, "project_root") == "/work/demo" && awt_text(root, "executable") == "agent-loop"
+    assert awt_node(root, "vendored_unused")?.is_null()
 
     let sources = awt_node(root, "sources")?
     let names: Vec<str> = []

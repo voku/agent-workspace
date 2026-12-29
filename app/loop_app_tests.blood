@@ -571,8 +571,25 @@ priv fn awa_case_one_shot(dir: str)
     let doc = std.json.Doc.parse(text)?
     assert awt_text(doc.root(), "format") == "agent-workspace-snapshot"
     assert awt_text(doc.root(), "executable") == fake
+    assert awt_node(doc.root(), "vendored_unused")?.is_null()
     assert awt_node(awt_node(doc.root(), "board")?, "lanes")?.len() == 5u64
     assert text.contains("\"board_render\"") && !text.contains("\"command\"")
+
+    // Without a configured executable, a vendored file is named and PATH's agent-loop is used instead.
+    let vendored_dir: str = std.path.join(std.path.join(root, "vendor"), "bin")
+    std.sys.Fs.make_dir_all(vendored_dir.clone())?
+    let vendored: str = std.path.join(vendored_dir, "agent-loop")
+    awt_write(vendored, "#!/bin/sh\necho vendored-must-not-run >&2\nexit 97\n")?
+    awt_write(cfg_path, "")?
+    let untrusted: DmArgs = dm_parse_args(["--project", root.clone(), "--config", cfg_path.clone(), "--snapshot-json", out.clone()])
+    assert untrusted.error is .None
+    assert aw_run_snapshot_json(untrusted, out) == 0u8
+    let untrusted_text: str = std.text.from_utf8(std.sys.Fs.read(out)?)?
+    let untrusted_doc = std.json.Doc.parse(untrusted_text)?
+    assert awt_text(untrusted_doc.root(), "executable") == "agent-loop"
+    assert awt_text(untrusted_doc.root(), "vendored_unused") == vendored
+    assert !untrusted_text.contains("vendored-must-not-run")
+    awt_write(cfg_path, "agent_loop_bin = \"${fake}\"\n")?
 
     // A source that fails is in the document, and the exit is still 0.
     awt_write(std.path.join(root, "cards.json"), "{\"schemaVersion\": 2, \"type\": \"card-list\", \"cards\": []}")?

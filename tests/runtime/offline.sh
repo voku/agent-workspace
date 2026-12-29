@@ -30,9 +30,11 @@ env PATH="$PROJECT/vendor/bin:$PATH" "$AL" --workspace-runtime-info > "$OUT/untr
 jq -e --arg bin "$RT/php" '.source == "bundled" and .php_binary == $bin' "$OUT/untrusted-php-runtime.json"
 [ ! -e "$OUT/untrusted-php-executed" ]
 # The same guard must catch a symlink into the checkout from outside it.
-mkdir "$PROJECT/../php-shim"
-ln -s "$PROJECT/vendor/bin/php" "$PROJECT/../php-shim/php"
-env PATH="$PROJECT/../php-shim:$PATH" "$AL" --workspace-runtime-info > "$OUT/untrusted-php-symlink-runtime.json"
+shim="$(cd "$PROJECT/.." && pwd -P)/php-shim"
+mkdir "$shim"
+ln -s "$PROJECT/vendor/bin/php" "$shim/php"
+[ "$(env PATH="$shim:$PATH" /bin/sh -c 'command -v php')" = "$shim/php" ]
+env PATH="$shim:$PATH" "$AL" --workspace-runtime-info > "$OUT/untrusted-php-symlink-runtime.json"
 jq -e --arg bin "$RT/php" '.source == "bundled" and .php_binary == $bin' "$OUT/untrusted-php-symlink-runtime.json"
 [ ! -e "$OUT/untrusted-php-executed" ]
 # An empty explicit configuration still uses the installed bundle by default.

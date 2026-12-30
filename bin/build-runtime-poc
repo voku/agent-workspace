@@ -73,6 +73,7 @@ if grep -q 'Requesting program interpreter' "$OUT/php-program-headers.txt"; then
 fi
 install -m 0755 "$AW" "$DEST/agent-workspace"
 install -m 0755 "$ROOT/runtime/agent-loop" "$RT/agent-loop"
+install -m 0644 "$ROOT/runtime/probe.php" "$RT/probe.php"
 cp "$ROOT/runtime/composer.json" "$RT/workflow/composer.json"
 cp "$ROOT/runtime/composer.lock" "$RT/workflow/composer.lock"
 composer --working-dir="$RT/workflow" validate --check-lock --no-interaction --no-plugins --no-scripts
@@ -89,5 +90,8 @@ python3 "$ROOT/bin/check-licences" "$DEST/licenses"
 cp "$ROOT/licenses/MANIFEST.json" "$OUT/licences-manifest.json"
 # Run Composer itself with the portable CLI to verify the real (not simulated) platform requirements.
 "$RT/php" -n "$(command -v composer)" --working-dir="$RT/workflow" check-platform-reqs --no-dev --no-plugins --no-interaction | tee "$OUT/platform-check.txt"
-sha256sum "$RT/php" "$RT/workflow/composer.lock" > "$OUT/staged.sha256"
+# Qualify the exact bundled binary, not a compatible system-PHP alternative.
+"$RT/php" -n "$RT/probe.php" "$RT/workflow/vendor/composer/platform_check.php" | tee "$OUT/php-capabilities.txt"
+grep -Fxq 'agent-workspace-runtime-ok' "$OUT/php-capabilities.txt"
+sha256sum "$RT/php" "$RT/probe.php" "$RT/workflow/composer.lock" > "$OUT/staged.sha256"
 du -sh "$RT/php" "$RT/workflow" | tee "$OUT/staged-size.txt"

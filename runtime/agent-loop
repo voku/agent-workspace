@@ -28,16 +28,15 @@ esac
 base=$(cd -- "$launcher_dir" && pwd -P)
 entry="$base/workflow/vendor/bin/agent-loop"
 platform="$base/workflow/vendor/composer/platform_check.php"
-if [ ! -f "$entry" ] || [ ! -f "$platform" ] || [ ! -f "$base/workflow/vendor/autoload.php" ]; then
+probe="$base/probe.php"
+if [ ! -f "$entry" ] || [ ! -f "$platform" ] || [ ! -f "$base/workflow/vendor/autoload.php" ] || [ ! -f "$probe" ]; then
     echo "agent-workspace: bundled Agent Loop installation incomplete" >&2
     exit 1
 fi
 
 # Use the same startup options for the probe and the owner. Never add bundled PHP to PATH.
-# The Composer platform check is generated from our own locked dependencies.
-# The probe is PHP, so `$argv` must stay unexpanded.
-# shellcheck disable=SC2016
-probe='if (PHP_SAPI !== "cli" || PHP_VERSION_ID < 80300 || PHP_VERSION_ID >= 90000 || !extension_loaded("mbstring") || !function_exists("proc_open")) { exit(1); } require $argv[1];'
+# The probe runs the locked platform check and exercises the capabilities used by the owner.
+# Require its explicit success marker as well as a successful process exit.
 php=$(command -v php || true)
 source=system
 case "$php" in
@@ -58,10 +57,10 @@ if [ -n "$php" ] && [ "$project" != / ]; then
         php=
     fi
 fi
-if [ -z "$php" ] || ! "$php" -d auto_prepend_file= -d auto_append_file= -r "$probe" -- "$platform" >/dev/null 2>&1; then
+if [ -z "$php" ] || ! result=$("$php" -d auto_prepend_file= -d auto_append_file= "$probe" "$platform" 2>/dev/null) || [ "$result" != agent-workspace-runtime-ok ]; then
     php="$base/php"
     source=bundled
-    if ! "$php" -n -r "$probe" -- "$platform" >/dev/null 2>&1; then
+    if ! result=$("$php" -n "$probe" "$platform") || [ "$result" != agent-workspace-runtime-ok ]; then
         echo "agent-workspace: no compatible PHP (system or bundled)" >&2
         exit 1
     fi

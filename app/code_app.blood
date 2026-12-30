@@ -13,10 +13,12 @@ priv fn aw_read_code(req: AwCodeReq, timeout_ms: u64, post: |AwCodeDone| -> ()) 
     let empty: AwCodeDone = AwCodeDone { win_id: req.win_id, root: req.root.clone(), path: req.path.clone(), file: .None, links: .None, book: .None, last: false }
     let lines: Vec<str> = []
     let digest: u64 = 0u64
+    let sum: str = ""
     let read: bool = false
     if !req.path.is_empty() {
         let file: AwCodeFile = match aw_read_text(req.root, req.path) {
-            .Ok(text) => {
+            .Ok((text, digits)) => {
+                sum = digits.clone()
                 digest = std.hash.fnv1a(text) | 1u64
                 read = true
                 lines = aw_raw_lines(text)
@@ -41,9 +43,18 @@ priv fn aw_read_code(req: AwCodeReq, timeout_ms: u64, post: |AwCodeDone| -> ()) 
         }
     }
     if read && aw_has_links(req.path) && (req.links || digest != req.known) {
-        let done: AwCodeDone = empty.clone()
-        done.links = .Some((digest, aw_fetch_links(req.root, req.executable, req.path, lines, timeout_ms)))
-        post(done)
+        let source = aw_fetch_links(req.root, req.executable, req.path, lines, timeout_ms)
+        // The owner reads the file itself. An answer for a text that was changed in between fits nothing on screen, and
+        // the next read asks again.
+        let same: bool = match source.result {
+            .Ok(l) => l.sha256 == sum,
+            .Err(_) => true,
+        }
+        if same {
+            let done: AwCodeDone = empty.clone()
+            done.links = .Some((digest, move source))
+            post(done)
+        }
     }
     let done: AwCodeDone = empty.clone()
     done.last = true
@@ -111,8 +122,8 @@ priv fn aw_refresh_code(mut app: BtApp, now_ns: u64) {
         let links: bool = false
         if app.wins[wi].model.view is AwView.Code {
             let whole: bool = match app.wins[wi].model.code.links {
-                .Some((_, source)) => match source.result {
-                    .Ok(l) => l.status == "complete",
+                .Some((digest, source)) => match source.result {
+                    .Ok(l) => l.status == "complete" && aw_code_digest(app.wins[wi].model) == .Some(digest),
                     .Err(_) => false,
                 },
                 .None => false,
@@ -255,6 +266,9 @@ priv fn aw_open_path(
     now_ns: u64,
 ) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log, std.sys.Fs } {
     if !path.starts_with("/") || !aw_is_file(path) { return false }
+    // The quick window has no views.
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
+    if app.wins[wi].model.is_quick { return false }
     let .Some((root, inside)) = aw_place_of(app.aw.project, path) else { return false }
     aw_open_place(mut app, win_id, AwPlace { root, path: inside, line }, mux, now_ns)
     true

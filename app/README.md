@@ -122,7 +122,8 @@ would track.
 
 Every file of the project that another view names is a link to it: the scope and the checks of a Contract, a decision,
 review findings with their line, changed files, what a scope reaches, a card, a Learning record, a line of the Changes panel. In
-the terminal, Ctrl+click on a path (Cmd+click on macOS) does the same. A name that is not a file of the project stays plain text.
+the terminal, Ctrl+click on a path (Cmd+click on macOS) does the same. A name that is not a file of the project stays plain text, and so does a
+bare word in lower case, such as `test`, inside a sentence.
 
 In a PHP file, move the pointer over a name:
 
@@ -347,7 +348,7 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
 | `/`, `Ctrl+Shift+F` (in Board, Workflow, Learning or Code) | Search; in Code, `Enter` and `Shift+Enter` go to the next and previous match | `start_search` |
 | `Alt+Left`, `Alt+Right` (in Code) | Back and forward | |
-| Arrows, `PageUp`, `PageDown`, `Home`, `End` (in Code) | Scroll | |
+| `Up`, `Down`, `PageUp`, `PageDown`, `Home`, `End` (in Code) | Scroll | |
 | `Esc` (in Board or Workflow) | Close the detail panel, then drop the filter, then go back to the terminal | |
 | `Esc` (in Code) | Close the list below the code, then drop the search, then go back to the view it was opened from | |
 | `Ctrl+Shift+P` | Command palette (has the View actions, including Toggle Overview) | `toggle_command_palette` |

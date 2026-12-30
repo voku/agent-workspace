@@ -110,9 +110,12 @@ priv fn aw_code_clamp(mut m: BtWinModel) {
         .Some(f) => f.wide.to_f32(),
         .None => 0.0,
     }
-    let adv: f32 = AW_CHG_FONT_PT * 0.6
-    let seen: f32 = (aw_code_width(m) - aw_code_outline_w(m) - 30.0) / adv - aw_code_digits(aw_code_rows_len(m)) - 4.0
-    m.code.left = ch_clamp_f32(m.code.left, 0.0, std.f32.max(0.0, wide - std.f32.max(1.0, seen)))
+    m.code.left = ch_clamp_f32(m.code.left, 0.0, std.f32.max(0.0, wide - aw_code_cols(m)))
+}
+
+/// How many columns of text fit beside the line numbers.
+priv fn aw_code_cols(m: BtWinModel) -> f32 {
+    std.f32.max(1.0, (aw_code_width(m) - aw_code_outline_w(m) - 30.0) / (AW_CHG_FONT_PT * 0.6) - aw_code_digits(aw_code_rows_len(m)) - 4.0)
 }
 
 // --- state -------------------------------------------------------------------------------------------------------
@@ -217,7 +220,11 @@ priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone) {
         if !first { m.code.places = .None }
         aw_code_search(mut m)
     }
-    if move done.links is .Some(links) { m.code.links = .Some(move links) }
+    // Two workers read. A late answer for a text that is not shown any more must not replace the one that fits.
+    if move done.links is .Some(links) {
+        let (digest, _) = links
+        if aw_code_digest(m) == .Some(digest) { m.code.links = .Some(move links) }
+    }
     m.dirty = true
 }
 
@@ -300,13 +307,19 @@ priv fn aw_code_step(mut m: BtWinModel, by: i64) {
     if n == 0u64 { return }
     if by > 0i64 { m.code.found_at = (m.code.found_at + 1u64) % n }
     if by < 0i64 { m.code.found_at = (m.code.found_at + n - 1u64) % n }
-    let (row, from, _) = m.code.found[m.code.found_at]
+    let (row, from, to) = m.code.found[m.code.found_at]
+    let (starts, ends): (f32, f32) = match m.code.file {
+        .Some(f) => (aw_cells(f.rows[row].text, 0u64, from), aw_cells(f.rows[row].text, 0u64, to)),
+        .None => return,
+    }
     let y: f32 = row.to_f32() * AW_CHG_ROW_H
     if y < m.code.top + AW_CHG_ROW_H || y > m.code.top + aw_code_body_h(m) - 3.0 * AW_CHG_ROW_H {
         aw_code_show_line(mut m, row + 1u64)
     }
     m.code.at.line = row + 1u64
-    m.code.left = if from > 100u64 { from.to_f32() - 40.0 } else { 0.0 }
+    // From the start of the line when the match fits there, else with some text before it.
+    let cols: f32 = aw_code_cols(m)
+    m.code.left = if ends <= cols { 0.0 } else { std.f32.floor(std.f32.max(0.0, starts - cols / 3.0)) }
     aw_code_clamp(mut m)
     m.dirty = true
 }

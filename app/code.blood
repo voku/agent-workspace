@@ -66,6 +66,8 @@ priv enum AwSpotKind { Link(u64), Decl(u64) }
 priv struct AwCodeSpot { row: u64, from: u64, to: u64, what: AwSpotKind }
 
 priv struct AwCodeLinks {
+    /// The text the owner answered for.
+    priv sha256: str,
     /// "complete" or "partial", and the owner's reason for the latter.
     status: str,
     reason: str,
@@ -186,7 +188,7 @@ priv fn aw_mentions(book: AwBook, text: str) -> Vec<AwMention> {
         let b: u8 = if i < text.len() { text.byte(i) } else { 0x20u8 }
         let ends: bool = b <= 0x20u8 || b == '"' || b == '\'' || b == '`' || b == '(' || b == ')' || b == '[' || b == ']' || b == '{' || b == '}' || b == '<' || b == '>' || b == ',' || b == ';' || b == '|' || b == '=' || b == '*'
         if ends {
-            if i > start { if aw_mention(book, text[start..i].clone(), start) is .Some(m) {
+            if i > start { if aw_mention(book, text[start..i].clone(), start, i - start == text.trim().len()) is .Some(m) {
                 let known: bool = false
                 for k in 0..out.len() { known = known || (out[k].file == m.file && out[k].line == m.line) }
                 if !known { out.push(m) }
@@ -198,12 +200,16 @@ priv fn aw_mentions(book: AwBook, text: str) -> Vec<AwMention> {
     out
 }
 
-priv fn aw_mention(book: AwBook, word: str, at: u64) -> Option<AwMention> {
+/// A bare name in lower case, such as `test`, is a word of a sentence unless it stands alone.
+priv fn aw_plain_word(name: str) -> bool { !name.contains(".") && !name.contains("/") && std.text.ascii_lower_str(name) == name }
+
+priv fn aw_mention(book: AwBook, word: str, at: u64, alone: bool) -> Option<AwMention> {
     let from: u64 = 0u64
-    if word.starts_with(book.root) && word.len() > book.root.len() + 1u64 { from = book.root.len() + 1u64 }
+    let root: str = if book.root.ends_with("/") { book.root.clone() } else { "${book.root}/" }
+    if word.starts_with(root) { from = root.len() }
     if word[from..word.len()].starts_with("./") { from += 2u64 }
     let name: str = word[from..word.len()].clone()
-    if !name.contains(".") && !name.contains("/") { return .None }
+    if !alone && aw_plain_word(name) { return .None }
     let (path, line): (str, u64) = aw_split_line(name)
     while path.ends_with(".") || path.ends_with("!") || path.ends_with("?") { path = path[0u64..path.len() - 1u64].clone() }
     let .Some(file) = aw_book_find(book, path) else { return .None }
@@ -308,8 +314,22 @@ priv fn aw_code_file(root: str, path: str, text: str) -> AwCodeFile {
     AwCodeFile { root: root.clone(), path: path.clone(), rows, wide, problem: "", digest: std.hash.fnv1a(text) | 1u64 }
 }
 
-/// The text of a file, or why it cannot be shown.
-priv fn aw_read_text(root: str, path: str) -> Result<str, str> needs { std.sys.Fs } {
+/// `sha256:` and the digest in hexadecimal digits.
+priv fn aw_sha256(bytes: [u8]) -> str {
+    let digits: str = "0123456789abcdef"
+    let sum: [u8; 32] = std.crypto.sha256(bytes)
+    let out: str = "sha256:"
+    for i in 0..32 {
+        let high: u64 = (sum[i] / 16u8).to_u64()
+        let low: u64 = (sum[i] % 16u8).to_u64()
+        out.push(digits[high..high + 1u64])
+        out.push(digits[low..low + 1u64])
+    }
+    out
+}
+
+/// The text of a file and the digest agent-map names it by, or why it cannot be shown.
+priv fn aw_read_text(root: str, path: str) -> Result<(str, str), str> needs { std.sys.Fs } {
     if !aw_path_inside(path) { return .Err("This path is outside the project.") }
     let full: str = std.path.join(root, path)
     let data: std.bytes.Bytes = try { std.sys.Fs.read_regular_bounded(full, AW_CODE_MAX_BYTES)? } catch {
@@ -326,7 +346,7 @@ priv fn aw_read_text(root: str, path: str) -> Result<str, str> needs { std.sys.F
     let bytes = data.view_of()
     let look: u64 = if bytes.len < 8000u64 { bytes.len } else { 8000u64 }
     for i in 0..look { if bytes[i] == 0u8 { return .Err("A binary file.") } }
-    .Ok(std.text.from_utf8_lossy(bytes))
+    .Ok((std.text.from_utf8_lossy(bytes), aw_sha256(bytes)))
 }
 
 // --- links -------------------------------------------------------------------------------------------------------
@@ -337,7 +357,7 @@ priv fn aw_links_args(path: str) -> Vec<str> { ["map", "file-links", path.clone(
 priv fn aw_has_links(path: str) -> bool { std.text.ascii_lower_str(path).ends_with(".php") }
 
 /// The part of the shown row that stands for `text` at a column of the line on disk, which counts bytes from 1. `None`
-/// when the line does not have that text there, as after an edit.
+/// when the line does not have that text there, as after an edit, or when the row is cut off before its end.
 priv fn aw_code_spot(raw: str, column: u64, text: str) -> Option<(u64, u64)> {
     if column == 0u64 || text.is_empty() { return .None }
     let at: u64 = column - 1u64
@@ -346,7 +366,12 @@ priv fn aw_code_spot(raw: str, column: u64, text: str) -> Option<(u64, u64)> {
     if raw[at..end] != text { return .None }
     let from: u64 = aw_code_line(raw[0u64..at].clone()).len()
     if from >= AW_CHG_MAX_LINE { return .None }
-    .Some((from, from + aw_code_line(text).len()))
+    let name: str = aw_code_line(text)
+    let row: str = aw_code_line(raw)
+    let to: u64 = from + name.len()
+    if to > row.len() || !std.text.is_char_boundary(row, from) || !std.text.is_char_boundary(row, to) { return .None }
+    if row[from..to] != name { return .None }
+    .Some((from, to))
 }
 
 priv fn awd_code_targets(link: std.json.DocNode, ctx: str) -> Vec<AwCodePlace> fails { AwShape } {
@@ -394,7 +419,7 @@ priv fn awd_code_links(root: std.json.DocNode, lines: Vec<str>) -> AwCodeLinks f
         aw_push_spot(mut spots, lines, awd_req_u64(l, ctx, "line")?, awd_req_u64(l, ctx, "column")?, text, .Link(links.len()))
         links.push(AwCodeLink { text, certain: awd_req_bool(l, ctx, "certain")?, targets: awd_code_targets(l, ctx)? })
     }
-    AwCodeLinks { status: awd_req_str(root, "links", "status")?, reason: awd_str_or_empty(root, "links", "reason")?, decls, links, spots: aw_order_spots(spots) }
+    AwCodeLinks { sha256: awd_req_str(root, "links", "sha256")?, status: awd_req_str(root, "links", "status")?, reason: awd_str_or_empty(root, "links", "reason")?, decls, links, spots: aw_order_spots(spots) }
 }
 
 priv fn aw_push_spot(mut spots: Vec<AwCodeSpot>, lines: Vec<str>, line: u64, column: u64, text: str, what: AwSpotKind) {

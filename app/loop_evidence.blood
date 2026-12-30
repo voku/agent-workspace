@@ -172,11 +172,19 @@ priv fn aw_ev_checks(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, r: Aw
         }
         for i in 0..r.checks.len() {
             let c = r.checks[i]
+            let shown: str = aw_fit(mut v, c.command, 11.0, ui.FACE_MONO, width - 130.0)
+            let cut: bool = shown != aw_line(c.command)
             v.col("c${i}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                 v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     aw_pill(mut v, "state", pal, ch_truncate_utf8(aw_line(c.status), 24u64), aw_tone(c.status))
-                    aw_linked(mut v, m, pal, "command", aw_fit(mut v, c.command, 11.0, ui.FACE_MONO, width - 130.0), ch_text_style(mut v, ch_ink(pal), 11.0, ui.FACE_MONO), ui.FACE_MONO)
+                    if cut {
+                        v.text_box("command", shown, .Hug, .Hug, ch_text_style(mut v, ch_ink(pal), 11.0, ui.FACE_MONO))
+                    } else {
+                        aw_linked(mut v, m, pal, "command", shown, ch_text_style(mut v, ch_ink(pal), 11.0, ui.FACE_MONO), ui.FACE_MONO)
+                    }
                 }
+                // A file may be named in the part that is cut off.
+                if cut { aw_draw_named(mut v, m, pal, "files", c.command) }
                 let facts: str = ""
                 if c.exit_code is .Some(code) { facts.push("exit code ${code}") }
                 if !c.executed_at.is_empty() { facts.push("${if facts.is_empty() { "" } else { " · " }}${aw_time(c.executed_at)}") }

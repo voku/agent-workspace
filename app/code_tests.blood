@@ -54,7 +54,7 @@ test "code: a file is shown line by line, and what cannot be shown says why" {
             let dir: str = ciot_temp_dir("code-read")?
             defer { let _ = ciot_remove_tree(dir) }
             assert awt_ok(awt_run("/bin/sh", ["-c", "mkdir d && printf 'ok\\n' > a.txt && printf 'a\\0b' > b.bin && mkfifo pipe && head -c 2000001 /dev/zero | tr '\\0' x > big.txt"], dir)?)
-            assert aw_read_text(dir, "a.txt") == .Ok("ok\n")
+            assert aw_read_text(dir, "a.txt") == .Ok(("ok\n", "sha256:dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22"))
             for (path, want) in [("b.bin", "binary"), ("big.txt", "larger than 2 MB"), ("d", "directory"), ("none", "does not exist"), ("../a.txt", "outside"), ("/etc/hostname", "outside"), ("d/../a.txt", "outside")] {
                 match aw_read_text(dir, path) {
                     .Ok(_) => std.test.assert_msg(false, path),
@@ -277,6 +277,90 @@ test "code: one read per window waits, and asking for the links again is not los
     assert waiting.len() == 2u64 && waiting[1].path == "b.php" && waiting[1].links
 }
 
+test "code: a name that the cut of a long line goes through is no link" {
+    let pad: str = ""
+    for _ in 0..3990 { pad.push(" ") }
+    let name: str = "abcdefghijklmnopqrstuvwxyz"
+    assert aw_code_spot("${pad}${name}", 3991u64, name) is .None
+    assert aw_code_spot("${pad}${name} more", 3991u64, name) is .None
+    assert aw_code_spot("${pad}ab(${name})", 3991u64, "ab") == .Some((3990u64, 3992u64))
+}
+
+test "code: a directory whose name starts like the project's is not in it, and a file without an extension is a link" {
+    let b = AwBook { root: "/repo", paths: ["LICENSE", "src/Foo.php", "test"], error: "", digest: 1u64, gen: 1u64 }
+    assert aw_mentions(b, "/repo-src/Foo.php /reposrc/Foo.php /repo").is_empty()
+    assert cdt_named(b, "/repo/src/Foo.php:3") == ["src/Foo.php:3"]
+    assert cdt_named(b, "see LICENSE") == ["LICENSE"]
+    assert cdt_named(b, "run the test").is_empty() && cdt_named(b, "test") == ["test"]
+    b.root = "/"
+    assert cdt_named(b, "/src/Foo.php") == ["src/Foo.php"]
+}
+
+test "code: a match beyond the edge is brought into view, counted in characters" {
+    let m = cdt_model()
+    m.win_w = 500.0
+    let dashes: str = ""
+    let umlauts: str = ""
+    for _ in 0..90 {
+        dashes.push("-")
+        umlauts.push("ä")
+    }
+    let done = cdt_done()
+    done.file = .Some(aw_code_file("/work/shop", "src/P.php", "Foo\n${dashes}Foo${dashes}\n${umlauts}Foo${umlauts}\n"))
+    aw_code_take(mut m, move done)
+    aw_code_focus(mut m, .Text)
+    aw_code_type(mut m, "Foo")
+    let cols: f32 = aw_code_cols(m)
+    assert cols < 90.0 && m.code.found.len() == 3u64
+    for _ in 0..2 {
+        aw_code_step(mut m, 1i64)
+        assert m.code.found_at > 0u64 && m.code.left > 0.0 && m.code.left <= 90.0 && 93.0 <= m.code.left + cols
+    }
+    aw_code_step(mut m, 1i64)
+    assert m.code.found_at == 0u64 && m.code.left == 0.0
+}
+
+test "code: links for a text that is not shown do not replace the ones that fit" {
+    let m = cdt_model()
+    let done = cdt_done()
+    done.links = .Some((7u64, aw_failed_source<AwCodeLinks>(aw_failure(.UnsupportedSchema, "late"))))
+    aw_code_take(mut m, move done)
+    assert aw_code_links(m) is .Some(_)
+}
+
+test "code: an answer for another text than the app read is dropped" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = ciot_temp_dir("code-race")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let owner: str = std.path.join(dir, "owner")
+            std.sys.write_text(owner, "#!/bin/sh\ncat answer.json\n")?
+            assert awt_ok(awt_run("/bin/chmod", ["+x", owner.clone()], dir)?)
+            std.sys.write_text(std.path.join(dir, "a.php"), "<?php\n")?
+            for (text, fits) in [("<?php\n", true), ("<?php\n// changed\n", false)] {
+                let bytes: Vec<u8> = std.bytes.of_str(text)
+                let sum: str = aw_sha256(bytes.view_of())
+                std.sys.write_text(std.path.join(dir, "answer.json"), "{\"type\":\"file_links\",\"schema_version\":\"1.0\",\"file\":\"a.php\",\"sha256\":\"${sum}\",\"status\":\"complete\",\"reason\":null,\"declarations\":[],\"links\":[],\"links_outside_map\":0}")?
+                let got = aw_code_answers(AwCodeReq { win_id: 1u64, root: dir.clone(), path: "a.php", executable: owner.clone(), known: 0u64, links: true, books: [], hosts: [] })
+                let answered: bool = false
+                for i in 0..got.len() { if got[i].links is .Some(_) { answered = true } }
+                assert answered == fits && got[got.len() - 1u64].last
+            }
+        } catch { _ => assert false }
+    }
+}
+
+test "code: the quick window has no views, so a click there is not taken" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.is_quick = true
+        assert !aw_open_path(mut app, 1u64, "/etc/hostname", 0u64, mux, 1u64) && app.wins[0].model.code.at.path.is_empty()
+    }
+}
+
 /// Run by tests/acceptance/run.sh with a built map. An owner from before `map file-links` is named, not guessed around.
 @timeout(ms: 120000)
 test "aw owner code: a name in a PHP file leads to its declaration" {
@@ -289,8 +373,14 @@ test "aw owner code: a name in a PHP file leads to its declaration" {
         let .Some((_, source)) = got[2].links else { assert false; return }
         match source.result {
             .Ok(l) => {
+                // The name has to be where the shown text has it, or nobody could click on it.
                 let found: bool = false
-                for i in 0..l.links.len() { if l.links[i].text == "Callee" && l.links[i].targets.len() > 0u64 && l.links[i].targets[0].path == "src/Callee.php" { found = true } }
+                for i in 0..l.spots.len() {
+                    if l.spots[i].what is .Link(ix) {
+                        let link = l.links[ix]
+                        if l.spots[i].row == 4u64 && link.text == "Callee" && link.targets.len() == 1u64 && link.targets[0].path == "src/Callee.php" && link.targets[0].line == 3u64 { found = true }
+                    }
+                }
                 assert found
             },
             .Err(why) => std.test.assert_msg(why.message.contains("too old"), why.message),

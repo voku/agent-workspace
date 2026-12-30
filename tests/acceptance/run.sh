@@ -594,12 +594,7 @@ check AC-20 "the Changes panel shows a change of the checkout and changes nothin
 if command -v blood > /dev/null; then
   check AC-19 "a card created in the app is on the board, and only a move of its shown revision counts" ac19_cards
   check AC-21 "a card edited in the app is changed on the board, and a task is paused, continued and abandoned" ac21_work
-  # Before 0.6.3 agent-kanban names neither the archive of a board nor the cards in it, and the app offers nothing.
-  if (cd "$P" && "$AL" board summary --format=json) | jq -e '.hasArchive == true' > /dev/null; then
-    check AC-23 "a card archived in the app is in the archive and ends its Run, and only the shown revision can be archived or restored" ac23_archive
-  else
-    skip AC-23 "the installed agent-kanban does not say whether a board has an archive"
-  fi
+  check AC-23 "a card archived in the app is in the archive and ends its Run, and only the shown revision can be archived or restored" ac23_archive
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"

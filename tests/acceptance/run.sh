@@ -614,12 +614,7 @@ if command -v blood > /dev/null; then
   check AC-19 "a card created in the app is on the board, and only a move of its shown revision counts" ac19_cards
   check AC-21 "a card edited in the app is changed on the board, and a task is paused, continued and abandoned" ac21_work
   check AC-23 "a card archived in the app is in the archive and ends its Run, and only the shown revision can be archived or restored" ac23_archive
-  # Until 0.26 agent-loop prints the Contract revisions alone, without a schema version, and the app says that it is too old.
-  if (cd "$P" && "$AL" workflow history DEMO-3 --format json) | jq -e '.schema_version == "1.0"' > /dev/null; then
-    check AC-24 "the history and the graph of a task are read as the owner prints them" ac24_history
-  else
-    skip AC-24 "the installed agent-loop does not print the history of a task"
-  fi
+  check AC-24 "the history and the graph of a task are read as the owner prints them" ac24_history
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"

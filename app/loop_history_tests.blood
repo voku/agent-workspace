@@ -544,7 +544,7 @@ test "aw history: another version, another task, a broken graph and an owner's e
     assert awht_failure(good.replace("\"unreadable\"", "\"unread\"")).message.contains("unreadable")
     let said = awht_failure("{\"schema_version\": \"1.0\", \"command\": \"workflow history\", \"task\": \"SUB-1\", \"status\": \"error\", \"error\": \"No Contract.\"}")
     assert said.kind == .OwnerError && said.message == "No Contract."
-    // What agent-loop 0.26 prints.
+    // What agent-loop 0.26.0 prints.
     let old = awht_failure("{\"task\": \"SUB-1\", \"authority\": \"none\", \"revisions\": []}")
     assert old.kind == .UnsupportedSchema && old.message.contains("too old")
 }

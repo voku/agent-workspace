@@ -110,7 +110,7 @@ priv fn awd_history_body(root: std.json.DocNode) -> AwHistory fails { AwShape } 
 }
 
 priv fn aw_decode_history(stdout: str, task_id: str) -> Result<AwHistory, AwFailure> {
-    // Until 0.26 the same command printed the Contract revisions alone, without a schema version.
+    // Before 0.26.1 the same command printed the Contract revisions alone, without a schema version.
     if awd_parse(AW_SRC_HISTORY, stdout) is .Ok(old) {
         let root = old.root()
         if root.is_object() && (root.get("schema_version") is .None) && (root.get("revisions") is .Some(_)) {

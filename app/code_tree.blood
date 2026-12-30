@@ -579,7 +579,7 @@ priv fn aw_draw_outline(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
 priv fn aw_draw_code_keys(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let ctrl: str = if m.platform is .MacOs { "Cmd" } else { "Ctrl" }
     let tab: str = if m.platform is .MacOs { "Cmd" } else { "Alt" }
-    let keys: [(str, str); 17] = [
+    let keys: [(str, str); 18] = [
         ("${tab}+1", "Files: go to the tree, again to hide it. Arrows, Enter; typing looks for a file"),
         ("${tab}+7, ${ctrl}+F12", "Structure: the declarations of this file"),
         ("${ctrl}+N, ${ctrl}+Shift+S", "Go to file"),
@@ -587,6 +587,7 @@ priv fn aw_draw_code_keys(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) 
         ("${ctrl}+G", "Go to line"),
         ("${ctrl}+F, /", "Find in this file; F3 and Shift+F3 go on and back"),
         ("${ctrl}+Shift+F", "Search all files, first for the chosen name. Up, Down and Enter in the list"),
+        ("Shift, Shift", "Search everywhere: classes, methods, files, tasks and actions, from any view"),
         ("Tab, Shift+Tab", "Next and previous name that leads somewhere"),
         ("Left, Right", "The same on the current line"),
         ("Enter, ${ctrl}+B", "Go to the declaration of the name; on a declaration, list its uses"),

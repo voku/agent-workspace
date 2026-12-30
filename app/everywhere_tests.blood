@@ -1,0 +1,272 @@
+namespace agent_workspace
+
+// Search everywhere: two presses of Shift, what is asked and offered, and going there.
+
+priv const EVT_NAMES: str = r#"{"type":"symbol_matches","schema_version":"1.0","query":"foo","status":"partial","reason":"map_of_other_builder","symbols":[
+ {"id":"class:App\\Shop\\Foo","kind":"class","name":"Foo","owner":null,"file":"src/Foo.php","line":3},
+ {"id":"method:App\\Shop\\Foo::fooBar","kind":"method","name":"fooBar","owner":"App\\Shop\\Foo","file":"src/Foo.php","line":9},
+ {"id":"property:App\\Shop\\Foo::$foo","kind":"property","name":"foo","owner":"App\\Shop\\Foo","file":"src/Foo.php","line":5}],"symbols_omitted":0}"#
+
+priv fn evt_ev(kind: u32, mods: u32, a: i32, ms: u64) -> ui.engine.HostEvent {
+    ui.engine.HostEvent { kind, mods, a, b: 0i32, t_ns: ms * 1_000_000u64 }
+}
+
+/// Runs `(milliseconds, modifiers)` changes and other events; the mods 99 stand for a key.
+priv fn evt_twice(steps: Vec<(u64, u32)>) -> bool {
+    let taps: AwTaps = AwTaps {}
+    let got: bool = false
+    for i in 0..steps.len() {
+        let (ms, mods) = steps[i]
+        let ev = if mods == 99u32 { evt_ev(ui.engine.EV_KEY, 0u32, 97i32, ms) } else { evt_ev(ui.engine.EV_MODS, mods, 0i32, ms) }
+        got = aw_shift_twice(mut taps, ev, .Other)
+        if got && i + 1u64 < steps.len() { return false }
+    }
+    got
+}
+
+priv fn evt_model() -> BtWinModel {
+    let m = cdt_model()
+    aw_set_snapshot(mut m, .Some(awo_demo()))
+    m.palette_entries = km_palette_entries_for(.Other, km_default(.Other))
+    m.overlay = .Everywhere
+    m
+}
+
+priv fn evt_lines(m: BtWinModel) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..m.any.hits.len() { out.push("${m.any.hits[i].group}: ${m.any.hits[i].title}") }
+    out
+}
+
+test "everywhere: only two short presses of Shift alone open it" {
+    // Shift is bit 1, Ctrl bit 0 (the main modifier), Alt bit 2.
+    assert evt_twice([(1000u64, 2u32), (1080u64, 0u32), (1200u64, 2u32), (1270u64, 0u32)])
+    // One press, a slow second one, a long hold.
+    assert !evt_twice([(1000u64, 2u32), (1080u64, 0u32)])
+    assert !evt_twice([(1000u64, 2u32), (1080u64, 0u32), (1900u64, 2u32), (1960u64, 0u32)])
+    assert !evt_twice([(1000u64, 2u32), (1700u64, 0u32), (1800u64, 2u32), (1860u64, 0u32)])
+    // Capital letters, and a letter between the presses.
+    assert !evt_twice([(1000u64, 2u32), (1050u64, 99u32), (1080u64, 0u32), (1200u64, 2u32), (1240u64, 99u32), (1270u64, 0u32)])
+    assert !evt_twice([(1000u64, 2u32), (1080u64, 0u32), (1100u64, 99u32), (1200u64, 2u32), (1270u64, 0u32)])
+    // Another modifier with it, as in Ctrl+Shift or Alt+Shift.
+    assert !evt_twice([(1000u64, 2u32), (1080u64, 0u32), (1200u64, 2u32), (1220u64, 6u32), (1240u64, 2u32), (1270u64, 0u32)])
+    assert !evt_twice([(1000u64, 1u32), (1020u64, 3u32), (1080u64, 1u32), (1100u64, 3u32), (1150u64, 1u32), (1170u64, 0u32)])
+    // A third press starts anew.
+    assert !evt_twice([(1000u64, 2u32), (1080u64, 0u32), (1200u64, 2u32), (1270u64, 0u32), (1350u64, 2u32), (1400u64, 0u32)])
+    // The pointer may move meanwhile, a click is no part of it.
+    let taps: AwTaps = AwTaps {}
+    let _ = aw_shift_twice(mut taps, evt_ev(ui.engine.EV_MODS, 2u32, 0i32, 1000u64), .Other)
+    let _ = aw_shift_twice(mut taps, evt_ev(ui.engine.EV_MOVE, 2u32, 0i32, 1010u64), .Other)
+    let _ = aw_shift_twice(mut taps, evt_ev(ui.engine.EV_MODS, 0u32, 0i32, 1080u64), .Other)
+    assert taps.up_ns > 0u64
+    let _ = aw_shift_twice(mut taps, evt_ev(ui.engine.EV_DOWN, 0u32, 0i32, 1090u64), .Other)
+    assert taps == AwTaps {}
+}
+
+test "everywhere: the owner is asked for names only, and its answer is checked" {
+    assert aw_names_query(" User Serv ") == "UserServ" && aw_names_query("App\\Foo::bar()") == "App\\Foo::bar()" && aw_names_query("Foo:12") == "Foo" && aw_names_query("Prä") == "Prä"
+    for none in ["", "a", "src/Foo", "Foo.php", "--root=/x", "a;b", "'x'"] { std.test.assert_msg(aw_names_query(none).is_empty(), none) }
+    assert aw_names_args("foo") == ["map", "symbols", "foo", "--limit=60", "--format=json"]
+    let .Ok((names, reason)) = aw_decode_names(EVT_NAMES, "foo") else { assert false; return }
+    assert names.len() == 3u64 && names[0].owner == "App\\Shop" && names[1].owner == "App\\Shop\\Foo" && names[1].line == 9u64
+    assert aw_names_reason(reason).contains("map refresh") && aw_names_reason("something new") == "something new"
+    for (bad, query) in [(EVT_NAMES, "other"), (EVT_NAMES.replace("1.0", "2.0"), "foo"), (EVT_NAMES.replace("symbol_matches", "x"), "foo"), (EVT_NAMES.replace("\"line\":9", "\"line\":\"9\""), "foo"), ("[]", "foo"), ("oops", "foo")] {
+        assert aw_decode_names(bad, query) is .Err(_)
+    }
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = ciot_temp_dir("everywhere")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let owner: str = std.path.join(dir, "owner")
+            std.sys.write_text(std.path.join(dir, "answer.json"), EVT_NAMES)?
+            for (script, count, said) in [("cat answer.json", 3u64, "map refresh"), ("echo 'Unknown command: symbols' >&2; exit 1", 0u64, "too old"), ("echo 'broken map' >&2; exit 1", 0u64, "broken map"), ("echo '{}'", 0u64, "schema_version")] {
+                std.sys.write_text(owner, "#!/bin/sh\n${script}\n")?
+                assert awt_ok(awt_run("/bin/chmod", ["+x", owner.clone()], dir)?)
+                let got = aw_code_answers(AwCodeReq { win_id: 1u64, root: dir.clone(), path: "", executable: owner.clone(), known: 0u64, links: false, books: [], names: "foo", hosts: [] })
+                assert got.len() == 1u64
+                let .Some(names) = got[0].names else { assert false; return }
+                std.test.assert_msg(names.list.len() == count && names.note.contains(said), names.note)
+            }
+        } catch { _ => assert false }
+    }
+}
+
+test "everywhere: names, files, tasks and actions stand together, best first" {
+    let m = evt_model()
+    aw_any_type(mut m, "foo")
+    assert m.any.ask
+    std.test.assert_msg(evt_lines(m).len() == 5u64, std.text.join(evt_lines(m), ", "))
+    assert evt_lines(m) == ["Files: Foo.php", "Files: Foo.php", "Files: FooTest.php", "Files: FooFactory.php", "Text: Search all files for “foo”"]
+    let .Ok((list, _)) = aw_decode_names(EVT_NAMES, "foo") else { assert false; return }
+    let names: AwNames = AwNames { root: "/work/shop", query: "foo", list, note: "Names may be missing" }
+    let root: str = aw_code_root(m)
+    assert root == "/work/shop" && aw_any_said(m) == "Looking for names…"
+    // The person had already moved down: the same line stays chosen when the names arrive above it.
+    assert aw_any_move(mut m, ui.engine.HOST_KEY_DOWN) && m.any.at == 1u64
+    let was: str = m.any.hits[1].note.clone()
+    let gen: u64 = m.any.gen
+    aw_any_take(mut m, names.clone())
+    assert m.any.gen > gen && m.any.at == 4u64 && m.any.hits[4].note == was
+    assert m.any.hits[0].title == "Foo" && m.any.hits[1].title == "fooBar()" && m.any.hits[2].title == "$$foo" && m.any.hits[0].side == "src/Foo.php:3"
+    assert m.any.hits[0].to is .Place(_)
+    assert aw_any_said(m) == "Names may be missing"
+
+    // While the next answer is on its way, names that still fit stay.
+    aw_any_type(mut m, "b")
+    assert m.any.ask && m.any.hits[0].title == "fooBar()" && m.any.at == 0u64
+    aw_any_take(mut m, names)
+    assert m.any.hits.len() == 2u64
+
+    // Files that only have the letters somewhere stand behind an action that has the words.
+    m.code.books[0].paths.push("src/shop/owner/BinaryOathCard.php")
+    m.any.field.value = "show board"
+    aw_any_changed(mut m)
+    std.test.assert_msg(m.any.hits[0].group == "Actions" && evt_lines(m).contains("Files: BinaryOathCard.php"), std.text.join(evt_lines(m), ", "))
+    // A task by its title or its id, a line number with a file, an action by its words.
+    m.any.field.value = "foo:7"
+    aw_any_changed(mut m)
+    let line: u64 = 0u64
+    for i in 0..m.any.hits.len() { if m.any.hits[i].to is .Place(p) { if m.any.hits[i].group == "Files" { line = p.line } } }
+    assert line == 7u64
+    m.any.field.value = "show board"
+    aw_any_changed(mut m)
+    assert m.any.hits[0].title == "Show Board" && m.any.hits[0].side == "Ctrl+Shift+B" && (m.any.hits[0].to is .Action(.ShowBoard))
+}
+
+test "everywhere: each tab has one kind, and without a text the last files and what waits for a person" {
+    let m = evt_model()
+    m.view = .Board
+    aw_any_changed(mut m)
+    assert evt_lines(m)[0] == "Recent files: P.php" && !m.any.ask
+    let waits: u64 = 0u64
+    for i in 0..m.any.hits.len() { if m.any.hits[i].group == "Needs you" { waits += 1u64 } }
+    assert waits > 0u64 && evt_lines(m).contains("Actions: Show Board")
+    let seen: Vec<str> = []
+    for _ in 0..5u64 {
+        aw_any_show_tab(mut m, aw_any_next_tab(m.any.tab, false))
+        seen.push(if m.any.hits.is_empty() { "-" } else { m.any.hits[0].group.clone() })
+    }
+    assert seen == ["-", "Recent files", "Tasks", "Actions", "Recent files"] && m.any.tab == .All
+    assert aw_any_next_tab(.All, true) == .Actions
+    aw_any_show_tab(mut m, .Names)
+    assert aw_any_empty(m).starts_with("Type a class")
+    aw_any_show_tab(mut m, .Tasks)
+    // Every task once, though the board has a card for it too.
+    let ids: Vec<str> = []
+    for i in 0..m.any.hits.len() {
+        let id: str = match m.any.hits[i].to { .Task(id) => id.clone(), .Card(id) => id.clone(), _ => "" }
+        assert !id.is_empty() && !ids.contains(id)
+        ids.push(id)
+    }
+    assert ids.len() > 1u64
+    let one: str = ids[ids.len() - 1u64].clone()
+    aw_any_type(mut m, one)
+    assert m.any.hits.len() >= 1u64 && m.any.hits.len() <= ids.len()
+    // The themes are actions too, and the search does not offer itself.
+    aw_any_show_tab(mut m, .Actions)
+    m.any.field.value = "theme"
+    aw_any_changed(mut m)
+    assert !m.any.hits.is_empty() && (m.any.hits[0].to is .Theme(_))
+    m.any.field.value = "search everywhere"
+    aw_any_changed(mut m)
+    assert m.any.hits.is_empty() && aw_any_empty(m).contains("search everywhere")
+}
+
+test "everywhere: Shift twice opens it over any view, typing and Enter go there" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.project = .Some("/work/shop")
+        aw_set_snapshot(mut app.wins[0].model, .Some(awo_demo()))
+        app.wins[0].model.code = cdt_model().code.clone()
+        app.wins[0].model.view = .Board
+        for (ms, mods) in [(1000u64, 2u32), (1080u64, 0u32), (1200u64, 2u32), (1270u64, 0u32)] {
+            let _ = bt_handle_host_event(mut app, 1u64, evt_ev(ui.engine.EV_MODS, mods, 0i32, ms), "", mux, ms)
+        }
+        assert app.wins[0].model.overlay is BtOverlay.Everywhere
+        // The list of files is read again, for the case that it is old or missing.
+        assert app.aw.code.len() == 1u64 && app.aw.code[0].books.len() > 0u64
+        for c in ["f", "o", "o"] {
+            let ev = ui.engine.HostEvent { kind: ui.engine.EV_TEXT, mods: 0u32, a: 0i32, b: c.byte(0u64).to_i32(), t_ns: 0u64 }
+            assert bt_handle_host_event(mut app, 1u64, ev, "", mux, 2000u64)
+        }
+        assert app.wins[0].model.any.field.value == "foo" && app.wins[0].model.any.ask
+        aw_ask_names(mut app, 0u64)
+        // Before the read, which can take long.
+        assert app.aw.code.len() == 2u64 && app.aw.code[0].names == "foo" && !app.wins[0].model.any.ask
+        // An older list is not taken for this one.
+        bt_handle_msg(mut app, 1u64, .AnyPick(AwHitAt { gen: app.wins[0].model.any.gen - 1u64, hit: 0u64 }), mux, 2100u64)
+        assert app.wins[0].model.overlay is BtOverlay.Everywhere
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0, ui.engine.HOST_KEY_ENTER, 0), "", mux, 2200u64)
+        assert (app.wins[0].model.overlay is BtOverlay.None) && (app.wins[0].model.view is AwView.Code) && app.wins[0].model.code.at.path == "src/Foo.php"
+
+        // The last line looks for the text in all files.
+        bt_exec_action(mut app, 1u64, BtAction.SearchEverywhere, mux, 3000u64)
+        assert app.wins[0].model.any.field.value.is_empty()
+        aw_any_type(mut app.wins[0].model, "total price")
+        let last: u64 = app.wins[0].model.any.hits.len() - 1u64
+        bt_handle_msg(mut app, 1u64, .AnyPick(AwHitAt { gen: app.wins[0].model.any.gen, hit: last }), mux, 3100u64)
+        assert aw_searching(app.wins[0].model) && app.wins[0].model.code.finder.field.value == "total price" && app.wins[0].model.code.finder.ask
+
+        // A task opens where the overview would open it, an action runs.
+        bt_exec_action(mut app, 1u64, BtAction.SearchEverywhere, mux, 4000u64)
+        bt_handle_msg(mut app, 1u64, .AnyTab(.Tasks), mux, 4000u64)
+        let .Task(id) = app.wins[0].model.any.hits[0].to.clone() else { assert false; return }
+        bt_handle_msg(mut app, 1u64, .AnyPick(AwHitAt { gen: app.wins[0].model.any.gen, hit: 0u64 }), mux, 4100u64)
+        assert app.wins[0].model.loop_selected == .Some(id) && !(app.wins[0].model.view is AwView.Code)
+        bt_exec_action(mut app, 1u64, BtAction.SearchEverywhere, mux, 5000u64)
+        aw_any_type(mut app.wins[0].model, "show learning")
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0, ui.engine.HOST_KEY_ENTER, 0), "", mux, 5100u64)
+        assert app.wins[0].model.view is AwView.Learning
+
+        // Esc closes it, the same action too; a sheet that is open stays, and the quick window has no views to go to.
+        bt_exec_action(mut app, 1u64, BtAction.SearchEverywhere, mux, 6000u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0, ui.engine.HOST_KEY_ESCAPE, 0), "", mux, 6100u64)
+        assert app.wins[0].model.overlay is BtOverlay.None
+        app.wins[0].model.overlay = .Answer
+        aw_toggle_everywhere(mut app, 1u64, 6200u64)
+        assert app.wins[0].model.overlay is BtOverlay.Answer
+        app.wins[0].model.overlay = .None
+        app.wins[0].model.is_quick = true
+        aw_toggle_everywhere(mut app, 1u64, 6300u64)
+        assert app.wins[0].model.overlay is BtOverlay.None
+    }
+}
+
+test "everywhere: the list is read out, a click picks a line, and it fits small windows" {
+    let m = evt_model()
+    m.overlay = .Everywhere
+    aw_any_type(mut m, "foo")
+    let (_, spoken) = cht_render_a11y(m)
+    assert spoken.contains("Search everywhere, Looking for names…") && spoken.contains("Classes and names") && spoken.contains("FooFactory.php src")
+    let row = ui.key("bt_root").child("aw_any_overlay").child("anchor").child("shadow").child("card").child("list")
+    let .Some(r) = awa_rect_of(m, row.index(2u64)) else { assert false; return }
+    let .Some(card) = awa_rect_of(m, ui.key("bt_root").child("aw_any_overlay").child("anchor").child("shadow").child("card")) else { assert false; return }
+    assert r.h == PALETTE_ROW_HEIGHT_PT && card.w > 700.0 && r.y + r.h < card.y + card.h
+    for size in [ui.Size { w: 360.0, h: 260.0 }, ui.Size { w: 520.0, h: 400.0 }] {
+        m.win_w = size.w
+        m.win_h = size.h
+        let .Some(small) = awa_rect_of(m, ui.key("bt_root").child("aw_any_overlay").child("anchor").child("shadow").child("card")) else { assert false; return }
+        assert small.w <= size.w && small.y + small.h <= size.h && small.h > 150.0
+    }
+}
+
+/// Run by tests/acceptance/run.sh with a built map. An owner from before `map symbols` is named, not guessed around.
+@timeout(ms: 120000)
+test "aw owner names: a part of a name finds its declaration" {
+    provide { AwTaskLayers } {
+        let exe: str = std.sys.Env.var_non_empty("AW_OWNER_BIN") ?? ""
+        let root: str = std.sys.Env.var_non_empty("AW_OWNER_CODE") ?? ""
+        if exe.is_empty() || root.is_empty() { return () }
+        let got = aw_code_answers(AwCodeReq { win_id: 1u64, root, path: "", executable: exe, known: 0u64, links: false, books: [], names: "Calle", hosts: [] })
+        assert got.len() == 1u64
+        let .Some(names) = got[0].names else { assert false; return }
+        if names.list.is_empty() {
+            std.test.assert_msg(names.note.contains("too old"), names.note)
+        } else {
+            assert names.list[0].name == "Callee" && names.list[0].path == "src/Callee.php" && names.list[0].line == 3u64
+        }
+    }
+}

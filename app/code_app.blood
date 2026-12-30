@@ -11,6 +11,12 @@ priv const AW_CODE_LINKS_NS: u64 = 30_000_000_000u64
 /// the links, which take the owner longest.
 priv fn aw_read_code(req: AwCodeReq, timeout_ms: u64, post: |AwCodeDone| -> ()) needs { std.sys.Fs, std.sys.Process } {
     let empty: AwCodeDone = AwCodeDone { win_id: req.win_id, root: req.root.clone(), path: req.path.clone(), file: .None, links: .None, book: .None, last: false }
+    if !req.names.is_empty() {
+        let done: AwCodeDone = empty.clone()
+        done.names = .Some(aw_fetch_names(req.root, req.executable, req.names, timeout_ms))
+        post(done)
+        return
+    }
     if !req.find.is_empty() {
         let done: AwCodeDone = empty.clone()
         done.search = .Some(aw_read_search(req.root, req.find, timeout_ms))
@@ -85,18 +91,20 @@ priv fn aw_serve_code(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>
 
 // --- app state ---------------------------------------------------------------------------------------------------
 
-/// At most one read and one search per window wait: the newest of each, the read with the links when any wanted those.
-/// Searches come first, because a read can wait long for the links.
+/// What is asked for: names, a text in all files, or a file.
+priv fn aw_code_lane(req: AwCodeReq) -> u64 { if !req.names.is_empty() { 0u64 } else if !req.find.is_empty() { 1u64 } else { 2u64 } }
+
+/// At most one request of each kind waits per window: the newest, a read with the links when any wanted those. Names and
+/// searches come first, because a read can wait long for the links.
 priv fn aw_code_join(waiting: Vec<AwCodeReq>, req: AwCodeReq) -> Vec<AwCodeReq> {
     let kept: Vec<AwCodeReq> = []
     let next: AwCodeReq = req.clone()
-    if !req.find.is_empty() { kept.push(next.clone()) }
+    let lane: u64 = aw_code_lane(req)
+    if lane < 2u64 { kept.push(next.clone()) }
     for i in 0..waiting.len() {
-        if waiting[i].win_id == req.win_id && waiting[i].find.is_empty() != req.find.is_empty() {
-            kept.push(waiting[i].clone())
-        } else if waiting[i].win_id == req.win_id { next.links = next.links || waiting[i].links } else { kept.push(waiting[i].clone()) }
+        if waiting[i].win_id != req.win_id || aw_code_lane(waiting[i]) != lane { kept.push(waiting[i].clone()) } else { next.links = next.links || waiting[i].links }
     }
-    if req.find.is_empty() { kept.push(next) }
+    if lane == 2u64 { kept.push(next) }
     kept
 }
 
@@ -166,6 +174,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
     }
     for wi in 0..app.wins.len() {
         if app.wins[wi].model.code.finder.ask { aw_ask_search(mut app, wi) }
+        if app.wins[wi].model.any.ask { aw_ask_names(mut app, wi) }
         if !aw_code_watched(app.wins[wi].model) { continue }
         let since: u64 = dm_elapsed_ns(app.wins[wi].model.code.asked_ns, now_ns)
         if since >= (if app.wins[wi].model.code.loading { AW_CHG_GIVE_UP_NS } else { AW_CHG_PERIOD_NS }) { aw_ask_code(mut app, wi, false, now_ns) }

@@ -49,6 +49,7 @@ priv enum BtAction {
     ShowEvidence,
     ShowLearning,
     ShowCode,
+    SearchEverywhere,
     RefreshLoopData,
     ToggleOverview,
     ToggleChanges,
@@ -119,7 +120,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 57] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 58] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.CloseTab, "close_tab"),
@@ -171,6 +172,7 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 57] = [
     (BtAction.ShowEvidence, "show_evidence"),
     (BtAction.ShowLearning, "show_learning"),
     (BtAction.ShowCode, "show_code"),
+    (BtAction.SearchEverywhere, "search_everywhere"),
     (BtAction.RefreshLoopData, "refresh_agent_loop"),
     (BtAction.ToggleOverview, "toggle_overview"),
     (BtAction.ToggleChanges, "toggle_changes"),
@@ -663,6 +665,7 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .ShowEvidence
         | .ShowLearning
         | .ShowCode
+        | .SearchEverywhere
         | .RefreshLoopData
         | .ToggleOverview
         | .ToggleChanges
@@ -1014,6 +1017,9 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, bindings, platform, "Show Evidence", "View", .ShowEvidence)
     km_push_palette_cmd(mut out, bindings, platform, "Show Learning", "View", .ShowLearning)
     km_push_palette_cmd(mut out, bindings, platform, "Show Code, Go to File", "View", .ShowCode)
+    km_push_palette_cmd(mut out, bindings, platform, "Search Everywhere", "View", .SearchEverywhere)
+    // No chord by default: Shift pressed twice opens it.
+    if out[out.len() - 1u64].shortcut.is_empty() { out[out.len() - 1u64].shortcut = if platform is .MacOs { "\u{21E7}\u{21E7}" } else { "Shift+Shift" } }
     km_push_palette_cmd(mut out, bindings, platform, "Refresh Agent Loop Data", "View", .RefreshLoopData)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Overview", "View", .ToggleOverview)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Changes", "View", .ToggleChanges)

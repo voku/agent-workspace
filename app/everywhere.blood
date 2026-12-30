@@ -1,0 +1,747 @@
+namespace agent_workspace
+
+// Search everywhere: Shift pressed twice, in any view. One field finds names of the code, files, tasks and actions, and
+// Enter goes there. The names come from the owner's map in the background (`map symbols`), everything else from what the
+// window has already. Nothing here writes, and an action is one of those the command palette lists.
+
+/// The longest a press of Shift may last, and the longest wait for the second one.
+priv const AW_TAP_NS: u64 = 300_000_000u64
+priv const AW_TAP_GAP_NS: u64 = 350_000_000u64
+/// How many of one kind stand together with the others, and alone.
+priv const AW_ANY_FEW: u64 = 6u64
+priv const AW_ANY_MANY: u64 = 60u64
+/// Shorter texts fit nearly every name.
+priv const AW_ANY_LEAST: u64 = 2u64
+priv const AW_SRC_NAMES: str = "map symbols"
+priv const AW_ANY_TABS_H: f32 = 36.0
+priv const AW_ANY_WIDTH: f32 = 720.0
+
+/// The presses of Shift so far. Any other key, text, click or scroll starts anew.
+@derive(Copy, Eq, Show)
+priv struct AwTaps { priv down_ns: u64 = 0u64, priv up_ns: u64 = 0u64 }
+
+@derive(Copy, Eq, Show)
+priv enum AwAnyTab { All, Names, Files, Tasks, Actions }
+
+priv const AW_ANY_TABS: [(AwAnyTab, str); 5] = [
+    (AwAnyTab.All, "All"), (AwAnyTab.Names, "Classes and names"), (AwAnyTab.Files, "Files"), (AwAnyTab.Tasks, "Tasks"), (AwAnyTab.Actions, "Actions"),
+]
+
+/// A declaration the map found.
+priv struct AwNamed { kind: str, name: str, owner: str, path: str, line: u64 }
+
+priv struct AwNames {
+    root: str,
+    query: str,
+    list: Vec<AwNamed>,
+    /// Why names may be missing, or why there are none, in words.
+    note: str,
+}
+
+/// Where a line of the list leads.
+priv enum AwAnyTo { Place(AwPlace), Task(str), Card(str), Action(BtAction), Theme(u64), Text }
+
+priv struct AwAnyHit { group: str, title: str, note: str, side: str, sign: str, to: AwAnyTo }
+
+priv struct AwAny {
+    priv field: AwField = AwField { label: "Search everywhere", value: "", required: false, is_name: false, many_lines: false, caret: 0u64, option: "", was: "" },
+    priv tab: AwAnyTab = .All,
+    priv hits: Vec<AwAnyHit> = [],
+    /// The line Enter goes to, and whether a person chose it.
+    priv at: u64 = 0u64,
+    priv moved: bool = false,
+    priv names: Option<AwNames> = .None,
+    /// The owner has to be asked for names.
+    priv ask: bool = false,
+    priv gen: u64 = 0u64,
+}
+
+// --- Shift, Shift ------------------------------------------------------------------------------------------------
+
+/// Whether this event ends the second of two short presses of Shift, with nothing in between.
+priv fn aw_shift_twice(mut taps: AwTaps, ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> bool {
+    if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
+        || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_SCROLL
+    {
+        taps = AwTaps {}
+        return false
+    }
+    if ev.kind != ui.engine.EV_MODS { return false }
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, platform)
+    let other: bool = mods.ctrl || mods.alt || mods.super_key
+    let before: AwTaps = taps
+    if mods.shift && !other {
+        if before.down_ns > 0u64 { return false }
+        let soon: bool = before.up_ns > 0u64 && dm_elapsed_ns(before.up_ns, ev.t_ns) <= AW_TAP_GAP_NS
+        taps = AwTaps { down_ns: ev.t_ns, up_ns: if soon { before.up_ns } else { 0u64 } }
+        return false
+    }
+    taps = AwTaps {}
+    if mods.shift || other || before.down_ns == 0u64 || dm_elapsed_ns(before.down_ns, ev.t_ns) > AW_TAP_NS { return false }
+    if before.up_ns > 0u64 { return true }
+    taps = AwTaps { down_ns: 0u64, up_ns: ev.t_ns }
+    false
+}
+
+// --- names -------------------------------------------------------------------------------------------------------
+
+/// The text without the line at its end, as in `Foo.php:12`, and that line. `Foo::bar` has none.
+priv fn aw_any_line(typed: str) -> (str, u64) {
+    let (text, line): (str, u64) = aw_split_line(typed.trim())
+    if line > 0u64 { (text, line) } else { (typed.trim().clone(), 0u64) }
+}
+
+/// What the owner is asked for: the text without spaces and without a line, if it can be a name at all.
+priv fn aw_names_query(typed: str) -> str {
+    let (text, _): (str, u64) = aw_any_line(typed)
+    let out: str = text.replace(" ", "")
+    if out.char_count() < AW_ANY_LEAST || out.starts_with("-") { return "" }
+    for i in 0..out.len() {
+        let b: u8 = out.byte(i)
+        let word: bool = std.text.is_ascii_alnum(b) || b >= 128u8 || b == '_' || b == '\\' || b == ':' || b == '$' || b == '-' || b == '>' || b == '(' || b == ')'
+        if !word { return "" }
+    }
+    out
+}
+
+priv fn aw_names_args(query: str) -> Vec<str> { ["map", "symbols", query.clone(), "--limit=${AW_ANY_MANY}", "--format=json"] }
+
+priv fn aw_decode_names(stdout: str, query: str) -> Result<(Vec<AwNamed>, str), AwFailure> {
+    let doc: std.json.Doc = match awd_parse(AW_SRC_NAMES, stdout) { .Ok(d) => d, .Err(f) => return .Err(f) }
+    let root = doc.root()
+    if !root.is_object() { return .Err(aw_failure(.UnexpectedShape, "${AW_SRC_NAMES} printed ${awd_kind_name(root)}, not a JSON object.")) }
+    let version: str = match root.get("schema_version") {
+        .Some(v) => v.as_str() ?? awd_raw(v),
+        .None => "none",
+    }
+    if version != AW_CODE_SCHEMA { return .Err(aw_failure(.UnsupportedSchema, "${AW_SRC_NAMES} reports schema_version ${version}; this app reads schema_version \"${AW_CODE_SCHEMA}\".")) }
+    try {
+        let kind: str = awd_req_str(root, "names", "type")?
+        if kind != "symbol_matches" { return .Err(aw_failure(.UnexpectedShape, "${AW_SRC_NAMES} printed a document of the type ${kind}, not symbol_matches.")) }
+        let asked: str = awd_req_str(root, "names", "query")?
+        if asked != query { return .Err(aw_failure(.UnexpectedShape, "${AW_SRC_NAMES} answered for ${asked}, not ${query}.")) }
+        let out: Vec<AwNamed> = []
+        let list = awd_req_list(root, "names", "symbols")?
+        let it = list.elems()
+        while it.next(list) is .Some(s) {
+            let ctx: str = "names.symbols[${out.len()}]"
+            let name: str = awd_req_str(s, ctx, "name")?
+            let owner: str = awd_str_or_empty(s, ctx, "owner")?
+            if owner.is_empty() { owner = aw_name_space(awd_req_str(s, ctx, "id")?) }
+            out.push(AwNamed { kind: awd_req_str(s, ctx, "kind")?, name, owner, path: awd_req_str(s, ctx, "file")?, line: awd_req_u64(s, ctx, "line")? })
+        }
+        .Ok((out, awd_str_or_empty(root, "names", "reason")?))
+    } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "${AW_SRC_NAMES} has an unexpected shape: ${message}.")),
+    }
+}
+
+/// `App\Service` of `class:App\Service\UserService`.
+priv fn aw_name_space(id: str) -> str {
+    let from: u64 = 0u64
+    let to: u64 = 0u64
+    for i in 0..id.len() {
+        if id.byte(i) == ':' && from == 0u64 { from = i + 1u64 }
+        if id.byte(i) == '\\' { to = i }
+    }
+    if to > from { id[from..to].clone() } else { "" }
+}
+
+/// Why names are missing, in words. A reason this app does not know is shown as it is.
+priv fn aw_names_reason(reason: str) -> str {
+    match reason {
+        "" => "",
+        "no_map" => "No class names yet: `agent-loop map build` makes the map.",
+        "map_of_other_builder" => "Names may be missing: `agent-loop map refresh` renews the map.",
+        "structural_only_map" => "The map has no properties and constants.",
+        _ => aw_line(reason),
+    }
+}
+
+priv fn aw_fetch_names(root: str, executable: str, query: str, timeout_ms: u64) -> AwNames needs { std.sys.Process } {
+    let none: AwNames = AwNames { root: root.clone(), query: query.clone(), list: [], note: "" }
+    match aw_run_read(executable, root, aw_names_args(query), timeout_ms) {
+        .Ok(obs) => {
+            if aw_links_too_old(obs) {
+                none.note = "This agent-loop is too old to find class names. Update voku/agent-map."
+                return none
+            }
+            // The exit code says nothing the document does not say better, and an error leaves no document.
+            if obs.stdout.trim().is_empty() && !obs.stderr.trim().is_empty() {
+                none.note = "Class names: ${aw_line(obs.stderr.trim())}"
+                return none
+            }
+            match aw_decode_names(obs.stdout, query) {
+                .Ok((list, reason)) => AwNames { root: root.clone(), query: query.clone(), list, note: aw_names_reason(reason) },
+                .Err(f) => {
+                    none.note = "Class names: ${f.message}"
+                    none
+                },
+            }
+        },
+        .Err(f) => {
+            none.note = "Class names: ${f.message}"
+            none
+        },
+    }
+}
+
+/// The names that fit now. While the owner is asked again, those of the text before stay as far as they still fit, so
+/// the list does not jump with every letter.
+priv fn aw_names_now(m: BtWinModel) -> Vec<AwNamed> {
+    let wanted: str = aw_names_query(m.any.field.value)
+    let out: Vec<AwNamed> = []
+    let .Some(names) = m.any.names else { return out }
+    if wanted.is_empty() || names.root != aw_code_root(m) { return out }
+    let same: bool = names.query == wanted
+    let longer: bool = wanted.starts_with(names.query)
+    if !same && !longer && !names.query.starts_with(wanted) { return out }
+    let part: str = aw_fold(aw_last_name(wanted))
+    for i in 0..names.list.len() {
+        if same || !longer || aw_fold(names.list[i].name).contains(part) { out.push(names.list[i].clone()) }
+    }
+    out
+}
+
+/// `find` of `App\UserService::find()`.
+priv fn aw_last_name(text: str) -> str {
+    let end: u64 = std.text.find_byte_in(text, 0u64, text.len(), '(')
+    let from: u64 = 0u64
+    for i in 0..end {
+        let b: u8 = text.byte(i)
+        if b == '\\' || b == ':' || b == '>' || b == '$' { from = i + 1u64 }
+    }
+    text[from..end].clone()
+}
+
+// --- what is offered ---------------------------------------------------------------------------------------------
+
+/// Whether the text has every word of the query, in any case.
+priv fn aw_any_fits(text: str, query: str) -> bool {
+    let hay: str = aw_fold(text)
+    let words = aw_fold(query).split(" ")
+    for i in 0..words.len() { if !hay.contains(words[i]) { return false } }
+    true
+}
+
+priv fn aw_any_name_hit(n: AwNamed, root: str) -> AwAnyHit {
+    let (sign, title): (str, str) = match n.kind {
+        "class" => ("C", n.name.clone()),
+        "interface" => ("I", n.name.clone()),
+        "trait" => ("T", n.name.clone()),
+        "enum" => ("E", n.name.clone()),
+        "function" => ("f", "${n.name}()"),
+        "method" => ("m", "${n.name}()"),
+        "property" => ("p", "$$${n.name}"),
+        "class_constant" => ("c", n.name.clone()),
+        _ => ("?", n.name.clone()),
+    }
+    AwAnyHit { group: "Classes and names", title, note: n.owner.clone(), side: "${n.path}:${n.line}", sign, to: .Place(AwPlace { root: root.clone(), path: n.path.clone(), line: n.line }) }
+}
+
+priv fn aw_any_file_hit(path: str, root: str, line: u64, group: str) -> AwAnyHit {
+    AwAnyHit { group: group.clone(), title: aw_base_name(path), note: aw_dir_name(path), side: if line > 0u64 { "line ${line}" } else { "" }, sign: "doc", to: .Place(AwPlace { root: root.clone(), path: path.clone(), line }) }
+}
+
+/// The tasks of the workflow and the cards of the board, one line for an id. With `waiting` only those that need a
+/// person.
+priv fn aw_any_task_hits(m: BtWinModel, query: str, waiting: bool, most: u64) -> Vec<AwAnyHit> {
+    let out: Vec<AwAnyHit> = []
+    let .Some(snap) = m.loop_snap else { return out }
+    let cards: Vec<AwCard> = match snap.cards.result {
+        .Ok(list) => list.cards.clone(),
+        .Err(_) => [],
+    }
+    let done: Vec<str> = []
+    if snap.workflow.result is .Ok(wf) {
+        for g in 0..wf.groups.len() {
+            for t in 0..wf.groups[g].tasks.len() {
+                let id: str = wf.groups[g].tasks[t].task_id.clone()
+                done.push(id.clone())
+                if waiting && wf.groups[g].key != "human_decision" { continue }
+                let title: str = ""
+                for i in 0..cards.len() { if cards[i].id == id { title = cards[i].title.clone() } }
+                if out.len() >= most || !aw_any_fits("${id} ${title}", query) { continue }
+                let bare: bool = title.is_empty()
+                out.push(AwAnyHit { group: if waiting { "Needs you" } else { "Tasks" }, title: if bare { id.clone() } else { title }, note: if bare { "" } else { id.clone() }, side: if waiting { "" } else { aw_group_label(wf.groups[g].key) }, sign: "rectangle.stack", to: .Task(id) })
+            }
+        }
+    }
+    if waiting { return out }
+    for i in 0..cards.len() {
+        if out.len() >= most { break }
+        let c = cards[i]
+        if done.contains(c.id) || !aw_any_fits("${c.id} ${c.title}", query) { continue }
+        out.push(AwAnyHit { group: "Tasks", title: c.title.clone(), note: c.id.clone(), side: c.lane.clone(), sign: "rectangle.split.2x1", to: .Card(c.id.clone()) })
+    }
+    out
+}
+
+priv fn aw_any_action_hits(m: BtWinModel, query: str, most: u64) -> Vec<AwAnyHit> {
+    let out: Vec<AwAnyHit> = []
+    let fit: Vec<u64> = km_filter_palette(m.palette_entries.view_of(), query)
+    for i in 0..fit.len() {
+        if out.len() >= most { break }
+        let e = m.palette_entries[fit[i]]
+        if e.action is .SearchEverywhere { continue }
+        let to: AwAnyTo = match e.theme_idx {
+            .Some(theme) => .Theme(theme),
+            .None => .Action(e.action),
+        }
+        out.push(AwAnyHit { group: "Actions", title: e.title.clone(), note: e.category.clone(), side: e.shortcut.clone(), sign: "command", to })
+    }
+    out
+}
+
+/// Files opened before, newest first, without the one that is shown.
+priv fn aw_any_seen(m: BtWinModel, root: str, most: u64) -> Vec<AwAnyHit> {
+    let out: Vec<AwAnyHit> = []
+    for i in 0..m.code.seen.len() {
+        let s = m.code.seen[i]
+        if out.len() < most && s.root == root && !((m.view is AwView.Code) && s.path == m.code.at.path) { out.push(aw_any_file_hit(s.path, root, 0u64, "Recent files")) }
+    }
+    out
+}
+
+/// Works out the list. A line the person moved to stays chosen while it is still there.
+priv fn aw_any_offer(mut m: BtWinModel) {
+    let root: str = aw_code_root(m)
+    let typed: str = m.any.field.value.trim().clone()
+    let tab: AwAnyTab = m.any.tab
+    let every: bool = tab == .All
+    let most: u64 = if every { AW_ANY_FEW } else { AW_ANY_MANY }
+    let hits: Vec<AwAnyHit> = []
+    if (every || tab == .Names) && !root.is_empty() {
+        let names: Vec<AwNamed> = aw_names_now(m)
+        for i in 0..names.len() { if i < most { hits.push(aw_any_name_hit(names[i], root)) } }
+    }
+    // A path that only has the letters somewhere comes after a task or an action that has the words.
+    let loose: Vec<AwAnyHit> = []
+    if (every || tab == .Files) && !root.is_empty() {
+        if typed.is_empty() { hits.append_move(aw_any_seen(m, root, if every { AW_ANY_FEW + 4u64 } else { AW_ANY_MANY })) }
+        if aw_book_at(m, root) is .Some(b) {
+            let (text, line): (str, u64) = aw_any_line(typed)
+            let found: Vec<u64> = if !typed.is_empty() { aw_find_files(m.code.books[b], typed, most) } else if every { [] } else { aw_first_files(m.code.books[b], most) }
+            let fits: bool = !every || found.is_empty() || aw_any_fits(m.code.books[b].paths[found[0]], text)
+            for i in 0..found.len() {
+                let hit = aw_any_file_hit(m.code.books[b].paths[found[i]], root, line, "Files")
+                if fits { hits.push(hit) } else { loose.push(hit) }
+            }
+        }
+    }
+    if every || tab == .Tasks { hits.append_move(aw_any_task_hits(m, typed, every && typed.is_empty(), most)) }
+    if every || tab == .Actions { hits.append_move(aw_any_action_hits(m, if every && typed.is_empty() { "Show" } else { typed }, most)) }
+    hits.append_move(move loose)
+    if every && !root.is_empty() && typed.char_count() >= AW_SEARCH_LEAST {
+        hits.push(AwAnyHit { group: "Text", title: "Search all files for “${typed}”", note: "", side: "", sign: "magnifyingglass", to: .Text })
+    }
+    let at: u64 = 0u64
+    if m.any.moved && m.any.at < m.any.hits.len() {
+        let was = m.any.hits[m.any.at]
+        for i in 0..hits.len() { if hits[i].group == was.group && hits[i].title == was.title && hits[i].note == was.note && hits[i].side == was.side { at = i } }
+    }
+    m.any.hits = hits
+    m.any.at = at
+    m.any.gen += 1u64
+    m.dirty = true
+}
+
+priv fn aw_first_files(book: AwBook, most: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..book.paths.len() { if out.len() < most && !book.paths[i].starts_with(AW_RECORDS_DIR) { out.push(i) } }
+    out
+}
+
+/// The text or the tab changed.
+priv fn aw_any_changed(mut m: BtWinModel) {
+    m.any.moved = false
+    let query: str = aw_names_query(m.any.field.value)
+    let got: bool = match m.any.names {
+        .Some(n) => n.query == query && n.root == aw_code_root(m),
+        .None => false,
+    }
+    m.any.ask = !got && !query.is_empty() && (m.any.tab == .All || m.any.tab == .Names)
+    aw_any_offer(mut m)
+}
+
+priv fn aw_any_take(mut m: BtWinModel, move names: AwNames) {
+    if names.query != aw_names_query(m.any.field.value) || names.root != aw_code_root(m) { return }
+    m.any.names = .Some(move names)
+    aw_any_offer(mut m)
+}
+
+/// Something the list is made of was read again.
+priv fn aw_any_refresh(mut m: BtWinModel) { if m.overlay is BtOverlay.Everywhere { aw_any_offer(mut m) } }
+
+priv fn aw_any_type(mut m: BtWinModel, extra: str) {
+    let _ = aw_field_type(mut m.any.field, extra)
+    aw_any_changed(mut m)
+}
+
+priv fn aw_any_show_tab(mut m: BtWinModel, tab: AwAnyTab) {
+    m.any.tab = tab
+    aw_any_changed(mut m)
+}
+
+/// The tab after this one, or before it.
+priv fn aw_any_next_tab(tab: AwAnyTab, back: bool) -> AwAnyTab {
+    let n: u64 = AW_ANY_TABS.len()
+    for i in 0..n {
+        if AW_ANY_TABS[i].0 == tab { return AW_ANY_TABS[(i + if back { n - 1u64 } else { 1u64 }) % n].0 }
+    }
+    .All
+}
+
+/// What stands below the list: what is missing in it, else how to use it.
+/// The owner has not answered yet for the text as it is now.
+priv fn aw_any_waits(m: BtWinModel) -> bool {
+    let query: str = aw_names_query(m.any.field.value)
+    if query.is_empty() || m.loop_refresh_off { return false }
+    match m.any.names { .Some(n) => n.query != query, .None => true }
+}
+
+priv fn aw_any_said(m: BtWinModel) -> str {
+    let names: bool = m.any.tab == .All || m.any.tab == .Names
+    let query: str = aw_names_query(m.any.field.value)
+    if m.any.names is .Some(n) && names && !n.note.is_empty() && n.query == query { return n.note.clone() }
+    if names && aw_any_waits(m) && !aw_code_root(m).is_empty() { return "Looking for names…" }
+    let n: u64 = m.any.hits.len()
+    if n == 1u64 { "1 result" } else { "${n} results" }
+}
+
+priv fn aw_any_empty(m: BtWinModel) -> str {
+    if m.any.tab == .Names {
+        if aw_code_root(m).is_empty() { return "No Agent Loop project here" }
+        if m.any.field.value.trim().char_count() < AW_ANY_LEAST { return "Type a class, method or constant: UserService, US or UserService::find" }
+        if aw_any_waits(m) { return "Searching…" }
+    }
+    let shown: str = ui.tokens.fit(aw_line(m.any.field.value.trim()), 40u64, .Right)
+    if shown.is_empty() { "Nothing here yet" } else { "Nothing found for “${shown}”" }
+}
+
+// --- running side ------------------------------------------------------------------------------------------------
+
+priv fn aw_ask_names(mut app: BtApp, wi: u64) {
+    app.wins[wi].model.any.ask = false
+    let root: str = aw_code_root(app.wins[wi].model)
+    let names: str = aw_names_query(app.wins[wi].model.any.field.value)
+    if root.is_empty() || names.is_empty() { return }
+    app.aw.code = aw_code_join(app.aw.code, AwCodeReq { win_id: app.wins[wi].model.win_id, root, path: "", executable: "", known: 0u64, links: false, books: [], names, hosts: [] })
+}
+
+/// Opens the search, or closes it when it is open. A sheet with an unanswered question stays.
+priv fn aw_toggle_everywhere(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if app.wins[wi].model.is_quick { return }
+    let next: BtOverlay = match app.wins[wi].model.overlay {
+        .Everywhere => .None,
+        .None | .Palette { .. } => .Everywhere,
+        _ => return,
+    }
+    bt_clear_win_pointer_state(mut app.wins[wi])
+    app.wins[wi].model.overlay = next
+    app.wins[wi].model.dirty = true
+    if app.wins[wi].model.overlay is .None { return }
+    app.wins[wi].model.palette_entries = km_palette_entries_for(app.wins[wi].model.platform, app.keymap)
+    app.wins[wi].model.any.field.value = ""
+    app.wins[wi].model.any.field.caret = 0u64
+    app.wins[wi].model.any.tab = .All
+    aw_any_changed(mut app.wins[wi].model)
+    // The list of files is there once the Code view was open, and may be old.
+    aw_ask_code(mut app, wi, false, now_ns)
+}
+
+priv fn aw_handle_any_msg(
+    mut app: BtApp,
+    win_id: u64,
+    msg: BtMsg,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if !(app.wins[wi].model.overlay is BtOverlay.Everywhere) { return }
+    if msg is .AnyTab(tab) { aw_any_show_tab(mut app.wins[wi].model, tab) }
+    let .AnyPick(at) = msg else { return }
+    // A click on a list that has changed since it was drawn leads nowhere.
+    if at.gen != app.wins[wi].model.any.gen || at.hit >= app.wins[wi].model.any.hits.len() { return }
+    let to: AwAnyTo = app.wins[wi].model.any.hits[at.hit].to.clone()
+    app.wins[wi].model.overlay = BtOverlay.None
+    app.wins[wi].model.dirty = true
+    match to {
+        .Place(place) => aw_open_place(mut app, win_id, place, mux, now_ns),
+        .Task(id) => {
+            let key: AwItemKey = aw_intern_id(mut app.wins[wi].model.loop_ids, id)
+            aw_handle_view_msg(mut app, win_id, BtMsg.AwSelectTask(key), mux, now_ns)
+        },
+        .Card(id) => {
+            let key: AwItemKey = aw_intern_id(mut app.wins[wi].model.loop_ids, id)
+            aw_handle_view_msg(mut app, win_id, BtMsg.AwSelectCard(key), mux, now_ns)
+        },
+        .Action(action) => bt_exec_action(mut app, win_id, action, mux, now_ns),
+        .Theme(theme) => bt_handle_msg(mut app, win_id, BtMsg.PickTheme(theme), mux, now_ns),
+        .Text => {
+            let text: str = app.wins[wi].model.any.field.value.trim().clone()
+            aw_show_view(mut app, win_id, AwView.Code, mux, now_ns)
+            let .Some(at_win) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+            aw_code_focus(mut app.wins[at_win].model, .Project)
+            app.wins[at_win].model.code.whole = true
+            aw_code_type(mut app.wins[at_win].model, text)
+        },
+    }
+}
+
+/// A key while the search is open.
+priv fn aw_any_key(
+    mut app: BtApp,
+    win_id: u64,
+    ev: ui.engine.HostEvent,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+    let far: bool = if app.platform is .MacOs { mods.alt } else { mods.ctrl }
+    let again: bool = (ev.mods & ui.engine.MOD_REPEAT) != 0u32
+    app.wins[wi].model.dirty = true
+    if ev.a == ui.engine.HOST_KEY_ESCAPE {
+        app.wins[wi].model.overlay = BtOverlay.None
+    } else if ev.a == ui.engine.HOST_KEY_ENTER {
+        if !again { aw_handle_any_msg(mut app, win_id, BtMsg.AnyPick(AwHitAt { gen: app.wins[wi].model.any.gen, hit: app.wins[wi].model.any.at }), mux, now_ns) }
+    } else if ev.a == ui.engine.HOST_KEY_TAB {
+        aw_any_show_tab(mut app.wins[wi].model, aw_any_next_tab(app.wins[wi].model.any.tab, mods.shift))
+    } else if ev.a == ui.engine.HOST_KEY_SPACE {
+        if !mods.ctrl && !mods.alt && !mods.super_key { aw_any_type(mut app.wins[wi].model, " ") }
+    } else if !aw_any_move(mut app.wins[wi].model, ev.a) {
+        if aw_field_key(mut app.wins[wi].model.any.field, ev.a, far) { aw_any_changed(mut app.wins[wi].model) }
+    }
+}
+
+/// Up and Down go around, the page keys stop at the ends. False for another key.
+priv fn aw_any_move(mut m: BtWinModel, key: i32) -> bool {
+    let n: u64 = m.any.hits.len()
+    let page: u64 = 8u64
+    let at: u64 = m.any.at
+    let to: u64 = if key == ui.engine.HOST_KEY_UP {
+        if at == 0u64 { if n == 0u64 { 0u64 } else { n - 1u64 } } else { at - 1u64 }
+    } else if key == ui.engine.HOST_KEY_DOWN {
+        if at + 1u64 >= n { 0u64 } else { at + 1u64 }
+    } else if key == ui.engine.HOST_KEY_PAGE_UP {
+        if at < page { 0u64 } else { at - page }
+    } else if key == ui.engine.HOST_KEY_PAGE_DOWN {
+        if at + page >= n { if n == 0u64 { 0u64 } else { n - 1u64 } } else { at + page }
+    } else { return false }
+    m.any.at = to
+    m.any.moved = true
+    true
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+/// The part of a title that was typed, as bytes.
+priv fn aw_any_mark(title: str, typed: str) -> Option<(u64, u64)> {
+    let (text, _): (str, u64) = aw_any_line(typed)
+    let part: str = aw_fold(aw_last_name(aw_base_name(text)))
+    if part.is_empty() { return .None }
+    let at: u64 = aw_search_in(title, part) ?? return .None
+    .Some((at, at + part.len()))
+}
+
+/// The letter PhpStorm has for a kind of name, or the symbol of anything else.
+priv fn aw_draw_any_sign(mut v: ui.View<BtMsg>, pal: ChPalette, hit: AwAnyHit, on: bool) {
+    v.row("lead", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        if hit.to is .Place(_) && hit.sign.len() == 1u64 {
+            let tone: ChTone = match hit.sign {
+                "C" => .Info,
+                "I" | "f" | "m" => .Success,
+                _ => .Warning,
+            }
+            let ink: ui.Color = ch_tone_ink(pal, tone)
+            v.row("kind", ui.Box {
+                w: .Fixed { pt: 18.0 }, h: .Fixed { pt: 18.0 }, align: .Center, justify: .Center,
+                style: v.style(ui.Style { bg: .Some(ink.with_alpha(0.16)), corners: .Capsule }),
+            }) { mut v =>
+                v.text("t", hit.sign, ch_text_style(mut v, ink, 11.0, ui.FACE_SEMIBOLD))
+            }
+            return
+        }
+        let symbol: str = match hit.to {
+            .Action(action) => ch_command_symbol(action),
+            _ => hit.sign.clone(),
+        }
+        ch_symbol(mut v, symbol, 18.0, 13.5, if on { ch_ink(pal) } else { ch_muted(pal) })
+    }
+}
+
+priv fn aw_draw_any_row(m: BtWinModel, pal: ChPalette, i: u64, on: bool, width: f32, mut v: ui.View<BtMsg>) {
+    let hit = m.any.hits[i]
+    let fill = press_fills(pal, ch_panel(pal), if on { .Selected } else { .Idle })
+    let row_style: ui.Style = if on {
+        ui.Style { corners: .Squircle, radius: 10.0, clip_children: true, border: .Some(rim_color(pal, 0.025, 0.08)), border_w: HAIRLINE_PT, ..fill }
+    } else {
+        ui.Style { corners: .Squircle, radius: 10.0, clip_children: true, ..fill }
+    }
+    v.row_ix(i, ui.Box { h: .Fixed { pt: PALETTE_ROW_HEIGHT_PT }, pad: ui.Insets.xy(10.0, 0.0), align: .Center, gap: 10.0, style: v.style(row_style) }) { mut v =>
+        v.on_click(BtMsg.AnyPick(AwHitAt { gen: m.any.gen, hit: i }))
+        v.describe(ch_selection(on), "")
+        v.describe_label("${aw_line(hit.title)} ${aw_line(hit.note)} ${aw_line(hit.side)}")
+        aw_draw_any_sign(mut v, pal, hit, on)
+        let face: u8 = if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+        let font: ui.Font = ui.Font.sized(13.0, face)
+        let keys: bool = hit.to is .Action(_)
+        // The name first, then where it is, then what it belongs to.
+        let room: f32 = std.f32.max(80.0, width - 76.0)
+        let title: str = aw_fit(mut v, hit.title, 13.0, face, room * 0.66)
+        let wide: f32 = v.measure_text(title, font)
+        let side: str = if keys { "" } else { aw_fit_left(mut v, hit.side, 11.0, std.f32.max(0.0, std.f32.min(room - wide - 24.0, room * 0.5))) }
+        let side_w: f32 = if side.is_empty() { 0.0 } else { v.measure_text(side, ui.Font.sized(11.0, ui.FACE_REGULAR)) + 10.0 }
+        v.row("name", ui.Box { w: .Fixed { pt: wide + 2.0 }, h: .Fixed { pt: 22.0 }, align: .Center }) { mut v =>
+            if aw_any_mark(title, m.any.field.value) is .Some((from, to)) && !(hit.to is .Text) {
+                let x: f32 = v.measure_text(title[0u64..from], font)
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 1.0, 2.0, v.measure_text(title[from..to], font) + 2.0, 18.0), fill: ch_tone_ink(pal, .Warning).with_alpha(0.17), radius: 3.0 })
+            }
+            v.text("t", title, ch_text_style(mut v, ch_ink(pal), 13.0, face))
+        }
+        let left: f32 = room - wide - side_w - 24.0
+        let note: str = if left > 40.0 { aw_fit_left(mut v, hit.note, 11.0, left) } else { "" }
+        v.text_box("note", note, .Fill, .Hug, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+        if keys && width >= 460.0 {
+            draw_shortcut(mut v, pal, hit.side, m.platform, if on { .Selected } else { .Sheet })
+        } else if !side.is_empty() {
+            v.text("side", side, ch_text_style(mut v, if on { ch_quiet(pal) } else { ch_muted(pal) }, 11.0, ui.FACE_REGULAR))
+        }
+    }
+}
+
+/// Cuts a path or a namespace in front, where it says the least.
+priv fn aw_fit_left(mut v: ui.View<BtMsg>, s: str, size: f32, room: f32) -> str {
+    let clean: str = aw_line(s)
+    let font: ui.Font = ui.Font.sized(size, ui.FACE_REGULAR)
+    if room < 12.0 { return "" }
+    if clean.len() < 400u64 && v.measure_text(clean, font) <= room { return clean }
+    let from: u64 = if clean.len() > 400u64 { clean.len() - 400u64 } else { 0u64 }
+    while from < clean.len() && !std.text.is_char_boundary(clean, from) { from += 1u64 }
+    while from < clean.len() && v.measure_text("…${clean[from..clean.len()]}", font) > room { from = ui.next_utf8_cluster(clean, from, clean.len()) }
+    if from >= clean.len() { "" } else { "…${clean[from..clean.len()]}" }
+}
+
+priv fn aw_draw_any_field(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    v.row("search", ui.Box { h: .Fixed { pt: PALETTE_SEARCH_HEIGHT_PT }, align: .Center, gap: 10.0, pad: ui.Insets.xy(18.0, 0.0) }) { mut v =>
+        v.row("lead", ui.Box { w: .Fixed { pt: 24.0 }, h: .Fixed { pt: 20.0 }, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            ch_symbol(mut v, "magnifyingglass", 18.0, 15.0, ch_muted(pal))
+        }
+        let caret = ui.Box { w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 19.0 }, style: v.style(ui.Style { bg: .Some(ch_accent(pal, 1.0)), corners: .Capsule }) }
+        v.row("field", ui.Box { w: .Fill, gap: 1.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.describe_label(m.any.field.label)
+            let at: u64 = aw_caret(m.any.field)
+            let head: str = aw_fit_left(mut v, m.any.field.value[0u64..at].clone(), 16.0, std.f32.max(40.0, width - 130.0))
+            let ink = ch_text_style(mut v, ch_ink(pal), 16.0, ui.FACE_REGULAR)
+            if !head.is_empty() { v.text("head", head, ink) }
+            v.rect("caret", caret)
+            if at < m.any.field.value.len() { v.text("tail", m.any.field.value[at..m.any.field.value.len()].clone(), ink) }
+            if m.any.field.value.is_empty() {
+                v.decorative()
+                v.text("hint", if width >= 520.0 { "Class, method, file, task or action" } else { "Search everywhere" }, ch_text_style(mut v, ch_muted(pal), 16.0, ui.FACE_REGULAR))
+            }
+        }
+        if width >= 300.0 { draw_keycap(mut v, "esc", pal, "Esc", 20.0, 28.0, 10.5) }
+    }
+}
+
+priv fn aw_draw_any_tabs(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    v.row("tabs", ui.Box { h: .Fixed { pt: AW_ANY_TABS_H }, align: .Center, gap: 4.0, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        for i in 0..AW_ANY_TABS.len() {
+            let (tab, name) = AW_ANY_TABS[i]
+            let on: bool = tab == m.any.tab
+            v.row_ix(i, ui.Box {
+                w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(9.0, 0.0),
+                style: v.style(ui.Style { corners: .Squircle, radius: 7.0, ..press_fills(pal, ch_panel(pal), if on { .Selected } else { .Idle }) }),
+            }) { mut v =>
+                v.on_click(BtMsg.AnyTab(tab))
+                v.describe(ch_selection(on), "")
+                v.text("t", if tab == .Names && width < 480.0 { "Names" } else { name }, ch_text_style(mut v, if on { ch_ink(pal) } else { ch_quiet(pal) }, 12.0, if on { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }))
+            }
+        }
+        if width >= 560.0 {
+            v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+            draw_palette_hint(mut v, "next", pal, "Tab", "Next")
+        }
+    }
+}
+
+priv fn aw_draw_everywhere(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let card_w: f32 = ch_clamp_dim(m.win_w, AW_ANY_WIDTH)
+    let least: f32 = std.f32.max(12.0, ch_overlay_top_pad(m))
+    let known: bool = std.f32.is_finite(m.win_h) && m.win_h > 0.0
+    let top: f32 = if known { std.f32.floor(ch_clamp_f32(m.win_h * 0.11, least, 160.0)) } else { 72.0 }
+    let chrome: f32 = PALETTE_CHROME_HEIGHT_PT + AW_ANY_TABS_H + HAIRLINE_PT
+    let most: f32 = if known { std.f32.min(620.0, m.win_h - top - 24.0) } else { 380.0 }
+    let room: f32 = std.f32.max(PALETTE_ROW_HEIGHT_PT, most - chrome - 2.0 * PALETTE_LIST_PADDING_PT)
+    let n: u64 = m.any.hits.len()
+    // The palette's own arithmetic: whole rows around the chosen one, below the names of their groups.
+    let entries: Vec<BtPaletteEntry> = []
+    let order: Vec<u64> = []
+    for i in 0..n {
+        entries.push(BtPaletteEntry { title: "", category: m.any.hits[i].group.clone(), shortcut: "", action: .Unbound, theme_idx: .None })
+        order.push(i)
+    }
+    let grouping: PaletteGrouping = if m.any.tab == .All { .Grouped } else { .Flat }
+    let rows: PaletteWindow = palette_window(entries.view_of(), order.view_of(), n, m.any.at, grouping, room)
+    // One height for every list, so the sheet does not jump while someone types.
+    let list_h: f32 = palette_fill_height(room, .Grouped) + 2.0 * PALETTE_LIST_PADDING_PT
+    v.stack("aw_any_overlay", ch_scrim_box(mut v, pal, FillStep { dark: 0.48, light: 0.16 })) { mut v =>
+        ch_backdrop(mut v, .CloseOverlay)
+        v.col("anchor", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("shadow", ch_shadow_box(mut v, pal, card_w, .Hug)) { mut v =>
+                v.col("card", ui.Box { style: ch_sheet_style(mut v, pal) }) { mut v =>
+                    v.describe_dialog()
+                    v.describe_label("Search everywhere, ${aw_any_said(m)}")
+                    aw_draw_any_field(m, pal, card_w, mut v)
+                    ch_hairline_h(mut v, "field_line", pal, 0.14)
+                    aw_draw_any_tabs(m, pal, card_w, mut v)
+                    ch_hairline_h(mut v, "tabs_line", pal, 0.14)
+                    v.col("list", ui.Box { h: .Fixed { pt: list_h }, pad: ui.Insets.all(PALETTE_LIST_PADDING_PT), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        if n == 0u64 {
+                            v.row("empty", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                                v.text("t", aw_fit(mut v, aw_any_empty(m), 13.0, ui.FACE_REGULAR, card_w - 40.0), ch_text_style(mut v, ch_quiet(pal), 13.0, ui.FACE_REGULAR))
+                                v.describe_live_polite()
+                            }
+                        }
+                        for i in rows.start..rows.end {
+                            if rows.grouping == .Grouped && (i == rows.start || palette_section_starts(entries.view_of(), order.view_of(), i)) {
+                                draw_palette_header(mut v, pal, m.any.hits[i].group, i, if i == rows.start { 0.0 } else { PALETTE_SECTION_GAP_PT })
+                            }
+                            aw_draw_any_row(m, pal, i, i == rows.selected, card_w - 2.0 * PALETTE_LIST_PADDING_PT, mut v)
+                        }
+                    }
+                    ch_hairline_h(mut v, "footer_line", pal, 0.13)
+                    v.row("footer", ui.Box { h: .Fixed { pt: PALETTE_FOOTER_HEIGHT_PT }, align: .Center, gap: 12.0, pad: ui.Insets.xy(16.0, 0.0) }) { mut v =>
+                        let hints: bool = card_w >= 400.0
+                        v.text("said", aw_fit(mut v, aw_any_said(m), 11.0, ui.FACE_REGULAR, card_w - if hints { 190.0 } else { 32.0 }), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                        v.spacer("push", .Fill, .Fixed { pt: 1.0 })
+                        if hints {
+                            draw_palette_hint(mut v, "nav", pal, "↑↓", "Move")
+                            draw_palette_hint(mut v, "run", pal, "↵", "Go")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- one-shot run ------------------------------------------------------------------------------------------------
+
+/// `--headless-mode everywhere`: the search with the text of `--task`, over the Code view.
+priv fn aw_headless_everywhere(mut app: BtApp, win_id: u64, text: str, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    aw_headless_code(mut app, win_id, .None, now_ns)
+    aw_toggle_everywhere(mut app, win_id, now_ns)
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    aw_any_type(mut app.wins[wi].model, text)
+    let root: str = aw_code_root(app.wins[wi].model)
+    let query: str = aw_names_query(text)
+    if root.is_empty() || query.is_empty() { return }
+    let exe: str = aw_resolve_executable(app.cfg.agent_loop_bin, root, awtr_is_trusted(app.aw.trusted_roots.view_of(), root))
+    aw_any_take(mut app.wins[wi].model, aw_fetch_names(root, exe, query, AW_FETCH_TIMEOUT_MS))
+}

@@ -99,6 +99,8 @@ priv struct AwCodeReq {
     books: Vec<(str, u64)>,
     /// A text to look for in all files of `root`. Such a request asks for nothing else.
     find: str = "",
+    /// A name to look for in the map of `root`. Such a request asks for nothing else.
+    names: str = "",
     hosts: Vec<u64>,
 }
 
@@ -111,6 +113,7 @@ priv struct AwCodeDone {
     links: Option<(u64, AwSource<AwCodeLinks>)>,
     book: Option<AwBook>,
     search: Option<AwSearch> = .None,
+    names: Option<AwNames> = .None,
     /// No more of this read follows.
     last: bool,
 }

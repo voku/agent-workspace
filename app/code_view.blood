@@ -213,6 +213,7 @@ priv fn aw_code_settle(mut m: BtWinModel) {
 priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone) {
     if move done.book is .Some(book) { aw_code_take_book(mut m, move book) }
     if move done.search is .Some(found) { aw_search_take(mut m, move found) }
+    if move done.names is .Some(names) { aw_any_take(mut m, move names) }
     if done.path.is_empty() || done.root != m.code.at.root || done.path != m.code.at.path { return }
     if done.last {
         m.code.loading = false
@@ -259,6 +260,7 @@ priv fn aw_code_take_book(mut m: BtWinModel, move book: AwBook) {
     aw_tree_build(mut m)
     if at is .None { aw_tree_reveal(mut m) }
     aw_code_offer(mut m)
+    aw_any_refresh(mut m)
     m.dirty = true
 }
 

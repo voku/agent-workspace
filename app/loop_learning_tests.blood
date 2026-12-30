@@ -196,6 +196,8 @@ test "aw learning: the record shows its text, its counts, its links and what was
         std.test.assert_msg(said.contains(want), "not shown: ${want}")
     }
     assert !said.contains("harmful")
+    let found = awv_spoken(awlt_model(AWL_LIST, AWL_FINDING, AWL_FINDING_ID))
+    std.test.assert_msg(found.contains("claude, 2026-12-30 14:58:21 UTC") && !found.contains("+00:00"), found)
     let unread = awlt_model(AWL_LIST, "{}", AWL_PROPOSAL_ID)
     let broken = awv_spoken(unread)
     std.test.assert_msg(broken.contains("learn show") && !broken.contains("Approve: "), broken)

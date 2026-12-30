@@ -498,13 +498,8 @@ priv fn aw_ev_flow(mut v: ui.View<BtMsg>, pal: ChPalette, history: AwSource<AwHi
 
 // --- the history -------------------------------------------------------------------------------------------------
 
-/// A UTC time in its short form. Any other text stays as its owner wrote it.
 priv fn aw_event_time(at: Option<str>) -> str {
-    let .Some(text) = at else { return "time not recorded" }
-    let clean: str = aw_line(text)
-    let zone: str = if clean.len() > 19u64 && clean.is_ascii() && clean.byte(10u64) == 'T' { clean[19u64..clean.len()] } else { "" }
-    if zone != "+00:00" && zone != "Z" { return clean }
-    "${clean[0u64..10u64]} ${clean[11u64..19u64]} UTC"
+    match at { .Some(text) => aw_time(text), .None => "time not recorded" }
 }
 
 priv fn aw_event_tone(kind: str) -> AwTone {

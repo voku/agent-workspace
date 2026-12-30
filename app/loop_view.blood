@@ -300,6 +300,14 @@ priv fn aw_line(s: str) -> str {
     dm_sanitize_line_bounded(s, 2048u64, true)
 }
 
+/// An owner's UTC time in its short form. Any other text stays as its owner wrote it.
+priv fn aw_time(at: str) -> str {
+    let clean: str = aw_line(at)
+    let zone: str = if clean.len() > 19u64 && clean.is_ascii() && clean.byte(10u64) == 'T' { clean[19u64..clean.len()] } else { "" }
+    if zone != "+00:00" && zone != "Z" { return clean }
+    "${clean[0u64..10u64]} ${clean[11u64..19u64]} UTC"
+}
+
 /// `s` on one line, cut with an ellipsis to at most `max_pt` wide.
 priv fn aw_fit(mut v: ui.View<BtMsg>, s: str, size: f32, face: u8, max_pt: f32) -> str {
     let clean: str = ch_truncate_utf8(aw_line(s), 400u64)
@@ -432,8 +440,8 @@ priv fn aw_task_facts(task: AwTask) -> str {
 }
 
 priv fn aw_claim_text(claim: AwClaim) -> str {
-    let out: str = "${aw_line(claim.actor)} since ${aw_line(claim.claimed_at)}"
-    if claim.expires_at is .Some(until) { out.push(", expires ${aw_line(until)}") }
+    let out: str = "${aw_line(claim.actor)} since ${aw_time(claim.claimed_at)}"
+    if claim.expires_at is .Some(until) { out.push(", expires ${aw_time(until)}") }
     match claim.expired {
         .Some(true) => out.push(" (expired)"),
         .Some(false) => out.push(" (not expired)"),
@@ -446,7 +454,7 @@ priv fn aw_session_text(s: AwSession) -> str {
     let out: str = "${aw_line(s.session_id)}: ${aw_line(s.status)}"
     if s.claimed_by is .Some(by) { out.push(", claimed by ${aw_line(by)}") }
     if s.ephemeral is .Some(true) { out.push(", ephemeral") }
-    if !s.updated_at.is_empty() { out.push(", updated ${aw_line(s.updated_at)}") }
+    if !s.updated_at.is_empty() { out.push(", updated ${aw_time(s.updated_at)}") }
     out
 }
 
@@ -718,16 +726,16 @@ priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, vie
 priv fn aw_owner_time(snap: AwSnapshot, view: AwView) -> str {
     if view == .Board {
         if snap.cards.result is .Ok(list) {
-            if !list.generated_at.is_empty() { return "board as of ${aw_line(list.generated_at)}" }
+            if !list.generated_at.is_empty() { return "board as of ${aw_time(list.generated_at)}" }
         }
         if snap.summary.result is .Ok(s) {
-            if !s.generated_at.is_empty() { return "board as of ${aw_line(s.generated_at)}" }
+            if !s.generated_at.is_empty() { return "board as of ${aw_time(s.generated_at)}" }
         }
         return ""
     }
     if view == .Learning { return "" }
     if snap.workflow.result is .Ok(wf) {
-        if !wf.observed_at.is_empty() { return "observed ${aw_line(wf.observed_at)}" }
+        if !wf.observed_at.is_empty() { return "observed ${aw_time(wf.observed_at)}" }
     }
     ""
 }
@@ -1182,8 +1190,8 @@ priv fn aw_detail_card(mut v: ui.View<BtMsg>, pal: ChPalette, card: AwCard) {
     for i in 0..card.extension_fields.len() {
         aw_kv(mut v, pal, "ext${i}", ch_truncate_utf8(aw_line(card.extension_fields[i].key), 24u64), card.extension_fields[i].value)
     }
-    aw_kv_opt(mut v, pal, "created", "Created", card.created_at)
-    aw_kv_opt(mut v, pal, "updated", "Updated", card.updated_at)
+    if card.created_at is .Some(at) { aw_kv_some(mut v, pal, "created", "Created", aw_time(at)) }
+    if card.updated_at is .Some(at) { aw_kv_some(mut v, pal, "updated", "Updated", aw_time(at)) }
     aw_kv_some(mut v, pal, "file", "Source file", card.source_file)
     aw_kv_some(mut v, pal, "revision", "Revision", card.revision)
 }

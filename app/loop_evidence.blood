@@ -155,7 +155,7 @@ priv fn aw_ev_contract(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport, d
         aw_ev_list(mut v, pal, "scope", "May change", r.scope, "nothing stated", ui.FACE_MONO)
         aw_ev_list(mut v, pal, "non_goals", "Out of scope", r.non_goals, "none stated")
         aw_kv(mut v, pal, "approval", "Approval", match r.approved_by {
-            .Some(by) => "${by}\n${r.approved_at}",
+            .Some(by) => "${by}\n${aw_time(r.approved_at)}",
             .None => "not approved",
         })
         if r.accepted_risk { aw_kv(mut v, pal, "risk", "Risk", "an accepted risk is on record") }
@@ -179,7 +179,7 @@ priv fn aw_ev_checks(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport, wid
                 }
                 let facts: str = ""
                 if c.exit_code is .Some(code) { facts.push("exit code ${code}") }
-                if !c.executed_at.is_empty() { facts.push("${if facts.is_empty() { "" } else { " · " }}${aw_line(c.executed_at)}") }
+                if !c.executed_at.is_empty() { facts.push("${if facts.is_empty() { "" } else { " · " }}${aw_time(c.executed_at)}") }
                 if !c.note.is_empty() { facts.push("${if facts.is_empty() { "" } else { " · " }}${aw_line(c.note)}") }
                 if !facts.is_empty() { v.text("facts", facts, aw_para(mut v, ch_muted(pal), 10.5, ui.FACE_REGULAR)) }
             }

@@ -629,12 +629,7 @@ if command -v blood > /dev/null; then
   check AC-21 "a card edited in the app is changed on the board, and a task is paused, continued and abandoned" ac21_work
   check AC-23 "a card archived in the app is in the archive and ends its Run, and only the shown revision can be archived or restored" ac23_archive
   check AC-24 "the history and the graph of a task are read as the owner prints them" ac24_history
-  # agent-loop 0.26.1 has no command that writes a Contract for a person.
-  if (cd "$P" && "$AL" workflow propose DEMO-2 --draft --format json) | jq -e '.command == "workflow propose"' > /dev/null; then
-    check AC-25 "a Contract written in the app waits for approval, and only the shown revision can be replaced" ac25_contract
-  else
-    skip AC-25 "the installed agent-loop has no 'workflow propose'"
-  fi
+  check AC-25 "a Contract written in the app waits for approval, and only the shown revision can be replaced" ac25_contract
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"

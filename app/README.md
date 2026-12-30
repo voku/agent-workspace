@@ -203,7 +203,7 @@ several lines is changed in a terminal, because the sheet could not send it back
 The Contract lists what changed since the revision before. **What this scope reaches** names the files outside the scope
 that can notice a change inside it, as far as the project map covers them. **Why this context** lists the rules, guidance
 and earlier cases Recall took or left out, with its reason, and says when it was compiled for an earlier revision. Except
-for the changes, this needs an agent-loop newer than 0.26.1. With an older one the Contract says so in place of the button,
+for the changes, this needs agent-loop 0.26.2 or newer. With an older one the Contract says so in place of the button,
 and the two parts are left out.
 
 ### Starting a coding agent

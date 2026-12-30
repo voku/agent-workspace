@@ -112,7 +112,7 @@
     },
     {
       "name": "voku/agent-loop",
-      "version": "0.26.1",
+      "version": "0.26.2",
       "lock_licence": "MIT",
       "chosen_licence": "MIT"
     },

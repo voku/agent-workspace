@@ -137,6 +137,9 @@ The Evidence view adds, for the selected task only:
     agent-loop workflow status <task> --details --format=json
     agent-loop workflow report <task> --format json
     agent-loop workflow history <task> --format json
+    agent-loop workflow propose <task> --draft --format json
+    agent-loop workflow scope <task> --format json                # only with a Contract
+    agent-loop workflow context <task> --explain --format json    # only with a Contract
     git diff <base commit> <accepted tree>          # only when the report names an accepted state
     git config --get user.name                      # the name offered in a sheet; also read with the board
 
@@ -185,6 +188,23 @@ a program: an agent at work stops at its next `agent-loop` command. To stop it a
 
 Both buttons come from `human_actions` of `workflow status`, which names the lane and the Run. An agent-loop that
 does not report it (before 0.26.0) gets no buttons.
+
+### Writing and changing a Contract
+
+    agent-loop workflow propose <task> --replaces=<shown revision|none> [--replan-rejected=<revision>] --by=<you>
+        --goal=<text> --scope=<path>... --validation=<command>... [--acceptance=<text>...] [--non-goal=<text>...]
+
+**Write a Contract**, **Change** and, after a rejection, **Plan again** in the Evidence view open a sheet with the Contract as
+it is, one entry in each line. What you save is the next revision. It approves nothing: the revision waits for a decision
+like one an agent wrote. agent-loop refuses it when there is a newer revision than the one the sheet showed. A session on
+the old revision ends, and the sheet says so. Fields the sheet does not have stay as they are. A Contract with an entry of
+several lines is changed in a terminal, because the sheet could not send it back unchanged.
+
+The Contract lists what changed since the revision before. **What this scope reaches** names the files outside the scope
+that can notice a change inside it, as far as the project map covers them. **Why this context** lists the rules, guidance
+and earlier cases Recall took or left out, with its reason, and says when it was compiled for an earlier revision. Except
+for the changes, this needs agent-loop 0.26.2 or newer. With an older one the Contract says so in place of the button,
+and the two parts are left out.
 
 ### Starting a coding agent
 

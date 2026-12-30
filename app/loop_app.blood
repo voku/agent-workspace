@@ -706,6 +706,14 @@ priv fn aw_open_answer(mut app: BtApp, win_id: u64, answer: AwAnswer) needs { ui
     if aw_answer_open(data, answer, app.aw.actor) is .Some(form) { aw_show_sheet(mut app.wins[wi], form) }
 }
 
+/// Opens the sheet with the Contract as it was last read.
+priv fn aw_open_contract(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(data) = aw_loaded_task(app.wins[wi].model) else { return }
+    let .Ok(draft) = data.contract.draft.result else { return }
+    if aw_contract_form(data.task_id, draft, if app.aw.actor.is_empty() { data.git_user } else { app.aw.actor }) is .Some(form) { aw_show_sheet(mut app.wins[wi], form) }
+}
+
 priv fn aw_shown_card(m: BtWinModel) -> Option<AwCard> {
     let .Some(snap) = m.loop_snap else { return .None }
     let .Some(ci) = aw_selected_card(m, snap) else { return .None }
@@ -924,6 +932,10 @@ priv fn aw_handle_view_msg(
         },
         .AwAnswerCancel => {
             aw_cancel_answer(mut app.wins[wi])
+            return
+        },
+        .AwContractWrite => {
+            aw_open_contract(mut app, win_id)
             return
         },
         .AwCardMove(ix) => {

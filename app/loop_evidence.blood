@@ -143,9 +143,14 @@ priv fn aw_ev_around(mut v: ui.View<BtMsg>, pal: ChPalette, nodes: Vec<AwEvNode>
 
 // --- sections ----------------------------------------------------------------------------------------------------
 
-priv fn aw_ev_contract(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
+priv fn aw_ev_contract(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport, data: AwTaskData) {
     v.col("contract", aw_ev_card(mut v, pal)) { mut v =>
         aw_section(mut v, pal, "head", "Contract", "agent-loop")
+        if r.contract_revision is .None {
+            v.text("no_contract", "This task has no Contract yet. An agent plans one from the card, or you write it here.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+            aw_ev_write(mut v, pal, data)
+            return
+        }
         aw_ev_list(mut v, pal, "acceptance", "Acceptance", r.acceptance, "none stated")
         aw_ev_list(mut v, pal, "scope", "May change", r.scope, "nothing stated", ui.FACE_MONO)
         aw_ev_list(mut v, pal, "non_goals", "Out of scope", r.non_goals, "none stated")
@@ -154,6 +159,8 @@ priv fn aw_ev_contract(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
             .None => "not approved",
         })
         if r.accepted_risk { aw_kv(mut v, pal, "risk", "Risk", "an accepted risk is on record") }
+        aw_ev_changes(mut v, pal, data.history, r.contract_revision)
+        aw_ev_write(mut v, pal, data)
     }
 }
 
@@ -161,7 +168,7 @@ priv fn aw_ev_checks(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport, wid
     v.col("checks", aw_ev_card(mut v, pal)) { mut v =>
         aw_section(mut v, pal, "head", "Validation", "agent-loop")
         if r.checks.is_empty() {
-            v.text("none", "The Contract names no validation command.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+            v.text("none", if r.contract_revision is .None { "Without a Contract nothing says how it is checked." } else { "The Contract names no validation command." }, aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
         }
         for i in 0..r.checks.len() {
             let c = r.checks[i]
@@ -378,20 +385,24 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
                     v.row("cols", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
                         v.col("left", ui.Box { w: .Fixed { pt: col_w }, gap: 12.0 }) { mut v =>
                             aw_ev_checks(mut v, pal, r, col_w)
-                            aw_ev_contract(mut v, pal, r)
+                            aw_ev_contract(mut v, pal, r, data)
+                            aw_ev_reach(m, mut v, pal, data.contract.reach)
                             aw_ev_learning(mut v, pal, r)
                             aw_ev_sessions(m, mut v, pal)
                         }
                         v.col("right", ui.Box { w: .Fixed { pt: col_w }, gap: 12.0 }) { mut v =>
                             aw_ev_reviews(mut v, pal, r)
                             aw_ev_files(mut v, pal, r)
+                            aw_ev_why(m, mut v, pal, data.contract.why)
                         }
                     }
                 } else {
                     aw_ev_checks(mut v, pal, r, inner)
-                    aw_ev_contract(mut v, pal, r)
+                    aw_ev_contract(mut v, pal, r, data)
+                    aw_ev_reach(m, mut v, pal, data.contract.reach)
                     aw_ev_reviews(mut v, pal, r)
                     aw_ev_files(mut v, pal, r)
+                    aw_ev_why(m, mut v, pal, data.contract.why)
                     aw_ev_learning(mut v, pal, r)
                     aw_ev_sessions(m, mut v, pal)
                 }
@@ -484,6 +495,10 @@ priv fn aw_answer_binding(form: AwAnswerForm) -> str {
             .None => "",
         },
         .NewCard | .EditCard => "",
+        .WriteContract | .PlanAgain => match form.bound.revision {
+            .Some(rev) => "Contract revision ${rev}",
+            .None => "",
+        },
         .Pause | .Continue => match (if form.answer == .Pause { form.bound.pause } else { form.bound.resume }) {
             .Some(card) => "Card ${aw_line(card.id)}, revision ${aw_line(card.revision)}",
             .None => "",
@@ -550,12 +565,13 @@ priv fn aw_answer_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, field: 
 
 priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let .Some(form) = m.loop_answer else { return }
-    let editing: bool = form.answer == .EditCard
+    let writing: bool = form.answer == .WriteContract || form.answer == .PlanAgain
+    let editing: bool = form.answer == .EditCard || writing
     let card_w: f32 = ch_clamp_dim(m.win_w, if editing { 640.0 } else { 480.0 })
     let top_pad: f32 = ch_overlay_top_pad(m)
     let body_h: f32 = std.f32.max(54.0, ch_clamp_dim(m.win_h - top_pad, if editing { 800.0 } else { 560.0 }) - 64.0 - 2.0 * SHEET_CONTOUR_PT)
     // The other five fields of a card stay in sight when what is to be done is long.
-    let text_lines: u64 = if editing { std.f32.min(14.0, std.f32.max(3.0, (body_h - 460.0) / 19.0)).to_u64() } else { 12u64 }
+    let text_lines: u64 = if writing { std.f32.min(8.0, std.f32.max(2.0, (body_h - 460.0) / 60.0)).to_u64() } else if editing { std.f32.min(14.0, std.f32.max(3.0, (body_h - 460.0) / 19.0)).to_u64() } else { 12u64 }
     v.stack("bt_cfm_overlay", ch_scrim_box(mut v, pal, FillStep { dark: 0.72, light: 0.32 })) { mut v =>
         // A click beside the sheet must not throw away what was written, so the backdrop does nothing.
         v.col("anchor", ui.Box {
@@ -568,7 +584,7 @@ priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                     v.scroll("body", ui.Box {
                         gap: 9.0, max_h: body_h, pad: ui.Insets { left: 20.0, top: 20.0, right: 20.0, bottom: 0.0 },
                     }) { mut v =>
-                        let heading: str = if editing { "Edit card" } else { aw_line(form.label) }
+                        let heading: str = if form.answer == .EditCard { "Edit card" } else { aw_line(form.label) }
                         v.text("heading", if form.task_id.is_empty() { heading } else { "${heading} · ${aw_line(form.task_id)}" }, aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
                         if !form.question.is_empty() { aw_lines(mut v, "question", form.question, aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_REGULAR)) }
                         aw_lines(mut v, "effect", form.effect, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))

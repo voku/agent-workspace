@@ -28,6 +28,7 @@ priv struct AwEvent {
 }
 
 priv struct AwHistory {
+    revisions: Vec<AwRevision>,
     events: Vec<AwEvent>,
     flow: Option<AwFlow>,
     /// The parts agent-loop could not read. The list has a gap where they belong.
@@ -106,7 +107,7 @@ priv fn awd_history_body(root: std.json.DocNode) -> AwHistory fails { AwShape } 
     if awd_has_object(root, "history", "flow")? {
         if root.get("flow") is .Some(n) { flow = .Some(awd_flow(n)?) }
     }
-    AwHistory { events, flow, unreadable: awd_strings(root, "history", "unreadable")? }
+    AwHistory { revisions: awd_revisions(root)?, events, flow, unreadable: awd_strings(root, "history", "unreadable")? }
 }
 
 priv fn aw_decode_history(stdout: str, task_id: str) -> Result<AwHistory, AwFailure> {

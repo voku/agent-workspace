@@ -244,6 +244,9 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 
 ## Limits
 
+- The Board view shows the default board. `workflow status` covers every configured board, so with several
+  boards the Workflow view can list tasks whose cards the Board view does not have; its header then says how
+  many. Agent Loop's `board render` prints one board, and the app does not read `kanban.config.json`.
 - Read-only. There is no way to move a card, approve a contract or run a next action from the app; use the
   terminal for that.
 - One project per app run, chosen at start. It does not follow the shell's working directory.

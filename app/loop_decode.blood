@@ -182,7 +182,15 @@ priv fn awd_card(c: std.json.DocNode, ctx: str) -> AwCard fails { AwShape } {
         }
     }
     let extension_fields: Vec<AwKeyValue> = []
-    if awd_has_map(c, ctx, "extensionFields", false)? {
+    if c.get("extensionFields") is .Some(list) && list.is_array() {
+        // PHP prints a map with the keys 0, 1, ... as a list, so a position is the card's own label.
+        let lit = list.elems()
+        let n: u64 = 0u64
+        while lit.next(list) is .Some(item) {
+            extension_fields.push(AwKeyValue { key: "${n}", value: item.as_str() ?? awd_raw(item) })
+            n += 1u64
+        }
+    } else if awd_has_map(c, ctx, "extensionFields", false)? {
         if c.get("extensionFields") is .Some(map) {
             let it = map.fields()
             while it.next(map) is .Some(f) {
@@ -275,7 +283,9 @@ priv fn awd_decision_body(d: std.json.DocNode, mut into: AwDecision) fails { AwS
             .None => fail awd_bad(bctx, "lines[]", "a string", line),
         }
     }
-    let .Some(choices) = brief.get("choices") else { fail awd_missing(bctx, "choices", "an array") }
+    // The owner leaves the choices out when it could not read the card; its lines then say why.
+    let .Some(choices) = brief.get("choices") else { return }
+    if choices.is_null() { return }
     if !choices.is_array() { fail awd_bad(bctx, "choices", "an array", choices) }
     let cit = choices.elems()
     while cit.next(choices) is .Some(ch) {
@@ -502,8 +512,17 @@ priv fn awd_parse(source: str, stdout: str) -> Result<std.json.Doc, AwFailure> {
     let parsed = try std.json.Doc.parse(stdout)
     match parsed {
         .Ok(doc) => .Ok(doc),
-        .Err(e) => .Err(aw_failure(.InvalidJson, "${source} did not print valid JSON: ${e.format_in(stdout)}.")),
+        .Err(e) => .Err(aw_failure(
+            .InvalidJson,
+            "${source} did not print valid JSON: ${e.format_in(stdout)}. The output starts with: ${awd_excerpt(stdout)}",
+        )),
     }
+}
+
+/// The start of output that is not JSON, on one line: PHP warnings printed before the document say there what
+/// is wrong with the installation.
+priv fn awd_excerpt(stdout: str) -> str {
+    ch_truncate_utf8(aw_line(stdout.trim()), 200u64)
 }
 
 /// The kanban envelope checks shared by `board summary` and `board render`: schema version first, then an

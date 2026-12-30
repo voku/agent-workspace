@@ -749,7 +749,7 @@ priv fn aw_column(
             v.text("name", aw_fit(mut v, col.lane, 11.5, ui.FACE_SEMIBOLD, name_w), ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_SEMIBOLD))
             v.describe_heading()
             v.text("count", count, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
-            if !col.configured {
+            if !col.in_summary {
                 v.space()
                 v.text("extra", "not in summary", ch_text_style(mut v, ch_muted(pal), 10.5, ui.FACE_REGULAR))
             }
@@ -1248,16 +1248,20 @@ priv fn aw_draw_view(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
                     .None => 0.0,
                 }
                 let main_w: f32 = std.f32.max(0.0, width - detail_w)
-                let note: str = if view == .Board && !m.loop_cols.is_empty() {
+                let notes: Vec<str> = Vec.new<str>()
+                if view == .Board && !m.loop_cols.is_empty() {
                     let win: AwColWindow = aw_board_window(m, snap, main_w)
                     if win.count < m.loop_cols.len() {
-                        "lanes ${win.first + 1u64}–${win.first + win.count} of ${m.loop_cols.len()}"
-                    } else {
-                        ""
+                        notes.push("lanes ${win.first + 1u64}–${win.first + win.count} of ${m.loop_cols.len()}")
                     }
-                } else {
-                    ""
                 }
+                if view == .Board {
+                    let elsewhere: u64 = aw_cards_elsewhere(snap)
+                    if elsewhere > 0u64 {
+                        notes.push("${elsewhere} ${if elsewhere == 1u64 { "task has a card" } else { "tasks have cards" }} this board does not list")
+                    }
+                }
+                let note: str = std.text.join(notes, " · ")
                 aw_draw_header(m, pal, mut v, view, note)
                 aw_draw_banner(snap, pal, width, mut v, view)
                 v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>

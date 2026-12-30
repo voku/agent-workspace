@@ -130,6 +130,12 @@ test "aw view: the board has one column per lane in owner order, each with its c
     assert scene.rect_of(awv_card(0u64, 0u64).child("top").child("prio")) is .None
 
     let spoken = awv_board_spoken(m)
+    assert !spoken.contains("this board does not list")
+    // A task whose card is on another board is in the workflow status and not in this board's cards.
+    let two_boards = awv_demo_model()
+    aw_set_snapshot(mut two_boards, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(),
+        awfx_lanes_workflow().replace("\"card_id\": \"DEMO-1\"", "\"card_id\": \"OPS-1\""))))
+    assert awv_board_spoken(two_boards).contains("1 task has a card this board does not list")
     assert spoken.contains("DEMO · total 5 · done 1")
     assert spoken.contains("/work/demo")
     assert spoken.contains("board as of 2026-12-28T23:02:04+00:00")

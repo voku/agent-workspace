@@ -95,7 +95,7 @@ priv fn awt_columns(summary: Option<AwBoardSummary>, cards: Option<AwCardList>) 
                 c += 1u64
             }
         }
-        let mark: str = if cols[i].configured { "" } else { "?" }
+        let mark: str = if cols[i].in_summary { "" } else { "?" }
         parts.push("${cols[i].lane}${mark}[${std.text.join(ids, ",")}]")
         i += 1u64
     }
@@ -306,6 +306,43 @@ test "aw decode: a decision with another schema or shape is kept as unreadable, 
     assert d3.unreadable is .Some(_) && d3.choices.len() == 0u64 && d3.lines.len() == 0u64
 }
 
+test "aw decode: a decision without choices keeps the owner's lines" {
+    // The owner sends no choices when it could not read the card of the task; the lines say what is wrong.
+    let without = awfx_approval_workflow().replace("\"choices\": [", "\"choices_before\": [")
+    assert without != awfx_approval_workflow()
+    let d = awt_decision(awt_workflow(without)?, "DEMO-2")?
+    assert d.unreadable is .None && d.kind == "contract_approval"
+    assert d.lines.len() > 0u64 && d.choices.len() == 0u64
+    // Present and of another kind is still a shape this app does not read.
+    let odd = awfx_approval_workflow().replace("\"choices\": [", "\"choices\": 3, \"choices_before\": [")
+    let d2 = awt_decision(awt_workflow(odd)?, "DEMO-2")?
+    assert d2.unreadable is .Some(_) && d2.lines.len() == 0u64
+}
+
+test "aw decode: extension labels 0, 1, ... arrive as a list and do not hide the board" {
+    let listed = awfx_lanes_cards().replace("\"extensionFields\": []", "\"extensionFields\": [\"zero\", 7]")
+    assert listed != awfx_lanes_cards()
+    let source = aw_cards_source(awt_obs(listed, 0u8))
+    match source.result {
+        .Ok(list) => {
+            let c1 = awt_card(list, "DEMO-1")?
+            assert c1.extension_fields.len() == 2u64
+            assert c1.extension_fields[0].key == "0" && c1.extension_fields[0].value == "zero"
+            assert c1.extension_fields[1].key == "1" && c1.extension_fields[1].value == "7"
+        },
+        .Err(f) => std.test.assert_msg(false, f.message),
+    }
+}
+
+test "aw decode: tasks whose card the board did not list are counted, and only when both sources are good" {
+    let all = awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_lanes_workflow())
+    assert aw_cards_elsewhere(all) == 0u64
+    // The workflow status covers every configured board, the card list only the default one.
+    let other = awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_lanes_workflow().replace("\"card_id\": \"DEMO-1\"", "\"card_id\": \"OPS-1\""))
+    assert aw_cards_elsewhere(other) == 1u64
+    assert aw_cards_elsewhere(awt_snapshot(awfx_lanes_summary(), "", awfx_lanes_workflow())) == 0u64
+}
+
 test "aw decode: an invalid card is an owner error for the board and unknown tasks plus unreadable sources for the workflow" {
     let source = aw_cards_source(awt_obs(awfx_invalid_card_cards(), 1u8))
     assert source.exit == .Code(1u8) && source.elapsed_ms == 7u64
@@ -437,6 +474,9 @@ test "aw decode: invalid JSON, empty output and text around the document are exp
     let warned: str = "PHP Deprecated:  something in /x.php on line 3\n"
     warned.push(awfx_lanes_summary())
     assert awt_summary_fail(warned).kind == .InvalidJson
+    // What PHP said is part of the message, on one line and cut.
+    assert awt_summary_fail(warned).message.contains("The output starts with: PHP Deprecated:  something in /x.php on line 3")
+    assert !awt_summary_fail(warned).message.contains("\n") && awt_summary_fail(warned).message.len() < 500u64
     let trailing: str = awfx_lanes_summary()
     trailing.push("Warning: late output\n")
     assert awt_summary_fail(trailing).kind == .InvalidJson
@@ -537,7 +577,7 @@ test "aw decode: a card in a lane the summary does not list gets its own trailin
     assert awt_columns(.Some(s.clone()), .Some(c.clone())) == "BACKLOG[DEMO-1] READY[DEMO-2] DOING[DEMO-3] VERIFY[] BLOCKED[DEMO-5] In Review?[DEMO-4]"
     let cols = aw_board_columns(.Some(s.clone()), .Some(c.clone()))
     assert cols[3].owner_count == .Some(1u64) && cols[3].cards.len() == 0u64
-    assert cols[5].owner_count is .None && !cols[5].configured
+    assert cols[5].owner_count is .None && !cols[5].in_summary
 
     // Without a summary the cards still show, in the lanes they name.
     assert awt_columns(.None, .Some(c.clone())) == "BACKLOG?[DEMO-1] READY?[DEMO-2] DOING?[DEMO-3] In Review?[DEMO-4] BLOCKED?[DEMO-5]"
@@ -643,7 +683,7 @@ test "aw model: the snapshot JSON lists lanes, cards, groups and per-source resu
     let doing = awt_at(lanes, 2u64)?
     assert awt_text(doing, "lane") == "DOING"
     assert (awt_node(doing, "count")?.as_u64() ?? 0u64) == 1u64
-    assert (awt_node(doing, "configured")?.as_bool() ?? false)
+    assert (awt_node(doing, "in_summary")?.as_bool() ?? false)
     let card = awt_at(awt_node(doing, "cards")?, 0u64)?
     assert awt_text(card, "id") == "DEMO-3" && awt_text(card, "title") == "Add bye.txt"
     assert awt_text(card, "assignee") == "Demo Dev" && awt_text(card, "claim_actor") == "codex"

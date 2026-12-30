@@ -70,7 +70,7 @@ To try a version that is not tagged yet, set `"version"` for that package in `re
 
 ### Pins
 
-`blood-pins.env` holds every version and checksum: the Blood compiler, the Blood commit for `pkg/`, wgpu-native, the C compiler and the Agent Loop release that CI installs. `bin/blood-setup` and CI both read it.
+`blood-pins.env` holds every version and checksum: the Blood compiler, the Blood commit for `pkg/`, wgpu-native, the C compiler, the Agent Loop release that CI installs and the one in the bundle. `bin/blood-setup` and CI both read it.
 
 Change a pin in a commit of its own:
 
@@ -89,18 +89,13 @@ Change a pin in a commit of its own:
 - Every UI library is linked as optional. A build without one still succeeds, but the binary can only run headless. CI checks the linked libraries for this reason.
 - No binaries are distributed. The notices a binary would need are in `licenses/`.
 
-### Portable PHP proof
+### Bundle
 
-`runtime/php-pins.env` pins the StaticPHP archive and `runtime/composer.lock` pins the installed owner
-CLI and its dependencies. Change a pin in a commit of its own: take the checksum from the release,
-compare it with a second download, then rerun the native CI including the portable-runtime checks.
-The native app and the staged runtime use the repository's MIT distribution policy. The dual-licensed
-lock packages `voku/portable-utf8` and `voku/portable-utf8-emoji-data` are taken under Apache-2.0;
-`runtime/lock-licences.json` records every chosen licence. `licenses/` holds the licence texts and
-NOTICE files, and staging copies that directory beside the runtime. `bin/check-licences` fails if
-any lock package has no licence file. Do not put the proof's PHP or Agent Loop on the project
-shell's PATH. A public binary release still needs a source and security-update policy for the
-bundled PHP build.
+`bin/stage-bundle` puts agent-loop's released standalone archive beside the app, unchanged and pinned in `blood-pins.env`.
+Do not build a second PHP or a second Agent Loop here: what the bundle lacks belongs into agent-loop's archive and arrives
+with a new release. PHPStan and other checks of a project are not bundled, they run in the project's version. Do not put the
+bundled PHP or Agent Loop on the project shell's PATH. `licenses/` covers the native binary only. A public binary release
+still needs a source and security-update policy.
 
 <!-- agent-loop:project-instructions:begin -->
 ## agent-loop workflow router

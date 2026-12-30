@@ -1,8 +1,7 @@
 # Third-party notices
 
-This repository is released under the MIT License (see [LICENSE](LICENSE)). The native app and any
-staged portable runtime use the same MIT distribution policy. This file says what in it comes from
-others, and what a build of the native app contains or needs. It is not legal advice.
+This repository is released under the MIT License (see [LICENSE](LICENSE)). This file says what in the
+native app comes from others, and what a build of the native app contains or needs. It is not legal advice.
 
 ## Blood: the source in `app/`
 
@@ -103,34 +102,14 @@ If any of the distribution libraries in the table is bundled as well, its licenc
 to be added. The FTL also asks for a credit to the FreeType Project in the documentation. Those
 libraries are loaded from the system and are not bundled.
 
-## Portable PHP runtime proof
+## Bundled Agent Loop
 
-`runtime/php-pins.env` records the [StaticPHP](https://static-php.dev/) Linux common CLI archive
-`php-8.4.29-cli-linux-x86_64.tar.gz`, SHA-256
-`eaad49ed9642cd35fb124d06836da4af92869c34edc6ea97227fd6140bc5367f`, PHP 8.4.29 built with
-StaticPHP 3.0.2.
+`bin/stage-bundle` puts the standalone archive of `voku/agent-loop` (MIT) beside the app, unchanged. The release and its
+SHA-256 are in `blood-pins.env`. The archive holds `agent-loop.phar` with its Composer packages and a static PHP. Their
+licences and notices, with those of the libraries linked into that PHP, are in its own `THIRD_PARTY_NOTICES.md`, which
+stays beside them in `agent-workspace-runtime/`. That file does not name everything yet: the texts of PCRE2, libmagic,
+libmbfl and LLVM's libc++abi, which are part of that PHP, are missing in 0.26.6. They have to be added to agent-loop's
+archive before a binary is distributed. `voku/portable-utf8` and `voku/portable-utf8-emoji-data` are
+dual-licensed; they are taken under Apache-2.0.
 
-- PHP 8.4.29 is under the [PHP License, version 3.01](https://www.php.net/license/3_01.txt).
-- StaticPHP itself ([crazywhalecc/static-php-cli](https://github.com/crazywhalecc/static-php-cli))
-  is under the MIT License.
-- The locked owner CLI is `voku/agent-loop` 0.26.2 (MIT) and the packages in
-  `runtime/composer.lock`. The chosen licence of every locked package is recorded in
-  `runtime/lock-licences.json`. Most of those packages are MIT; `nikic/php-parser` is BSD-3-Clause;
-  `voku/simple-php-code-parser` is Apache-2.0.
-- `voku/portable-utf8` 7.2.5 is dual-licensed `(Apache-2.0 or GPL-2.0)`. The chosen licence is
-  Apache-2.0.
-- `voku/portable-utf8-emoji-data` 1.1.1 is dual-licensed `(Apache-2.0 OR GPL-2.0-only)`. The
-  chosen licence is Apache-2.0.
-
-The staged runtime, when it is distributed, is released under the same MIT policy as this
-repository. Apache-2.0 requires that the Apache-2.0 licence text and any NOTICE file from those
-packages accompany the distribution.
-
-The archive and the locked Composer dependency installation are staged only on CI runners; their
-evidence (not their binaries) is uploaded. Staging copies `licenses/` beside the runtime. That
-directory holds the PHP License 3.01, StaticPHP's MIT notice, the notices of libraries statically
-linked into the pinned archive, and every Composer package licence from the lock, including the
-Apache-2.0 texts and NOTICE files. `bin/check-licences` fails if any lock package has no staged
-licence file. The StaticPHP dump is used only while `version_84.json` still names the pinned
-archive digest and the dump is from that build day. Review the bundled build's source and
-security update policy before a public release.
+CI stages this on its runner to test it and uploads only the logs and screenshots.

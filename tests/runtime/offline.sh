@@ -15,35 +15,29 @@ ip -brief link > "$OUT/network-link.txt"
 ip -o link show up > "$OUT/network-up.txt"
 [ ! -s "$OUT/network-up.txt" ] || { echo "network interface is up" >&2; exit 1; }
 printf '%s\n' "$PATH" > "$OUT/project-path.txt"
-"$AL" --workspace-runtime-info > "$OUT/offline-runtime.json"
-jq -e --arg bin "$RT/php" '.source == "bundled" and .php_binary == $bin' "$OUT/offline-runtime.json"
+"$AL" --version > "$OUT/offline-version.txt"
 AGENT_LOOP_BIN="$AL" /bin/bash "$ROOT/tests/acceptance/demo-project.sh" "$PROJECT"
 cd "$PROJECT"
 # A vendored program is not trusted simply because no system PHP or CLI exists.
 mkdir -p vendor/bin
 printf '#!/bin/sh\ntouch "%s"\nexit 99\n' "$OUT/untrusted-executed" > vendor/bin/agent-loop
 chmod +x vendor/bin/agent-loop
-# A project-local PHP on an absolute PATH entry must not be executed either.
+# The bundle uses its own PHP: none on PATH is run, and no php.ini of the caller is read.
 printf '#!/bin/sh\ntouch "%s"\nexit 99\n' "$OUT/untrusted-php-executed" > vendor/bin/php
 chmod +x vendor/bin/php
-env PATH="$PROJECT/vendor/bin:$PATH" "$AL" --workspace-runtime-info > "$OUT/untrusted-php-runtime.json"
-jq -e --arg bin "$RT/php" '.source == "bundled" and .php_binary == $bin' "$OUT/untrusted-php-runtime.json"
-[ ! -e "$OUT/untrusted-php-executed" ]
-# The same guard must catch a symlink into the checkout from outside it.
-shim="$(cd "$PROJECT/.." && pwd -P)/php-shim"
-mkdir "$shim"
-ln -s "$PROJECT/vendor/bin/php" "$shim/php"
-[ "$(env PATH="$shim:$PATH" /bin/sh -c 'command -v php')" = "$shim/php" ]
-env PATH="$shim:$PATH" "$AL" --workspace-runtime-info > "$OUT/untrusted-php-symlink-runtime.json"
-jq -e --arg bin "$RT/php" '.source == "bundled" and .php_binary == $bin' "$OUT/untrusted-php-symlink-runtime.json"
-[ ! -e "$OUT/untrusted-php-executed" ]
-# A relative PATH entry is not an absolute system PHP; the launcher must not run it.
-mkdir -p "$PROJECT/rel-php"
-printf '#!/bin/sh\ntouch "%s"\nexit 99\n' "$OUT/relative-php-executed" > "$PROJECT/rel-php/php"
-chmod +x "$PROJECT/rel-php/php"
-(cd "$PROJECT" && env PATH="rel-php:$PATH" "$AL" --workspace-runtime-info > "$OUT/relative-php-runtime.json")
-jq -e --arg bin "$RT/php" '.source == "bundled" and .php_binary == $bin' "$OUT/relative-php-runtime.json"
-[ ! -e "$OUT/relative-php-executed" ]
+mkdir -p ../ini
+printf '<?php file_put_contents("%s", "read");\n' "$OUT/caller-ini-read" > ../ini/prepend.php
+printf 'auto_prepend_file=%s\n' "$PWD/../ini/prepend.php" > ../ini/php.ini
+env PATH="$PROJECT/vendor/bin:$PATH" PHPRC="$PWD/../ini" PHP_INI_SCAN_DIR="$PWD/../ini" "$AL" board summary --format=json | jq -e '.type == "board-summary"' > /dev/null
+[ ! -e "$OUT/untrusted-php-executed" ] && [ ! -e "$OUT/caller-ini-read" ]
+# The bundled owner can follow a name, which needs the project map and the command that reads it.
+mkdir -p src
+printf '<?php\nnamespace Demo;\nfinal class Callee\n{\n}\n' > src/Callee.php
+printf '<?php\nnamespace Demo;\nfinal class Caller\n{\n    public function make(): Callee { return new Callee(); }\n}\n' > src/Caller.php
+git add src && git commit -qm src
+"$AL" map build > "$OUT/map-build.txt" 2>&1
+"$AL" map file-links src/Caller.php --format=json > "$OUT/owner-file-links.json"
+jq -e '.type == "file_links" and .schema_version == "1.0" and ([.links[] | select(.text == "Callee") | .targets[].file] | unique) == ["src/Callee.php"]' "$OUT/owner-file-links.json"
 # An empty explicit configuration still uses the installed bundle by default.
 : > "$OUT/empty.toml"
 "$AL" board summary --format=json > "$OUT/owner-board-summary.json"
@@ -58,9 +52,11 @@ env PATH="$PROJECT/vendor/bin:$PATH" "$AW" --project "$PROJECT" --config "$OUT/e
 jq -e --arg exe "$AL" --arg unused "$PROJECT/vendor/bin/agent-loop" '
   .executable == $exe and .vendored_unused == $unused and ([.sources[].ok] | all)
 ' "$OUT/snapshot.json"
-"$RT/php" -n "$ROOT/tests/acceptance/compare.php" "$OUT/snapshot.json" "$OUT/owner-board-summary.json" "$OUT/owner-board-render.json" "$OUT/owner-workflow-status.json"
-for mode in board workflow; do
-    "$AW" --demo --project "$PROJECT" --config "$OUT/empty.toml" --headless-mode "$mode" --screenshot "$OUT/$mode.png"
+"$RT/runtime/php" -n "$ROOT/tests/acceptance/compare.php" "$OUT/snapshot.json" "$OUT/owner-board-summary.json" "$OUT/owner-board-render.json" "$OUT/owner-workflow-status.json"
+for mode in board workflow code; do
+    set -- "$AW" --demo --project "$PROJECT" --config "$OUT/empty.toml" --headless-mode "$mode"
+    [ "$mode" != code ] || set -- "$@" --task src/Caller.php:5
+    "$@" --screenshot "$OUT/$mode.png"
     [ "$(head -c 8 "$OUT/$mode.png" | od -An -tx1 | tr -d ' \n')" = 89504e470d0a1a0a ]
     [ "$(stat -c %s "$OUT/$mode.png")" -gt 20000 ]
 done
@@ -68,7 +64,7 @@ git status --porcelain=v1 --untracked-files=all > "$OUT/after-status.txt"
 cmp "$OUT/before-status.txt" "$OUT/after-status.txt"
 tree_hashes > "$OUT/after-tree.sha256"
 cmp "$OUT/before-tree.sha256" "$OUT/after-tree.sha256"
-[ ! -e "$OUT/untrusted-executed" ] && [ ! -e "$OUT/untrusted-php-executed" ] && [ ! -e "$OUT/relative-php-executed" ]
+[ ! -e "$OUT/untrusted-executed" ] && [ ! -e "$OUT/untrusted-php-executed" ]
 # The app's owner runtime did not put PHP on the project's PATH. Check a child of
 # the staged app: a parent-shell `command -v php` cannot see a PATH the app sets
 # only for its own terminal.
@@ -80,4 +76,4 @@ if [ -e "$OUT/child-php.txt" ] || grep -F "$RT" "$OUT/child-path.txt" > /dev/nul
     echo "PHP leaked onto the project PATH" >&2
     exit 1
 fi
-echo "PASS: portable workflow, owner-equivalent native snapshot, native screenshots, untrusted executable not run"
+echo "PASS: the bundle works without PHP and network, the app shows what the bundled owner prints, no program of the project was run"

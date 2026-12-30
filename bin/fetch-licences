@@ -1,14 +1,7 @@
 #!/usr/bin/env python3
-"""Fetch licence texts from the pinned upstream sources into licenses/.
+"""Fetch the licence texts of a native binary from the pinned upstream sources into licenses/.
 
-Composer texts come from each lock zipball. PHP texts come from the php-src tag
-for the pinned version, plus the bundled third-party licences in that tag.
-StaticPHP's MIT notice comes from the builder commit. Library notices come from
-the StaticPHP dump only while version_84.json still names the pinned archive
-digest and the dump timestamp is from that build day. GMP's dump is only a
-pointer, so the full GMP licence texts are taken from the GMP 6.3.0 release.
-Native texts come from the Blood pin, the wgpu-native tag, and that tag's
-Cargo.lock.
+They come from the Blood pin, the wgpu-native tag, and that tag's Cargo.lock.
 """
 from __future__ import annotations
 
@@ -19,39 +12,25 @@ import shutil
 import sys
 import tarfile
 import urllib.request
-import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "licenses"
 UA = "agent-workspace-licence-fetch"
-SPC_COMMIT = "94b63a732bbdc64303f98711aa2e4054c8e369c4"
-PHP_BUNDLED = [
-    "TSRM/LICENSE",
-    "Zend/LICENSE",
-    "Zend/asm/LICENSE",
-    "ext/bcmath/libbcmath/LICENSE",
-    "ext/date/lib/LICENSE.rst",
-    "ext/dom/lexbor/LICENSE",
-    "ext/dom/lexbor/NOTICE",
-    "ext/fileinfo/libmagic/LICENSE",
-    "ext/mbstring/libmbfl/LICENSE",
-    "ext/opcache/jit/ir/LICENSE",
-    "ext/standard/libavifinfo/LICENSE",
-    "sapi/fpm/LICENSE",
-]
-LICENCE_NAMES = {
-    "LICENSE",
-    "LICENSE.md",
-    "LICENSE.txt",
-    "LICENSE-APACHE",
-    "LICENSE-GPL",
-    "LICENSE-MIT",
-    "COPYING",
-    "COPYING.txt",
-    "NOTICE",
-    "NOTICE.txt",
-}
+README = """\
+# Licence texts
+
+The licence texts and notices that a native binary has to carry. `bin/fetch-licences`
+writes them from the pinned upstream sources named in `MANIFEST.json`, and
+`bin/check-licences` fails if a committed file is missing or changed. `bin/stage-bundle`
+copies this directory beside the binary.
+
+`native/` has Blood's licence and notices from the pinned commit, and wgpu-native's MIT
+and Apache-2.0 texts with the notices of its crates from the pinned tag.
+
+The bundled Agent Loop is not covered here: its archive has the licences of its packages,
+of PHP and of PHP's libraries in `agent-workspace-runtime/THIRD_PARTY_NOTICES.md`.
+"""
 
 
 def die(msg: str) -> None:
@@ -140,8 +119,6 @@ def parse_cargo_lock(text: str) -> list[tuple[str, str, str]]:
 
 
 def main() -> None:
-    php_version = pin(ROOT / "runtime/php-pins.env", "PHP_RUNTIME_VERSION")
-    php_sha = pin(ROOT / "runtime/php-pins.env", "PHP_RUNTIME_SHA256")
     blood_commit = pin(ROOT / "blood-pins.env", "BLOOD_COMMIT")
     blood_version = pin(ROOT / "blood-pins.env", "BLOOD_VERSION")
     wgpu_tag = pin(ROOT / "blood-pins.env", "WGPU_NATIVE_TAG")
@@ -158,126 +135,6 @@ def main() -> None:
         if not data.strip():
             die(f"empty licence from {source}")
         record(rel, source, write(OUT / rel, data))
-
-    php_tag = f"php-{php_version}"
-    php_url = f"https://raw.githubusercontent.com/php/php-src/{php_tag}/LICENSE"
-    php_bytes = fetch(php_url)
-    if b"The PHP License, version 3.01" not in php_bytes:
-        die("php-src LICENSE is not PHP License 3.01")
-    save("php/LICENSE", php_url, php_bytes)
-
-    for rel in PHP_BUNDLED:
-        url = f"https://raw.githubusercontent.com/php/php-src/{php_tag}/{rel}"
-        save(f"php/bundled/{rel}", url, fetch(url))
-
-    # PHP 8.4.29 reports PCRE 10.44. The bundled pcre2lib tree ships no separate licence file.
-    pcre_url = "https://raw.githubusercontent.com/PCRE2Project/pcre2/pcre2-10.44/LICENCE"
-    pcre = fetch(pcre_url)
-    if b"PCRE2 LICENCE" not in pcre:
-        die("PCRE2 10.44 LICENCE is not the expected text")
-    save("php/pcre2/LICENCE", pcre_url, pcre)
-
-    spc_url = f"https://raw.githubusercontent.com/crazywhalecc/static-php-cli/{SPC_COMMIT}/LICENSE"
-    spc_bytes = fetch(spc_url)
-    if b"MIT License" not in spc_bytes:
-        die("StaticPHP LICENSE is not the MIT text")
-    save("staticphp/LICENSE", spc_url, spc_bytes)
-
-    version_url = "https://dl.static-php.dev/v3/php-bin/common/version_84.json"
-    version = json.loads(fetch(version_url))
-    artifact = version["artifacts"]["linux-x86_64"]["cli"]
-    if artifact["sha256"] != php_sha or version.get("php-version") != php_version:
-        die("StaticPHP version_84.json no longer names the pinned archive")
-    if version.get("spc-ref") != "v3@94b63a7":
-        die(f"unexpected StaticPHP builder ref {version.get('spc-ref')}")
-    save("staticphp/version_84.json", version_url, json.dumps(version, indent=2).encode() + b"\n")
-
-    summary_url = "https://dl.static-php.dev/v3/php-bin/common/license/SUMMARY.json"
-    summary = json.loads(fetch(summary_url))
-    dumped = {meta["dumped-at"] for meta in summary["artifacts"].values()}
-    if len(dumped) != 1:
-        die("StaticPHP licence dump timestamps are not uniform")
-    dump_at = next(iter(dumped))
-    built_at = version.get("built-at", "")
-    if not dump_at.startswith(built_at[:10]):
-        die(f"licence dump {dump_at} is not from the pinned build day {built_at}")
-    save("staticphp/libs/SUMMARY.json", summary_url, json.dumps(summary, indent=2).encode() + b"\n")
-
-    for name in sorted(summary["artifacts"]):
-        file_url = f"https://dl.static-php.dev/v3/php-bin/common/license/{name}_LICENSE.txt"
-        save(f"staticphp/libs/{name}_LICENSE.txt", file_url, fetch(file_url))
-
-    dumped_php = (OUT / "staticphp/libs/php-src_LICENSE.txt").read_bytes()
-    if dumped_php.strip() != php_bytes.strip():
-        die("StaticPHP php-src licence dump disagrees with php-src tag LICENSE")
-
-    # The GMP dump is a short pointer, not the licence texts.
-    gmp_url = "https://gmplib.org/download/gmp/gmp-6.3.0.tar.xz"
-    gmp_tar = fetch(gmp_url)
-    with tarfile.open(fileobj=io.BytesIO(gmp_tar), mode="r:xz") as tar:
-        for member_name, dest in (
-            ("gmp-6.3.0/COPYING", "staticphp/libs/gmp/COPYING"),
-            ("gmp-6.3.0/COPYING.LESSERv3", "staticphp/libs/gmp/COPYING.LESSERv3"),
-            ("gmp-6.3.0/COPYINGv2", "staticphp/libs/gmp/COPYINGv2"),
-            ("gmp-6.3.0/COPYINGv3", "staticphp/libs/gmp/COPYINGv3"),
-        ):
-            extracted = tar.extractfile(member_name)
-            if extracted is None:
-                die(f"GMP archive missing {member_name}")
-            save(dest, f"{gmp_url}#{member_name}", extracted.read())
-
-    # Configure enables --with-openssl-argon2. The StaticPHP dump has no argon2 file.
-    argon_api = "https://api.github.com/repos/static-php/phc-winner-argon2/commits/master"
-    argon_commit = json.loads(fetch(argon_api))["sha"]
-    argon_url = f"https://raw.githubusercontent.com/static-php/phc-winner-argon2/{argon_commit}/LICENSE"
-    save("staticphp/libs/libargon2_LICENSE.txt", argon_url, fetch(argon_url))
-
-    # The Linux archive is a musl static binary. musl 1.2.6 is the current musl release.
-    musl_url = "https://musl.libc.org/releases/musl-1.2.6.tar.gz"
-    musl_tar = fetch(musl_url)
-    with tarfile.open(fileobj=io.BytesIO(musl_tar), mode="r:gz") as tar:
-        extracted = tar.extractfile("musl-1.2.6/COPYRIGHT")
-        if extracted is None:
-            die("musl archive missing COPYRIGHT")
-        save("staticphp/libs/musl_COPYRIGHT.txt", f"{musl_url}#musl-1.2.6/COPYRIGHT", extracted.read())
-
-    unwind_url = "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-19.1.0/libunwind/LICENSE.TXT"
-    save("staticphp/libs/libunwind_LICENSE.txt", unwind_url, fetch(unwind_url))
-
-    lock = json.loads((ROOT / "runtime/composer.lock").read_text())
-    for pkg in lock["packages"]:
-        name = pkg["name"]
-        ref = pkg["source"]["reference"]
-        dist = pkg["dist"]["url"]
-        blob = fetch(dist)
-        found = 0
-        with zipfile.ZipFile(io.BytesIO(blob)) as zf:
-            for info in zf.infolist():
-                if info.is_dir():
-                    continue
-                filename = Path(info.filename).name
-                # Only top-level licence files of the package root.
-                parts = Path(info.filename).parts
-                if len(parts) != 2 or filename not in LICENCE_NAMES:
-                    continue
-                save(f"composer/{name}/{filename}", f"{dist}#{info.filename}", zf.read(info))
-                found += 1
-        if found == 0:
-            die(f"no licence file in {name} {ref}")
-        apache_needed = name in {
-            "voku/portable-utf8",
-            "voku/portable-utf8-emoji-data",
-            "voku/simple-php-code-parser",
-        }
-        if apache_needed:
-            apache = OUT / f"composer/{name}/LICENSE-APACHE"
-            plain = OUT / f"composer/{name}/LICENSE"
-            apache_ok = apache.is_file() and b"Apache License" in apache.read_bytes()
-            plain_ok = plain.is_file() and b"Apache License" in plain.read_bytes()
-            if not apache_ok and not plain_ok:
-                die(f"{name} is missing an Apache-2.0 licence text")
-        if name == "voku/portable-utf8-emoji-data" and not (OUT / f"composer/{name}/NOTICE").is_file():
-            die("voku/portable-utf8-emoji-data NOTICE is missing")
 
     for filename in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):
         url = f"https://raw.githubusercontent.com/anomalyco/blood/{blood_commit}/{filename}"
@@ -369,30 +226,10 @@ def main() -> None:
         notices,
     )
 
-    manifest["php_runtime_sha256"] = php_sha
-    manifest["staticphp_licence_dump_at"] = dump_at
-    manifest["staticphp_built_at"] = built_at
     manifest["blood_commit"] = blood_commit
     manifest["wgpu_native_tag"] = wgpu_tag
     (OUT / "MANIFEST.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    (OUT / "README.md").write_text(
-        "# Licence texts\n\n"
-        "These files are the licence texts and NOTICE files that a staged portable\n"
-        "runtime or a native binary has to carry. `bin/fetch-licences` writes them from\n"
-        "the pinned upstream sources named in `MANIFEST.json`. `bin/check-licences`\n"
-        "fails if a committed file is missing or changed, or if any package in\n"
-        "`runtime/composer.lock` has no licence file. Staging copies this directory\n"
-        "beside the runtime.\n\n"
-        "| Directory | What it covers |\n"
-        "|---|---|\n"
-        "| `php/` | PHP License 3.01 from the `php-8.4.29` tag, the bundled third-party licences in that tag, and the PCRE2 10.44 licence |\n"
-        "| `staticphp/` | StaticPHP's MIT notice from builder commit `94b63a7`, and the library notices for the pinned archive |\n"
-        "| `composer/` | Every lock package, including the Apache-2.0 texts and the NOTICE files |\n"
-        "| `native/` | Blood's licence and notices from the pinned commit, and wgpu-native's MIT and Apache-2.0 texts plus crate notices from the `v29.0.1.1` tag |\n\n"
-        "The StaticPHP library dump is used only while `version_84.json` still names the\n"
-        "pinned archive digest and the dump timestamp is from that build day. GMP's dump\n"
-        "is only a pointer, so the full GMP 6.3.0 licence texts are included as well.\n"
-    )
+    (OUT / "README.md").write_text(README)
     print(f"wrote {len(manifest['files'])} licence files")
 
 

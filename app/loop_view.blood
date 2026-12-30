@@ -300,6 +300,14 @@ priv fn aw_line(s: str) -> str {
     dm_sanitize_line_bounded(s, 2048u64, true)
 }
 
+/// An owner's UTC time in its short form. Any other text stays as its owner wrote it.
+priv fn aw_time(at: str) -> str {
+    let clean: str = aw_line(at)
+    let zone: str = if clean.len() > 19u64 && clean.is_ascii() && clean.byte(10u64) == 'T' { clean[19u64..clean.len()] } else { "" }
+    if zone != "+00:00" && zone != "Z" { return clean }
+    "${clean[0u64..10u64]} ${clean[11u64..19u64]} UTC"
+}
+
 /// `s` on one line, cut with an ellipsis to at most `max_pt` wide.
 priv fn aw_fit(mut v: ui.View<BtMsg>, s: str, size: f32, face: u8, max_pt: f32) -> str {
     let clean: str = ch_truncate_utf8(aw_line(s), 400u64)
@@ -399,6 +407,13 @@ priv fn aw_kv_some(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, label: str, 
     if !value.is_empty() { aw_kv(mut v, pal, key, label, value) }
 }
 
+/// A dividing line in a whole point of height. The line itself is half a point high, and at normal density Blood cuts the
+/// lower edge of a text that starts on half a pixel (anomalyco/blood#12244, fixed after v0.0.28) and draws a line of half
+/// a point only when it lies in the second half of its pixel (anomalyco/blood#6909).
+priv fn aw_rule(mut v: ui.View<BtMsg>, key: str, pal: ChPalette) {
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, justify: .End }) { mut v => ch_hairline_h(mut v, "line", pal, 0.9) }
+}
+
 priv fn aw_section(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, title: str, owner: str) {
     v.row(key, ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.text("t", title, ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_SEMIBOLD))
@@ -406,7 +421,7 @@ priv fn aw_section(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, title: str, 
             v.text("o", owner, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
         }
     }
-    ch_hairline_h(mut v, "${key}_line", pal, 0.9)
+    aw_rule(mut v, "${key}_line", pal)
 }
 
 /// The title of the card with this id, or empty when the board lists none.
@@ -432,8 +447,8 @@ priv fn aw_task_facts(task: AwTask) -> str {
 }
 
 priv fn aw_claim_text(claim: AwClaim) -> str {
-    let out: str = "${aw_line(claim.actor)} since ${aw_line(claim.claimed_at)}"
-    if claim.expires_at is .Some(until) { out.push(", expires ${aw_line(until)}") }
+    let out: str = "${aw_line(claim.actor)} since ${aw_time(claim.claimed_at)}"
+    if claim.expires_at is .Some(until) { out.push(", expires ${aw_time(until)}") }
     match claim.expired {
         .Some(true) => out.push(" (expired)"),
         .Some(false) => out.push(" (not expired)"),
@@ -446,7 +461,7 @@ priv fn aw_session_text(s: AwSession) -> str {
     let out: str = "${aw_line(s.session_id)}: ${aw_line(s.status)}"
     if s.claimed_by is .Some(by) { out.push(", claimed by ${aw_line(by)}") }
     if s.ephemeral is .Some(true) { out.push(", ephemeral") }
-    if !s.updated_at.is_empty() { out.push(", updated ${aw_line(s.updated_at)}") }
+    if !s.updated_at.is_empty() { out.push(", updated ${aw_time(s.updated_at)}") }
     out
 }
 
@@ -718,16 +733,16 @@ priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, vie
 priv fn aw_owner_time(snap: AwSnapshot, view: AwView) -> str {
     if view == .Board {
         if snap.cards.result is .Ok(list) {
-            if !list.generated_at.is_empty() { return "board as of ${aw_line(list.generated_at)}" }
+            if !list.generated_at.is_empty() { return "board as of ${aw_time(list.generated_at)}" }
         }
         if snap.summary.result is .Ok(s) {
-            if !s.generated_at.is_empty() { return "board as of ${aw_line(s.generated_at)}" }
+            if !s.generated_at.is_empty() { return "board as of ${aw_time(s.generated_at)}" }
         }
         return ""
     }
     if view == .Learning { return "" }
     if snap.workflow.result is .Ok(wf) {
-        if !wf.observed_at.is_empty() { return "observed ${aw_line(wf.observed_at)}" }
+        if !wf.observed_at.is_empty() { return "observed ${aw_time(wf.observed_at)}" }
     }
     ""
 }
@@ -735,7 +750,7 @@ priv fn aw_owner_time(snap: AwSnapshot, view: AwView) -> str {
 /// Status strip: where the data comes from, the owner's own timestamp, and how old this app's copy is.
 priv fn aw_draw_footer(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>, view: AwView) {
     let quiet = ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)
-    ch_hairline_h(mut v, "footer_line", pal, 0.9)
+    aw_rule(mut v, "footer_line", pal)
     v.row("footer", ui.Box {
         w: .Fill, h: .Fixed { pt: AW_FOOTER_H }, gap: 14.0, align: .Center, pad: ui.Insets.xy(AW_PAD + 2.0, 0.0),
     }) { mut v =>
@@ -1182,8 +1197,8 @@ priv fn aw_detail_card(mut v: ui.View<BtMsg>, pal: ChPalette, card: AwCard) {
     for i in 0..card.extension_fields.len() {
         aw_kv(mut v, pal, "ext${i}", ch_truncate_utf8(aw_line(card.extension_fields[i].key), 24u64), card.extension_fields[i].value)
     }
-    aw_kv_opt(mut v, pal, "created", "Created", card.created_at)
-    aw_kv_opt(mut v, pal, "updated", "Updated", card.updated_at)
+    if card.created_at is .Some(at) { aw_kv_some(mut v, pal, "created", "Created", aw_time(at)) }
+    if card.updated_at is .Some(at) { aw_kv_some(mut v, pal, "updated", "Updated", aw_time(at)) }
     aw_kv_some(mut v, pal, "file", "Source file", card.source_file)
     aw_kv_some(mut v, pal, "revision", "Revision", card.revision)
 }
@@ -1371,8 +1386,11 @@ priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str,
     let task_at: Option<AwTaskRef> = aw_selected_task(m, snap)
     let st = v.style(ui.Style { bg: .Some(ch_panel(pal)), clip_children: true })
     v.row("detail", ui.Box { w: .Fixed { pt: detail_w }, h: .Fill, style: st }) { mut v =>
-        v.rect("edge", ui.Box { w: .Fixed { pt: HAIRLINE_PT }, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_line(pal, 0.9)) }) })
-        v.decorative()
+        // In the second half of its pixel, as in `aw_rule`.
+        v.row("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, justify: .End }) { mut v =>
+            v.rect("line", ui.Box { w: .Fixed { pt: HAIRLINE_PT }, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_line(pal, 0.9)) }) })
+            v.decorative()
+        }
         v.col("panel", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.row("head", ui.Box {
                 w: .Fill, h: .Fixed { pt: 44.0 }, gap: 8.0, align: .Center,
@@ -1384,7 +1402,7 @@ priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str,
                 if task_at is .Some(_) { draw_small_button(mut v, pal, "Evidence", "Open the evidence of this task", .SetView(.Evidence)) }
                 draw_small_button(mut v, pal, "Close", "Close details", .AwCloseDetail)
             }
-            ch_hairline_h(mut v, "head_line", pal, 0.9)
+            aw_rule(mut v, "head_line", pal)
             v.scroll("body", ui.Box {
                 w: .Fill, h: .Fill, gap: 9.0,
                 pad: ui.Insets { left: AW_DETAIL_PAD, top: 12.0, right: AW_DETAIL_PAD, bottom: 16.0 },

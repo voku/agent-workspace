@@ -255,7 +255,7 @@ priv fn aw_draw_overview(m: BtWinModel, pal: ChPalette, panel_w: f32, h: f32, mu
                 v.text("title", "Overview", ch_text_style(mut v, ch_ink(pal), 13.0, ui.FACE_SEMIBOLD))
                 v.describe_heading()
             }
-            ch_hairline_h(mut v, "head_line", pal, 0.9)
+            aw_rule(mut v, "head_line", pal)
             v.scroll("body", ui.Box {
                 w: .Fill, h: .Fill, gap: 14.0,
                 pad: ui.Insets { left: 10.0, top: 10.0, right: 10.0, bottom: 12.0 },

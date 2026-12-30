@@ -139,12 +139,9 @@ priv fn awd_past(record: std.json.DocNode, wanted: Vec<(str, str, str)>) -> Vec<
     for i in 0..wanted.len() {
         let (label, by, at) = wanted[i]
         let words: Vec<str> = []
-        for key in [by.clone(), at.clone()] {
-            if record.get(key) is .Some(v) {
-                let text: str = awd_text(v)
-                if !text.is_empty() { words.push(text) }
-            }
-        }
+        if record.get(by) is .Some(v) { words.push(awd_text(v)) }
+        if record.get(at) is .Some(v) { words.push(aw_time(awd_text(v))) }
+        words.retain { w => !w.is_empty() }
         if !words.is_empty() { out.push((label.clone(), std.text.join(words, ", "))) }
     }
     out

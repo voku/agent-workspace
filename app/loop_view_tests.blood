@@ -144,7 +144,7 @@ test "aw view: the board has one column per lane in owner order, each with its c
     assert awv_board_spoken(two_boards).contains("1 task has a card this board does not list")
     assert spoken.contains("DEMO · total 5 · done 1")
     assert spoken.contains("/work/demo")
-    assert spoken.contains("board as of 2026-12-28T23:02:04+00:00")
+    assert spoken.contains("board as of 2026-12-28 23:02:04 UTC")
     assert spoken.contains("fetched 13 s ago")
     assert !spoken.contains("refreshing")
 }
@@ -210,8 +210,8 @@ test "aw view: the workflow lists the owner's groups in Agent Loop's declared or
     assert spoken.contains("5 tasks")
     assert spoken.contains("Next: repair the agent-loop artifact this task depends on")
     assert spoken.contains("blocker · Default Kanban card DEMO-3 is in DOING")
-    assert spoken.contains("claim codex since 2026-12-28T23:02:04+00:00")
-    assert spoken.contains("observed 2026-12-28T23:02:06+00:00")
+    assert spoken.contains("claim codex since 2026-12-28 23:02:04 UTC")
+    assert spoken.contains("observed 2026-12-28 23:02:06 UTC")
     // A pending decision shows its type, never the command of one of its choices.
     assert !spoken.contains("workflow approve")
 }
@@ -338,6 +338,24 @@ test "aw view: each kind of failed source shows its kind, its exit and the owner
     assert failed.contains("board summary · Timed out · no exit observed")
 }
 
+test "aw view: a dividing line takes a whole point, so the text below it starts on a whole pixel" {
+    let m = awv_demo_model()
+    let scene = ui.Scene.open<BtMsg>(64u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}) { m, mut v =>
+        v.col("root", ui.Box { w: .Fill }) { mut v =>
+            aw_rule(mut v, "rule", awv_pal(m))
+            v.text("below", "gypqj_", ui.StyleId.none())
+        }
+    }
+    let .Some(line) = scene.rect_of(ui.key("root").child("rule").child("line")) else { assert false; return }
+    let .Some(below) = scene.rect_of(ui.key("root").child("below")) else { assert false; return }
+    // The line lies in the second half of its pixel, where it is drawn at normal density.
+    assert line.y == 0.5 && line.h == 0.5 && below.y == 1.0
+}
+
 test "aw view: the detail panel of a human decision shows the brief and the choices, and no command" {
     let m = awv_demo_model()
     m.loop_selected = .Some("DEMO-2")
@@ -413,7 +431,7 @@ test "aw view: the detail panel shows blockers, disagreements, claim and next ac
     assert spoken.contains("board.active_without_governed_lifecycle")
     assert spoken.contains("Irreducible implementation work. This is a description, not a command.")
     assert spoken.contains("repair the agent-loop artifact this task depends on")
-    assert spoken.contains("codex since 2026-12-28T23:02:04+00:00, expires 2030-01-01T00:00:00+00:00 (not expired)")
+    assert spoken.contains("codex since 2026-12-28 23:02:04 UTC, expires 2030-01-01 00:00:00 UTC (not expired)")
     assert spoken.contains(AW_CLAIM_NOTE)
     assert spoken.contains("Demo Dev")
     assert spoken.contains("Farewell file")

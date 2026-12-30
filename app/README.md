@@ -2,15 +2,25 @@
 
 A native terminal workspace with tabs and split panes, plus views of the Agent Loop project
 you are working in: the **Board** (cards in lanes), the **Workflow** status (what needs you, what the
-agent can continue), the **Evidence** of one task, where you also answer a pending decision, and a left
-**Overview** of those items. It is written in [Blood](https://github.com/anomalyco/blood), entry point
+agent can continue), the **Evidence** of one task, where you also answer a pending decision, a left
+**Overview** of those items, and a right **Changes** panel with the diff of the checkout. It is written in [Blood](https://github.com/anomalyco/blood), entry point
 `agent_workspace.main`, and is adapted from Blood's `apps/bterm` (see
 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)). The terminal, tabs, splits, themes, settings and
 command palette are bterm's.
 
 Agent Loop owns the workflow. The app shows what the `agent-loop` CLI prints as JSON. It never reads cards or
 `kanban.config.json` itself, never decides what a human has to do or which lane change is allowed, and never
-runs a next action. It writes only when you confirm an answer, and then through one `agent-loop` command.
+runs a next action. It writes only when you confirm a sheet, and then through one `agent-loop` command.
+
+A task from start to end:
+
+1. **Board, New card:** a title and what is to be done. Select the card and move it to `READY`.
+2. **Start agent:** a tab opens with your coding agent and the task. It plans the Contract.
+3. The overview lists the task under "Needs you". Click it, read the Contract, approve it or ask for changes.
+4. The agent works in its tab. Watch or review what it changes with **Ctrl+Shift+D**; click a line to open it
+   in your editor.
+5. When a review report or a question waits for you, it is under "Needs you" again. Agent Loop closes the
+   task and its card when the agent finishes it.
 
 ## Building and running
 
@@ -24,6 +34,7 @@ runs a next action. It writes only when you confirm an answer, and then through 
     build/agent-workspace --demo --project ~/code/shop --headless-mode board --screenshot board.png
     build/agent-workspace --demo --project ~/code/shop --headless-mode evidence --task SHOP-12 --screenshot evidence.png
     build/agent-workspace --demo --project ~/code/shop --headless-mode overview --screenshot overview.png
+    build/agent-workspace --demo --dir ~/code/shop --headless-mode changes --screenshot changes.png
 
 The toolchain setup is in the [repository README](../README.md).
 
@@ -31,25 +42,35 @@ The toolchain setup is in the [repository README](../README.md).
 
 The bar at the top of every window has a switch: **Terminal | Board | Workflow | Evidence**. Each window has its own
 view; the terminal sessions keep running while another view is shown. **Ctrl+Shift+L** (Cmd+Shift+L on
-macOS) opens a left overview beside whichever view is shown.
+macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (Cmd+Shift+U on macOS) or the
+**±** button the Changes panel on the right.
 
 - **Board:** one column per lane, in the owner's lane order, with the owner's counts. A card shows its id,
   title, priority, claim owner and the workflow group Agent Loop put it in. Click a card for the detail
   panel: workflow status, the next action Agent Loop projects (shown, never run), the decision text when a
   human decision is needed, claim, sessions and the card fields. Lanes that do not fit are listed by name
-  with their counts.
+  with their counts. **New card** creates a card. The panel has **Start agent** and one **Move to** button for
+  each lane agent-kanban allows from the card's lane (below).
 - **Workflow:** the tasks in the owner's groups, in the order Agent Loop declares them (needs you, agent can
-  continue, blocked, completed, unknown), each with run, revision, lane and next action. A group the app
-  does not know is listed after these under the owner's name for it.
+  continue, blocked, completed, unknown), each with its card's title, lane, revision and next action. A group
+  without a task is left out. A group the app does not know is listed after these under the owner's name.
 - **Evidence:** one task in depth: its Contract, the pipeline stages with their outcomes, validation results,
-  review findings, changed files, the accepted change as a diff, learning, recall and sessions. When the task
-  waits for a decision, it is on top and can be answered there (below).
+  review findings, changed files, learning, recall and sessions. The files of the accepted change open in
+  the Changes panel. When the task waits for a decision, it is on top and can be answered there (below).
 - **Overview:** a toggleable left panel. It lists, from the same three JSON documents, tasks in
   `human_decision`, `blocked` and `runnable_or_repairable`, sessions nested on those tasks, and cards whose
-  lane is `READY`. A click selects that card or task and opens the existing Board or Workflow detail. The
-  panel shows the owner's next-action text and never runs it. When the window is too narrow for the panel
+  lane is `READY`. A click selects that card or task and opens its detail in the Board or Workflow, or in
+  Evidence when it waits for a decision. When the window is too narrow for the panel
   plus a usable main area, the panel overlays the left of the window instead of shrinking the terminal.
   The open or closed state is stored with the rest of the layout when persistence is on.
+
+- **Changes:** the diff of the checkout the focused pane is in, beside the terminal or any other view.
+  *Uncommitted* compares with the last commit and includes files Git does not know yet; *Branch* compares with
+  where the branch left `main` or `master` (the default branch of `origin` when it is known). Code has syntax
+  colours, and the words that differ in a changed line are marked. The arrows go to the previous and next
+  change, also across files. A click on a line opens the file there in your editor. Agent Loop's own records
+  are listed after the code. The panel is read again while it is open, and it writes nothing: no staging, no
+  revert, not even Git's index.
 
 The Board, the Workflow and the Overview say where their data comes from, and they show failures instead of
 hiding them: a command that could not be started, timed out, printed something that is not JSON, or printed
@@ -75,7 +96,28 @@ The Evidence view adds, for the selected task only:
     agent-loop workflow status <task> --details --format=json
     agent-loop workflow report <task> --format json
     git diff <base commit> <accepted tree>          # only when the report names an accepted state
-    git config --get user.name                      # only when there is something to answer
+    git config --get user.name                      # only when there is a name to fill in
+
+The Changes panel needs no project. It runs `git rev-parse`, `symbolic-ref`, `merge-base`, `diff` and
+`ls-files` in the checkout, without external diff programs, text conversion or a file system monitor, so a
+repository's own configuration starts nothing.
+
+### Creating and moving a card
+
+    agent-loop board card create --generate-id --title=<title> [--brief=<what is to be done>]
+    agent-loop board card move <id> --to=<lane> --actor=<you> --expected-revision=<the card's revision>
+
+Both run only after you confirm their sheet. The lanes offered are the `transitions` of `board summary`. An
+agent-kanban that does not report them (before 0.6.0) gets no move buttons. agent-kanban checks the move and
+refuses it when the card has changed since it was shown.
+
+### Starting a coding agent
+
+**Start agent** opens a tab in the project and runs your agent there with one prompt: work on this task, follow
+what `agent-loop enter` returns, and never decide for you. The prompt has the task's id and nothing else from the
+card. The agent is `agent` from the config, else the first of `claude`, `codex`, `opencode`, `gemini`, `copilot` on `PATH`.
+It runs with your permissions and its own settings, like one you start yourself. The app does not read what
+it prints. When it ends, the tab is a normal shell.
 
 ### Answering a decision
 
@@ -118,7 +160,7 @@ already running finishes.
 |---|---|
 | `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
-| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `workflow`, `evidence` or `overview`. The last four read the project once before drawing. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `workflow`, `evidence`, `overview` or `changes`. The last five read the project or its checkout once before drawing. |
 | `--task <id>` | The task or card selected in the view of `--headless-mode`. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
 | `--demo` | A static terminal showcase instead of a shell. |
@@ -144,6 +186,7 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+J` | Show Evidence | `show_evidence` |
 | `Ctrl+Shift+R` | Refresh Agent Loop Data | `refresh_agent_loop` |
 | `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
+| `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
 | `Esc` (in Board or Workflow) | Close the detail panel, then go back to the terminal | |
 | `Ctrl+Shift+P` | Command palette (has the View actions, including Toggle Overview) | `toggle_command_palette` |
 | `Ctrl+Shift+T`, `Ctrl+Shift+O`, `Ctrl+Shift+E` | New tab, split right, split down | |
@@ -162,6 +205,8 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 | Key | Default | Meaning |
 |---|---|---|
 | `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else the installed bundle or `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
+| `agent` | `""` | Command of the coding agent that **Start agent** runs, for example `claude --model opus`. The prompt is added as one argument. Empty means: the first known one on `PATH`. |
+| `editor` | `""` | Command that opens a line of the Changes panel, for example `code` or `phpstorm`. Empty means `$VISUAL`, `$EDITOR`, then `vi`. A terminal editor opens in a tab. |
 | `loop_refresh_secs` | `5` | Seconds between refreshes while a view or the overview is open. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |
 | `persist_sessions` | `false` | Keep sessions running when the app closes and restore the layout at the next start. Needs tmux. Read at start only. See [Persistent sessions](#persistent-sessions). |
 
@@ -285,6 +330,9 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_view.blood` | Drawing of the Board and Workflow views |
 | `loop_overview.blood` | The left overview: sections from the owner JSON, drawing, dock versus overlay |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
+| `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
+| `changes_view.blood` | Drawing of the Changes panel |
+| `changes_app.blood` | The panel's reads in the background, its clicks and keys, opening the editor |
 | `persist.blood` | Persistent sessions: the state file format and its checks, the tmux command lines and calls |
 | `persist_app.blood` | Persistent sessions in the app: what closing does, saving the layout, restoring it |
 | everything else | bterm: `main.blood` (app host), `chrome.blood` (bar, palette, settings), `keymap.blood`, `config*.blood`, `layout.blood`, `transport.blood`, `worker.blood`, `args.blood`, `themes.blood`, `notif.blood`, `redact.blood`, `cli_cmds.blood`, `inspector.blood` |
@@ -294,9 +342,9 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 - The Board view shows the default board. `workflow status` covers every configured board, so with several
   boards the Workflow view can list tasks whose cards the Board view does not have; its header then says how
   many. Agent Loop's `board render` prints one board, and the app does not read `kanban.config.json`.
-- There is no way to move a card, record a learning decision or run a next action from
-  the app; use the terminal for that.
-- A diff is drawn up to 400 lines, and only when the Git repository here still has the accepted state.
+- There is no way to edit or archive a card, record a learning decision or run a next action from the app; use
+  the terminal for that.
+- The accepted change is shown only when the Git repository here still has the accepted state.
 - One project per app run, chosen at start. It does not follow the shell's working directory.
 - Tested on Linux x86_64 only. The macOS and Windows code paths of bterm are still there but are not built
   or tested here.

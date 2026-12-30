@@ -267,6 +267,50 @@ priv fn awd_sessions(t: std.json.DocNode, ctx: str) -> Vec<AwSession> fails { Aw
     out
 }
 
+/// The brief's `blocks`. A kind or shape this app does not know gives none at all, never a part of them.
+priv fn awd_brief_fields(brief: std.json.DocNode) -> Vec<AwBriefField> {
+    let out: Vec<AwBriefField> = []
+    let .Some(blocks) = brief.get("blocks") else { return out }
+    if !blocks.is_array() { return out }
+    let bit = blocks.elems()
+    while bit.next(blocks) is .Some(block) {
+        if !block.is_array() { return [] }
+        let gap: bool = !out.is_empty()
+        let fit = block.elems()
+        while fit.next(block) is .Some(f) {
+            if !f.is_object() { return [] }
+            let kind: str = match f.get("kind") {
+                .Some(k) => k.as_str() ?? "",
+                .None => "",
+            }
+            if kind != "field" && kind != "text" && kind != "proof" { return [] }
+            let label: str = match f.get("label") {
+                .Some(l) => l.as_str() ?? "",
+                .None => "",
+            }
+            let values: Vec<str> = []
+            let .Some(list) = f.get("values") else { return [] }
+            if !list.is_array() { return [] }
+            let vit = list.elems()
+            while vit.next(list) is .Some(value) {
+                let .Some(text) = value.as_str() else { return [] }
+                values.push(text)
+            }
+            if kind == "proof" {
+                if values.len() != 2u64 { return [] }
+                values = ["validation ${values[0]} · review ${values[1]}"]
+            }
+            let literal: bool = match f.get("literal") {
+                .Some(l) => l.as_bool() ?? false,
+                .None => false,
+            }
+            out.push(AwBriefField { label, values, literal, gap })
+            gap = false
+        }
+    }
+    out
+}
+
 priv fn awd_decision_body(d: std.json.DocNode, mut into: AwDecision) fails { AwShape } {
     let ctx: str = "human_decision"
     into.kind = awd_req_str(d, ctx, "type")?
@@ -283,6 +327,7 @@ priv fn awd_decision_body(d: std.json.DocNode, mut into: AwDecision) fails { AwS
             .None => fail awd_bad(bctx, "lines[]", "a string", line),
         }
     }
+    into.fields = awd_brief_fields(brief)
     // The owner leaves the choices out when it could not read the card; its lines then say why.
     let .Some(choices) = brief.get("choices") else { return }
     if choices.is_null() { return }
@@ -307,6 +352,7 @@ priv fn awd_decision(d: std.json.DocNode) -> AwDecision {
         kind: "",
         action: "",
         lines: [],
+        fields: [],
         choices: [],
         unreadable: .None,
     }
@@ -340,6 +386,7 @@ priv fn awd_decision(d: std.json.DocNode) -> AwDecision {
     }
     if failed is .Some(message) {
         out.lines = []
+        out.fields = []
         out.choices = []
         out.unreadable = .Some("The decision has a shape this app does not read (${message}).")
     }
@@ -397,6 +444,19 @@ priv fn awd_task(t: std.json.DocNode, ctx: str) -> AwTask fails { AwShape } {
     }
 }
 
+/// `transitions`, which agent-kanban reports from 0.6 on.
+priv fn awd_moves(root: std.json.DocNode) -> Vec<AwLaneMoves> fails { AwShape } {
+    let out: Vec<AwLaneMoves> = []
+    let .Some(map) = root.get("transitions") else { return out }
+    if !map.is_object() { fail awd_bad("board-summary", "transitions", "an object", map) }
+    let it = map.fields()
+    while it.next(map) is .Some(f) {
+        let lane: str = f.key_str()
+        out.push(AwLaneMoves { lane: lane.clone(), to: awd_strings(map, "board-summary.transitions", lane)? })
+    }
+    out
+}
+
 priv fn awd_summary_body(root: std.json.DocNode) -> AwBoardSummary fails { AwShape } {
     let ctx: str = "board-summary"
     let lanes: Vec<AwLaneCount> = []
@@ -418,6 +478,7 @@ priv fn awd_summary_body(root: std.json.DocNode) -> AwBoardSummary fails { AwSha
         lanes,
         total_cards: awd_opt_u64(root, ctx, "totalCards")?,
         done_count: awd_opt_u64(root, ctx, "doneCount")?,
+        moves: awd_moves(root)?,
     }
 }
 

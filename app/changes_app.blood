@@ -86,7 +86,7 @@ priv fn aw_pump_changes(mut app: BtApp, link: view AwLink, now_ns: u64) needs { 
         if bt_find_win_idx(app.wins.view_of(), done[i].win_id) is .Some(wi) { aw_chg_take(mut app.wins[wi].model, done[i].clone()) }
     }
     for wi in 0..app.wins.len() {
-        if !app.wins[wi].model.chg.open { continue }
+        if !app.wins[wi].model.chg.open || (app.wins[wi].model.chg.scope is .Task) { continue }
         let pane: Option<PaneId> = aw_chg_active_pane(app.wins[wi].model)
         if pane != app.wins[wi].model.chg.pane {
             app.wins[wi].model.chg.pane = pane
@@ -123,7 +123,7 @@ priv fn aw_pump_changes(mut app: BtApp, link: view AwLink, now_ns: u64) needs { 
 priv fn aw_chg_deadline_ns(app: BtApp) -> Option<u64> {
     let next: Option<u64> = .None
     for wi in 0..app.wins.len() {
-        if !app.wins[wi].model.chg.open || app.wins[wi].model.loop_refresh_off { continue }
+        if !app.wins[wi].model.chg.open || app.wins[wi].model.loop_refresh_off || (app.wins[wi].model.chg.scope is .Task) { continue }
         let due: u64 = app.wins[wi].model.chg.asked_ns.saturating_add(if app.wins[wi].model.chg.loading { AW_CHG_GIVE_UP_NS } else { AW_CHG_PERIOD_NS })
         next = match next {
             .Some(n) => .Some(if due < n { due } else { n }),
@@ -153,6 +153,29 @@ priv fn aw_toggle_changes(
     }
 }
 
+/// Opens the panel on the accepted change of the task in the Evidence view. That change is fixed, so it is not read again.
+priv fn aw_show_task_change(
+    mut app: BtApp,
+    win_id: u64,
+    file: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Process, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(root) = app.aw.project.clone() else { return }
+    let .Some(data) = aw_loaded_task(app.wins[wi].model) else { return }
+    let files: Vec<AwChgFile> = match data.diff {
+        .Some(.Ok(list)) => list.clone(),
+        _ => return,
+    }
+    if !app.wins[wi].model.chg.open { aw_toggle_changes(mut app, win_id, mux, now_ns) }
+    app.wins[wi].model.chg.scope = .Task
+    app.wins[wi].model.chg.loading = false
+    app.wins[wi].model.chg.data = .Some(AwChanges { root, branch: data.task_id.clone(), base: "", files, error: "", digest: 0u64 })
+    aw_chg_select(mut app.wins[wi].model, file)
+    app.wins[wi].model.dirty = true
+}
+
 priv fn aw_step_change(mut app: BtApp, win_id: u64, forward: bool) {
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         if app.wins[wi].model.chg.open { let _ = aw_chg_apply(mut app.wins[wi].model, BtMsg.ChgStep(forward)) }
@@ -170,6 +193,7 @@ priv fn aw_handle_changes_msg(
     match msg {
         .ChgToggle => aw_toggle_changes(mut app, win_id, mux, now_ns),
         .ChgRefresh => {
+            if app.wins[wi].model.chg.scope is .Task { return }
             app.wins[wi].model.chg.dir = aw_chg_directory(app, win_id)
             aw_ask_changes(mut app, wi, true, now_ns)
         },
@@ -177,10 +201,12 @@ priv fn aw_handle_changes_msg(
             if app.wins[wi].model.chg.scope == scope { return }
             app.wins[wi].model.chg.scope = scope
             app.wins[wi].model.chg.data = .None
+            app.wins[wi].model.chg.dir = aw_chg_directory(app, win_id)
             app.wins[wi].model.chg.top = 0.0
             app.wins[wi].model.dirty = true
             aw_ask_changes(mut app, wi, true, now_ns)
         },
+        .ChgTask(file) => aw_show_task_change(mut app, win_id, file, mux, now_ns),
         .ChgOpen(row) => aw_open_source(mut app, win_id, row, mux, now_ns),
         .ChgEdge(_) => {
             let _ = aw_chg_apply(mut app.wins[wi].model, msg)

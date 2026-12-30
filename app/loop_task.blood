@@ -1,7 +1,7 @@
 namespace agent_workspace
 
 // One task in depth: its evidence report and its pending decision, each from one owner read command, and the
-// answers a human can give to that decision from the app.
+// answers a human can give to that decision from the app. The two card commands use the same sheet.
 //
 // An answer is one of the fixed owner commands in `aw_answer_args`. It is built from the owner's structured
 // fields, never from the command text the owner prints for a choice, and bound to the revision, digest, HEAD
@@ -82,14 +82,20 @@ priv struct AwTaskData {
     status: AwSource<AwTaskStatus>,
     report: AwSource<AwTaskReport>,
     /// The accepted change as `git diff` prints it, or why it cannot be shown. `.None` without an accepted state.
-    diff: Option<Result<str, str>>,
+    diff: Option<Result<Vec<AwChgFile>, str>>,
     /// `git config user.name` of the project, offered as the name to record. Empty when git has none.
     git_user: str,
 }
 
 /// The answers this app can send. Everything else a decision offers stays in the terminal.
 @derive(Copy, Eq, Show)
-priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge }
+priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge, MoveCard, NewCard }
+
+/// One line of the sheet. The last field of a decision is the person's name.
+priv struct AwField { label: str, value: str, required: bool, is_name: bool }
+
+/// The card a move is about, as it was shown when the sheet opened.
+priv struct AwCardBound { from: str, to: str, revision: str }
 
 /// An answer being written. `bound` is the decision as it was shown when the sheet opened.
 priv struct AwAnswerForm {
@@ -99,9 +105,10 @@ priv struct AwAnswerForm {
     effect: str,
     question: str,
     bound: AwTaskStatus,
-    text: str,
-    actor: str,
-    on_actor: bool,
+    card: Option<AwCardBound>,
+    fields: Vec<AwField>,
+    /// The field with the caret.
+    at: u64,
     sending: bool,
     error: str,
 }
@@ -154,7 +161,7 @@ priv fn aw_answer_text_label(answer: AwAnswer) -> str {
         .RequestChanges => "What must change",
         .Reject | .WaiveQuestion => "Reason",
         .AnswerQuestion | .AnswerStage => "Your answer",
-        .Approve | .Resolve | .Repair | .Acknowledge => "",
+        _ => "",
     }
 }
 
@@ -212,9 +219,97 @@ priv fn aw_answer_args(task_id: str, bound: AwTaskStatus, answer: AwAnswer, acto
             if answer == .AnswerStage { aw_push_pair(mut out, "--response", text) }
             if answer == .Repair { out.push("--repair") }
         },
-        .Acknowledge => return .None,
+        .Acknowledge | .MoveCard | .NewCard => return .None,
     }
     .Some(out)
+}
+
+priv fn aw_form_name(form: AwAnswerForm) -> str {
+    for i in 0..form.fields.len() {
+        if form.fields[i].is_name { return form.fields[i].value.trim().clone() }
+    }
+    ""
+}
+
+/// What the person wrote in the first field that is not the name.
+priv fn aw_form_text(form: AwAnswerForm) -> str {
+    for i in 0..form.fields.len() {
+        if !form.fields[i].is_name { return form.fields[i].value.trim().clone() }
+    }
+    ""
+}
+
+/// The owner command of a filled-in sheet. A card command takes its values with `=`, so that a title that
+/// starts with a dash stays a title.
+priv fn aw_form_args(form: AwAnswerForm) -> Option<Vec<str>> {
+    match form.answer {
+        .MoveCard => {
+            let .Some(card) = form.card else { return .None }
+            if card.revision.is_empty() || card.to.is_empty() { return .None }
+            .Some(["board", "card", "move", form.task_id.clone(), "--to=${card.to}", "--actor=${aw_form_name(form)}", "--expected-revision=${card.revision}"])
+        },
+        .NewCard => {
+            let out: Vec<str> = ["board", "card", "create", "--generate-id", "--title=${aw_form_text(form)}"]
+            let brief: str = form.fields[1].value.trim().clone()
+            if !brief.is_empty() { out.push("--brief=${brief}") }
+            .Some(out)
+        },
+        _ => aw_answer_args(form.task_id, form.bound, form.answer, aw_form_name(form), aw_form_text(form)),
+    }
+}
+
+/// What to say after a card command was accepted. The owner's line names a revision hash, which tells a person nothing.
+priv fn aw_card_done(form: AwAnswerForm) -> Option<str> {
+    match form.answer {
+        .NewCard => .Some("Card created: ${aw_line(aw_form_text(form))}"),
+        .MoveCard => match form.card {
+            .Some(card) => .Some("${aw_line(form.task_id)} moved to ${aw_line(card.to)}"),
+            .None => .None,
+        },
+        _ => .None,
+    }
+}
+
+priv fn aw_no_status() -> AwTaskStatus {
+    AwTaskStatus {
+        state: "", decision: .None, revision: .None, contract_sha256: .None, head: .None, question_id: .None,
+        attention_id: .None, review_sha256: .None, review_findings: [],
+    }
+}
+
+/// The lanes the board allows this card to move to, as the owner reported them.
+priv fn aw_card_targets(snap: AwSnapshot, lane: str) -> Vec<str> {
+    match snap.summary.result {
+        .Ok(s) => {
+            for i in 0..s.moves.len() {
+                if s.moves[i].lane == lane { return s.moves[i].to.clone() }
+            }
+            []
+        },
+        .Err(_) => [],
+    }
+}
+
+priv fn aw_move_form(card: AwCard, to: str, name: str) -> AwAnswerForm {
+    AwAnswerForm {
+        task_id: card.id.clone(), answer: .MoveCard, label: "Move to ${to}", question: card.title.clone(),
+        effect: "The card leaves ${card.lane}. agent-kanban refuses the move when the card changed since it was shown.",
+        bound: aw_no_status(), card: .Some(AwCardBound { from: card.lane.clone(), to: to.clone(), revision: card.revision.clone() }),
+        fields: [AwField { label: "Moved by", value: name.clone(), required: true, is_name: true }],
+        at: 0u64, sending: false, error: "",
+    }
+}
+
+priv fn aw_new_card_form() -> AwAnswerForm {
+    AwAnswerForm {
+        task_id: "", answer: .NewCard, label: "Create card", question: "", effect: "agent-kanban chooses the id and puts the card in the board's first lane.",
+        bound: aw_no_status(), card: .None,
+        fields: [
+            AwField { label: "Title", value: "", required: true, is_name: false },
+            AwField { label: "What is to be done", value: "", required: false, is_name: false },
+        ],
+        at: 0u64, sending: false, error: "",
+    }
 }
 
 /// The choice of the pending decision that `answer` stands for, when the app can send it.
@@ -238,6 +333,10 @@ priv fn aw_answer_open(data: AwTaskData, answer: AwAnswer, actor: str) -> Option
         .Some(d) => if d.lines.is_empty() { "" } else { d.lines[0u64].clone() },
         .None => "",
     }
+    let fields: Vec<AwField> = []
+    let label: str = aw_answer_text_label(answer)
+    if !label.is_empty() { fields.push(AwField { label, value: "", required: true, is_name: false }) }
+    fields.push(AwField { label: "Decided by", value: if actor.is_empty() { data.git_user.clone() } else { actor.clone() }, required: true, is_name: true })
     .Some(AwAnswerForm {
         task_id: data.task_id.clone(),
         answer,
@@ -245,9 +344,9 @@ priv fn aw_answer_open(data: AwTaskData, answer: AwAnswer, actor: str) -> Option
         effect: choice.effect.clone(),
         question,
         bound: status,
-        text: "",
-        actor: if actor.is_empty() { data.git_user.clone() } else { actor.clone() },
-        on_actor: aw_answer_text_label(answer).is_empty(),
+        card: .None,
+        fields,
+        at: 0u64,
         sending: false,
         error: "",
     })
@@ -262,9 +361,10 @@ priv fn aw_answer_still_open(form: AwAnswerForm, now: AwTaskStatus) -> bool {
 
 /// What is still missing before an answer can be sent, or empty.
 priv fn aw_answer_missing(form: AwAnswerForm) -> str {
-    let label: str = aw_answer_text_label(form.answer)
-    if !label.is_empty() && form.text.trim().is_empty() { return "Fill in “${label}” first." }
-    if form.actor.trim().is_empty() { return "Say who decides first." }
+    for i in 0..form.fields.len() {
+        let f = form.fields[i]
+        if f.required && f.value.trim().is_empty() { return if f.is_name { "Say who decides first." } else { "Fill in “${f.label}” first." } }
+    }
     ""
 }
 
@@ -272,24 +372,18 @@ priv fn aw_answer_type(mut form: AwAnswerForm, extra: str) {
     if form.sending { return }
     // One line, because the terminal reports are; a pasted text keeps all of its words.
     let line: str = extra.replace("\r\n", " ").replace("\n", " ")
-    let used: u64 = if form.on_actor { form.actor.len() } else { form.text.len() }
+    let used: u64 = form.fields[form.at].value.len()
     let room: u64 = if used < AW_FIELD_MAX_BYTES { AW_FIELD_MAX_BYTES - used } else { 0u64 }
     let clean: str = bt_sanitize_single_line(line, room)
-    if form.on_actor {
-        form.actor = std.text.concat(form.actor, clean)
-    } else {
-        form.text = std.text.concat(form.text, clean)
-    }
+    form.fields[form.at].value = std.text.concat(form.fields[form.at].value, clean)
     form.error = if line.len() > room { "The text is too long; the rest was left out." } else { "" }
 }
 
+priv fn aw_answer_next(mut form: AwAnswerForm) { form.at = (form.at + 1u64) % form.fields.len() }
+
 priv fn aw_answer_backspace(mut form: AwAnswerForm) {
     if form.sending { return }
-    if form.on_actor {
-        form.actor = bt_pop_utf8_scalar(form.actor)
-    } else {
-        form.text = bt_pop_utf8_scalar(form.text)
-    }
+    form.fields[form.at].value = bt_pop_utf8_scalar(form.fields[form.at].value)
 }
 
 // --- decoding ----------------------------------------------------------------------------------------------------
@@ -567,14 +661,12 @@ priv fn aw_report_args(task_id: str) -> Vec<str> { ["workflow", "report", task_i
 
 /// Compares two objects of the repository. Neither the working tree nor a program that the repository's
 /// configuration names takes part.
-priv fn aw_diff_args(base: str, tree: str) -> Vec<str> {
-    ["-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--stat", "--patch", base.clone(), tree.clone(), "--"]
-}
+priv fn aw_diff_args(base: str, tree: str) -> Vec<str> { aw_patch_args([base.clone(), tree.clone(), "--"]) }
 
-priv fn aw_fetch_diff(project_root: str, base: str, tree: str, timeout_ms: u64) -> Result<str, str> needs { std.sys.Process } {
+priv fn aw_fetch_diff(project_root: str, base: str, tree: str, timeout_ms: u64) -> Result<Vec<AwChgFile>, str> needs { std.sys.Process } {
     match aw_run_read("git", project_root, aw_diff_args(base, tree), timeout_ms) {
         .Ok(obs) => if obs.exit is .Code(code) {
-            if code == 0u8 { .Ok(obs.stdout.clone()) } else { .Err("git cannot compare the accepted state here: ${aw_first_line(obs.stderr)}") }
+            if code == 0u8 { .Ok(aw_patch_files(obs.stdout)) } else { .Err("git cannot compare the accepted state here: ${aw_first_line(obs.stderr)}") }
         } else {
             .Err("git did not finish: ${aw_exit_text(obs.exit)}")
         },
@@ -604,7 +696,7 @@ priv fn aw_fetch_task(project_root: str, executable: str, task_id: str, timeout_
     } else {
         ""
     }
-    let diff: Option<Result<str, str>> = match report.result {
+    let diff: Option<Result<Vec<AwChgFile>, str>> = match report.result {
         .Ok(r) => match r.accepted {
             .Some((base, tree)) => .Some(aw_fetch_diff(project_root, base, tree, timeout_ms)),
             .None => .None,

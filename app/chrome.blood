@@ -213,8 +213,13 @@ priv enum BtMsg {
     AwTrustVendored,
     /// Open the sheet for one answer to the pending decision of the task in the Evidence view.
     AwAnswerOpen(AwAnswer),
-    /// Put the caret in the name (true) or the text field of the sheet.
-    AwAnswerField(bool),
+    /// Put the caret in this field of the sheet.
+    AwAnswerField(u64),
+    /// Open the sheet that moves the selected card to this one of the lanes the board allows.
+    AwCardMove(u64),
+    AwCardNew,
+    /// Open a tab with the coding agent, asked to work on the selected task.
+    AwStartAgent,
     AwAnswerSend,
     AwAnswerCancel,
     // The Changes panel (`changes_view.blood`).
@@ -231,6 +236,8 @@ priv enum BtMsg {
     ChgEdge(f32),
     /// Open the selected file in the editor at the line of this row; `u64.MAX` means the first visible change.
     ChgOpen(u64),
+    /// Show the accepted change of the task in the Evidence view, at this file.
+    ChgTask(u64),
 }
 
 /// Active `OSC 9;4` progress bar state retained per pane.

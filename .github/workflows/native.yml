@@ -150,7 +150,7 @@ jobs:
       - name: Render screenshots (headless, software Vulkan)
         run: |
           set -euo pipefail
-          for mode in terminal splits settings palette overview; do
+          for mode in terminal splits settings palette overview changes; do
             png="$OUT/screenshots/demo-$mode.png"
             "$APP_BIN" --demo --headless-mode "$mode" --screenshot "$png"
             # PNG signature and a plausible size. Pixels differ between font and Mesa versions, so no golden image.

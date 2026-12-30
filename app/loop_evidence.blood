@@ -249,42 +249,30 @@ priv fn aw_ev_learning(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
     }
 }
 
-/// How much of a diff is drawn; git shows the rest.
-priv const AW_DIFF_MAX_LINES: u64 = 400u64
-
-priv fn aw_ev_diff(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport, diff: Result<str, str>, width: f32) {
+/// The files of the accepted change. A click shows the patch in the Changes panel, beside the decision.
+priv fn aw_ev_diff(mut v: ui.View<BtMsg>, pal: ChPalette, diff: Result<Vec<AwChgFile>, str>, width: f32) {
     v.col("diff", aw_ev_card(mut v, pal)) { mut v =>
         aw_section(mut v, pal, "head", "Accepted change", "git diff")
         match diff {
             .Err(why) => aw_lines(mut v, "failed", why, aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)),
-            .Ok(text) => {
-                let lines = text.split("\n")
-                let total: u64 = if lines.len() > 0u64 && lines[lines.len() - 1u64].is_empty() { lines.len() - 1u64 } else { lines.len() }
-                let shown: u64 = if total > AW_DIFF_MAX_LINES { AW_DIFF_MAX_LINES } else { total }
-                let columns: u64 = std.f32.max(20.0, (width - 30.0) / 6.7).to_u64()
-                if total == 0u64 { v.text("none", "The accepted state equals its base commit.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)) }
-                v.col("lines", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
-                    for i in 0..shown {
-                        let line: str = lines[i].replace("\t", "    ")
-                        let ink: ui.Color = if line.starts_with("diff --git ") {
-                            ch_ink(pal)
-                        } else if line.starts_with("+") {
-                            aw_tone_ink(pal, .Ok)
-                        } else if line.starts_with("-") {
-                            aw_tone_ink(pal, .Blocked)
-                        } else if line.starts_with("@@") {
-                            aw_tone_ink(pal, .Attention)
-                        } else {
-                            ch_quiet(pal)
+            .Ok(files) => {
+                if files.is_empty() { v.text("none", "The accepted state equals its base commit.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)) }
+                v.col("files", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                    for i in 0..files.len() {
+                        let f = files[i]
+                        v.row_ix(i, ui.Box {
+                            w: .Fill, h: .Fixed { pt: AW_CHG_FILE_H }, gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0),
+                            style: v.style(ui.Style { corners: .Squircle, radius: 5.0, ..press_fills(pal, card_fill(pal), .Idle) }),
+                        }) { mut v =>
+                            v.on_click(.ChgTask(i))
+                            v.describe_label("Show the change of ${aw_line(f.path)}, ${f.added} added, ${f.removed} removed")
+                            v.text_box("s", f.status, .Fixed { pt: 12.0 }, .Hug, ch_text_style(mut v, aw_chg_status_ink(pal, f.status), 11.0, ui.FACE_MONO))
+                            aw_draw_path(mut v, pal, f.path, width - 150.0, ui.FACE_REGULAR)
+                            aw_draw_counts(mut v, pal, f.added, f.removed)
                         }
-                        v.text("l${i}", if line.is_empty() { " " } else { ch_truncate_utf8(aw_line(line), columns) }, ch_text_style(mut v, ink, 11.0, ui.FACE_MONO))
                     }
                 }
-                if total > shown {
-                    if r.accepted is .Some((base, tree)) {
-                        aw_lines(mut v, "more", "${total - shown} more lines: git diff ${base[0u64..12u64]} ${tree[0u64..12u64]}", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
-                    }
-                }
+                if !files.is_empty() { draw_small_button(mut v, pal, "Review the change", "Show the accepted change in the Changes panel", .ChgTask(0u64)) }
             },
         }
     }
@@ -311,7 +299,13 @@ priv fn aw_ev_decision(mut v: ui.View<BtMsg>, pal: ChPalette, data: AwTaskData) 
     match data.status.result {
         .Err(f) => aw_failure_block(mut v, pal, "status_failed", AW_SRC_TASK, data.status.exit, data.status.stderr, f),
         .Ok(status) => if status.decision is .Some(decision) {
-            v.col("decision", aw_banner_box(mut v, pal, .Attention)) { mut v =>
+            v.col("decision", ui.Box {
+                w: .Fill, gap: 10.0, pad: ui.Insets { left: 14.0, top: 6.0, right: 14.0, bottom: 14.0 },
+                style: v.style(ui.Style {
+                    bg: .Some(card_fill(pal)), corners: .Squircle, radius: 10.0, clip_children: true,
+                    border: .Some(aw_tone_ink(pal, .Attention).with_alpha(0.55)), border_w: 1.0,
+                }),
+            }) { mut v =>
                 aw_ev_findings(mut v, pal, status.review_findings)
                 aw_detail_decision(mut v, pal, decision, .Some((status.clone(), data.task_id.clone())))
             }
@@ -334,6 +328,8 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
             if data.report.result is .Ok(r) {
                 v.text("pipeline", "pipeline ${aw_line(r.pipeline)}", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
             }
+            v.space()
+            draw_small_button(mut v, pal, "Start agent", "Open a tab with a coding agent that works on this task", .AwStartAgent)
         }
         match data.report.result {
             .Err(f) => {
@@ -344,6 +340,7 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
                 if !r.goal.is_empty() { v.text("goal", aw_line(r.goal), aw_para(mut v, ch_ink(pal), 14.0, ui.FACE_SEMIBOLD)) }
                 aw_ev_graph(mut v, pal, aw_ev_nodes(r), inner)
                 aw_ev_decision(mut v, pal, data)
+                if data.diff is .Some(diff) { aw_ev_diff(mut v, pal, diff, inner) }
                 if inner >= AW_EV_TWO_COLS_W {
                     let col_w: f32 = (inner - 12.0) / 2.0
                     v.row("cols", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
@@ -366,7 +363,6 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
                     aw_ev_learning(mut v, pal, r)
                     aw_ev_sessions(m, mut v, pal)
                 }
-                if data.diff is .Some(diff) { aw_ev_diff(mut v, pal, r, diff, inner) }
             },
         }
     }
@@ -390,8 +386,9 @@ priv fn aw_ev_task_list(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, mut v: 
                             let id: str = wf.groups[g].tasks[t].task_id.clone()
                             let on: bool = m.loop_selected == .Some(id.clone())
                             let base: ui.Color = ch_bg(pal, 1.0)
+                            let title: str = aw_card_title(snap, id)
                             v.row("t${g}_${t}", ui.Box {
-                                w: .Fill, h: .Fixed { pt: 28.0 }, gap: 7.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0),
+                                w: .Fill, h: .Fixed { pt: if title.is_empty() { 28.0 } else { 42.0 } }, gap: 7.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0),
                                 style: v.style(ui.Style {
                                     corners: .Squircle, radius: 7.0, clip_children: true,
                                     bg: .Some(if on { filled(pal, base, FILL_ON) } else { base }),
@@ -404,7 +401,11 @@ priv fn aw_ev_task_list(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, mut v: 
                                 v.describe(ch_selection(on), "")
                                 ch_dot(mut v, "dot", 7.0, aw_tone_ink(pal, aw_group_tone(wf.groups[g].key)))
                                 v.decorative()
-                                v.text("id", aw_fit(mut v, id, 11.5, ui.FACE_MONO, AW_EV_LIST_W - 56.0), ch_text_style(mut v, ch_ink(pal), 11.5, ui.FACE_MONO))
+                                v.col("words", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                                    let room: f32 = AW_EV_LIST_W - 56.0
+                                    if !title.is_empty() { v.text("title", aw_fit(mut v, title, 12.0, ui.FACE_MEDIUM, room), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM)) }
+                                    v.text("id", aw_fit(mut v, id, 11.0, ui.FACE_MONO, room), ch_text_style(mut v, if title.is_empty() { ch_ink(pal) } else { ch_muted(pal) }, 11.0, ui.FACE_MONO))
+                                }
                             }
                         }
                     }
@@ -445,6 +446,11 @@ priv fn aw_draw_evidence(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: u
 /// What the answer is bound to, as the person sees it before confirming.
 priv fn aw_answer_binding(form: AwAnswerForm) -> str {
     match form.answer {
+        .MoveCard => match form.card {
+            .Some(card) => "Card revision ${aw_line(card.revision)}",
+            .None => "",
+        },
+        .NewCard => "",
         .Approve | .RequestChanges | .Reject => {
             let out: str = match form.bound.revision {
                 .Some(rev) => "Contract revision ${rev}",
@@ -492,13 +498,14 @@ priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                     v.scroll("body", ui.Box {
                         gap: 9.0, max_h: body_h, pad: ui.Insets { left: 20.0, top: 20.0, right: 20.0, bottom: 0.0 },
                     }) { mut v =>
-                        v.text("heading", "${aw_line(form.label)} · ${aw_line(form.task_id)}", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
-                        aw_lines(mut v, "question", form.question, aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_REGULAR))
+                        v.text("heading", if form.task_id.is_empty() { aw_line(form.label) } else { "${aw_line(form.label)} · ${aw_line(form.task_id)}" }, aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+                        if !form.question.is_empty() { aw_lines(mut v, "question", form.question, aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_REGULAR)) }
                         aw_lines(mut v, "effect", form.effect, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
-                        aw_lines(mut v, "binding", aw_answer_binding(form), aw_para(mut v, ch_muted(pal), 10.5, ui.FACE_MONO))
-                        let label: str = aw_answer_text_label(form.answer)
-                        if !label.is_empty() { aw_answer_field(mut v, pal, "text", label, form.text, !form.on_actor, .AwAnswerField(false)) }
-                        aw_answer_field(mut v, pal, "actor", "Decided by", form.actor, form.on_actor, .AwAnswerField(true))
+                        let binding: str = aw_answer_binding(form)
+                        if !binding.is_empty() { aw_lines(mut v, "binding", binding, aw_para(mut v, ch_muted(pal), 10.5, ui.FACE_MONO)) }
+                        for i in 0..form.fields.len() {
+                            aw_answer_field(mut v, pal, "field${i}", form.fields[i].label, form.fields[i].value, form.at == i, .AwAnswerField(i))
+                        }
                         if form.sending {
                             v.text("sending", "Waiting for agent-loop…", aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
                             v.describe_live_polite()

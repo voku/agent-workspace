@@ -2,8 +2,8 @@ namespace agent_workspace
 
 // Left overview panel: what the owner JSON already says needs a human, what the agent can continue, blocked
 // tasks, sessions nested on those tasks, and cards the board listed in READY. Drawing reads the snapshot
-// only. A click selects the card or task id and opens the existing Board or Workflow detail; nothing here
-// runs a next action or decides which choice a human should take.
+// only. A click selects the card or task id and opens it: a pending decision in the Evidence view, anything else
+// in the Board or Workflow view. Nothing here runs a next action or decides which choice a human should take.
 
 priv const AW_OVERVIEW_W: f32 = 280.0
 /// Smallest main area kept beside a docked panel. Below this the panel overlays instead of shrinking.
@@ -56,36 +56,26 @@ priv fn aw_overview_hit(m: BtWinModel, px: f32, py: f32) -> bool {
     py >= bar_h && px >= 0.0 && px < panel_w
 }
 
-priv fn aw_overview_task_item(task: AwTask) -> AwOverviewItem {
-    let title: str = match task.board {
-        .Some(board) => if board.card_id.is_empty() { task.task_id.clone() } else { board.card_id.clone() },
-        .None => task.task_id.clone(),
-    }
+priv fn aw_overview_task_item(task: AwTask, title: str) -> AwOverviewItem {
     // What a person is asked says more than the state, which is "incomplete" for every open task.
     let detail: str = match task.human_decision {
         .Some(d) => match task.contract_revision {
             .Some(rev) => "${d.kind.replace("_", " ")} · revision ${rev}",
             .None => d.kind.replace("_", " "),
         },
-        .None => match task.state {
-            .Some(state) => state.clone(),
-            .None => match task.next_action {
-                .Some(action) => action.clone(),
-                .None => "",
-            },
-        },
+        .None => aw_task_facts(task),
     }
-    AwOverviewItem { kind: .Task, id: task.task_id.clone(), title, detail }
+    AwOverviewItem { kind: .Task, id: task.task_id.clone(), title: title.clone(), detail }
 }
 
-priv fn aw_overview_group_items(wf: AwWorkflow, key: str) -> Vec<AwOverviewItem> {
+priv fn aw_overview_group_items(snap: AwSnapshot, wf: AwWorkflow, key: str) -> Vec<AwOverviewItem> {
     let items: Vec<AwOverviewItem> = []
     let g: u64 = 0u64
     while g < wf.groups.len() {
         if wf.groups[g].key == key {
             let t: u64 = 0u64
             while t < wf.groups[g].tasks.len() {
-                items.push(aw_overview_task_item(wf.groups[g].tasks[t]))
+                items.push(aw_overview_task_item(wf.groups[g].tasks[t], aw_card_title(snap, wf.groups[g].tasks[t].task_id)))
                 t += 1u64
             }
         }
@@ -162,13 +152,21 @@ priv fn aw_overview_sections(snap: AwSnapshot) -> Vec<AwOverviewSection> {
     let wf_known: bool = snap.workflow.result is .Ok(_)
     let cards_known: bool = snap.cards.result is .Ok(_)
     if snap.workflow.result is .Ok(wf) {
-        needs = aw_overview_group_items(wf, "human_decision")
-        blocked = aw_overview_group_items(wf, "blocked")
-        runnable = aw_overview_group_items(wf, "runnable_or_repairable")
+        needs = aw_overview_group_items(snap, wf, "human_decision")
+        blocked = aw_overview_group_items(snap, wf, "blocked")
+        runnable = aw_overview_group_items(snap, wf, "runnable_or_repairable")
         sessions = aw_overview_session_items(wf)
     }
     if snap.cards.result is .Ok(list) {
-        ready = aw_overview_ready_items(list)
+        // A card that agent-loop reports as a task is in one of the sections above already.
+        let all: Vec<AwOverviewItem> = aw_overview_ready_items(list)
+        for i in 0..all.len() {
+            let listed: bool = match snap.workflow.result {
+                .Ok(wf) => aw_task_ref(wf, all[i].id) is .Some(_),
+                .Err(_) => false,
+            }
+            if !listed { ready.push(all[i].clone()) }
+        }
     }
     [
         AwOverviewSection { key: "needs", label: "Needs you", items: needs, known: wf_known },
@@ -209,14 +207,10 @@ priv fn aw_overview_row(
     v.col_ix(index, ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets.xy(10.0, 8.0), style: st }) { mut v =>
         if aw_overview_item_msg(m, item) is .Some(msg) { v.on_click(msg) }
         v.describe(ch_selection(selected), "")
-        v.text("id", aw_fit(mut v, item.id, 11.5, ui.FACE_MONO, text_w), ch_text_style(mut v, ch_ink(pal), 11.5, ui.FACE_MONO))
-        if item.kind is .Session {
-            v.text("sid", aw_fit(mut v, item.title, 11.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_REGULAR))
-        } else if !item.title.is_empty() && item.title != item.id {
-            v.text("title", aw_fit(mut v, item.title, 12.0, ui.FACE_MEDIUM, text_w), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
-        }
-        if !item.detail.is_empty() {
-            v.text("detail", aw_fit(mut v, item.detail, 11.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+        v.text("title", aw_fit(mut v, if item.title.is_empty() { item.id.clone() } else { item.title.clone() }, 12.0, ui.FACE_MEDIUM, text_w), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
+        let line: str = if item.title.is_empty() { item.detail.clone() } else if item.detail.is_empty() { item.id.clone() } else { "${item.id} · ${item.detail}" }
+        if !line.is_empty() {
+            v.text("detail", aw_fit(mut v, line, 11.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
         }
     }
 }
@@ -236,7 +230,7 @@ priv fn aw_overview_section(
             v.text("count", if section.known { "${section.items.len()}" } else { "–" }, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
         }
         if section.items.is_empty() {
-            v.text("empty", if section.known { "None reported" } else { "Not known" }, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+            v.text("empty", "Not known", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
         }
         let i: u64 = 0u64
         while i < section.items.len() {
@@ -259,8 +253,6 @@ priv fn aw_draw_overview(m: BtWinModel, pal: ChPalette, panel_w: f32, h: f32, mu
             }) { mut v =>
                 v.text("title", "Overview", ch_text_style(mut v, ch_ink(pal), 13.0, ui.FACE_SEMIBOLD))
                 v.describe_heading()
-                v.space()
-                v.text("ro", "read-only", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
             }
             ch_hairline_h(mut v, "head_line", pal, 0.9)
             v.scroll("body", ui.Box {
@@ -281,11 +273,16 @@ priv fn aw_draw_overview(m: BtWinModel, pal: ChPalette, panel_w: f32, h: f32, mu
                         }
                         let sections: Vec<AwOverviewSection> = aw_overview_sections(snap)
                         let i: u64 = 0u64
+                        let drawn: u64 = 0u64
                         while i < sections.len() {
-                            aw_overview_section(mut v, pal, m, sections[i], width)
+                            // An empty section says nothing; one that could not be read does.
+                            if !sections[i].known || !sections[i].items.is_empty() {
+                                aw_overview_section(mut v, pal, m, sections[i], width)
+                                drawn += 1u64
+                            }
                             i += 1u64
                         }
-                        v.text("note", AW_READ_ONLY_NOTE, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                        if drawn == 0u64 { v.text("quiet", "Nothing is open. A new card starts on the Board.", aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR)) }
                     },
                 }
             }

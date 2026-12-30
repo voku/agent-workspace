@@ -130,7 +130,8 @@ test "aw view: the board has one column per lane in owner order, each with its c
     assert node_text_equals(scene, awv_card(1u64, 1u64).child("status"), "Selected")
     assert node_text_equals(scene, awv_card(1u64, 1u64).child("group").child("t"), "Needs you")
     assert node_text_equals(scene, awv_card(2u64, 2u64).child("group").child("t"), "Blocked")
-    assert scene.rect_of(awv_card(0u64, 0u64).child("group")) is .Some(_)
+    // "Agent can continue" holds for most cards and is left out here.
+    assert scene.rect_of(awv_card(0u64, 0u64).child("group")) is .None
     assert scene.rect_of(awv_card(0u64, 0u64).child("top").child("prio")) is .None
 
     let spoken = awv_board_spoken(m)
@@ -145,10 +146,6 @@ test "aw view: the board has one column per lane in owner order, each with its c
     assert spoken.contains("board as of 2026-12-28T23:02:04+00:00")
     assert spoken.contains("fetched 13 s ago")
     assert !spoken.contains("refreshing")
-    // The fixed test metrics are wider than real fonts, so the longest group label is checked with more room.
-    let roomy = awv_model(1400.0, 800.0)
-    aw_set_snapshot(mut roomy, .Some(awv_demo()))
-    assert awv_board_spoken(roomy).contains("Agent can continue")
 }
 
 test "aw view: cards keep the owner's order inside a lane and a lane outside the summary trails with its own name" {
@@ -188,31 +185,33 @@ test "aw view: the workflow lists the owner's groups in Agent Loop's declared or
     let shell = ui.Window.headless(.Dark)
     let _ = scene.step_with(m, mut shell, ui.OutlineText {}, awv_draw_workflow)
 
-    let labels: [str; 5] = ["Needs you", "Agent can continue", "Blocked", "Completed", "Unknown"]
-    let counts: [str; 5] = ["2", "2", "1", "0", "0"]
+    // The two groups without a task are left out.
+    let labels: [str; 3] = ["Needs you", "Agent can continue", "Blocked"]
+    let counts: [str; 3] = ["2", "2", "1"]
     let last_y: f32 = -1.0
-    for g in 0u64..5u64 {
+    assert scene.rect_of(awv_group(3u64)) is .None && scene.rect_of(awv_group(4u64)) is .None
+    for g in 0u64..3u64 {
         assert node_text_equals(scene, awv_group(g).child("head").child("name"), labels[g])
         assert node_text_equals(scene, awv_group(g).child("head").child("count"), counts[g])
         let .Some(r) = scene.rect_of(awv_group(g)) else { assert false; return }
         assert r.y > last_y
         last_y = r.y
     }
-    assert node_text_equals(scene, awv_group(2u64).index(0u64).child("top").child("id"), "DEMO-3")
+    assert node_text_equals(scene, awv_group(2u64).index(0u64).child("top").child("title"), "Add bye.txt")
     assert node_text_equals(scene, awv_group(2u64).index(0u64).child("top").child("state").child("t"), "blocked")
-    assert node_text_equals(scene, awv_group(0u64).index(0u64).child("top").child("id"), "DEMO-2")
-    assert node_text_equals(scene, awv_group(0u64).index(1u64).child("top").child("id"), "DEMO-4")
-    assert node_text_equals(scene, awv_group(0u64).index(0u64).child("facts"), "run task:DEMO-2:planned · revision 1 · card READY")
+    assert node_text_equals(scene, awv_group(0u64).index(0u64).child("top").child("title"), "Add hello.txt")
+    assert node_text_equals(scene, awv_group(0u64).index(0u64).child("top").child("state").child("t"), "contract approval")
+    assert node_text_equals(scene, awv_group(0u64).index(0u64).child("facts"), "DEMO-2 · READY · Contract revision 1")
+    assert node_text_equals(scene, awv_group(0u64).index(1u64).child("facts"), "DEMO-4 · VERIFY · no Contract")
     assert scene.rect_of(awv_group(3u64).index(0u64)) is .None
 
     let spoken = awv_workflow_spoken(m)
     assert spoken.contains("5 tasks")
-    assert spoken.contains("next [host_work]: repair the agent-loop artifact this task depends on")
+    assert spoken.contains("Next: repair the agent-loop artifact this task depends on")
     assert spoken.contains("blocker · Default Kanban card DEMO-3 is in DOING")
     assert spoken.contains("claim codex since 2026-12-28T23:02:04+00:00")
     assert spoken.contains("observed 2026-12-28T23:02:06+00:00")
-    // A pending decision shows the kind and its hint, never the command of one of its choices.
-    assert spoken.contains("next [decision_required]: A human decision is required before this can run.")
+    // A pending decision shows its type, never the command of one of its choices.
     assert !spoken.contains("workflow approve")
 }
 
@@ -226,9 +225,11 @@ test "aw view: group keys, states and action kinds this app does not know are sh
     let flow = awv_workflow_spoken(m)
     assert flow.contains("on_hold_by_owner")
     assert flow.contains("Quarantined")
-    assert flow.contains("next [ritual]: repair the agent-loop artifact")
+    assert flow.contains("Next: repair the agent-loop artifact")
     assert !flow.contains("Agent can continue")
     assert awv_board_spoken(m).contains("on_hold_by_owner")
+    m.loop_selected = .Some("DEMO-3")
+    assert awv_board_spoken(m).contains("ritual")
     assert aw_tone("Quarantined") == .Neutral
     assert aw_group_tone("on_hold_by_owner") == .Neutral
 }
@@ -292,8 +293,7 @@ test "aw view: no project, not fetched, refreshing and an empty board are each s
     assert empty.contains("No cards")
     assert !empty.contains("no workflow projection")
     let flow = awv_workflow_spoken(m)
-    assert flow.contains("0 tasks")
-    assert flow.contains("Needs you")
+    assert flow.contains("0 tasks") && flow.contains("agent-loop reported no tasks.")
 }
 
 test "aw view: each kind of failed source shows its kind, its exit and the owner's words" {
@@ -358,7 +358,7 @@ test "aw view: the detail panel of a human decision shows the brief and the choi
         assert spoken.contains(decision.choices[i].effect)
     }
     assert spoken.contains("agent-loop · contract_approval")
-    assert spoken.contains(AW_READ_ONLY_NOTE)
+    assert spoken.contains("Open this task in the Evidence view")
     assert spoken.contains("A human decision is required before this can run.")
     assert !spoken.contains("workflow approve")
     assert !spoken.contains("--contract-sha256")
@@ -384,6 +384,24 @@ test "aw view: the detail panel of a human decision shows the brief and the choi
     assert !flow.contains("workflow approve")
 }
 
+test "aw view: a brief is drawn by field, once, and whole or as the owner's lines" {
+    let blocks: str = "\"blocks\": [[{\"kind\": \"field\", \"label\": \"Decision\", \"literal\": false, \"values\": [\"Approve it?\"]}, {\"kind\": \"field\", \"label\": \"May change\", \"literal\": true, \"values\": [\"a.txt\", \"b.txt\"]}], [{\"kind\": \"text\", \"label\": null, \"literal\": false, \"values\": [\"It is not final.\"]}, {\"kind\": \"proof\", \"label\": \"Proof\", \"literal\": false, \"values\": [\"passed\", \"missing\"]}, {\"kind\": \"field\", \"label\": \"Choices\", \"literal\": false, \"values\": [\"Approve · Reject\"]}]], \"lines\": ["
+    let text: str = awfx_approval_workflow().replace("\"lines\": [", blocks)
+    let decision = awt_decision(awt_workflow(text)?, "DEMO-2")?
+    assert decision.fields.len() == 5u64 && decision.fields[2].gap && !decision.fields[1].gap && decision.fields[1].literal
+    let m = awv_model(1200.0, 1400.0)
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), text)))
+    m.loop_selected = .Some("DEMO-2")
+    let spoken = awv_board_spoken(m)
+    for want in ["Approve it?", "May change", "a.txt", "b.txt", "It is not final.", "validation passed · review missing"] {
+        std.test.assert_msg(spoken.contains(want), "not shown: ${want}")
+    }
+    assert !spoken.contains("Approve · Reject") && !spoken.contains("Goal: Add hello.txt")
+
+    let odd = awt_decision(awt_workflow(text.replace("\"kind\": \"text\"", "\"kind\": \"table\""))?, "DEMO-2")?
+    assert odd.fields.is_empty() && !odd.lines.is_empty()
+}
+
 test "aw view: the detail panel shows blockers, disagreements, claim and next action of a blocked task" {
     let m = awv_demo_model()
     m.loop_selected = .Some("DEMO-3")
@@ -398,7 +416,7 @@ test "aw view: the detail panel shows blockers, disagreements, claim and next ac
     assert spoken.contains(AW_CLAIM_NOTE)
     assert spoken.contains("Demo Dev")
     assert spoken.contains("Farewell file")
-    assert !spoken.contains(AW_READ_ONLY_NOTE)
+    assert !spoken.contains("Open this task in the Evidence view")
 }
 
 test "aw view: a decision this app cannot read is announced, not shown in part" {
@@ -413,7 +431,7 @@ test "aw view: a decision this app cannot read is announced, not shown in part" 
     assert spoken.contains("9.0")
     assert !spoken.contains("Decision: Approve Contract DEMO-2 revision 1?")
     assert !spoken.contains("Approve and continue autonomously")
-    assert spoken.contains(AW_READ_ONLY_NOTE)
+    assert spoken.contains("Open this task in the Evidence view")
 }
 
 test "aw view: clicking a card, a task, Close and Refresh emits the message, and the message updates the model" {

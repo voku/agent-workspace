@@ -337,10 +337,13 @@ priv fn aw_draw_chg_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.Vi
             ch_bar_button(mut v, "close", pal, "xmark", "Close the Changes panel", .ChgToggle, 24.0, 12.0, face, ch_quiet(pal))
         }
         v.row("scope", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 10.0, align: .Center }) { mut v =>
-            draw_segments(mut v, "seg", pal, [
+            let scopes: Vec<SegOption> = [
                 SegOption { label: "Uncommitted", selected: m.chg.scope == .Uncommitted, msg: .ChgScope(.Uncommitted) },
                 SegOption { label: "Branch", selected: m.chg.scope == .Branch, msg: .ChgScope(.Branch) },
-            ])
+            ]
+            // Only there while the panel shows a task's change; the Evidence view opens it.
+            if m.chg.scope is .Task { scopes.push(SegOption { label: "Accepted", selected: true, msg: .ChgScope(.Task) }) }
+            draw_segments(mut v, "seg", pal, scopes)
             if m.chg.data is .Some(d) {
                 let added: u64 = 0u64
                 let removed: u64 = 0u64
@@ -370,6 +373,8 @@ priv fn aw_draw_chg_empty(m: BtWinModel, pal: ChPalette, d: AwChanges, mut v: ui
             d.error.clone()
         } else if m.chg.scope is .Uncommitted {
             "Nothing changed since the last commit."
+        } else if m.chg.scope is .Task {
+            "The accepted state equals its base commit."
         } else {
             "This branch does not differ from ${aw_line(d.base)}."
         }

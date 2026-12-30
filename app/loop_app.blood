@@ -400,7 +400,7 @@ priv fn aw_apply_task(mut app: BtApp, task: AwTaskData, now_ns: u64) {
         }
         let settled: Option<str> = match app.wins[wi].model.loop_answer {
             .Some(form) => match task.status.result {
-                .Ok(status) => if form.task_id == task.task_id && !form.sending && !form.error.is_empty() && !aw_answer_still_open(form, status) {
+                .Ok(status) => if (form.card is .None) && form.task_id == task.task_id && !form.sending && !form.error.is_empty() && !aw_answer_still_open(form, status) {
                     .Some(form.error.clone())
                 } else {
                     .None
@@ -432,12 +432,15 @@ priv fn aw_apply_answer(mut app: BtApp, done: AwAnswerDone, now_ns: u64) {
     }
     let _ = aw_request_refresh(mut app)
     let in_sheet: bool = false
+    let said: str = done.message.clone()
     if bt_find_win_idx(app.wins.view_of(), done.win_id) is .Some(wi) {
         let form: Option<AwAnswerForm> = std.mem.replace(mut app.wins[wi].model.loop_answer, .None)
         let open: bool = app.wins[wi].model.overlay is BtOverlay.Answer
         if move form is .Some(f) {
             if done.accepted {
-                app.aw.actor = f.actor.trim().clone()
+                let name: str = aw_form_name(f)
+                if !name.is_empty() { app.aw.actor = name }
+                said = aw_card_done(f) ?? said
                 if open { app.wins[wi].model.overlay = BtOverlay.None }
             } else if open {
                 f.sending = false
@@ -448,7 +451,7 @@ priv fn aw_apply_answer(mut app: BtApp, done: AwAnswerDone, now_ns: u64) {
         }
         app.wins[wi].model.dirty = true
     }
-    if !in_sheet { bt_set_toast(mut app, done.win_id, done.message, now_ns) }
+    if !in_sheet { bt_set_toast(mut app, done.win_id, said, now_ns) }
 }
 
 /// Takes finished task reads and answers from the worker.
@@ -560,6 +563,7 @@ priv fn aw_show_view(
     bt_clear_win_pointer_state(mut app.wins[wi])
     app.wins[wi].model.view = view
     app.wins[wi].model.loop_now_ns = now_ns
+    if (view is AwView.Evidence) && (app.wins[wi].model.loop_selected is .None) { aw_select_first_task(mut app.wins[wi].model) }
     app.wins[wi].ime_has_state = false
     app.wins[wi].model.dirty = true
     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
@@ -680,6 +684,123 @@ priv fn aw_open_answer(mut app: BtApp, win_id: u64, answer: AwAnswer) needs { ui
     app.wins[wi].model.dirty = true
 }
 
+/// Opens the sheet for a card command: `to` is one of the lanes the board allows, none makes a new card.
+priv fn aw_open_card_sheet(mut app: BtApp, win_id: u64, to: Option<u64>) needs { ui.WindowHost, std.sys.Process } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let form: AwAnswerForm = match to {
+        .None => aw_new_card_form(),
+        .Some(ix) => {
+            let .Some(snap) = app.wins[wi].model.loop_snap else { return }
+            let .Some(ci) = aw_selected_card(app.wins[wi].model, snap) else { return }
+            let card: AwCard = match snap.cards.result {
+                .Ok(list) => list.cards[ci].clone(),
+                .Err(_) => return,
+            }
+            let lanes: Vec<str> = aw_card_targets(snap, card.lane)
+            if ix >= lanes.len() { return }
+            let name: str = app.aw.actor.clone()
+            if name.is_empty() {
+                name = match aw_run_read("git", snap.project_root, ["config", "--get", "user.name"], 2_000u64) {
+                    .Ok(obs) => aw_line(obs.stdout.trim()),
+                    .Err(_) => "",
+                }
+            }
+            aw_move_form(card, lanes[ix], name)
+        },
+    }
+    bt_clear_win_pointer_state(mut app.wins[wi])
+    app.wins[wi].model.loop_answer = .Some(move form)
+    app.wins[wi].model.overlay = BtOverlay.Answer
+    app.wins[wi].model.dirty = true
+}
+
+// --- the coding agent --------------------------------------------------------------------------------------------
+
+/// Agents looked for on PATH when the configuration names none.
+priv const AW_AGENTS: [str; 5] = ["claude", "codex", "opencode", "gemini", "copilot"]
+
+priv fn aw_on_path(name: str, path_var: str) -> bool needs { std.sys.Fs } {
+    let dirs = path_var.split(":")
+    for i in 0..dirs.len() {
+        if dirs[i].starts_with("/") && aw_is_file(std.path.join(dirs[i], name)) { return true }
+    }
+    false
+}
+
+/// An id that says what it is, and nothing else, inside a sentence for an agent.
+priv fn aw_is_plain_id(id: str) -> bool {
+    if id.is_empty() || id.len() > 100u64 || id.byte(0u64) == '-' { return false }
+    for i in 0..id.len() {
+        let b: u8 = id.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '-' || b == '_' || b == '.') { return false }
+    }
+    true
+}
+
+/// What the agent is asked. It names the owner's entry point, not a next action: agent-loop tells the agent what
+/// to do, and every decision stays with the person.
+priv fn aw_agent_prompt(task_id: str, executable: str) -> str {
+    "Work on Agent Loop task ${task_id}. Run `${executable} enter ${task_id} --format=json` and follow the next action it returns, until a human decision is required or the task is complete. Never decide for me: I answer decisions in agent-workspace. If the task has no Contract yet, plan one from its card first."
+}
+
+/// The agent's command line with its opening prompt. Most take it as their first argument.
+priv fn aw_agent_words(agent: str, prompt: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let parts = agent.trim().split(" ")
+    for i in 0..parts.len() { if !parts[i].trim().is_empty() { words.push(parts[i].trim().clone()) } }
+    if words.is_empty() { return words }
+    match aw_base_name(words[0]) {
+        "gemini" | "copilot" => words.push("-i"),
+        "opencode" => words.push("--prompt"),
+        _ => {},
+    }
+    words.push(prompt.clone())
+    words
+}
+
+/// Opens a tab in the project with the coding agent on the selected task. The agent asks for its own permissions
+/// there; when it ends, a shell stays so that its last words can be read.
+priv fn aw_start_agent(
+    mut app: BtApp,
+    win_id: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(root) = app.aw.project.clone() else { return }
+    let .Some(id) = app.wins[wi].model.loop_selected.clone() else { return }
+    if !aw_is_plain_id(id) {
+        bt_set_toast(mut app, win_id, "This task id cannot be handed to an agent.", now_ns)
+        return
+    }
+    let title: str = match app.wins[wi].model.loop_snap {
+        .Some(snap) => ch_truncate_utf8(aw_line(aw_card_title(snap, id)), 40u64),
+        .None => "",
+    }
+    if title.is_empty() { title = id.clone() }
+    let agent: str = app.cfg.agent.trim().clone()
+    if agent.is_empty() {
+        let path_var: str = std.sys.Env.var("PATH") ?? ""
+        for i in 0..AW_AGENTS.len() {
+            if agent.is_empty() && aw_on_path(AW_AGENTS[i], path_var) { agent = AW_AGENTS[i].clone() }
+        }
+    }
+    if agent.is_empty() {
+        bt_set_toast(mut app, win_id, "No coding agent was found. Set `agent` in the configuration.", now_ns)
+        return
+    }
+    let trusted: bool = awtr_is_trusted(app.aw.trusted_roots.view_of(), root)
+    let executable: str = aw_resolve_executable(app.cfg.agent_loop_bin, root, trusted)
+    let command: str = "${aw_shell_words(aw_agent_words(agent, aw_agent_prompt(id, executable)))}; exec \"$${SHELL:-/bin/sh}\""
+    aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns)
+    if bt_open_tab(mut app, win_id, root, command, mux, now_ns) {
+        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(twi) {
+            let active: u64 = app.wins[twi].model.ws.active
+            let _ = ly_rename_tab(mut app.wins[twi].model.ws, active, .Some(title))
+        }
+    }
+}
+
 /// Closes the sheet without sending. While agent-loop is at work there is nothing left to cancel.
 priv fn aw_cancel_answer(mut win: BtWin) {
     if win.model.loop_answer is .Some(f) {
@@ -701,9 +822,7 @@ priv fn aw_send_from_sheet(mut app: BtApp, win_id: u64) needs { std.sys.Fs } {
         if form.error.is_empty() && !(app.aw.worker is AwWorker.Running) { form.error = AW_ANSWER_OFF.clone() }
         if form.error.is_empty() {
             if app.aw.project is .Some(root) {
-                let actor: str = form.actor.trim().clone()
-                let text: str = form.text.trim().clone()
-                match aw_answer_args(form.task_id, form.bound, form.answer, actor, text) {
+                match aw_form_args(form) {
                     .Some(args) => {
                         let trusted: bool = awtr_is_trusted(app.aw.trusted_roots.view_of(), root)
                         app.aw.answers.push(AwAnswerReq {
@@ -751,7 +870,7 @@ priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) need
     if ev.a == ui.engine.HOST_KEY_BACKSPACE {
         aw_answer_backspace(mut form)
     } else if ev.a == ui.engine.HOST_KEY_TAB || ev.a == ui.engine.HOST_KEY_ENTER {
-        if !aw_answer_text_label(form.answer).is_empty() { form.on_actor = !form.on_actor }
+        aw_answer_next(mut form)
     }
     app.wins[wi].model.loop_answer = .Some(move form)
     app.wins[wi].model.dirty = true
@@ -764,7 +883,7 @@ priv fn aw_handle_view_msg(
     msg: BtMsg,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Fs, std.Log } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     if msg is .SetView(view) {
         aw_show_view(mut app, win_id, view, mux, now_ns)
         return
@@ -783,6 +902,18 @@ priv fn aw_handle_view_msg(
             aw_cancel_answer(mut app.wins[wi])
             return
         },
+        .AwCardMove(ix) => {
+            aw_open_card_sheet(mut app, win_id, .Some(ix))
+            return
+        },
+        .AwCardNew => {
+            aw_open_card_sheet(mut app, win_id, .None)
+            return
+        },
+        .AwStartAgent => {
+            aw_start_agent(mut app, win_id, mux, now_ns)
+            return
+        },
         _ => {},
     }
     aw_apply_msg(mut app.wins[wi].model, msg)
@@ -792,6 +923,9 @@ priv fn aw_handle_view_msg(
     if msg is .AwSelectTask(_) {
         if app.wins[wi].model.view is AwView.Evidence {
             let _ = aw_request_refresh(mut app)
+        } else if !(app.wins[wi].model.view is AwView.Workflow) && aw_selected_has_decision(app.wins[wi].model) {
+            // Picked in the overview: the person wants to answer it, and that happens in the Evidence view.
+            aw_show_view(mut app, win_id, AwView.Evidence, mux, now_ns)
         } else {
             aw_show_view(mut app, win_id, AwView.Workflow, mux, now_ns)
         }

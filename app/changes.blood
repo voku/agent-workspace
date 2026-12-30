@@ -11,6 +11,8 @@ priv enum AwChgScope {
     Uncommitted,
     /// The commit where this branch left the default branch.
     Branch,
+    /// Nothing in the working tree: the change agent-loop accepted for one task, as the Evidence view read it.
+    Task,
 }
 
 @derive(Copy, Eq, Show)
@@ -162,7 +164,7 @@ priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std
         .Err(why) => return aw_no_changes(root, branch, base, why),
     }
     let untracked: Vec<str> = match aw_git(root, aw_git_args(["ls-files", "--others", "--exclude-standard", "-z"]), timeout_ms) {
-        .Ok(text) => aw_nul_list(text),
+        .Ok(text) => aw_records_last(aw_nul_list(text)),
         .Err(_) => [],
     }
     let new_patches: str = ""
@@ -194,7 +196,20 @@ priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std
         files.push(move f)
     }
     for i in 0..unread.len() { files.push(unread[i].clone()) }
-    AwChanges { root, branch, base, files, error: "", digest }
+    let ordered: Vec<AwChgFile> = []
+    for i in 0..files.len() { if !files[i].path.starts_with(AW_RECORDS_DIR) { ordered.push(files[i].clone()) } }
+    for i in 0..files.len() { if files[i].path.starts_with(AW_RECORDS_DIR) { ordered.push(files[i].clone()) } }
+    AwChanges { root, branch, base, files: ordered, error: "", digest }
+}
+
+/// Agent Loop's own records are listed after the code, and are the first to be left unread.
+priv const AW_RECORDS_DIR: str = ".agent-loop/"
+
+priv fn aw_records_last(paths: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..paths.len() { if !paths[i].starts_with(AW_RECORDS_DIR) { out.push(paths[i].clone()) } }
+    for i in 0..paths.len() { if paths[i].starts_with(AW_RECORDS_DIR) { out.push(paths[i].clone()) } }
+    out
 }
 
 priv fn aw_strip_newline(text: str) -> str {

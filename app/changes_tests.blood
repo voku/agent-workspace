@@ -112,6 +112,12 @@ test "changes: a real checkout, its untracked files and its branch are read with
             assert c.files[3].path == "link" && c.files[3].rows[1].text == "/etc/hostname"
             assert awt_run("/bin/sh", ["-c", "cksum .git/index"], dir)?.stdout == before
 
+            // Agent Loop's records come after the code.
+            assert awt_ok(awt_run("/bin/sh", ["-c", "mkdir .agent-loop && echo x > .agent-loop/run.json && echo y > zz.txt"], dir)?)
+            let .Some(mixed) = aw_fetch_changes(req, 20_000u64) else { assert false; return }
+            assert mixed.files.len() == 6u64 && mixed.files[4].path == "zz.txt" && mixed.files[5].path == ".agent-loop/run.json"
+            assert awt_ok(awt_run("/bin/sh", ["-c", "rm -r .agent-loop zz.txt"], dir)?)
+
             // Nothing new since then: nothing is sent.
             let again = req.clone()
             again.known = c.digest

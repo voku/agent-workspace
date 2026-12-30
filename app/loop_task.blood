@@ -524,14 +524,12 @@ priv fn aw_answer_missing(form: AwAnswerForm) -> str {
     ""
 }
 
-/// Puts typed or pasted text at the caret. A field of one line takes a pasted text with all of its words, because
-/// the owner reports such a field on one line.
-priv fn aw_answer_type(mut form: AwAnswerForm, extra: str) {
-    if form.sending { return }
-    let at: u64 = form.at
-    let many: bool = form.fields[at].many_lines
+/// Puts typed or pasted text at the caret of a field. A field of one line takes a pasted text with all of its words,
+/// because the owner reports such a field on one line. Returns whether all of it fitted.
+priv fn aw_field_type(mut field: AwField, extra: str) -> bool {
+    let many: bool = field.many_lines
     let text: str = extra.replace("\r\n", "\n").replace("\r", "\n").replace("\t", if many { "    " } else { " " })
-    let value: str = form.fields[at].value.clone()
+    let value: str = field.value.clone()
     let most: u64 = if many { AW_TEXT_MAX_BYTES } else { AW_FIELD_MAX_BYTES }
     let room: u64 = if value.len() < most { most - value.len() } else { 0u64 }
     let clean: str = ""
@@ -540,10 +538,16 @@ priv fn aw_answer_type(mut form: AwAnswerForm, extra: str) {
         if i > 0u64 && clean.len() < room { clean.push(if many { "\n" } else { " " }) }
         clean.push(bt_sanitize_single_line(lines[i], room - clean.len()))
     }
-    let caret: u64 = aw_caret(form.fields[at])
-    form.fields[at].value = "${value[0u64..caret]}${clean}${value[caret..value.len()]}"
-    form.fields[at].caret = caret + clean.len()
-    form.error = if text.len() > room { "The text is too long; the rest was left out." } else { "" }
+    let caret: u64 = aw_caret(field)
+    field.value = "${value[0u64..caret]}${clean}${value[caret..value.len()]}"
+    field.caret = caret + clean.len()
+    text.len() <= room
+}
+
+priv fn aw_answer_type(mut form: AwAnswerForm, extra: str) {
+    if form.sending { return }
+    let fits: bool = aw_field_type(mut form.fields[form.at], extra)
+    form.error = if fits { "" } else { "The text is too long; the rest was left out." }
 }
 
 /// The next field, or the one before with `back`.
@@ -605,21 +609,46 @@ priv fn aw_caret_after(text: str, at: u64, step: AwCaretStep) -> u64 {
     }
 }
 
-priv fn aw_answer_caret(mut form: AwAnswerForm, step: AwCaretStep) {
-    let caret: u64 = aw_caret(form.fields[form.at])
-    form.fields[form.at].caret = aw_caret_after(form.fields[form.at].value, caret, step)
-}
-
 /// Deletes from the caret to where `step` would take it.
-priv fn aw_answer_delete(mut form: AwAnswerForm, step: AwCaretStep) {
-    if form.sending { return }
-    let value: str = form.fields[form.at].value.clone()
-    let caret: u64 = aw_caret(form.fields[form.at])
+priv fn aw_field_delete(mut field: AwField, step: AwCaretStep) {
+    let value: str = field.value.clone()
+    let caret: u64 = aw_caret(field)
     let other: u64 = aw_caret_after(value, caret, step)
     let (from, to): (u64, u64) = if other < caret { (other, caret) } else { (caret, other) }
-    form.fields[form.at].value = "${value[0u64..from]}${value[to..value.len()]}"
-    form.fields[form.at].caret = from
-    form.error = ""
+    field.value = "${value[0u64..from]}${value[to..value.len()]}"
+    field.caret = from
+}
+
+/// Where a key takes the caret. `far` steps over words.
+priv fn aw_key_step(key: i32, far: bool) -> Option<AwCaretStep> {
+    if key == ui.engine.HOST_KEY_LEFT {
+        .Some(if far { .WordLeft } else { .Left })
+    } else if key == ui.engine.HOST_KEY_RIGHT {
+        .Some(if far { .WordRight } else { .Right })
+    } else if key == ui.engine.HOST_KEY_UP {
+        .Some(.Up)
+    } else if key == ui.engine.HOST_KEY_DOWN {
+        .Some(.Down)
+    } else if key == ui.engine.HOST_KEY_HOME {
+        .Some(.LineStart)
+    } else if key == ui.engine.HOST_KEY_END {
+        .Some(.LineEnd)
+    } else {
+        .None
+    }
+}
+
+/// A key that deletes in a field or moves its caret. Returns whether the text changed.
+priv fn aw_field_key(mut field: AwField, key: i32, far: bool) -> bool {
+    let before: u64 = field.value.len()
+    if key == ui.engine.HOST_KEY_BACKSPACE {
+        aw_field_delete(mut field, if far { .WordLeft } else { .Left })
+    } else if key == ui.engine.HOST_KEY_DELETE {
+        aw_field_delete(mut field, if far { .WordRight } else { .Right })
+    } else if aw_key_step(key, far) is .Some(step) {
+        field.caret = aw_caret_after(field.value, aw_caret(field), step)
+    }
+    field.value.len() != before
 }
 
 // --- decoding ----------------------------------------------------------------------------------------------------

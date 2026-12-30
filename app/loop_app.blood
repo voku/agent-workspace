@@ -563,6 +563,7 @@ priv fn aw_show_view(
     if app.wins[wi].model.view == view { return }
     bt_clear_win_pointer_state(mut app.wins[wi])
     app.wins[wi].model.view = view
+    app.wins[wi].model.loop_filter.typing = false
     app.wins[wi].model.loop_now_ns = now_ns
     if (view is AwView.Evidence) && (app.wins[wi].model.loop_selected is .None) { aw_select_first_task(mut app.wins[wi].model) }
     app.wins[wi].ime_has_state = false
@@ -852,27 +853,8 @@ priv fn aw_answer_edit_key(mut form: AwAnswerForm, key: i32, far: bool, shift: b
         aw_answer_type(mut form, "\n")
     } else if key == ui.engine.HOST_KEY_TAB || key == ui.engine.HOST_KEY_ENTER {
         aw_answer_next(mut form, shift)
-    } else if key == ui.engine.HOST_KEY_BACKSPACE {
-        aw_answer_delete(mut form, if far { .WordLeft } else { .Left })
-    } else if key == ui.engine.HOST_KEY_DELETE {
-        aw_answer_delete(mut form, if far { .WordRight } else { .Right })
-    } else {
-        let step: Option<AwCaretStep> = if key == ui.engine.HOST_KEY_LEFT {
-            .Some(if far { .WordLeft } else { .Left })
-        } else if key == ui.engine.HOST_KEY_RIGHT {
-            .Some(if far { .WordRight } else { .Right })
-        } else if key == ui.engine.HOST_KEY_UP {
-            .Some(.Up)
-        } else if key == ui.engine.HOST_KEY_DOWN {
-            .Some(.Down)
-        } else if key == ui.engine.HOST_KEY_HOME {
-            .Some(.LineStart)
-        } else if key == ui.engine.HOST_KEY_END {
-            .Some(.LineEnd)
-        } else {
-            .None
-        }
-        if step is .Some(s) { aw_answer_caret(mut form, s) }
+    } else if !form.sending {
+        if aw_field_key(mut form.fields[form.at], key, far) { form.error = "" }
     }
 }
 
@@ -968,13 +950,43 @@ priv fn aw_handle_view_msg(
     }
 }
 
+/// Whether the view has a search field, and one that is drawn.
+priv fn aw_has_filter(m: BtWinModel) -> bool {
+    let .Some(snap) = m.loop_snap else { return false }
+    match m.view {
+        .Board => snap.cards.result is .Ok(_),
+        .Workflow => snap.workflow.result is .Ok(_),
+        _ => false,
+    }
+}
+
+/// What a pane action means over a view: Find goes to the search field, and Paste into it while it has the caret.
+priv fn aw_view_action(mut win: BtWin, action: BtAction) needs { ui.WindowHost } {
+    if !aw_has_filter(win.model) { return }
+    if action is .OpenFind {
+        aw_apply_msg(mut win.model, .AwFilterFocus)
+    } else if (action is .Paste) && win.model.loop_filter.typing {
+        if win.sh.clipboard_read() is .Some(clip) { aw_filter_type(mut win.model, clip) }
+    }
+}
+
+/// The character of a text event, or nothing for a chord or a control character.
+priv fn aw_typed(ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> str {
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, platform)
+    if mods.ctrl || mods.super_key || ev.b < 32i32 || ev.b == 127i32 || ev.b > 0x10FFFFi32 { return "" }
+    if (ev.b >= 0xD800i32 && ev.b <= 0xDFFFi32) || (ev.b >= 0xF700i32 && ev.b <= 0xF8FFi32) { return "" }
+    std.text.from_scalar(ev.b.to_u32())
+}
+
 /// Input while a view covers the terminal, after the keymap had its turn. Pointer and scroll go to the
-/// scene. Esc closes the detail panel, then returns to the terminal. Every other key ends here: the terminal
-/// pane behind the view must not receive what is typed over a board.
+/// scene. Esc closes the detail panel, then drops the filter, then returns to the terminal. `/` puts the caret in
+/// the search field. Every other key ends here: the terminal pane behind the view must not receive what is typed
+/// over a board.
 priv fn aw_handle_view_event(
     mut app: BtApp,
     win_id: u64,
     ev: ui.engine.HostEvent,
+    ime_text: str,
     mux: view BtMux,
     now_ns: u64,
 ) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
@@ -1004,12 +1016,19 @@ priv fn aw_handle_view_event(
         }
         return true
     }
+    if ev.kind == ui.engine.EV_KEY && app.wins[wi].model.loop_filter.typing {
+        let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+        aw_filter_key(mut app.wins[wi].model, ev.a, mods.ctrl || mods.alt)
+        return true
+    }
     if ev.kind == ui.engine.EV_KEY {
         if ev.a == ui.engine.HOST_KEY_ESCAPE {
             if (ev.mods & ui.engine.MOD_REPEAT) != 0u32 { return true }
             // The Evidence view is about the selected task and has no panel to close.
             if (app.wins[wi].model.loop_selected is .Some(_)) && !(app.wins[wi].model.view is AwView.Evidence) {
                 aw_handle_view_msg(mut app, win_id, BtMsg.AwCloseDetail, mux, now_ns)
+            } else if aw_has_filter(app.wins[wi].model) && aw_filter_on(app.wins[wi].model) {
+                aw_filter_clear(mut app.wins[wi].model)
             } else {
                 aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns)
             }
@@ -1023,6 +1042,12 @@ priv fn aw_handle_view_event(
             bt_drain_win_msgs(mut app, win_id, mux, now_ns)
         }
         return true
+    }
+    let typed: str = if ev.kind == ui.engine.EV_TEXT { aw_typed(ev, app.platform) } else if ev.kind == ui.engine.EV_COMMIT { ime_text.clone() } else { "" }
+    if app.wins[wi].model.loop_filter.typing {
+        if !typed.is_empty() { aw_filter_type(mut app.wins[wi].model, typed) }
+    } else if typed == "/" && aw_has_filter(app.wins[wi].model) {
+        aw_apply_msg(mut app.wins[wi].model, .AwFilterFocus)
     }
     ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
 }

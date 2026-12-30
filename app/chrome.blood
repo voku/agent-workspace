@@ -208,6 +208,10 @@ priv enum BtMsg {
     AwSelectCard(AwItemKey),
     AwSelectTask(AwItemKey),
     AwCloseDetail,
+    /// Put the caret in the search field of the Board and Workflow views.
+    AwFilterFocus,
+    AwFilterShow(AwShow),
+    AwFilterClear,
     AwRefresh,
     /// Trust this project and use its `vendor/bin/agent-loop` from now on.
     AwTrustVendored,
@@ -309,6 +313,8 @@ priv struct BtWinModel {
     priv loop_task_keys: Vec<Vec<AwItemKey>> = [],
     /// Id of the card or task in the detail panel. Kept as an id so that it survives a refresh.
     priv loop_selected: Option<str> = .None,
+    /// Search and quick filter of the Board and Workflow views; change it with the functions of `loop_filter.blood`.
+    priv loop_filter: AwFilter = AwFilter {},
     priv loop_refreshing: bool = false,
     /// Set by the Refresh control and cleared by whoever starts the fetch.
     priv loop_refresh_requested: bool = false,

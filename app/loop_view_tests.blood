@@ -464,8 +464,8 @@ test "aw view: clicking a card, a task, Close and Refresh emits the message, and
     assert still.x + still.w <= panel.x
     assert node_text_equals(scene, ui.key("aw_board").child("header").child("note"), "lanes 1–2 of 5")
     assert scene.rect_of(ui.key("aw_board").child("body").child("main").child("hidden_lanes").child("t")) is .Some(_)
-    assert aw_hidden_lanes_note(m.loop_cols, aw_board_window(m, awv_demo(), 400.0)) == "Not shown, widen the window: DOING 1, VERIFY 1, BLOCKED 1"
-    assert aw_hidden_lanes_note(m.loop_cols, aw_col_window(5u64, 852.0, .None)) == ""
+    assert aw_hidden_lanes_note(m, aw_board_lanes(m, awv_demo(), 400.0).drawn) == "Not shown, widen the window: DOING 1, VERIFY 1, BLOCKED 1"
+    assert aw_hidden_lanes_note(m, [0u64, 1u64, 2u64, 3u64, 4u64]) == ""
 
     scene.input_with(mut m, .Activate { id: detail.child("panel").child("head").child("Close") }, awv_draw, bt_on_msg)
     scene.input_with(mut m, .Activate { id: ui.key("aw_board").child("header").child("Refresh") }, awv_draw, bt_on_msg)

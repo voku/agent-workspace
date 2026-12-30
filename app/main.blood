@@ -4613,7 +4613,10 @@ priv fn bt_exec_action(
                 .Global => {}
                 .ShowsTerminal => aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns),
                 // The palette's own paste still has to work while it is open over a view.
-                .PaneOnly => if app.wins[vwi].model.overlay is BtOverlay.None { return },
+                .PaneOnly => if app.wins[vwi].model.overlay is BtOverlay.None {
+                    aw_view_action(mut app.wins[vwi], action)
+                    return
+                },
             }
         }
     }
@@ -4857,6 +4860,7 @@ priv fn bt_handle_msg(
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     match msg {
         .SetView(_) | .AwSelectCard(_) | .AwSelectTask(_) | .AwCloseDetail | .AwRefresh | .AwTrustVendored
+        | .AwFilterFocus | .AwFilterShow(_) | .AwFilterClear
         | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerSend | .AwAnswerCancel | .AwCardMove(_) | .AwCardNew | .AwCardEdit | .AwStartAgent => {
             aw_handle_view_msg(mut app, win_id, msg, mux, now_ns)
         }
@@ -5533,14 +5537,8 @@ priv fn bt_handle_overlay_event(
     }
     let answering: bool = app.wins[wi].model.overlay is BtOverlay.Answer
     if ev.kind == ui.engine.EV_TEXT && (answering || (app.wins[wi].model.overlay is BtOverlay.Palette { .. })) {
-        let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
-        if !mods.ctrl && !mods.super_key
-            && ev.b >= 32i32 && ev.b != 127i32
-            && !(ev.b >= 0xD800i32 && ev.b <= 0xDFFFi32)
-            && !(ev.b >= 0xF700i32 && ev.b <= 0xF8FFi32)
-            && ev.b <= 0x10FFFFi32
-        {
-            let typed: str = std.text.from_scalar(ev.b.to_u32())
+        let typed: str = aw_typed(ev, app.platform)
+        if !typed.is_empty() {
             if answering { aw_answer_append(mut app.wins[wi], typed) } else { bt_palette_append(mut app.wins[wi], typed) }
         }
         return
@@ -5748,7 +5746,7 @@ priv fn bt_handle_host_event(
         }
     }
     if !(app.wins[wi].model.view is AwView.Terminal) {
-        return aw_handle_view_event(mut app, win_id, ev, mux, now_ns)
+        return aw_handle_view_event(mut app, win_id, ev, ime_text, mux, now_ns)
     }
     if ev.kind == ui.engine.EV_KEY {
         if ly_active_pane(app.wins[wi].model.ws) is .Some(pid) {

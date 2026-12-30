@@ -73,6 +73,26 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
   are listed after the code. The panel is read again while it is open, and it writes nothing: no staging, no
   revert, not even Git's index.
 
+### Searching and filtering
+
+The Board and the Workflow have one search field and one set of quick filters, and switching between the two views
+keeps them. Press `/`, use Find (`Ctrl+Shift+F`) or click the field, then type. Every word has to occur in the
+id, title, summary, brief, assignee, external key or claim owner of a card, in any order and without regard to case. A
+task is found by the texts of its card. **Enter** opens the first match, **Esc** empties the field.
+
+| Quick filter | Shows |
+|---|---|
+| Needs you | what Agent Loop lists in `human_decision` |
+| Open session | tasks with a session. That is no proof of a running agent. |
+| Blocked | what Agent Loop lists in `blocked`, and cards in the `BLOCKED` lane |
+| Board ≠ workflow | tasks for which Agent Loop reports a disagreement |
+
+A quick filter shows how many cards or tasks it has and is left out when it has none. Without the workflow status
+none is offered, and none hides anything. While a filter is on, each lane and group shows how many of its cards or
+tasks match. In a window too narrow for all lanes, the lanes without a match give way to those with one.
+
+### What the views say about their data
+
 The Board, the Workflow and the Overview say where their data comes from, and they show failures instead of
 hiding them: a command that could not be started, timed out, printed something that is not JSON, or printed
 a schema version or shape the app does not know. The Board and Workflow also show how old the data is. The
@@ -212,13 +232,15 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+R` | Refresh Agent Loop Data | `refresh_agent_loop` |
 | `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
-| `Esc` (in Board or Workflow) | Close the detail panel, then go back to the terminal | |
+| `/`, `Ctrl+Shift+F` (in Board or Workflow) | Search | `start_search` |
+| `Esc` (in Board or Workflow) | Close the detail panel, then drop the filter, then go back to the terminal | |
 | `Ctrl+Shift+P` | Command palette (has the View actions, including Toggle Overview) | `toggle_command_palette` |
 | `Ctrl+Shift+T`, `Ctrl+Shift+O`, `Ctrl+Shift+E` | New tab, split right, split down | |
 | `Ctrl+,` | Settings | |
 
 While another view than the terminal is shown, nothing you type or click reaches the terminal behind it.
-Shortcuts that act on a pane (copy, paste, find, close pane, focus, resize, clear) do nothing there;
+Shortcuts that act on a pane (copy, paste, close pane, focus, resize, clear) do nothing there, except that
+Paste works in a text field;
 shortcuts that act on tabs and splits switch back to the terminal first; window and app shortcuts work as
 usual. The palette lists every action with its current shortcut.
 
@@ -353,6 +375,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_evidence.blood` | Drawing of the Evidence view and the answer sheet |
 | `loop_trust.blood` | Which project roots may run their own `vendor/bin/agent-loop` |
 | `loop_view.blood` | Drawing of the Board and Workflow views |
+| `loop_filter.blood` | Search and quick filters of the Board and Workflow views |
 | `loop_overview.blood` | The left overview: sections from the owner JSON, drawing, dock versus overlay |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
@@ -367,7 +390,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 - The Board view shows the default board. `workflow status` covers every configured board, so with several
   boards the Workflow view can list tasks whose cards the Board view does not have; its header then says how
   many. Agent Loop's `board render` prints one board, and the app does not read `kanban.config.json`.
-- There is no way to edit or archive a card, record a learning decision or run a next action from the app; use
+- There is no way to archive a card, record a learning decision or run a next action from the app; use
   the terminal for that.
 - The accepted change is shown only when the Git repository here still has the accepted state.
 - One project per app run, chosen at start. It does not follow the shell's working directory.

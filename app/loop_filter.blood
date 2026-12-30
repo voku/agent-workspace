@@ -1,0 +1,414 @@
+namespace agent_workspace
+
+// Search and quick filters of the Board and Workflow views. A filter only hides what does not match: it reads the
+// snapshot the views already have, keeps the owner's order and changes nothing. Both views share one filter, and
+// a card and its task match together. What a quick filter means is taken from the owner's own fields; the texts
+// it searches are those a person reads in a card.
+
+/// The quick filters, one at a time.
+@derive(Copy, Eq, Show)
+priv enum AwShow { All, NeedsYou, HasSession, Blocked, Disagreement }
+
+priv const AW_SHOWS: [AwShow; 5] = [.All, .NeedsYou, .HasSession, .Blocked, .Disagreement]
+
+/// The lane agent-ui's "Blocked" filter counts too, although agent-loop has another group for most of its cards.
+priv const AW_BLOCKED_LANE: str = "BLOCKED"
+
+priv struct AwFilter {
+    /// Words that all have to occur, in any order.
+    priv text: AwField = AwField { label: "Filter", value: "", required: false, is_name: false, many_lines: false, caret: 0u64, option: "", was: "" },
+    priv show: AwShow = .All,
+    /// The search field has the caret, so typing goes there.
+    priv typing: bool = false,
+    /// What matches, parallel to the card list and to the groups of the current snapshot (`aw_filter_apply`).
+    priv cards: Vec<bool> = [],
+    priv tasks: Vec<Vec<bool>> = [],
+    /// How many cards and tasks each of `AW_SHOWS` has, whatever the text is.
+    priv card_counts: Vec<u64> = [],
+    priv task_counts: Vec<u64> = [],
+}
+
+/// `s` without the difference of case, for ASCII and the letters of Western European languages.
+priv fn aw_fold(s: str) -> str {
+    let out: Vec<u8> = Vec.with_capacity<u8>(s.len())
+    let i: u64 = 0u64
+    while i < s.len() {
+        let b: u8 = s.byte(i)
+        // U+00C0..U+00DE is C3 80..9E, and its small letter is 32 further on. C3 97 is the multiplication sign.
+        let latin: bool = i > 0u64 && s.byte(i - 1u64) == 0xC3u8 && b >= 0x80u8 && b <= 0x9Eu8 && b != 0x97u8
+        out.push(if latin { b + 32u8 } else { std.text.ascii_lower(b) })
+        i += 1u64
+    }
+    std.text.from_utf8_slice(out.view_of()) ?? s.clone()
+}
+
+priv fn aw_filter_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = aw_fold(text).split(" ")
+    for i in 0..parts.len() {
+        if !parts[i].is_empty() { out.push(parts[i].clone()) }
+    }
+    out
+}
+
+/// The texts of a card or a task that are searched. The lane is left out: a column already shows it.
+priv fn aw_filter_text(id: str, card: Option<AwCard>, task: Option<AwTask>) -> str {
+    let out: str = id.clone()
+    if card is .Some(c) {
+        out.push("\n${c.title}\n${c.summary}\n${c.task_brief}\n${c.assignee ?? ""}\n${c.external_key ?? ""}")
+        if c.claim is .Some(claim) { out.push("\n${claim.actor}") }
+    }
+    if task is .Some(t) {
+        if t.claim is .Some(claim) { out.push("\n${claim.actor}") }
+    }
+    aw_fold(out)
+}
+
+priv fn aw_has_words(text: str, words: Vec<str>) -> bool {
+    for i in 0..words.len() { if !text.contains(words[i]) { return false } }
+    true
+}
+
+/// Whether agent-loop's own fields, or the lane for `Blocked`, put a card or a task in a quick filter.
+priv fn aw_show_matches(show: AwShow, group: str, task: Option<AwTask>, lane: str) -> bool {
+    match show {
+        .All => true,
+        .NeedsYou => group == "human_decision",
+        .Blocked => group == "blocked" || lane == AW_BLOCKED_LANE,
+        .HasSession => match task {
+            .Some(t) => !t.sessions.is_empty(),
+            .None => false,
+        },
+        .Disagreement => match task {
+            .Some(t) => !t.disagreements.is_empty(),
+            .None => false,
+        },
+    }
+}
+
+/// The quick filter in effect. All but `All` need the workflow status; without it nothing is known, and hiding
+/// every card would say that nothing matches.
+priv fn aw_filter_show(m: BtWinModel) -> AwShow {
+    let .Some(snap) = m.loop_snap else { return .All }
+    if snap.workflow.result is .Ok(_) { m.loop_filter.show } else { .All }
+}
+
+priv fn aw_filter_on(m: BtWinModel) -> bool {
+    !(aw_filter_show(m) is AwShow.All) || !m.loop_filter.text.value.trim().is_empty()
+}
+
+/// Works out what matches. Called when the snapshot or the filter changed, so that drawing only looks it up.
+priv fn aw_filter_apply(mut m: BtWinModel) {
+    let show: AwShow = aw_filter_show(m)
+    let words: Vec<str> = aw_filter_words(m.loop_filter.text.value)
+    let card_hits: Vec<bool> = []
+    let task_hits: Vec<Vec<bool>> = []
+    let card_counts: Vec<u64> = [0u64, 0u64, 0u64, 0u64, 0u64]
+    let task_counts: Vec<u64> = [0u64, 0u64, 0u64, 0u64, 0u64]
+    if m.loop_snap is .Some(snap) {
+        let list: Option<AwCardList> = aw_cards_data(snap)
+        let wf: Option<AwWorkflow> = aw_workflow_data(snap)
+        if list is .Some(l) {
+            for i in 0..l.cards.len() {
+                let group: str = ""
+                let task: Option<AwTask> = .None
+                if wf is .Some(w) {
+                    if aw_task_ref(w, l.cards[i].id) is .Some(at) {
+                        group = w.groups[at.group].key.clone()
+                        task = .Some(w.groups[at.group].tasks[at.index].clone())
+                    }
+                }
+                for s in 0..AW_SHOWS.len() {
+                    if aw_show_matches(AW_SHOWS[s], group, task, l.cards[i].lane) { card_counts[s] += 1u64 }
+                }
+                card_hits.push(aw_show_matches(show, group, task, l.cards[i].lane)
+                    && (words.is_empty() || aw_has_words(aw_filter_text(l.cards[i].id, .Some(l.cards[i].clone()), task), words)))
+            }
+        }
+        if wf is .Some(w) {
+            for g in 0..w.groups.len() {
+                let hits: Vec<bool> = []
+                for t in 0..w.groups[g].tasks.len() {
+                    let task: AwTask = w.groups[g].tasks[t].clone()
+                    let card: Option<AwCard> = .None
+                    if list is .Some(l) {
+                        if aw_card_index(l, task.task_id) is .Some(ci) { card = .Some(l.cards[ci].clone()) }
+                    }
+                    let lane: str = match card {
+                        .Some(c) => c.lane.clone(),
+                        .None => match task.board {
+                            .Some(b) => b.lane.clone(),
+                            .None => "",
+                        },
+                    }
+                    for s in 0..AW_SHOWS.len() {
+                        if aw_show_matches(AW_SHOWS[s], w.groups[g].key, .Some(task.clone()), lane) { task_counts[s] += 1u64 }
+                    }
+                    hits.push(aw_show_matches(show, w.groups[g].key, .Some(task.clone()), lane)
+                        && (words.is_empty() || aw_has_words(aw_filter_text(task.task_id, card, .Some(task.clone())), words)))
+                }
+                task_hits.push(move hits)
+            }
+        }
+    }
+    m.loop_filter.cards = move card_hits
+    m.loop_filter.tasks = move task_hits
+    m.loop_filter.card_counts = move card_counts
+    m.loop_filter.task_counts = move task_counts
+    m.dirty = true
+}
+
+priv fn aw_card_hit(f: AwFilter, card: u64) -> bool { card >= f.cards.len() || f.cards[card] }
+
+priv fn aw_task_hit(f: AwFilter, group: u64, index: u64) -> bool {
+    group >= f.tasks.len() || index >= f.tasks[group].len() || f.tasks[group][index]
+}
+
+/// How many cards of a lane, or tasks of a group, match.
+priv fn aw_column_hits(f: AwFilter, col: AwColumn) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..col.cards.len() { if aw_card_hit(f, col.cards[i]) { n += 1u64 } }
+    n
+}
+
+priv fn aw_group_hits(f: AwFilter, group: u64, tasks: u64) -> u64 {
+    let n: u64 = 0u64
+    for t in 0..tasks { if aw_task_hit(f, group, t) { n += 1u64 } }
+    n
+}
+
+/// How many items the view shows, and how many it has.
+priv fn aw_filter_found(m: BtWinModel, view: AwView) -> (u64, u64) {
+    let shown: u64 = 0u64
+    let all: u64 = 0u64
+    if view == .Board {
+        for c in 0..m.loop_cols.len() {
+            shown += aw_column_hits(m.loop_filter, m.loop_cols[c])
+            all += m.loop_cols[c].cards.len()
+        }
+    } else {
+        for g in 0..m.loop_filter.tasks.len() {
+            shown += aw_group_hits(m.loop_filter, g, m.loop_filter.tasks[g].len())
+            all += m.loop_filter.tasks[g].len()
+        }
+    }
+    (shown, all)
+}
+
+/// The first match in the order the view shows, as an id to select.
+priv fn aw_filter_first(m: BtWinModel) -> Option<str> {
+    let .Some(snap) = m.loop_snap else { return .None }
+    if m.view is AwView.Board {
+        let .Some(list) = aw_cards_data(snap) else { return .None }
+        for c in 0..m.loop_cols.len() {
+            for i in 0..m.loop_cols[c].cards.len() {
+                let ci: u64 = m.loop_cols[c].cards[i]
+                if aw_card_hit(m.loop_filter, ci) { return .Some(list.cards[ci].id.clone()) }
+            }
+        }
+        return .None
+    }
+    let .Some(wf) = aw_workflow_data(snap) else { return .None }
+    for g in 0..wf.groups.len() {
+        for t in 0..wf.groups[g].tasks.len() {
+            if aw_task_hit(m.loop_filter, g, t) { return .Some(wf.groups[g].tasks[t].task_id.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn aw_filter_clear(mut m: BtWinModel) {
+    m.loop_filter.text.value = ""
+    m.loop_filter.text.caret = 0u64
+    m.loop_filter.show = .All
+    m.loop_filter.typing = false
+    aw_filter_apply(mut m)
+}
+
+/// Picks a quick filter; picking the one in effect shows everything again.
+priv fn aw_filter_pick(mut m: BtWinModel, show: AwShow) {
+    m.loop_filter.show = if m.loop_filter.show == show { .All } else { show }
+    m.loop_filter.typing = false
+    aw_filter_apply(mut m)
+}
+
+priv fn aw_filter_type(mut m: BtWinModel, extra: str) {
+    let _ = aw_field_type(mut m.loop_filter.text, extra)
+    aw_filter_apply(mut m)
+}
+
+/// A key while the search field has the caret. Enter opens the first match, Esc empties the field; both leave it.
+priv fn aw_filter_key(mut m: BtWinModel, key: i32, far: bool) {
+    if key == ui.engine.HOST_KEY_ESCAPE {
+        m.loop_filter.text.value = ""
+        m.loop_filter.text.caret = 0u64
+        m.loop_filter.typing = false
+        aw_filter_apply(mut m)
+    } else if key == ui.engine.HOST_KEY_ENTER {
+        m.loop_filter.typing = false
+        if aw_filter_on(m) {
+            if aw_filter_first(m) is .Some(id) { m.loop_selected = .Some(id) }
+        }
+        m.dirty = true
+    } else if key == ui.engine.HOST_KEY_TAB {
+        m.loop_filter.typing = false
+        m.dirty = true
+    } else if key == ui.engine.HOST_KEY_SPACE {
+        aw_filter_type(mut m, " ")
+    } else {
+        if aw_field_key(mut m.loop_filter.text, key, far) { aw_filter_apply(mut m) }
+        m.dirty = true
+    }
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+priv const AW_FILTER_H: f32 = 36.0
+
+priv fn aw_show_label(show: AwShow) -> str {
+    match show {
+        .All => "All",
+        .NeedsYou => "Needs you",
+        .HasSession => "Open session",
+        .Blocked => "Blocked",
+        .Disagreement => "Board ≠ workflow",
+    }
+}
+
+priv fn aw_filter_chip(mut v: ui.View<BtMsg>, pal: ChPalette, index: u64, show: AwShow, count: u64, on: bool) {
+    let base: ui.Color = ch_bg(pal, 1.0)
+    v.row_ix(index, ui.Box {
+        w: .Hug, h: .Fixed { pt: 24.0 }, gap: 5.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0),
+        style: v.style(ui.Style {
+            corners: .Capsule, border: .Some(if on { ch_ink(pal).with_alpha(if pal.is_dark { 0.55 } else { 0.60 }) } else { rim_color(pal, 0.024, 0.14) }), border_w: if on { 1.0 } else { HAIRLINE_PT },
+            bg: .Some(if on { filled(pal, base, FILL_ON) } else { base }),
+            hover_bg: .Some(filled(pal, base, if on { FILL_ON_HOVER } else { FILL_HOVER })),
+        }),
+    }) { mut v =>
+        v.on_click(.AwFilterShow(show))
+        v.describe(ch_selection(on), "")
+        v.text("name", aw_show_label(show), ch_text_style(mut v, if on { ch_ink(pal) } else { ch_quiet(pal) }, 11.5, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+        v.text("n", "${count}", ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+    }
+}
+
+/// The part of the search text that is drawn: its end up to the caret when the field is too narrow for all of it.
+priv fn aw_filter_shown(mut v: ui.View<BtMsg>, field: AwField, on: bool, room: f32) -> str {
+    let font: ui.Font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let caret: u64 = aw_caret(field)
+    let head: str = field.value[0u64..caret].clone()
+    let tail: str = field.value[caret..field.value.len()].clone()
+    let from: u64 = 0u64
+    while on && from < head.len() && v.measure_text(head[from..head.len()], font) > room - 12.0 { from = ui.next_utf8_cluster(head, from, head.len()) }
+    let text: str = if on { "${head[from..head.len()]}▏${tail}" } else { field.value.clone() }
+    aw_fit(mut v, text, 12.0, ui.FACE_REGULAR, room)
+}
+
+/// The row under the header: the search field, the quick filters that have something, and what is shown.
+priv fn aw_draw_filter(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>, view: AwView) {
+    let .Some(snap) = m.loop_snap else { return }
+    let known: bool = if view == .Board { snap.cards.result is .Ok(_) } else { snap.workflow.result is .Ok(_) }
+    let (shown, all): (u64, u64) = aw_filter_found(m, view)
+    let on: bool = aw_filter_on(m)
+    if !known || (all == 0u64 && !on) { return }
+    let what: str = if view == .Board { "cards" } else { "tasks" }
+    let f: AwFilter = m.loop_filter
+    let field_w: f32 = ch_clamp_f32(w * 0.26, 130.0, 260.0)
+    v.row("filter", ui.Box {
+        w: .Fill, h: .Fixed { pt: AW_FILTER_H }, gap: 6.0, align: .Center,
+        pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_GAP }, style: v.style(ui.Style { clip_children: true }),
+    }) { mut v =>
+        v.row("search", ui.Box {
+            w: .Fixed { pt: field_w }, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(9.0, 0.0),
+            style: v.style(ui.Style {
+                bg: .Some(card_fill(pal)), corners: .Squircle, radius: 7.0, clip_children: true,
+                border: .Some(if f.typing { ch_accent(pal, 1.0) } else { rim_color(pal, 0.03, 0.16) }), border_w: if f.typing { 1.5 } else { HAIRLINE_PT },
+            }),
+        }) { mut v =>
+            v.on_click(.AwFilterFocus)
+            v.describe_label("Filter ${what}")
+            let empty: bool = f.text.value.is_empty() && !f.typing
+            let text: str = if empty { "Filter ${what}, press /" } else { aw_filter_shown(mut v, f.text, f.typing, field_w - 20.0) }
+            v.text("t", text, ch_text_style(mut v, if empty { ch_muted(pal) } else { ch_ink(pal) }, 12.0, ui.FACE_REGULAR))
+        }
+        // Without the workflow status no quick filter is known, so none is offered.
+        if snap.workflow.result is .Ok(_) {
+            let current: AwShow = aw_filter_show(m)
+            for s in 0..AW_SHOWS.len() {
+                let count: u64 = if view == .Board { f.card_counts[s] } else { f.task_counts[s] }
+                if s == 0u64 || count > 0u64 || current == AW_SHOWS[s] { aw_filter_chip(mut v, pal, s, AW_SHOWS[s], count, current == AW_SHOWS[s]) }
+            }
+        }
+        if on {
+            v.space()
+            v.text("found", "${shown} of ${all} ${what}", ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
+            v.describe_live_polite()
+            draw_small_button(mut v, pal, "Clear", "Show all ${what} again", .AwFilterClear)
+        }
+    }
+}
+
+/// Said above the lanes or groups when the filter hides everything.
+priv fn aw_draw_no_match(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, view: AwView) {
+    if !aw_filter_on(m) { return }
+    let (shown, _): (u64, u64) = aw_filter_found(m, view)
+    if shown > 0u64 { return }
+    // The groups of the workflow are inset already.
+    let side: f32 = if view == .Board { AW_PAD + 2.0 } else { 2.0 }
+    v.col("no_match", ui.Box { w: .Fill, pad: ui.Insets { left: side, top: 0.0, right: side, bottom: AW_GAP } }) { mut v =>
+        v.text("t", if view == .Board { "No card matches." } else { "No task matches." }, ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+    }
+}
+
+/// The lanes the board draws, by index, and the width of each.
+priv struct AwLanes { drawn: Vec<u64>, col_w: f32 }
+
+/// All lanes while there is room. When there is not, a filter leaves out the lanes without a match, so that no
+/// match is in a lane out of sight as long as a lane of matches still fits.
+priv fn aw_board_lanes(m: BtWinModel, snap: AwSnapshot, main_w: f32) -> AwLanes {
+    let room: f32 = main_w - AW_PAD * 2.0
+    let every: Vec<u64> = []
+    let hits: Vec<u64> = []
+    for c in 0..m.loop_cols.len() {
+        every.push(c)
+        if aw_column_hits(m.loop_filter, m.loop_cols[c]) > 0u64 { hits.push(c) }
+    }
+    let fits: bool = aw_col_window(every.len(), room, .None).count == every.len()
+    let lanes: Vec<u64> = if fits || !aw_filter_on(m) || hits.is_empty() { every } else { hits }
+    let at: Option<u64> = .None
+    if aw_selected_card(m, snap) is .Some(card) {
+        if aw_column_of_card(m.loop_cols, card) is .Some(c) {
+            for i in 0..lanes.len() { if lanes[i] == c { at = .Some(i) } }
+        }
+    }
+    let win: AwColWindow = aw_col_window(lanes.len(), room, at)
+    let drawn: Vec<u64> = []
+    for i in win.first..(win.first + win.count) { drawn.push(lanes[i]) }
+    AwLanes { drawn, col_w: win.col_w }
+}
+
+/// Names the lanes that are not drawn, with the count of each, so nothing is hidden without a word.
+priv fn aw_hidden_lanes_note(m: BtWinModel, drawn: Vec<u64>) -> str {
+    let out: str = ""
+    for c in 0..m.loop_cols.len() {
+        if !drawn.contains(c) {
+            out.push("${if out.is_empty() { "Not shown, widen the window:" } else { "," }} ${aw_line(m.loop_cols[c].lane)} ${aw_column_count(m, m.loop_cols[c])}")
+        }
+    }
+    out
+}
+
+/// The owner's count of a lane, or while a filter is on how many of its cards match.
+priv fn aw_column_count(m: BtWinModel, col: AwColumn) -> str {
+    if aw_filter_on(m) { return "${aw_column_hits(m.loop_filter, col)} of ${col.cards.len()}" }
+    aw_count_text(col.owner_count, col.cards.len())
+}
+
+/// Which lanes the board draws, for the header. Empty when it draws all of them.
+priv fn aw_lanes_note(drawn: Vec<u64>, lanes: u64) -> str {
+    let n: u64 = drawn.len()
+    if n == 0u64 || n >= lanes { return "" }
+    if n == 1u64 { return "lane ${drawn[0u64] + 1u64} of ${lanes}" }
+    if drawn[n - 1u64] - drawn[0u64] + 1u64 != n { return "${n} of ${lanes} lanes" }
+    "lanes ${drawn[0u64] + 1u64}–${drawn[n - 1u64] + 1u64} of ${lanes}"
+}

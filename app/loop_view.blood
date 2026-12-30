@@ -87,6 +87,7 @@ priv fn aw_set_snapshot(mut m: BtWinModel, move snap: Option<AwSnapshot>) {
     m.loop_card_keys = move card_keys
     m.loop_task_keys = move task_keys
     m.loop_snap = move snap
+    aw_filter_apply(mut m)
     m.dirty = true
 }
 
@@ -118,7 +119,12 @@ priv fn aw_key_at(keys: Vec<AwItemKey>, index: u64) -> Option<AwItemKey> {
 
 /// Applies a view message to the window model. Messages of other kinds are left alone.
 priv fn aw_apply_msg(mut m: BtWinModel, msg: BtMsg) {
+    // A click anywhere else takes the caret out of the search field.
+    m.loop_filter.typing = msg is .AwFilterFocus
     match msg {
+        .AwFilterFocus => m.loop_filter.text.caret = m.loop_filter.text.value.len(),
+        .AwFilterShow(show) => aw_filter_pick(mut m, show),
+        .AwFilterClear => aw_filter_clear(mut m),
         .SetView(view) => m.view = view,
         .AwSelectCard(k) => {
             let id = aw_card_id_for(m, k)
@@ -783,6 +789,8 @@ priv fn aw_column(
     pal: ChPalette,
     snap: AwSnapshot,
     col: AwColumn,
+    count: str,
+    filter: AwFilter,
     index: u64,
     selected_card: Option<u64>,
     card_keys: Vec<AwItemKey>,
@@ -796,7 +804,6 @@ priv fn aw_column(
         v.row("head", ui.Box {
             w: .Fill, h: .Fixed { pt: 34.0 }, gap: 6.0, align: .Center, pad: ui.Insets.xy(AW_COL_PAD + 6.0, 0.0),
         }) { mut v =>
-            let count: str = aw_count_text(col.owner_count, col.cards.len())
             let count_w: f32 = v.measure_text(count, ui.Font.sized(11.0, ui.FACE_REGULAR))
             let name_w: f32 = std.f32.max(30.0, col_w - AW_COL_PAD * 2.0 - 18.0 - count_w)
             v.text("name", aw_fit(mut v, col.lane, 11.5, ui.FACE_SEMIBOLD, name_w), ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_SEMIBOLD))
@@ -820,7 +827,7 @@ priv fn aw_column(
                     }
                     for i in 0..col.cards.len() {
                         let ci: u64 = col.cards[i]
-                        if ci < list.cards.len() {
+                        if ci < list.cards.len() && aw_card_hit(filter, ci) {
                             aw_card_tile(mut v, pal, snap, list.cards[ci], ci, aw_key_at(card_keys, ci), selected_card == .Some(ci), col_w)
                         }
                     }
@@ -850,26 +857,6 @@ priv fn aw_column_of_card(cols: Vec<AwColumn>, card: u64) -> Option<u64> {
     .None
 }
 
-priv fn aw_board_window(m: BtWinModel, snap: AwSnapshot, main_w: f32) -> AwColWindow {
-    let sel_col: Option<u64> = match aw_selected_card(m, snap) {
-        .Some(card) => aw_column_of_card(m.loop_cols, card),
-        .None => .None,
-    }
-    aw_col_window(m.loop_cols.len(), main_w - AW_PAD * 2.0, sel_col)
-}
-
-/// Names the lanes that are not drawn, with the owner's count for each, so nothing is hidden without a word.
-priv fn aw_hidden_lanes_note(cols: Vec<AwColumn>, win: AwColWindow) -> str {
-    if win.count >= cols.len() { return "" }
-    let out: str = "Not shown, widen the window:"
-    for c in 0..cols.len() {
-        if c < win.first || c >= win.first + win.count {
-            out.push(" ${aw_line(cols[c].lane)} ${aw_count_text(cols[c].owner_count, cols[c].cards.len())},")
-        }
-    }
-    out[0u64..out.len() - 1u64].clone()
-}
-
 priv fn aw_board_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f32, mut v: ui.View<BtMsg>) {
     v.col("main", ui.Box { w: .Fixed { pt: main_w }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         let summary_failed: bool = snap.summary.result is .Err(_)
@@ -890,7 +877,7 @@ priv fn aw_board_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f
                 }
             }
         } else {
-            let win: AwColWindow = aw_board_window(m, snap, main_w)
+            let lanes: AwLanes = aw_board_lanes(m, snap, main_w)
             let selected_card: Option<u64> = aw_selected_card(m, snap)
             let quiet = ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR)
             let note_box = ui.Box { w: .Fill, pad: ui.Insets { left: AW_PAD + 2.0, top: 0.0, right: AW_PAD, bottom: AW_GAP } }
@@ -899,7 +886,8 @@ priv fn aw_board_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f
                     v.col("no_cards", note_box) { mut v => v.text("t", "This board has no cards yet.", quiet) }
                 }
             }
-            let hidden: str = aw_hidden_lanes_note(m.loop_cols, win)
+            aw_draw_no_match(m, pal, mut v, .Board)
+            let hidden: str = aw_hidden_lanes_note(m, lanes.drawn)
             if !hidden.is_empty() {
                 v.col("hidden_lanes", note_box) { mut v =>
                     v.text("t", aw_fit(mut v, hidden, 11.5, ui.FACE_REGULAR, main_w - AW_PAD * 2.0 - 4.0), quiet)
@@ -909,8 +897,9 @@ priv fn aw_board_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f
                 w: .Fill, h: .Fill, gap: AW_GAP,
                 pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_PAD },
             }) { mut v =>
-                for c in win.first..(win.first + win.count) {
-                    aw_column(mut v, pal, snap, m.loop_cols[c], c, selected_card, m.loop_card_keys, win.col_w)
+                for i in 0..lanes.drawn.len() {
+                    let c: u64 = lanes.drawn[i]
+                    aw_column(mut v, pal, snap, m.loop_cols[c], aw_column_count(m, m.loop_cols[c]), m.loop_filter, c, selected_card, m.loop_card_keys, lanes.col_w)
                 }
             }
         }
@@ -995,6 +984,8 @@ priv fn aw_group_section(
     keys: Vec<Vec<AwItemKey>>,
     snap: AwSnapshot,
     row_w: f32,
+    filter: AwFilter,
+    count: str,
 ) {
     v.col_at("group", index, ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
         v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(2.0, 0.0) }) { mut v =>
@@ -1003,9 +994,10 @@ priv fn aw_group_section(
             v.text("name", aw_fit(mut v, aw_group_label(group.key), 12.5, ui.FACE_SEMIBOLD, row_w * 0.6),
                 ch_text_style(mut v, if group.tasks.is_empty() { ch_quiet(pal) } else { ch_ink(pal) }, 12.5, ui.FACE_SEMIBOLD))
             v.describe_heading()
-            v.text("count", aw_count_text(group.owner_count, group.tasks.len()), ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+            v.text("count", count, ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
         }
         for t in 0..group.tasks.len() {
+            if !aw_task_hit(filter, index, t) { continue }
             let at = AwTaskRef { group: index, index: t }
             let key: Option<AwItemKey> = if index < keys.len() { aw_key_at(keys[index], t) } else { .None }
             aw_task_row(mut v, pal, group.tasks[t], aw_card_title(snap, group.tasks[t].task_id), at, key, selected == .Some(at), row_w)
@@ -1054,10 +1046,16 @@ priv fn aw_workflow_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w
                     if aw_task_count(wf) == 0u64 {
                         v.text("no_tasks", "agent-loop reported no tasks.", ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
                     }
+                    aw_draw_no_match(m, pal, mut v, .Workflow)
                     for g in 0..wf.groups.len() {
                         // An owner count that does not fit an empty list is worth a line; plain emptiness is not.
-                        if wf.groups[g].tasks.is_empty() && (wf.groups[g].owner_count ?? 0u64) == 0u64 { continue }
-                        aw_group_section(mut v, pal, wf.groups[g], g, selected, m.loop_task_keys, snap, row_w)
+                        let tasks: u64 = wf.groups[g].tasks.len()
+                        if tasks == 0u64 && (wf.groups[g].owner_count ?? 0u64) == 0u64 { continue }
+                        let hits: u64 = aw_group_hits(m.loop_filter, g, tasks)
+                        let on: bool = aw_filter_on(m)
+                        if on && hits == 0u64 { continue }
+                        let count: str = if on { "${hits} of ${tasks}" } else { aw_count_text(wf.groups[g].owner_count, tasks) }
+                        aw_group_section(mut v, pal, wf.groups[g], g, selected, m.loop_task_keys, snap, row_w, m.loop_filter, count)
                     }
                 }
             },
@@ -1355,10 +1353,8 @@ priv fn aw_draw_view(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
                 let main_w: f32 = std.f32.max(0.0, width - detail_w)
                 let notes: Vec<str> = Vec.new<str>()
                 if view == .Board && !m.loop_cols.is_empty() {
-                    let win: AwColWindow = aw_board_window(m, snap, main_w)
-                    if win.count < m.loop_cols.len() {
-                        notes.push("lanes ${win.first + 1u64}–${win.first + win.count} of ${m.loop_cols.len()}")
-                    }
+                    let lanes: str = aw_lanes_note(aw_board_lanes(m, snap, main_w).drawn, m.loop_cols.len())
+                    if !lanes.is_empty() { notes.push(lanes) }
                 }
                 if view == .Board {
                     let elsewhere: u64 = aw_cards_elsewhere(snap)
@@ -1369,6 +1365,7 @@ priv fn aw_draw_view(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
                 let note: str = std.text.join(notes, " · ")
                 aw_draw_header(m, pal, mut v, view, note)
                 aw_draw_banner(snap, pal, width, mut v, view)
+                aw_draw_filter(m, pal, width, mut v, view)
                 v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     if view == .Board {
                         aw_board_body(m, snap, pal, main_w, mut v)

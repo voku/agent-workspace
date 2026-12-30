@@ -3,7 +3,7 @@
 A native terminal workspace with tabs and split panes, plus views of the Agent Loop project
 you are working in: the **Board** (cards in lanes), the **Workflow** status (what needs you, what the
 agent can continue), the **Evidence** of one task, where you also answer a pending decision, the **Learning** records of the
-project, the **Code** with links between files, a left **Overview** of those items, and a right **Changes** panel with the diff of the checkout. It is written in [Blood](https://github.com/anomalyco/blood), entry point
+project, the **Code** with links between files, the **Setup** of the project, a left **Overview** of those items, and a right **Changes** panel with the diff of the checkout. It is written in [Blood](https://github.com/anomalyco/blood), entry point
 `agent_workspace.main`, and is adapted from Blood's `apps/bterm` (see
 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)). The terminal, tabs, splits, themes, settings and
 command palette are bterm's.
@@ -67,6 +67,8 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
   for, open ones first. A record shows its text, the task and the records it is linked to, what agent-learning found
   about it and what happened to it. One that waits for a person can be decided there (below).
 - **Code:** a whole file with syntax colours and, for PHP, links between files (below).
+- **Setup:** the settings of the project and its coding agents (below). It has no place in the switch: open it with the
+  **Setup** button of the Workflow, or "Set Up Agent Loop" in the command palette.
 - **Overview:** a toggleable left panel. It lists, from the same three JSON documents, tasks in
   `human_decision`, `blocked` and `runnable_or_repairable`, sessions nested on those tasks, and cards whose
   lane is `READY`. A click selects that card or task and opens its detail in the Board or Workflow, or in
@@ -407,6 +409,27 @@ and its checks. So is every decision about a record whose text is too long for t
 names the revision of the record that was shown, and agent-learning refuses the decision when the record changed since.
 Approving a Proposal changes no file.
 
+### Setting up a project
+
+Where no project is found, the views offer **Set up a project**. The app asks for the prefix of the cards, shows what
+`setup scaffold` would create at the top of the Git repository, and creates it once you confirm. Outside a Git
+repository it creates nothing.
+
+In a project the Setup view shows:
+
+- **Coding agents:** for each agent agent-loop knows, whether its program was found and which parts of the workflow are
+  missing. **Install** brings its skills, subagents and instructions (`setup install-assets`), **Block pushes** the rules
+  that keep it from publishing by itself (`setup sync-policy`).
+- **Settings:** every question of `setup wizard` with what it does, its value and where that comes from. Choose, or write
+  the value in a sheet. What agent-loop recommends is a button and is never chosen for you. A changed setting is marked
+  and can be undone; nothing is written until **Review and save**.
+
+Before each of these writes agent-loop makes a preview, and the sheet shows it: every setting with its value before and
+after, or every file. Saving settings is bound to the digest of that preview, so agent-loop refuses when
+`.agent-loop/init.json` or the result changed in the meantime. Agent Loop reads most settings from the committed file:
+commit it with the Changes panel. The personal language is shown only, because it is not part of the project. An
+agent-loop that is too old to save its settings is named as such.
+
 ### Trusting a project's own agent-loop
 
 A project's `vendor/bin/agent-loop` is code that came with the project: opening a cloned repository must not
@@ -429,7 +452,7 @@ already running finishes.
 |---|---|
 | `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
-| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `code`, `search`, `everywhere`, `overview` or `changes`. The last ten read the project or its checkout once before drawing. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `setup`, `code`, `search`, `everywhere`, `overview` or `changes`. The last eleven read the project or its checkout once before drawing. |
 | `--board <id>` | The board to show first in a project with several. Default: the one shown last when sessions persist, else the project's default board. |
 | `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. For `code` it is a file, such as `src/Foo.php:12`, for `search` and `everywhere` the text. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
@@ -460,6 +483,7 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
 | no key by default | Commit, Push | `commit`, `push` |
+| no key by default | Set Up Agent Loop | `show_setup` |
 | `Shift`, `Shift` | Search everywhere | `search_everywhere` |
 | `/`, `Ctrl+Shift+F` (in Board, Workflow, Learning or Code) | Search; in Code, `Enter` and `Shift+Enter` go to the next and previous match | `start_search` |
 | `Alt+Left`, `Alt+Right` (in Code) | Back and forward | |
@@ -608,6 +632,8 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_evidence.blood` | Drawing of the Evidence view and the answer sheet |
 | `loop_history.blood` | The history of a task: decoding, where the shapes of the graph stand, drawing |
 | `loop_learning.blood` | The Learning view: decoding, reading in the background, the commands of its sheets, drawing |
+| `setup.blood` | The Setup view: decoding, the changes that are not saved, previews, the commands that write |
+| `setup_view.blood` | Drawing of the Setup view, and the views without a project |
 | `loop_trust.blood` | Which project roots may run their own `vendor/bin/agent-loop` |
 | `loop_view.blood` | Drawing of the Board and Workflow views |
 | `loop_filter.blood` | Search and quick filters of the Board and Workflow views |

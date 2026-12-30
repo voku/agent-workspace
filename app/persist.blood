@@ -131,6 +131,8 @@ priv fn awp_view_name(view: AwView) -> str {
         .Workflow => "workflow",
         .Evidence => "evidence",
         .Learning => "learning",
+        // A page to open once in a while, not where someone continues.
+        .Setup => "terminal",
         .Code => "code",
     }
 }

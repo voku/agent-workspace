@@ -1,0 +1,865 @@
+namespace agent_workspace
+
+// The Setup view: how a project uses Agent Loop. `setup wizard` says which settings there are, what each does and what it
+// is now; `setup apply --answers` checks what a person changed, shows what it would write and writes exactly that. Two
+// more commands create the project files and install the workflow files of a coding agent.
+//
+// The app keeps the changes of a person until they are saved. It writes no configuration, chooses no answer and does not
+// check one: agent-loop does, and its words are shown. Every command that writes runs first as its own preview, and the
+// person confirms what that preview said.
+
+priv const AW_SRC_SETUP: str = "setup wizard"
+priv const AW_SRC_HOST: str = "setup host-status"
+priv const AW_SRC_APPLY: str = "setup apply"
+priv const AW_SETUP_SCHEMA: str = "agent-loop.setup-wizard"
+priv const AW_SETUP_VERSION: u64 = 14u64
+/// The reviewers a plan brings itself, as the owner names that choice.
+priv const AW_SETUP_PRESET: str = "preset"
+/// The coding agents `setup install-assets` knows.
+priv const AW_SETUP_AGENTS: [str; 7] = ["claude", "codex", "opencode", "cursor", "copilot", "gemini", "antigravity"]
+/// The cards of the view. A setting this table does not know is in the last one.
+priv const AW_SETUP_GROUPS: [str; 8] = ["Code map", "Checks", "Review", "Decisions and approval", "What agents may do in Git", "Runs and follow-up work", "Language", "More"]
+
+/// How a setting is changed here. `Shown` is one that is only shown.
+@derive(Copy, Eq, Show)
+priv enum AwSetupKind { One, Many, Ordered, Number, Word, Paths, Json, Shown }
+
+/// A value as the parts a person sees: one for a word, a number or an object, one per entry of a list. `.None` is a
+/// setting nobody made.
+priv struct AwSetupQuestion {
+    id: str,
+    kind: AwSetupKind,
+    prompt: str,
+    effect: str,
+    note: str,
+    options: Vec<str>,
+    /// What each option is about; empty when the owner says nothing.
+    about: Vec<str>,
+    now: Option<Vec<str>>,
+    source: str,
+    advice: Option<Vec<str>>,
+}
+
+/// What `setup host-status` says about one agent: its program, and each part of its installation with the state of it.
+priv struct AwSetupHost { runtime: str, parts: Vec<(str, str)> }
+
+priv struct AwSetupAgent { name: str, host: AwSource<AwSetupHost> }
+
+priv struct AwSetupDraft { id: str, value: Vec<str> }
+
+@derive(Copy, Eq, Show)
+priv enum AwSetupWrite { Settings, Project, Agent, Rules }
+
+/// One command that writes. `word` is the answers as JSON, the prefix of the cards or the name of the agent. `digest` is
+/// the one of the preview the person saw; only `Settings` has one.
+priv struct AwSetupJob { write: AwSetupWrite, dir: str, word: str, file: str = "", digest: str = "", count: u64 = 0u64 }
+
+/// What a command would do, in the words of its own preview.
+priv struct AwSetupPlan { lines: Vec<str>, notes: Vec<str>, digest: str }
+
+priv struct AwSetupView {
+    priv list: Option<AwSource<Vec<AwSetupQuestion>>> = .None,
+    priv agents: Vec<AwSetupAgent> = [],
+    /// What the person changed and has not saved.
+    priv drafts: Vec<AwSetupDraft> = [],
+    /// Why the last preview has nothing to confirm, in the owner's words.
+    priv problem: str = "",
+    /// Without a project: the directory one would be created in, and whether Git knows it.
+    priv dir: str = "",
+    priv in_git: bool = false,
+    /// A read is wanted, or on its way.
+    priv wanted: bool = false,
+    priv loading: bool = false,
+    /// A preview is being made.
+    priv checking: bool = false,
+    priv asked: u64 = 0u64,
+}
+
+/// A read for one window, or the preview of `job`. `dir` is the project, or without one where the person is.
+priv struct AwSetupReq { win_id: u64, seq: u64, dir: str, executable: str, project: bool, job: Option<AwSetupJob>, hosts: Vec<u64> }
+
+priv struct AwSetupDone {
+    win_id: u64,
+    seq: u64,
+    list: Option<AwSource<Vec<AwSetupQuestion>>> = .None,
+    agents: Vec<AwSetupAgent> = [],
+    place: Option<(str, bool)> = .None,
+    plan: Option<(AwSetupJob, Result<AwSetupPlan, str>)> = .None,
+    /// No more of this read follows.
+    last: bool = false,
+}
+
+/// This one of the options of this one of the settings.
+@derive(Copy, Eq, Show)
+priv struct AwSetupAt { question: u64, option: u64 }
+
+// --- reading -----------------------------------------------------------------------------------------------------
+
+priv fn aw_setup_args() -> Vec<str> { ["setup", "wizard", "--format=json"] }
+
+priv fn aw_host_args(agent: str) -> Vec<str> { ["setup", "host-status", "--agent=${agent}", "--format=json"] }
+
+priv fn aw_setup_kind(kind: str) -> AwSetupKind {
+    match kind {
+        "single_choice" => .One,
+        "multi_choice" | "reviewer_set" => .Many,
+        "reviewer_sequence" => .Ordered,
+        "integer_range" => .Number,
+        "bcp47" => .Word,
+        "path_list" | "contract_paths" => .Paths,
+        "validation_json" | "container_json" | "advanced_json" => .Json,
+        // `personal.language` is of the person, not of the project, and `setup apply` does not write it.
+        _ => .Shown,
+    }
+}
+
+priv fn awd_setup_value(n: std.json.DocNode, kind: AwSetupKind) -> Option<Vec<str>> {
+    if n.is_null() { return .None }
+    if kind != .Json { if n.as_str() is .Some(s) { return .Some([s]) } }
+    if n.is_array() && kind != .Json {
+        let out: Vec<str> = []
+        let it = n.elems()
+        while it.next(n) is .Some(e) { out.push(e.as_str() ?? awd_raw(e)) }
+        return .Some(out)
+    }
+    if kind == .Json {
+        // The owner prints an object, its text, or for an empty one also an empty list.
+        let raw: str = n.as_str() ?? awd_raw(n)
+        if raw.trim() == "[]" || raw.trim() == "{}" { return .None }
+        return .Some([aw_pretty_json(raw)])
+    }
+    .Some([awd_raw(n)])
+}
+
+priv fn aw_pretty_json(text: str) -> str {
+    std.json.format_pretty(text) catch { std.json.Bad { .. } => text.clone() }
+}
+
+priv fn awd_setup_body(root: std.json.DocNode) -> Vec<AwSetupQuestion> fails { AwShape } {
+    let out: Vec<AwSetupQuestion> = []
+    let list = awd_req_list(root, "wizard", "questions")?
+    let it = list.elems()
+    while it.next(list) is .Some(q) {
+        let ctx: str = "wizard.questions[${out.len()}]"
+        let kind: AwSetupKind = aw_setup_kind(awd_req_str(q, ctx, "kind")?)
+        let options: Vec<str> = if awd_has_array(q, ctx, "options")? { awd_req_strings(q, ctx, "options")? } else { [] }
+        let about: Vec<str> = []
+        for i in 0..options.len() {
+            let said: str = ""
+            if q.get("option_details") is .Some(details) {
+                if details.get(options[i]) is .Some(d) { said = awd_str_or_empty(d, ctx, "focus")? }
+            }
+            about.push(said)
+        }
+        // A choice without options has nothing to click.
+        let shown: AwSetupKind = if options.is_empty() && (kind == .One || kind == .Many || kind == .Ordered) { .Shown } else { kind }
+        out.push(AwSetupQuestion {
+            id: awd_req_str(q, ctx, "id")?, kind: shown, prompt: awd_req_str(q, ctx, "prompt")?, effect: awd_req_str(q, ctx, "consequence")?,
+            note: awd_str_or_empty(q, ctx, "note")?, options, about,
+            now: match q.get("current") {
+                .Some(v) => awd_setup_value(v, kind),
+                .None => .None,
+            },
+            source: awd_str_or_empty(q, ctx, "current_source")?,
+            advice: match q.get("default") {
+                .Some(v) => awd_setup_value(v, kind),
+                .None => .None,
+            },
+        })
+    }
+    out
+}
+
+/// `setup wizard` from before `setup apply` took its answers. It says nothing about that itself; the sentence on what a
+/// setting does came with it.
+priv const AW_SETUP_OLD: str = "This agent-loop can show its settings only in a terminal, with `agent-loop setup wizard`. Update voku/agent-loop to change them here."
+
+priv fn aw_decode_setup(stdout: str) -> Result<Vec<AwSetupQuestion>, AwFailure> {
+    let doc: std.json.Doc = match awd_parse(AW_SRC_SETUP, stdout) { .Ok(d) => d, .Err(f) => return .Err(f) }
+    let root = doc.root()
+    if !root.is_object() { return .Err(aw_failure(.UnexpectedShape, "${AW_SRC_SETUP} printed ${awd_kind_name(root)}, not a JSON object.")) }
+    let schema: str = match root.get("schema") {
+        .Some(v) => v.as_str() ?? awd_raw(v),
+        .None => "none",
+    }
+    let version: str = match root.get("version") {
+        .Some(v) => awd_raw(v),
+        .None => "none",
+    }
+    if schema != AW_SETUP_SCHEMA || version != "${AW_SETUP_VERSION}" {
+        return .Err(aw_failure(.UnsupportedSchema, "${AW_SRC_SETUP} reports schema ${schema} version ${version}; this app reads ${AW_SETUP_SCHEMA} version ${AW_SETUP_VERSION}."))
+    }
+    if root.get("questions") is .Some(list) {
+        if list.is_array() {
+            let it = list.elems()
+            if it.next(list) is .Some(first) { if first.get("consequence") is .None { return .Err(aw_failure(.UnsupportedSchema, AW_SETUP_OLD)) } }
+        }
+    }
+    try { .Ok(awd_setup_body(root)?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "${AW_SRC_SETUP} has an unexpected shape: ${message}.")),
+    }
+}
+
+priv fn awd_host_body(root: std.json.DocNode) -> AwSetupHost fails { AwShape } {
+    let out: AwSetupHost = AwSetupHost { runtime: "", parts: [] }
+    if awd_has_object(root, "host-status", "runtime")? {
+        if root.get("runtime") is .Some(r) { out.runtime = awd_req_str(r, "host-status.runtime", "status")? }
+    }
+    if awd_has_object(root, "host-status", "integration")? {
+        if root.get("integration") is .Some(parts) {
+            let it = parts.fields()
+            while it.next(parts) is .Some(f) { out.parts.push((f.key_str(), awd_text(f.value))) }
+        }
+    }
+    out
+}
+
+/// The parts `setup install-assets` brings. The rules have a command of their own, and tasks work without them.
+priv const AW_HOST_FILES: [str; 3] = ["instructions", "skills", "subagents"]
+priv const AW_HOST_RULES: str = "policy"
+
+/// True when a part is there, or is nothing this agent can have.
+priv fn aw_host_settled(host: AwSetupHost, part: str) -> bool {
+    for i in 0..host.parts.len() { if host.parts[i].0 == part { return host.parts[i].1 == "ready" || host.parts[i].1 == "unsupported" } }
+    false
+}
+
+priv fn aw_host_installed(host: AwSetupHost) -> bool {
+    for i in 0..AW_HOST_FILES.len() { if !aw_host_settled(host, AW_HOST_FILES[i]) { return false } }
+    true
+}
+
+priv fn aw_decode_host(stdout: str, agent: str) -> Result<AwSetupHost, AwFailure> {
+    let doc: std.json.Doc = match awd_parse(AW_SRC_HOST, stdout) { .Ok(d) => d, .Err(f) => return .Err(f) }
+    let root = doc.root()
+    if !root.is_object() { return .Err(aw_failure(.UnexpectedShape, "${AW_SRC_HOST} printed ${awd_kind_name(root)}, not a JSON object.")) }
+    let version: str = match root.get("schema_version") {
+        .Some(v) => awd_raw(v),
+        .None => "none",
+    }
+    if version != "1" { return .Err(aw_failure(.UnsupportedSchema, "${AW_SRC_HOST} reports schema_version ${version}; this app reads schema_version 1.")) }
+    try {
+        let host: str = awd_str_or_empty(root, "host-status", "host")?
+        if host != agent { return .Err(aw_failure(.UnexpectedShape, "${AW_SRC_HOST} answered for ${if host.is_empty() { "no agent" } else { host }}, not ${agent}.")) }
+        .Ok(awd_host_body(root)?)
+    } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "${AW_SRC_HOST} has an unexpected shape: ${message}.")),
+    }
+}
+
+priv fn aw_fetch_setup(dir: str, executable: str, timeout_ms: u64) -> AwSource<Vec<AwSetupQuestion>> needs { std.sys.Process } {
+    match aw_run_read(executable, dir, aw_setup_args(), timeout_ms) {
+        .Ok(obs) => aw_said_on_stderr<Vec<AwSetupQuestion>>(obs, aw_decode_setup(obs.stdout)),
+        .Err(f) => aw_failed_source<Vec<AwSetupQuestion>>(f),
+    }
+}
+
+priv fn aw_fetch_host(dir: str, executable: str, agent: str, timeout_ms: u64) -> AwSetupAgent needs { std.sys.Process } {
+    AwSetupAgent {
+        name: agent.clone(),
+        host: match aw_run_read(executable, dir, aw_host_args(agent), timeout_ms) {
+            .Ok(obs) => aw_said_on_stderr<AwSetupHost>(obs, aw_decode_host(obs.stdout, agent)),
+            .Err(f) => aw_failed_source<AwSetupHost>(f),
+        },
+    }
+}
+
+// --- the commands that write -------------------------------------------------------------------------------------
+
+/// The command of a job: its preview, or with `confirmed` the one that writes.
+priv fn aw_setup_job_args(job: AwSetupJob, confirmed: bool) -> Vec<str> {
+    match job.write {
+        .Settings => {
+            let out: Vec<str> = ["setup", "apply", "--answers=${job.file}"]
+            if confirmed {
+                out.push("--accept=answers")
+                out.push("--evidence-sha256=${job.digest}")
+                out.push("--yes")
+            }
+            out
+        },
+        .Project => {
+            let out: Vec<str> = ["setup", "scaffold", "--prefix=${job.word}"]
+            if !confirmed { out.push("--dry-run") }
+            out
+        },
+        .Agent | .Rules => {
+            let out: Vec<str> = ["setup", if job.write == .Agent { "install-assets" } else { "sync-policy" }, "--agent=${job.word}"]
+            if !confirmed { out.push("--dry-run") }
+            out
+        },
+    }
+}
+
+priv fn aw_setup_text(value: Option<Vec<str>>) -> str {
+    match value {
+        .None => "not set",
+        .Some(parts) => if parts.is_empty() { "none" } else { std.text.join(parts, ", ") },
+    }
+}
+
+/// What `setup apply` says it would write.
+priv fn awd_plan_body(root: std.json.DocNode) -> AwSetupPlan fails { AwShape } {
+    let out: AwSetupPlan = AwSetupPlan { lines: [], notes: [], digest: awd_req_str(root, "apply", "evidence_sha256")? }
+    let list = awd_req_list(root, "apply", "changes")?
+    let it = list.elems()
+    while it.next(list) is .Some(c) {
+        let ctx: str = "apply.changes[${out.lines.len()}]"
+        let before: Option<Vec<str>> = if c.get("before") is .Some(v) { awd_setup_value(v, .Shown) } else { .None }
+        let after: Option<Vec<str>> = if c.get("after") is .Some(v) { awd_setup_value(v, .Shown) } else { .None }
+        out.lines.push("${awd_req_str(c, ctx, "id")?}: ${aw_setup_text(before)} → ${aw_setup_text(after)}")
+        let when: str = awd_str_or_empty(c, ctx, "takes_effect")?
+        if !when.is_empty() && !out.notes.contains(when) { out.notes.push(when) }
+    }
+    let left = awd_req_list(root, "apply", "not_applied")?
+    let rest = left.elems()
+    while rest.next(left) is .Some(c) { out.notes.push("Not part of it: ${awd_req_str(c, "apply.not_applied", "id")?}") }
+    let last: str = awd_str_or_empty(root, "apply", "instruction")?
+    if !last.is_empty() { out.notes.push(last) }
+    out
+}
+
+/// A dry run marks its steps with the first, and what a person has to know about them with the second. The rest of it
+/// reads as if they were done, so it is not shown; neither are the files that stay as they are.
+priv const AW_DRY_RUN: str = "[DRY-RUN] "
+priv const AW_DRY_NOTE: str = "[IMPORTANT] "
+priv const AW_DRY_SAME: str = ": unchanged "
+
+priv fn aw_dry_run_plan(stdout: str, dir: str) -> AwSetupPlan {
+    let out: AwSetupPlan = AwSetupPlan { lines: [], notes: [], digest: "" }
+    let lines = stdout.split("\n")
+    for i in 0..lines.len() {
+        if lines[i].starts_with(AW_DRY_RUN) {
+            let step: str = lines[i][AW_DRY_RUN.len()..lines[i].len()].clone()
+            if !step.contains(AW_DRY_SAME) { out.lines.push(step.replace("${dir}/", "")) }
+        } else if lines[i].starts_with(AW_DRY_NOTE) {
+            out.notes.push(lines[i][AW_DRY_NOTE.len()..lines[i].len()].clone())
+        }
+    }
+    out
+}
+
+/// Runs the preview of a job. `Err` holds why there is nothing to confirm.
+priv fn aw_plan_setup(job: AwSetupJob, executable: str, timeout_ms: u64) -> Result<AwSetupPlan, str> needs { std.sys.Process, std.sys.Fs } {
+    if job.write == .Settings { if awp_write(job.file, job.word) is .Err(why) { return .Err("Could not write ${job.file}: ${why}") } }
+    let ran = aw_run_to_end(executable, job.dir, aw_setup_job_args(job, false), timeout_ms)
+    if job.write == .Settings { aw_setup_forget(job.file) }
+    let end: AwEnded = match ran {
+        .Ok(e) => e,
+        .Err(why) => return .Err(if why.is_empty() { "agent-loop did not finish in time." } else { why }),
+    }
+    if !end.ok {
+        let said: str = std.text.concat(end.stderr, end.stdout).trim().clone()
+        return .Err(if said.is_empty() { "agent-loop ended with ${end.text} and said nothing." } else { said })
+    }
+    let plan: AwSetupPlan = if job.write == .Settings {
+        let doc: std.json.Doc = match awd_parse(AW_SRC_APPLY, end.stdout) { .Ok(d) => d, .Err(f) => return .Err(f.message) }
+        try { awd_plan_body(doc.root())? } catch { AwShape { message } => return .Err("${AW_SRC_APPLY} has an unexpected shape: ${message}.") }
+    } else {
+        aw_dry_run_plan(end.stdout, job.dir)
+    }
+    if plan.lines.is_empty() { return .Err(if plan.notes.is_empty() { "Everything is already there; agent-loop would change nothing." } else { "agent-loop would change nothing. ${std.text.join(plan.notes, " ")}" }) }
+    .Ok(plan)
+}
+
+/// The answers were only handed over; the draft in the window is the copy that counts.
+priv fn aw_setup_forget(file: str) needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(file)? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Runs what the person confirmed. For settings agent-loop compares the digest of the preview, so that nothing is written
+/// that they did not see.
+priv fn aw_run_setup(req: AwAnswerReq, job: AwSetupJob, timeout_ms: u64) -> AwAnswerDone needs { std.sys.Process, std.sys.Fs } {
+    let done: AwAnswerDone = AwAnswerDone { win_id: req.win_id, task_id: "", accepted: false, message: "" }
+    if job.write == .Settings { if awp_write(job.file, job.word) is .Err(why) {
+        done.message = "Could not write ${job.file}: ${why}"
+        return done
+    } }
+    let ran = aw_run_to_end(req.executable, job.dir, aw_setup_job_args(job, true), timeout_ms)
+    if job.write == .Settings { aw_setup_forget(job.file) }
+    match ran {
+        .Ok(end) => {
+            done.accepted = end.ok
+            let said: str = std.text.concat(end.stderr, end.stdout).trim().clone()
+            done.message = if end.ok { aw_setup_done(job) } else if said.is_empty() { "agent-loop ended with ${end.text} and said nothing." } else { said }
+        },
+        .Err(why) => done.message = if why.is_empty() { "agent-loop did not finish in time. Look at the project before you try again." } else { why },
+    }
+    done
+}
+
+priv fn aw_setup_count(n: u64) -> str { if n == 1u64 { "1 setting" } else { "${n} settings" } }
+
+priv fn aw_setup_done(job: AwSetupJob) -> str {
+    match job.write {
+        .Settings => "Saved ${aw_setup_count(job.count)} in .agent-loop/init.json. Agent Loop reads them once that file is committed.",
+        .Project => "Agent Loop is set up in ${aw_line(job.dir)}",
+        .Agent => "The workflow files of ${aw_line(job.word)} are installed. Start a fresh session of it.",
+        .Rules => "The rules of ${aw_line(job.word)} are written. Start a fresh session of it.",
+    }
+}
+
+// --- the worker --------------------------------------------------------------------------------------------------
+
+/// Answers the waiting reads. Both workers call it.
+priv fn aw_serve_setup(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, timeout_ms: u64) needs { std.sys.Process, std.sys.Fs, DmHostPostSys } {
+    let waiting: Vec<AwSetupReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwSetupReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwSetupReq> {
+        std.mem.replace(mut stb[0u64].setup, Vec.new<AwSetupReq>())
+    })
+    for i in 0..waiting.len() {
+        let req: AwSetupReq = waiting[i].clone()
+        if aw_worker_stopping(shared) { return }
+        if req.job is .Some(job) {
+            let plan = aw_plan_setup(job, req.executable, AW_ANSWER_TIMEOUT_MS)
+            aw_setup_post(shared, AwSetupDone { win_id: req.win_id, seq: req.seq, plan: .Some((job.clone(), plan)) }, req.hosts)
+        } else if !req.project {
+            let top: str = aw_git_line(req.dir, ["rev-parse", "--show-toplevel"], timeout_ms)
+            let place: (str, bool) = if top.is_empty() { (req.dir.clone(), false) } else { (top, true) }
+            aw_setup_post(shared, AwSetupDone { win_id: req.win_id, seq: req.seq, place: .Some(place), last: true }, req.hosts)
+        } else {
+            aw_setup_post(shared, AwSetupDone { win_id: req.win_id, seq: req.seq, list: .Some(aw_fetch_setup(req.dir, req.executable, timeout_ms)) }, req.hosts)
+            let agents: Vec<AwSetupAgent> = []
+            for a in 0..AW_SETUP_AGENTS.len() {
+                if aw_worker_stopping(shared) { return }
+                agents.push(aw_fetch_host(req.dir, req.executable, AW_SETUP_AGENTS[a], timeout_ms))
+            }
+            aw_setup_post(shared, AwSetupDone { win_id: req.win_id, seq: req.seq, agents, last: true }, req.hosts)
+        }
+    }
+}
+
+priv fn aw_setup_post(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, done: AwSetupDone, hosts: Vec<u64>) needs { DmHostPostSys } {
+    std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].set_up.push(done.clone()) })
+    aw_wake_hosts(hosts)
+}
+
+// --- what a person changed ---------------------------------------------------------------------------------------
+
+priv fn aw_setup_questions(m: BtWinModel) -> Vec<AwSetupQuestion> {
+    let .Some(source) = m.setup.list else { return [] }
+    match source.result {
+        .Ok(list) => list.clone(),
+        .Err(_) => [],
+    }
+}
+
+priv fn aw_setup_draft(m: BtWinModel, id: str) -> Option<Vec<str>> {
+    for i in 0..m.setup.drafts.len() { if m.setup.drafts[i].id == id { return .Some(m.setup.drafts[i].value.clone()) } }
+    .None
+}
+
+/// The value that is shown: the changed one, or the one the project has.
+priv fn aw_setup_shown(m: BtWinModel, q: AwSetupQuestion) -> Option<Vec<str>> {
+    match aw_setup_draft(m, q.id) {
+        .Some(v) => .Some(v),
+        .None => q.now.clone(),
+    }
+}
+
+/// Whether the project already has this value. A setting nobody made is the same as nothing chosen, or as the preset.
+priv fn aw_setup_same(q: AwSetupQuestion, value: Vec<str>) -> bool {
+    match q.now {
+        .Some(now) => now == value,
+        .None => value.is_empty() || (q.kind == .Ordered && value == [AW_SETUP_PRESET]),
+    }
+}
+
+/// Keeps a value, or forgets the change when it is what the project has.
+priv fn aw_setup_keep(mut m: BtWinModel, q: AwSetupQuestion, value: Vec<str>) {
+    m.setup.drafts.retain { d => d.id != q.id }
+    if !aw_setup_same(q, value) { m.setup.drafts.push(AwSetupDraft { id: q.id.clone(), value: value.clone() }) }
+    m.setup.problem = ""
+    m.dirty = true
+}
+
+/// The value after a click on an option.
+priv fn aw_setup_clicked(q: AwSetupQuestion, shown: Option<Vec<str>>, option: str) -> Vec<str> {
+    if q.kind == .One { return [option.clone()] }
+    let had: Vec<str> = shown ?? []
+    if q.kind == .Ordered {
+        if option == AW_SETUP_PRESET || had == [option.clone()] { return [AW_SETUP_PRESET] }
+        if had == [AW_SETUP_PRESET] { return [option.clone()] }
+    }
+    let out: Vec<str> = []
+    let on: bool = had.contains(option)
+    for i in 0..had.len() { if had[i] != option { out.push(had[i].clone()) } }
+    if on { return out }
+    if q.kind == .Ordered {
+        out.push(option.clone())
+        return out
+    }
+    // The order of a set means nothing, so it follows the owner's list. What that list lacks stays.
+    let sorted: Vec<str> = []
+    for i in 0..q.options.len() { if q.options[i] == option || had.contains(q.options[i]) { sorted.push(q.options[i].clone()) } }
+    for i in 0..had.len() { if !q.options.contains(had[i]) { sorted.push(had[i].clone()) } }
+    sorted
+}
+
+/// The lines of a text that say something.
+priv fn aw_setup_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let lines = text.split("\n")
+    for i in 0..lines.len() { if !lines[i].trim().is_empty() { out.push(lines[i].trim().clone()) } }
+    out
+}
+
+/// The answers file `setup apply` reads, with the changed settings only.
+priv fn aw_setup_answers(m: BtWinModel) -> str {
+    let list: Vec<AwSetupQuestion> = aw_setup_questions(m)
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    out.push_str("{")
+    awj_key(mut out, "version")
+    out.push_str("${AW_SETUP_VERSION},")
+    awj_key(mut out, "answers")
+    out.push_str("{")
+    let written: u64 = 0u64
+    for i in 0..list.len() {
+        let q = list[i]
+        if aw_setup_draft(m, q.id) is .Some(value) {
+            if written > 0u64 { out.push_str(",") }
+            written += 1u64
+            awj_key(mut out, q.id)
+            aw_push_setup_value(mut out, q.kind, value)
+        }
+    }
+    out.push_str("}}")
+    out.into_str_lossy()
+}
+
+priv fn aw_push_setup_value(mut out: std.bytes.Bytes, kind: AwSetupKind, value: Vec<str>) {
+    let one: str = if value.is_empty() { "" } else { value[0].clone() }
+    let list: bool = kind == .Many || kind == .Paths || (kind == .Ordered && value != [AW_SETUP_PRESET])
+    if list {
+        out.push_str("[")
+        for i in 0..value.len() {
+            if i > 0u64 { out.push_str(",") }
+            awj_str(mut out, value[i])
+        }
+        out.push_str("]")
+    } else if kind == .Json {
+        out.push_str("{")
+        awj_key(mut out, "action")
+        out.push_str("\"change\",")
+        awj_key(mut out, "value")
+        out.push_str(one)
+        out.push_str("}")
+    } else if kind == .Number && aw_is_digits(one) {
+        out.push_str(one)
+    } else {
+        // Also a number that is none: agent-loop says what it wants instead.
+        awj_str(mut out, one)
+    }
+}
+
+priv fn aw_is_digits(text: str) -> bool {
+    if text.is_empty() || text.len() > 9u64 || (text.len() > 1u64 && text.byte(0u64) == '0') { return false }
+    for i in 0..text.len() { if text.byte(i) < '0' || text.byte(i) > '9' { return false } }
+    true
+}
+
+// --- the sheets --------------------------------------------------------------------------------------------------
+
+priv fn aw_setup_form(answer: AwAnswer, label: str) -> AwAnswerForm {
+    AwAnswerForm {
+        task_id: "", answer, label: label.clone(), effect: "", question: "", bound: aw_no_status(), card: .None, fields: [], at: 0u64,
+        sending: false, error: "",
+    }
+}
+
+/// The sheet in which a value is written. `.None` for a setting that is clicked or only shown.
+priv fn aw_setup_value_form(q: AwSetupQuestion, shown: Option<Vec<str>>) -> Option<AwAnswerForm> {
+    let (label, many): (str, bool) = match q.kind {
+        .Number => ("A whole number", false),
+        .Word => ("A language, such as en or de-CH", false),
+        .Paths => ("One path in each line", true),
+        .Json => ("A JSON object with the settings to change", true),
+        _ => return .None,
+    }
+    let text: str = std.text.join(shown ?? [], "\n")
+    let form: AwAnswerForm = aw_setup_form(.SetValue, "Set value")
+    form.task_id = q.id.clone()
+    form.question = ch_truncate_utf8(q.prompt, 400u64)
+    form.effect = "${q.effect}\nNothing is saved yet. The Setup view keeps the change until you review and save it."
+    let field: AwField = aw_needed_field(label, if text.is_empty() && q.kind == .Json { "{\n  \n}" } else { text }, false)
+    field.many_lines = many
+    field.required = q.kind != .Paths
+    if text.is_empty() && q.kind == .Json { field.caret = 4u64 }
+    form.fields = [field]
+    .Some(form)
+}
+
+/// Takes the value of the sheet into the changes. Returns what is wrong with it, or empty.
+priv fn aw_setup_take_value(mut m: BtWinModel, form: AwAnswerForm) -> str {
+    let list: Vec<AwSetupQuestion> = aw_setup_questions(m)
+    for i in 0..list.len() {
+        if list[i].id != form.task_id { continue }
+        let text: str = aw_form_text(form)
+        let value: Vec<str> = if list[i].kind == .Paths { aw_setup_lines(text) } else { [text.clone()] }
+        if list[i].kind == .Json {
+            let pretty: str = std.json.format_pretty(text) catch { std.json.Bad { .. } => return "This is not valid JSON." }
+            value = [pretty]
+        }
+        aw_setup_keep(mut m, list[i], value)
+        return ""
+    }
+    "agent-loop does not list this setting any more."
+}
+
+/// The first sheet of a new project. Its button only makes the preview.
+priv fn aw_setup_project_form(dir: str) -> AwAnswerForm {
+    let form: AwAnswerForm = aw_setup_form(.SetUpProject, "Show what is created")
+    form.question = "Agent Loop in ${aw_line(dir)}"
+    form.effect = "The prefix starts the id of every card, such as SHOP in SHOP-12. It is hard to change later."
+    form.fields = [aw_needed_field("Prefix of the cards, in capital letters", "", false)]
+    form.setup = .Some(AwSetupJob { write: .Project, dir: dir.clone(), word: "" })
+    form
+}
+
+/// The sheet that shows the preview of a job and asks to run it.
+priv fn aw_setup_plan_form(job: AwSetupJob, plan: AwSetupPlan) -> AwAnswerForm {
+    let (answer, label, what): (AwAnswer, str, str) = match job.write {
+        .Settings => (.SaveSetup, "Save", "agent-loop would write this in .agent-loop/init.json:"),
+        .Project => (.SetUpProject, "Set up", "agent-loop would do this in ${aw_line(job.dir)}:"),
+        .Agent => (.InstallAgent, "Install", "agent-loop would do this for ${aw_line(job.word)}:"),
+        .Rules => (.InstallAgent, "Write the rules", "agent-loop would write rules that block git push, gh pr create and gh pr merge for ${aw_line(job.word)}. They grant nothing, and tasks also work without them."),
+    }
+    let form: AwAnswerForm = aw_setup_form(answer, label)
+    form.question = what
+    form.effect = std.text.join(plan.lines, "\n")
+    if !plan.notes.is_empty() { form.effect.push("\n\n${std.text.join(plan.notes, "\n")}") }
+    let ready: AwSetupJob = job.clone()
+    ready.digest = plan.digest.clone()
+    ready.count = plan.lines.len()
+    form.setup = .Some(ready)
+    form
+}
+
+/// Whether the button of the sheet writes. The first sheet of a new project has no preview yet.
+priv fn aw_setup_confirmed(form: AwAnswerForm) -> bool { !(form.answer == .SetUpProject && !form.fields.is_empty()) }
+
+// --- the window --------------------------------------------------------------------------------------------------
+
+priv fn aw_setup_send(mut app: BtApp, wi: u64, job: Option<AwSetupJob>, dir: str, project: bool) {
+    let win_id: u64 = app.wins[wi].model.win_id
+    let making: bool = job is .Some(_)
+    let seq: u64 = app.wins[wi].model.setup.asked + if making { 0u64 } else { 1u64 }
+    // One read of a window is enough. A preview was asked for by a person and is never dropped.
+    if !making { app.aw.setup.retain { r => r.win_id != win_id || (r.job is .Some(_)) } }
+    app.aw.setup.push(AwSetupReq { win_id, seq, dir: dir.clone(), executable: "", project, job: job.clone(), hosts: [] })
+    app.wins[wi].model.setup.asked = seq
+    if making { app.wins[wi].model.setup.checking = true } else { app.wins[wi].model.setup.loading = true }
+    app.wins[wi].model.dirty = true
+}
+
+/// Asks for a read. It starts at the next `aw_pump_setup`.
+priv fn aw_ask_setup(mut m: BtWinModel) {
+    m.setup.wanted = true
+    m.dirty = true
+}
+
+/// Reads the settings of the project, or without one the place where a project would be.
+priv fn aw_read_setup(mut app: BtApp, wi: u64) needs { std.sys.Process, std.sys.Fs } {
+    match app.aw.project.clone() {
+        .Some(root) => aw_setup_send(mut app, wi, .None, root, true),
+        .None => {
+            let win_id: u64 = app.wins[wi].model.win_id
+            let dir: str = aw_chg_directory(app, win_id)
+            if dir.is_empty() { dir = app.initial_cwd.clone() }
+            aw_setup_send(mut app, wi, .None, aw_absolute(dir), false)
+        },
+    }
+}
+
+/// The file the answers are handed over in. Without a state directory there is no place for it.
+priv fn aw_setup_file(app: BtApp, root: str) -> str {
+    if app.aw.trust_path.is_empty() { return "" }
+    let dir: str = std.path.parent(app.aw.trust_path) catch { NotFound { .. } => return "" }
+    std.path.join(dir, "setup-answers-${awp_hex(awp_root_hash(root, true), 16u64)}.json")
+}
+
+/// Asks agent-loop what saving the changes would write.
+priv fn aw_check_setup(mut app: BtApp, wi: u64) {
+    let .Some(root) = app.aw.project.clone() else { return }
+    if app.wins[wi].model.setup.drafts.is_empty() || app.wins[wi].model.setup.checking { return }
+    app.wins[wi].model.setup.problem = ""
+    let file: str = aw_setup_file(app, root)
+    if file.is_empty() {
+        app.wins[wi].model.setup.problem = "There is no state directory to hand the answers over in. Set HOME or XDG_STATE_HOME."
+        app.wins[wi].model.dirty = true
+        return
+    }
+    let word: str = aw_setup_answers(app.wins[wi].model)
+    aw_setup_send(mut app, wi, .Some(AwSetupJob { write: .Settings, dir: root.clone(), word, file }), root, true)
+}
+
+priv fn aw_check_agent(mut app: BtApp, wi: u64, ix: u64, write: AwSetupWrite) {
+    let .Some(root) = app.aw.project.clone() else { return }
+    if ix >= AW_SETUP_AGENTS.len() || app.wins[wi].model.setup.checking { return }
+    app.wins[wi].model.setup.problem = ""
+    aw_setup_send(mut app, wi, .Some(AwSetupJob { write, dir: root.clone(), word: AW_SETUP_AGENTS[ix].clone() }), root, true)
+}
+
+/// Shows a finished preview as a sheet, or why there is none.
+priv fn aw_setup_planned(mut app: BtApp, wi: u64, job: AwSetupJob, plan: Result<AwSetupPlan, str>) needs { ui.WindowHost } {
+    app.wins[wi].model.setup.checking = false
+    app.wins[wi].model.dirty = true
+    let asking: bool = false
+    if app.wins[wi].model.loop_answer is .Some(form) { asking = form.sending && !aw_setup_confirmed(form) }
+    let in_sheet: bool = (app.wins[wi].model.overlay is BtOverlay.Answer) && asking
+    match plan {
+        .Ok(p) => {
+            // Someone who went on to something else in the meantime is not interrupted.
+            let here: bool = in_sheet || ((app.wins[wi].model.overlay is BtOverlay.None) && (app.wins[wi].model.view is AwView.Setup) && job.write != .Project)
+            if here { aw_show_sheet(mut app.wins[wi], aw_setup_plan_form(job, p)) }
+        },
+        .Err(why) => {
+            if in_sheet {
+                let .Some(taken) = std.mem.replace(mut app.wins[wi].model.loop_answer, .None) else { return }
+                let form: AwAnswerForm = move taken
+                form.sending = false
+                form.error = why.clone()
+                app.wins[wi].model.loop_answer = .Some(move form)
+            } else {
+                app.wins[wi].model.setup.problem = why.clone()
+            }
+        },
+    }
+}
+
+priv fn aw_setup_take(mut app: BtApp, wi: u64, done: AwSetupDone) needs { ui.WindowHost } {
+    if done.plan is .Some((job, plan)) {
+        aw_setup_planned(mut app, wi, job, plan)
+        return
+    }
+    if done.seq < app.wins[wi].model.setup.asked { return }
+    app.wins[wi].model.dirty = true
+    if done.list is .Some(source) {
+        app.wins[wi].model.setup.list = .Some(source.clone())
+        // A change that became the state of the project is no change any more.
+        let list: Vec<AwSetupQuestion> = aw_setup_questions(app.wins[wi].model)
+        for i in 0..list.len() {
+            let q = list[i]
+            app.wins[wi].model.setup.drafts.retain { d => d.id != q.id || !aw_setup_same(q, d.value) }
+        }
+    }
+    if !done.agents.is_empty() { app.wins[wi].model.setup.agents = done.agents.clone() }
+    if done.place is .Some((dir, in_git)) {
+        app.wins[wi].model.setup.dir = dir.clone()
+        app.wins[wi].model.setup.in_git = in_git
+    }
+    if done.last { app.wins[wi].model.setup.loading = false }
+}
+
+/// One step on the window thread: hands over what was read and passes on what was asked for.
+priv fn aw_pump_setup(mut app: BtApp, link: view AwLink) needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
+    let done: Vec<AwSetupDone> = match link {
+        .Active { shared, .. } => std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwSetupDone>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwSetupDone> {
+            std.mem.replace(mut stb[0u64].set_up, Vec.new<AwSetupDone>())
+        }),
+        .None => [],
+    }
+    for i in 0..done.len() {
+        if bt_find_win_idx(app.wins.view_of(), done[i].win_id) is .Some(wi) { aw_setup_take(mut app, wi, done[i].clone()) }
+    }
+    for wi in 0..app.wins.len() {
+        if app.wins[wi].model.setup.wanted {
+            app.wins[wi].model.setup.wanted = false
+            aw_read_setup(mut app, wi)
+        }
+    }
+    if app.aw.setup.is_empty() { return }
+    let asked: Vec<AwSetupReq> = std.mem.replace(mut app.aw.setup, Vec.new<AwSetupReq>())
+    match link {
+        .Active { shared, chg_wake, .. } => {
+            for i in 0..asked.len() {
+                let dir: str = asked[i].dir.clone()
+                asked[i].executable = aw_resolve_executable(app.cfg.agent_loop_bin, dir, awtr_is_trusted(app.aw.trusted_roots.view_of(), dir))
+                asked[i].hosts = aw_host_handles(app)
+            }
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
+                for i in 0..asked.len() { stb[0u64].setup.push(asked[i].clone()) }
+            })
+            let _ = std.sync.Sink.send(chg_wake, 1u64)
+        },
+        .None => {
+            for i in 0..asked.len() {
+                if bt_find_win_idx(app.wins.view_of(), asked[i].win_id) is .Some(wi) {
+                    app.wins[wi].model.setup.loading = false
+                    if asked[i].job is .Some(job) { aw_setup_planned(mut app, wi, job, .Err(AW_ANSWER_OFF)) }
+                }
+            }
+        },
+    }
+}
+
+/// After a job was run: its changes are saved, a new project is the one of this app, and the view reads again.
+priv fn aw_after_setup(mut app: BtApp, done: AwAnswerDone) {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), done.win_id) else { return }
+    let .Some(form) = app.wins[wi].model.loop_answer else { return }
+    let .Some(job) = form.setup.clone() else { return }
+    if job.write == .Settings { app.wins[wi].model.setup.drafts = [] }
+    if job.write == .Project && (app.aw.project is .None) {
+        app.aw.project = .Some(job.dir.clone())
+        for i in 0..app.wins.len() { aw_set_snapshot(mut app.wins[i].model, .Some(aw_snapshot_not_run(job.dir, "", app.aw.board))) }
+    }
+    for i in 0..app.wins.len() { if app.wins[i].model.view is AwView.Setup { aw_ask_setup(mut app.wins[i].model) } }
+}
+
+/// Applies one of the messages of the view.
+priv fn aw_handle_setup_msg(mut app: BtApp, win_id: u64, msg: BtMsg) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let list: Vec<AwSetupQuestion> = aw_setup_questions(app.wins[wi].model)
+    match msg {
+        .SetupPick(at) => {
+            if at.question < list.len() {
+                let q = list[at.question]
+                // The option after the last one is the preset of an ordered list.
+                let option: str = if at.option < q.options.len() { q.options[at.option].clone() } else { AW_SETUP_PRESET }
+                let value: Vec<str> = aw_setup_clicked(q, aw_setup_shown(app.wins[wi].model, q), option)
+                aw_setup_keep(mut app.wins[wi].model, q, value)
+            }
+        },
+        .SetupEdit(i) => {
+            if i < list.len() {
+                if aw_setup_value_form(list[i], aw_setup_shown(app.wins[wi].model, list[i])) is .Some(form) { aw_show_sheet(mut app.wins[wi], form) }
+            }
+        },
+        .SetupAdvice(i) => { if i < list.len() { if list[i].advice is .Some(value) { aw_setup_keep(mut app.wins[wi].model, list[i], value) } } },
+        .SetupUndo(i) => {
+            if i < list.len() {
+                let id: str = list[i].id.clone()
+                app.wins[wi].model.setup.drafts.retain { d => d.id != id }
+                app.wins[wi].model.setup.problem = ""
+                app.wins[wi].model.dirty = true
+            }
+        },
+        .SetupSave => aw_check_setup(mut app, wi),
+        .SetupDiscard => {
+            app.wins[wi].model.setup.drafts = []
+            app.wins[wi].model.setup.problem = ""
+            app.wins[wi].model.dirty = true
+        },
+        .SetupAgent(ix) => aw_check_agent(mut app, wi, ix, .Agent),
+        .SetupRules(ix) => aw_check_agent(mut app, wi, ix, .Rules),
+        .SetupHere => {
+            if app.wins[wi].model.setup.in_git { aw_show_sheet(mut app.wins[wi], aw_setup_project_form(app.wins[wi].model.setup.dir)) }
+        },
+        _ => {},
+    }
+}
+
+/// `--headless-mode setup`: the settings and the agents, read once.
+priv fn aw_headless_setup(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    aw_headless_show(mut app, win_id, AwView.Setup, .None, now_ns)
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(root) = app.aw.project.clone() else {
+        let dir: str = aw_absolute(app.initial_cwd)
+        let top: str = aw_git_line(dir, ["rev-parse", "--show-toplevel"], AW_FETCH_TIMEOUT_MS)
+        aw_setup_take(mut app, wi, AwSetupDone { win_id, seq: 0u64, place: .Some(if top.is_empty() { (dir, false) } else { (top, true) }), last: true })
+        return
+    }
+    let exe: str = aw_resolve_executable(app.cfg.agent_loop_bin, root, awtr_is_trusted(app.aw.trusted_roots.view_of(), root))
+    let agents: Vec<AwSetupAgent> = []
+    for a in 0..AW_SETUP_AGENTS.len() { agents.push(aw_fetch_host(root, exe, AW_SETUP_AGENTS[a], AW_FETCH_TIMEOUT_MS)) }
+    aw_setup_take(mut app, wi, AwSetupDone { win_id, seq: 0u64, list: .Some(aw_fetch_setup(root, exe, AW_FETCH_TIMEOUT_MS)), agents, last: true })
+}

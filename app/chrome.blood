@@ -254,6 +254,23 @@ priv enum BtMsg {
     AwLearnTask(AwItemKey),
     /// Open the sheet for this one of the decisions the shown record allows.
     AwLearnDecide(u64),
+    // The Setup view (`setup_view.blood`). A number is the place of a setting in the owner's list.
+    SetupPick(AwSetupAt),
+    /// Open the sheet that writes a value.
+    SetupEdit(u64),
+    /// Take what the owner recommends.
+    SetupAdvice(u64),
+    /// Forget a change.
+    SetupUndo(u64),
+    /// Show what saving the changes would write.
+    SetupSave,
+    SetupDiscard,
+    /// Show what installing the workflow files of this one of `AW_SETUP_AGENTS` would do.
+    SetupAgent(u64),
+    /// The same for the rules that keep it from pushing.
+    SetupRules(u64),
+    /// Open the sheet that sets up a project here.
+    SetupHere,
     AwAnswerSend,
     AwAnswerCancel,
     /// The second button of a commit.
@@ -417,6 +434,7 @@ priv struct BtWinModel {
     priv loop_why_all: bool = false,
     priv loop_answer: Option<AwAnswerForm> = .None,
     priv learn: AwLearnView = AwLearnView {},
+    priv setup: AwSetupView = AwSetupView {},
     /// Right panel with the changes of the checkout.
     priv chg: AwChgView = AwChgView {},
     priv code: AwCodeView = AwCodeView {},
@@ -2060,6 +2078,7 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .ShowWorkflow => "rectangle.stack",
         .ShowEvidence => "doc.text",
         .ShowLearning => "lightbulb",
+        .ShowSetup => "gearshape",
         .ShowCode => "chevron.left.forwardslash.chevron.right",
         .SearchEverywhere => "magnifyingglass",
         .RefreshLoopData => "arrow.clockwise",
@@ -3787,6 +3806,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                             .Workflow => aw_draw_workflow(m, pal, main_w, avail_h, mut v),
                             .Evidence => aw_draw_evidence(m, pal, main_w, avail_h, mut v),
                             .Learning => aw_draw_learning(m, pal, main_w, avail_h, mut v),
+                            .Setup => aw_draw_setup(m, pal, main_w, mut v),
                             .Code => aw_draw_code(m, pal, main_w, avail_h, mut v),
                         }
                     }

@@ -918,8 +918,7 @@ priv fn aw_draw_learning(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: u
             aw_draw_filter(m, pal, width, mut v, .Learning)
             v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v => aw_learn_body(m, pal, width, mut v) }
         } else {
-            aw_state(mut v, pal, "state", "No Agent Loop project here",
-                "No .agent-loop directory was found in the start directory or above it. Start the app inside a project, or pass --project <dir>. The terminal works as usual.")
+            aw_no_project(mut v, pal)
         }
         aw_draw_footer(m, pal, width, mut v, .Learning)
     }

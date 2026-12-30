@@ -47,6 +47,7 @@ priv fn aw_changes_worker(
             aw_serve_code(shared, AW_FETCH_TIMEOUT_MS)
             aw_serve_changes(shared, AW_CHG_TIMEOUT_MS)
             aw_serve_learning(shared, AW_FETCH_TIMEOUT_MS)
+            aw_serve_setup(shared, AW_FETCH_TIMEOUT_MS)
             let _ = std.sync.Channel.recv(wake) catch { std.sync.ChannelClosed { .. } => break }
         }
     }

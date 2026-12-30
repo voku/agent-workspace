@@ -138,3 +138,18 @@ test "aw overview: a click on a task or READY card names that id, and applying i
     aw_apply_msg(mut m, m.pending_msgs[0u64])
     assert m.loop_selected == .Some("DEMO-2")
 }
+
+test "aw overview: sections of a source that could not be read are not known, never none" {
+    let m = awo_model(1100.0, 720.0)
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), "not json")))
+    let .Some(snap) = m.loop_snap else { assert false; return }
+    let sections = aw_overview_sections(snap)
+    for key in ["needs", "blocked", "continue", "sessions"] {
+        let .Some(section) = awo_section(sections, key) else { assert false; return }
+        assert !section.known && section.items.is_empty()
+    }
+    let .Some(next) = awo_section(sections, "next") else { assert false; return }
+    assert next.known && next.items.len() == 1u64
+    let spoken = awo_spoken(m)
+    assert spoken.contains("Not known") && !spoken.contains("None reported")
+}

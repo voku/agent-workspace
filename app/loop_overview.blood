@@ -24,6 +24,8 @@ priv struct AwOverviewSection {
     key: str,
     label: str,
     items: Vec<AwOverviewItem>,
+    /// False when the source of this section could not be read: then nothing is known, not "none".
+    known: bool,
 }
 
 /// Width of the open panel, or 0 when it is closed or this is the quick terminal.
@@ -143,13 +145,15 @@ priv fn aw_overview_ready_items(list: AwCardList) -> Vec<AwOverviewItem> {
     items
 }
 
-/// Sections built from one snapshot. A failed source leaves its sections empty; the panel says so when drawing.
+/// Sections built from one snapshot. The sections of a source that could not be read are not `known`.
 priv fn aw_overview_sections(snap: AwSnapshot) -> Vec<AwOverviewSection> {
     let needs: Vec<AwOverviewItem> = []
     let blocked: Vec<AwOverviewItem> = []
     let runnable: Vec<AwOverviewItem> = []
     let sessions: Vec<AwOverviewItem> = []
     let ready: Vec<AwOverviewItem> = []
+    let wf_known: bool = snap.workflow.result is .Ok(_)
+    let cards_known: bool = snap.cards.result is .Ok(_)
     if snap.workflow.result is .Ok(wf) {
         needs = aw_overview_group_items(wf, "human_decision")
         blocked = aw_overview_group_items(wf, "blocked")
@@ -160,11 +164,11 @@ priv fn aw_overview_sections(snap: AwSnapshot) -> Vec<AwOverviewSection> {
         ready = aw_overview_ready_items(list)
     }
     [
-        AwOverviewSection { key: "needs", label: "Needs you", items: needs },
-        AwOverviewSection { key: "blocked", label: "Blocked", items: blocked },
-        AwOverviewSection { key: "continue", label: "Agent can continue", items: runnable },
-        AwOverviewSection { key: "sessions", label: "Sessions", items: sessions },
-        AwOverviewSection { key: "next", label: "Next tasks", items: ready },
+        AwOverviewSection { key: "needs", label: "Needs you", items: needs, known: wf_known },
+        AwOverviewSection { key: "blocked", label: "Blocked", items: blocked, known: wf_known },
+        AwOverviewSection { key: "continue", label: "Agent can continue", items: runnable, known: wf_known },
+        AwOverviewSection { key: "sessions", label: "Sessions", items: sessions, known: wf_known },
+        AwOverviewSection { key: "next", label: "Next tasks", items: ready, known: cards_known },
     ]
 }
 
@@ -222,10 +226,10 @@ priv fn aw_overview_section(
             v.text("name", section.label, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_SEMIBOLD))
             v.describe_heading()
             v.space()
-            v.text("count", "${section.items.len()}", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+            v.text("count", if section.known { "${section.items.len()}" } else { "–" }, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
         }
         if section.items.is_empty() {
-            v.text("empty", "None reported", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+            v.text("empty", if section.known { "None reported" } else { "Not known" }, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
         }
         let i: u64 = 0u64
         while i < section.items.len() {

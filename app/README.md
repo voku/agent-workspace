@@ -258,8 +258,9 @@ sheet can ask for everything the decision needs:
 | Proposal | Approve, Reject, or Close without a change when it asks for none |
 
 The rest is named as "Only in a terminal", for example recording that a Proposal was applied, which needs the commit
-and its checks. The sheet names the revision of the record that was shown, and agent-learning refuses the decision when
-the record changed since. Approving a Proposal changes no file.
+and its checks. So is every decision about a record whose text is too long for the sheet to show all of it. The sheet
+names the revision of the record that was shown, and agent-learning refuses the decision when the record changed since.
+Approving a Proposal changes no file.
 
 ### Trusting a project's own agent-loop
 

@@ -60,13 +60,18 @@ priv struct AwLearnView {
     /// git's `user.name`, offered as the name to record.
     priv git_user: str = "",
     priv loading: bool = false,
+    /// The number of the newest read that was asked for, and of the newest one with the list.
+    priv asked: u64 = 0u64,
+    priv asked_list: u64 = 0u64,
 }
 
-/// A read for one window: the list, one record, or both.
-priv struct AwLearnReq { win_id: u64, project_root: str, executable: str, list: bool, record: Option<str>, hosts: Vec<u64> }
+/// A read for one window: the list, one record, or both. `seq` counts the reads of the window: two workers read, so an
+/// older read can end last.
+priv struct AwLearnReq { win_id: u64, seq: u64, project_root: str, executable: str, list: bool, record: Option<str>, hosts: Vec<u64> }
 
 priv struct AwLearnDone {
     win_id: u64,
+    seq: u64,
     list: Option<AwSource<Vec<AwLearnRow>>>,
     record: Option<(str, AwSource<AwLearnRecord>)>,
     git_user: str,
@@ -269,9 +274,14 @@ priv fn aw_decode_record(stdout: str, id: str) -> Result<AwLearnRecord, AwFailur
 }
 
 /// An agent-learning from before these commands says that it does not know them and prints its help.
+priv fn aw_learn_too_old(stderr: str) -> bool { stderr.contains("Unknown command: ") }
+
 priv fn aw_learn_source<T>(obs: AwRunObs, move result: Result<T, AwFailure>) -> AwSource<T> {
-    if obs.stderr.contains("Unknown command: ") {
-        return aw_failed_source<T>(aw_failure(.UnsupportedSchema, "The agent-learning of this project is too old for this view. Update voku/agent-learning, or voku/agent-loop, which brings it."))
+    if aw_learn_too_old(obs.stderr) {
+        return AwSource {
+            exit: obs.exit, elapsed_ms: obs.elapsed_ms, stderr: awd_keep_stderr(obs.stderr),
+            result: .Err(aw_failure(.UnsupportedSchema, "The agent-learning of this project is too old for this view. Update voku/agent-learning, or voku/agent-loop, which brings it.")),
+        }
     }
     aw_said_on_stderr<T>(obs, move result)
 }
@@ -302,14 +312,14 @@ priv fn aw_serve_learning(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShar
             if aw_worker_stopping(shared) { return }
             let read = aw_fetch_record(req.project_root, req.executable, id, timeout_ms)
             let done: AwLearnDone = AwLearnDone {
-                win_id: req.win_id, list: .None, record: .Some((id.clone(), read)), git_user: aw_git_user(req.project_root, timeout_ms), last: !req.list,
+                win_id: req.win_id, seq: req.seq, list: .None, record: .Some((id.clone(), read)), git_user: aw_git_user(req.project_root, timeout_ms), last: !req.list,
             }
             aw_learn_post(shared, done, req.hosts)
         }
         if req.list {
             if aw_worker_stopping(shared) { return }
             let done: AwLearnDone = AwLearnDone {
-                win_id: req.win_id, list: .Some(aw_fetch_overview(req.project_root, req.executable, timeout_ms)), record: .None, git_user: "", last: true,
+                win_id: req.win_id, seq: req.seq, list: .Some(aw_fetch_overview(req.project_root, req.executable, timeout_ms)), record: .None, git_user: "", last: true,
             }
             aw_learn_post(shared, done, req.hosts)
         }
@@ -409,10 +419,10 @@ priv fn aw_learn_first(m: BtWinModel) -> Option<str> {
 /// Takes what was read into the window. Returns true when a record has to be read because none was chosen yet.
 priv fn aw_learn_take(mut m: BtWinModel, done: AwLearnDone) -> bool {
     m.dirty = true
-    if done.last { m.learn.loading = false }
+    if done.last && done.seq >= m.learn.asked { m.learn.loading = false }
     if done.record is .Some((id, source)) {
-        // The person may have chosen another one in the meantime.
-        if m.learn.chosen == .Some(id.clone()) {
+        // The person may have chosen another one in the meantime, or a newer read of the same one is asked for.
+        if m.learn.chosen == .Some(id.clone()) && done.seq >= m.learn.asked {
             m.learn.git_user = done.git_user.clone()
             let links: Vec<AwItemKey> = []
             let tasks: Vec<AwItemKey> = []
@@ -426,6 +436,7 @@ priv fn aw_learn_take(mut m: BtWinModel, done: AwLearnDone) -> bool {
         }
     }
     let .Some(list) = done.list else { return false }
+    if done.seq < m.learn.asked_list { return false }
     m.learn.list = .Some(list.clone())
     let keys: Vec<AwItemKey> = []
     let rows: Vec<AwLearnRow> = aw_learn_rows(m)
@@ -442,10 +453,13 @@ priv fn aw_learn_take(mut m: BtWinModel, done: AwLearnDone) -> bool {
 /// Asks for a read of the window's records. One that still waits is joined with this one.
 priv fn aw_ask_learning(mut app: BtApp, wi: u64, list: bool) {
     let .Some(root) = app.aw.project else { return }
+    let seq: u64 = app.wins[wi].model.learn.asked + 1u64
     let req: AwLearnReq = AwLearnReq {
-        win_id: app.wins[wi].model.win_id, project_root: root.clone(), executable: "", list, record: app.wins[wi].model.learn.chosen.clone(), hosts: [],
+        win_id: app.wins[wi].model.win_id, seq, project_root: root.clone(), executable: "", list, record: app.wins[wi].model.learn.chosen.clone(), hosts: [],
     }
     app.aw.learn = aw_learn_join(app.aw.learn, req)
+    app.wins[wi].model.learn.asked = seq
+    if list { app.wins[wi].model.learn.asked_list = seq }
     app.wins[wi].model.learn.loading = true
     app.wins[wi].model.dirty = true
 }
@@ -517,19 +531,21 @@ priv fn aw_headless_learning(mut app: BtApp, win_id: u64, id: Option<str>, now_n
     let exe: str = aw_resolve_executable(app.cfg.agent_loop_bin, root, awtr_is_trusted(app.aw.trusted_roots.view_of(), root))
     app.wins[wi].model.learn.chosen = id.clone()
     let _ = aw_learn_take(mut app.wins[wi].model, AwLearnDone {
-        win_id, list: .Some(aw_fetch_overview(root, exe, AW_FETCH_TIMEOUT_MS)), record: .None, git_user: "", last: true,
+        win_id, seq: 0u64, list: .Some(aw_fetch_overview(root, exe, AW_FETCH_TIMEOUT_MS)), record: .None, git_user: "", last: true,
     })
     if app.wins[wi].model.learn.chosen is .Some(chosen) {
         let read = aw_fetch_record(root, exe, chosen, AW_FETCH_TIMEOUT_MS)
-        let _ = aw_learn_take(mut app.wins[wi].model, AwLearnDone { win_id, list: .None, record: .Some((chosen.clone(), read)), git_user: "", last: true })
+        let _ = aw_learn_take(mut app.wins[wi].model, AwLearnDone { win_id, seq: 0u64, list: .None, record: .Some((chosen.clone(), read)), git_user: "", last: true })
     }
 }
 
 // --- decisions ---------------------------------------------------------------------------------------------------
 
 /// The answer behind an action, when this app can send it: by the owner's command and target status, and only while it
-/// asks for nothing the sheet does not have. Every other action stays in a terminal.
-priv fn aw_learn_answer(action: AwLearnAction) -> Option<AwAnswer> {
+/// asks for nothing the sheet does not have and the sheet can show all that is decided. Every other action stays in a
+/// terminal.
+priv fn aw_learn_answer(record: AwLearnRecord, action: AwLearnAction) -> Option<AwAnswer> {
+    if !aw_lines_whole(aw_learn_question(record)) { return .None }
     for i in 0..action.needed.len() {
         let what: str = action.needed[i].clone()
         if what != "actor" && what != "reason" && what != "conclusion" { return .None }
@@ -588,7 +604,7 @@ priv fn aw_learn_question(record: AwLearnRecord) -> str {
 
 /// The sheet of an action, with one field for each thing the owner asks for or accepts.
 priv fn aw_learn_form(record: AwLearnRecord, action: AwLearnAction, name: str) -> Option<AwAnswerForm> {
-    let .Some(answer) = aw_learn_answer(action) else { return .None }
+    let .Some(answer) = aw_learn_answer(record, action) else { return .None }
     let fields: Vec<AwField> = []
     for what in ["conclusion", "reason"] {
         let needed: bool = action.needed.contains(what)
@@ -752,7 +768,7 @@ priv fn aw_learn_decide(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwLearnRecord,
     let here: Vec<u64> = []
     let elsewhere: Vec<str> = []
     for i in 0..r.actions.len() {
-        if aw_learn_answer(r.actions[i]) is .Some(_) { here.push(i) } else { elsewhere.push("${aw_line(r.actions[i].command)} (${aw_line(r.actions[i].status)})") }
+        if aw_learn_answer(r, r.actions[i]) is .Some(_) { here.push(i) } else { elsewhere.push("${aw_line(r.actions[i].command)} (${aw_line(r.actions[i].status)})") }
     }
     // Three buttons fit in one line of the narrowest record.
     let per_line: u64 = if w < 620.0 { 3u64 } else { 6u64 }
@@ -761,7 +777,7 @@ priv fn aw_learn_decide(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwLearnRecord,
         v.row("act${line}", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
             for i in line * per_line..std.num.min(here.len(), (line + 1u64) * per_line) {
                 let a = r.actions[here[i]]
-                if aw_learn_answer(a) is .Some(answer) {
+                if aw_learn_answer(r, a) is .Some(answer) {
                     let label: str = aw_learn_label(answer, a.status)
                     draw_small_button(mut v, pal, "${label}…", "${label}: ${aw_line(r.id)}, asks for confirmation", .AwLearnDecide(here[i]))
                 }
@@ -770,6 +786,7 @@ priv fn aw_learn_decide(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwLearnRecord,
         line += 1u64
     }
     if !elsewhere.is_empty() { v.text("terminal", "Only in a terminal: ${std.text.join(elsewhere, ", ")}", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
+    if !r.actions.is_empty() && !aw_lines_whole(aw_learn_question(r)) { v.text("long", "Its text is too long to show all of it here.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
 }
 
 priv fn aw_learn_texts(mut v: ui.View<BtMsg>, pal: ChPalette, texts: Vec<(str, str)>) {
@@ -842,7 +859,7 @@ priv fn aw_learn_full(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, r: A
 }
 
 priv fn aw_learn_failed(mut v: ui.View<BtMsg>, pal: ChPalette, source: str, exit: AwExit, stderr: str, f: AwFailure) {
-    if f.kind == .UnsupportedSchema && (exit is AwExit.NotObserved) {
+    if f.kind == .UnsupportedSchema && aw_learn_too_old(stderr) {
         aw_state(mut v, pal, "state", "No records to show", f.message)
         return
     }

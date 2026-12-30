@@ -36,6 +36,8 @@ priv const AW_KEY_W: f32 = 84.0
 priv const AW_CHOICE_W: f32 = 150.0
 /// Lines of one multi-line owner text that are drawn; the rest is counted, not silently dropped.
 priv const AW_MAX_LINES: u64 = 240u64
+/// A longer line is drawn as several text nodes.
+priv const AW_ROW_BYTES: u64 = 2048u64
 
 priv const AW_REFRESH_OFF_NOTE: str = "This run has no background worker thread, and the app never runs agent-loop on the window's own thread. Nothing was read. Use agent-loop in a terminal."
 priv const AW_CLAIM_NOTE: str = "A live claim or an open session is not proof of a running agent."
@@ -324,13 +326,36 @@ priv fn aw_para(mut v: ui.View<BtMsg>, ink: ui.Color, size: f32, face: u8) -> ui
     v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(ink) })
 }
 
-/// Owner text with its own line breaks kept. Each line is one text node, so it is announced as written.
+/// The rows of owner text: its own lines, and a very long line in pieces that are cut after a space where there is one.
+priv fn aw_text_rows(text: str) -> Vec<str> {
+    let rows: Vec<str> = []
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        let line: str = lines[i].clone()
+        let from: u64 = 0u64
+        while line.len() - from > AW_ROW_BYTES {
+            let limit: u64 = std.text.floor_char_boundary(line, from + AW_ROW_BYTES)
+            let cut: u64 = limit
+            while cut > from && line.byte(cut - 1u64) != 0x20u8 { cut -= 1u64 }
+            if cut == from { cut = limit }
+            rows.push(line[from..cut].clone())
+            from = cut
+        }
+        rows.push(line[from..line.len()].clone())
+    }
+    rows
+}
+
+/// Whether `aw_lines` draws all of `text`.
+priv fn aw_lines_whole(text: str) -> bool { aw_text_rows(text).len() <= AW_MAX_LINES }
+
+/// Owner text with its own line breaks kept. Each row is one text node, so it is announced as written.
 priv fn aw_lines(mut v: ui.View<BtMsg>, key: str, text: str, style: ui.StyleId) {
     v.col(key, ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-        let lines = text.split("\n")
+        let lines: Vec<str> = aw_text_rows(text)
         let shown: u64 = if lines.len() > AW_MAX_LINES { AW_MAX_LINES } else { lines.len() }
         for i in 0..shown {
-            let line: str = dm_sanitize_line_bounded(lines[i], 2048u64, false)
+            let line: str = dm_sanitize_line_bounded(lines[i], AW_ROW_BYTES, false)
             if line.trim().is_empty() {
                 v.spacer("s${i}", .Fill, .Fixed { pt: 5.0 })
             } else {

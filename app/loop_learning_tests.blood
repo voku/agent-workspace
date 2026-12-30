@@ -15,11 +15,11 @@ priv const AWL_PROPOSAL_ID: str = "proposal.2026-12-30.aaaaa1"
 priv const AWL_FINDING_ID: str = "finding.2026-12-30.3cf47f"
 
 priv fn awlt_list_read(text: str) -> AwLearnDone {
-    AwLearnDone { win_id: 1u64, list: .Some(awtt_source<Vec<AwLearnRow>>(aw_decode_overview(text))), record: .None, git_user: "", last: true }
+    AwLearnDone { win_id: 1u64, seq: 0u64, list: .Some(awtt_source<Vec<AwLearnRow>>(aw_decode_overview(text))), record: .None, git_user: "", last: true }
 }
 
 priv fn awlt_record_read(text: str, id: str) -> AwLearnDone {
-    AwLearnDone { win_id: 1u64, list: .None, record: .Some((id.clone(), awtt_source<AwLearnRecord>(aw_decode_record(text, id)))), git_user: "Demo Dev", last: true }
+    AwLearnDone { win_id: 1u64, seq: 0u64, list: .None, record: .Some((id.clone(), awtt_source<AwLearnRecord>(aw_decode_record(text, id)))), git_user: "Demo Dev", last: true }
 }
 
 /// A window that shows the list and one record.
@@ -56,6 +56,12 @@ test "aw learning: an agent-learning from before these commands is named as too 
     let read = aw_learn_source<Vec<AwLearnRow>>(obs, aw_decode_overview(""))
     let failure = awct_err<Vec<AwLearnRow>>(read.result.clone())
     assert failure.kind == .UnsupportedSchema && failure.message.contains("Update voku/agent-learning")
+    // What was observed stays: the command did run and end.
+    assert (read.exit is AwExit.Code) && read.elapsed_ms == 1u64 && read.stderr.starts_with("Unknown command: overview")
+    let m = awlt_model(AWL_LIST, AWL_PROPOSAL, AWL_PROPOSAL_ID)
+    m.learn.list = .Some(read.clone())
+    let said = awv_spoken(m)
+    std.test.assert_msg(said.contains("too old for this view") && !said.contains("Usage: agent-learning"), said)
 }
 
 test "aw learning: open records stand first, in the owner's order, and an unknown wait is shown as it is" {
@@ -136,6 +142,54 @@ test "aw learning: the wording a Proposal replaces and the whole rule it asks fo
     assert awlt_form(rule, AWL_PROPOSAL_ID, 0u64)?.question.contains("allowed_boundaries: src/Repository/")
 }
 
+test "aw learning: a very long text is shown whole in the sheet, or not decided there" {
+    let words: str = std.text.repeat("öffne die Datei erst nach der Prüfung ", 200u64)
+    let from: str = "Write every fallback to the log with the value that was asked for and the one that was used."
+    let m = awlt_model(AWL_LIST, AWL_PROPOSAL.replace(from, "${words}THE-END"), AWL_PROPOSAL_ID)
+    let record = awtt_some(aw_learn_record(m), "the record")?
+    m.loop_answer = aw_learn_form(record, record.actions[0], "Ann B")
+    let form = awtt_some(m.loop_answer.clone(), "a sheet")?
+    let rows = aw_text_rows(form.question)
+    std.test.assert_msg(rows.len() > 4u64 && std.text.join(rows, "").contains("THE-END"), "${rows.len()} rows")
+    for i in 0..rows.len() { assert rows[i].len() <= AW_ROW_BYTES }
+    std.test.assert_msg(awv_spoken(m).contains("THE-END"), "the end of the text is not shown")
+    // One word without a space is cut too, never inside a character.
+    let word: str = std.text.repeat("ö", 3001u64)
+    assert std.text.join(aw_text_rows(word), "") == word
+
+    let lines: str = std.text.repeat("one more line\\n", AW_MAX_LINES)
+    let long = awlt_model(AWL_LIST, AWL_PROPOSAL.replace(from, lines), AWL_PROPOSAL_ID)
+    let whole = awtt_some(aw_learn_record(long), "the record")?
+    assert aw_learn_form(whole, whole.actions[0], "Ann B") is .None && aw_learn_form(whole, whole.actions[1], "Ann B") is .None
+    let said = awv_spoken(long)
+    std.test.assert_msg(said.contains("proposal-approve (approved)") && said.contains("too long to show all of it") && !said.contains("Approve: "), said)
+}
+
+test "aw learning: a read that was asked for earlier does not replace a newer one" {
+    let m = awlt_model(AWL_LIST, AWL_FINDING, AWL_FINDING_ID)
+    m.learn.asked = 3u64
+    m.learn.asked_list = 2u64
+    m.learn.loading = true
+    let newer = awlt_record_read(AWL_FINDING.replace("\"status\":\"candidate\"", "\"status\":\"validated\""), AWL_FINDING_ID)
+    newer.seq = 3u64
+    let older = awlt_record_read(AWL_FINDING, AWL_FINDING_ID)
+    older.seq = 1u64
+    let _ = aw_learn_take(mut m, older)
+    assert m.learn.loading
+    let _ = aw_learn_take(mut m, newer)
+    assert !m.learn.loading
+    let _ = aw_learn_take(mut m, older)
+    assert awtt_some(aw_learn_record(m), "the record")?.status == "validated"
+    // A list that no newer read asks for again is taken; an outdated one is not.
+    let list = awlt_list_read("{\"schema_version\":\"1.0\",\"counts\":{},\"records\":[]}")
+    list.seq = 1u64
+    let _ = aw_learn_take(mut m, list)
+    assert aw_learn_rows(m).len() == 6u64
+    list.seq = 2u64
+    let _ = aw_learn_take(mut m, list)
+    assert aw_learn_rows(m).is_empty()
+}
+
 test "aw learning: the record shows its text, its counts, its links and what was found about it" {
     let said = awv_spoken(awlt_model(AWL_LIST, AWL_PROPOSAL, AWL_PROPOSAL_ID))
     for want in ["Write every fallback to the log", "Only messages of the greeting package.", "eligible 3 · helpful 1", "A silent fallback hid", "Made from", "target_source_unresolved:greeting-messages", "Task SUB-1", "Approve: ", "Reject: "] {
@@ -158,7 +212,7 @@ test "aw learning: a late answer does not replace the record that was chosen sin
     let _ = aw_learn_take(mut m, awlt_record_read(AWL_FINDING, AWL_FINDING_ID))
     assert awtt_some(aw_learn_record(m), "the record")?.id == AWL_FINDING_ID && m.learn.git_user == "Demo Dev"
 
-    let req: AwLearnReq = AwLearnReq { win_id: 1u64, project_root: "/work/demo", executable: "", list: true, record: .None, hosts: [] }
+    let req: AwLearnReq = AwLearnReq { win_id: 1u64, seq: 1u64, project_root: "/work/demo", executable: "", list: true, record: .None, hosts: [] }
     let other: AwLearnReq = req.clone()
     other.win_id = 2u64
     let later: AwLearnReq = req.clone()

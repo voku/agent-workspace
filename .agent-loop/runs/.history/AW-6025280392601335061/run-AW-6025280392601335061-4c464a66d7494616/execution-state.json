@@ -1,0 +1,118 @@
+{
+    "attention": null,
+    "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:e95b822f1fc2e63588766c7458d74933ce38700c",
+    "contract_revision": 3,
+    "current_attempt": 2,
+    "current_stage_id": "build",
+    "execution_plan_digest": "sha256:0d4afe6c65aea057306246d5b04af21c618c54b8e0a1ed070dc97e869daecbdc",
+    "history": [
+        {
+            "accepted_at": "2026-12-29T11:45:27+00:00",
+            "handoff": {
+                "accepted_at": "2026-12-29T11:45:27+00:00",
+                "artifact_references": [],
+                "candidate_revision": "393c340527b3a921e9d5e10955ac6a20dd846975",
+                "contract_revision": 3,
+                "execution_plan_digest": "sha256:0d4afe6c65aea057306246d5b04af21c618c54b8e0a1ed070dc97e869daecbdc",
+                "from_stage": "investigate",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-6025280392601335061:4c464a66d7494616",
+                "schema_version": "1.0",
+                "task_id": "AW-6025280392601335061",
+                "to_stage": "build",
+                "validation_references": []
+            },
+            "result": {
+                "artifact_references": [],
+                "attempt": 1,
+                "candidate_revision": "393c340527b3a921e9d5e10955ac6a20dd846975",
+                "context_id": "cursor-agent-investigate-1",
+                "contract_revision": 3,
+                "execution_plan_digest": "sha256:0d4afe6c65aea057306246d5b04af21c618c54b8e0a1ed070dc97e869daecbdc",
+                "outcome": "completed",
+                "run_id": "run:AW-6025280392601335061:4c464a66d7494616",
+                "stage_id": "investigate",
+                "submission_id": "submission:investigate:1:f172822e",
+                "summary": "Investigate: Board/Workflow already decode workflow status groups human_decision, runnable_or_repairable, blocked and nested sessions (app/loop_model.blood AwTask.sessions). Board render lists READY cards. session list has no JSON. map indexes only tests/acceptance/compare.php. Click path is AwSelectCard/AwSelectTask into loop_selected. Persistence stores view per window in persist.blood AwpWindow. Draw entry is chrome.blood bt_draw_window. Not checked: GPU layout of a left panel.",
+                "task_id": "AW-6025280392601335061",
+                "validation_references": []
+            }
+        },
+        {
+            "accepted_at": "2026-12-29T11:54:20+00:00",
+            "handoff": {
+                "accepted_at": "2026-12-29T11:54:20+00:00",
+                "artifact_references": [],
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:e95b822f1fc2e63588766c7458d74933ce38700c",
+                "contract_revision": 3,
+                "execution_plan_digest": "sha256:0d4afe6c65aea057306246d5b04af21c618c54b8e0a1ed070dc97e869daecbdc",
+                "from_stage": "build",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-6025280392601335061:4c464a66d7494616",
+                "schema_version": "1.0",
+                "task_id": "AW-6025280392601335061",
+                "to_stage": "pre-review-validation",
+                "validation_references": []
+            },
+            "result": {
+                "artifact_references": [],
+                "attempt": 1,
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:e95b822f1fc2e63588766c7458d74933ce38700c",
+                "context_id": "cursor-agent-investigate-1",
+                "contract_revision": 3,
+                "execution_plan_digest": "sha256:0d4afe6c65aea057306246d5b04af21c618c54b8e0a1ed070dc97e869daecbdc",
+                "outcome": "completed",
+                "run_id": "run:AW-6025280392601335061:4c464a66d7494616",
+                "stage_id": "build",
+                "submission_id": "submission:build:1:2934eed3",
+                "summary": "Built the left overview from the three owner JSON reads. Sections: human_decision, blocked, runnable_or_repairable, nested sessions, READY cards. Click selects the card or task and opens Board or Workflow. Ctrl+Shift+L and palette Toggle Overview. Persist overview_open. Narrow windows overlay. Headless overview mode. Tests: blood test app passed=257 failed=0 refused=0. Acceptance 28 passed 0 failed. Decisions: no fourth CLI read; session list has no JSON so sessions come from workflow status; READY is the owner's lane string; keymap_tests.blood counts updated though not in Contract scope. Dropped: parsing session files; running next-pull.",
+                "task_id": "AW-6025280392601335061",
+                "validation_references": []
+            }
+        },
+        {
+            "accepted_at": "2026-12-29T11:54:23+00:00",
+            "failure_signature": "blood check app",
+            "handoff": {
+                "accepted_at": "2026-12-29T11:54:23+00:00",
+                "artifact_references": [],
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:e95b822f1fc2e63588766c7458d74933ce38700c",
+                "contract_revision": 3,
+                "execution_plan_digest": "sha256:0d4afe6c65aea057306246d5b04af21c618c54b8e0a1ed070dc97e869daecbdc",
+                "from_stage": "pre-review-validation",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-6025280392601335061:4c464a66d7494616",
+                "schema_version": "1.0",
+                "task_id": "AW-6025280392601335061",
+                "to_stage": "build",
+                "validation_references": [
+                    "execution-evidence:sha256:57764bfe189c1c464199834234656f2397990b79ccf1f8c5352feacaf440d7bd"
+                ]
+            },
+            "result": {
+                "artifact_references": [],
+                "attempt": 1,
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:e95b822f1fc2e63588766c7458d74933ce38700c",
+                "contract_revision": 3,
+                "execution_plan_digest": "sha256:0d4afe6c65aea057306246d5b04af21c618c54b8e0a1ed070dc97e869daecbdc",
+                "outcome": "failed",
+                "run_id": "run:AW-6025280392601335061:4c464a66d7494616",
+                "stage_id": "pre-review-validation",
+                "submission_id": "deterministic:sha256:3854468eabf598d1e1ccf2b270f4ece1cdf428ddb86a35594ee03154727fd0d6",
+                "summary": "[export] Validation ran against an exported copy of the accepted candidate (tracked files only) because the shared checkout holds files outside the approved scope. Ignored files such as vendor/ are absent. When main was merged after planning, repeat `agent-loop workflow plan AW-6025280392601335061 --supersede` with --base-commit set to the merged main commit and every other option as before; it says whether the approval is kept. When main was not merged, or the check still runs on a copy after that, declare their preparation in the Contract.\n\n[FAIL] blood check app (exit 1)\nNot run after this failure: blood test app; blood build --dev agent_workspace.main -o build/agent-workspace; bash tests/acceptance/run.sh\nerror: app/package.blood: dependency 'ui.terminal' is not a workspace member; add it to workspace.blood or specify a source (.Blood, .Git, .Path)",
+                "task_id": "AW-6025280392601335061",
+                "validation_references": [
+                    "execution-evidence:sha256:57764bfe189c1c464199834234656f2397990b79ccf1f8c5352feacaf440d7bd"
+                ]
+            }
+        }
+    ],
+    "kind": "governed_execution_state",
+    "last_attention_id": null,
+    "recovery_history": [],
+    "routed_review_attention_ids": [],
+    "routed_validation_attention_ids": [],
+    "run_id": "run:AW-6025280392601335061:4c464a66d7494616",
+    "schema_version": "1.0",
+    "task_id": "AW-6025280392601335061"
+}

@@ -77,7 +77,7 @@ config_for() { printf 'agent_loop_bin = "%s"\n' "$2" > "$1"; }
 # snapshot <project> <config> <out.json>: one read of the project through the app.
 snapshot() { "$AW" --project "$1" --config "$2" --snapshot-json "$3"; }
 
-# shot <project> <config> <board|workflow> <out.png>
+# shot <project> <config> <board|workflow|overview> <out.png>
 shot() { "$AW" --demo --project "$1" --config "$2" --headless-mode "$3" --screenshot "$4"; }
 
 is_png() {
@@ -203,6 +203,20 @@ ac07_decision() {
 }
 check AC-07 "the Contract waiting for approval is listed under 'Needs you'" ac07_decision
 
+# ---- AC-16: the left overview is the same owner JSON, drawn beside the terminal ---------------------------
+
+ac16_overview() {
+  shot "$P" "$WORK/real.toml" overview "$OUT/screenshots/ac16-overview.png" && is_png "$OUT/screenshots/ac16-overview.png" \
+    && compare_with_owner ac16 "$P"
+}
+check AC-16 "overview renders from the real project and the snapshot still matches the three owner JSON documents (screenshots/ac16-overview.png)" ac16_overview
+ac16_attention() {
+  jq -e '
+    (.workflow.groups[] | select(.key == "human_decision") | [.tasks[].task_id] | index("DEMO-2") != null)' \
+    "$OUT/json/ac16-snapshot.json"
+}
+check AC-16 "the snapshot the overview reads still lists the Contract waiting for approval" ac16_attention
+
 # ---- AC-10 (first half): everything read so far left the project untouched --------------------------------
 
 ac10_reads() {
@@ -211,7 +225,7 @@ ac10_reads() {
   tree_manifest "$P" "$OUT/trees/2-after-reading.txt"
   same_tree "$OUT/trees/1-before-reading.txt" "$OUT/trees/2-after-reading.txt"
 }
-check AC-10 "5 fetches and 2 screenshots changed no path, mode, size, mtime or content, .git included" ac10_reads
+check AC-10 "fetches and screenshots so far changed no path, mode, size, mtime or content, .git included" ac10_reads
 
 # ---- AC-14: a successful exit is not a passed gate --------------------------------------------------------
 

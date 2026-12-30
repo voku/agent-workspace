@@ -543,6 +543,23 @@ test "persist: board and workflow view names round-trip, and an unknown name ope
     assert awp_view_parse("kanban") == AwView.Terminal
 }
 
+test "persist: overview_open round-trips, and a layout file without the field opens with the panel closed" {
+    let state: AwpState = awpt_state()
+    state.windows[0].overview_open = true
+    let text: str = awp_encode(state)
+    assert text.contains("\"overview_open\":true")
+    match awp_decode(text) {
+        .Ok(back) => assert back.windows[0].overview_open && !back.windows[1].overview_open,
+        .Err(why) => std.test.assert_msg(false, why),
+    }
+    let older: str = awp_encode(awpt_state()).replace(",\"overview_open\":false", "")
+    assert !older.contains("overview_open")
+    match awp_decode(older) {
+        .Ok(back) => assert !back.windows[0].overview_open && !back.windows[1].overview_open,
+        .Err(why) => std.test.assert_msg(false, why),
+    }
+}
+
 test "persist: persist_sessions is off by default and goes through parse, render and clone" {
     assert !cfg_default().persist_sessions
     match cfg_parse_toml("persist_sessions = true\n") {

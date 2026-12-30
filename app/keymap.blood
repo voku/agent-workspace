@@ -47,6 +47,7 @@ priv enum BtAction {
     ShowBoard,
     ShowWorkflow,
     RefreshLoopData,
+    ToggleOverview,
     SendText(u64),
 }
 
@@ -112,7 +113,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 50] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 51] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.CloseTab, "close_tab"),
@@ -162,6 +163,7 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 50] = [
     (BtAction.ShowBoard, "show_board"),
     (BtAction.ShowWorkflow, "show_workflow"),
     (BtAction.RefreshLoopData, "refresh_agent_loop"),
+    (BtAction.ToggleOverview, "toggle_overview"),
     (BtAction.SendText(0u64), "text:..."),
 ]
 
@@ -445,6 +447,7 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Cmd+Shift+B", platform, .ShowBoard)
             km_set_default(mut bindings, "Cmd+Shift+G", platform, .ShowWorkflow)
             km_set_default(mut bindings, "Cmd+Shift+R", platform, .RefreshLoopData)
+            km_set_default(mut bindings, "Cmd+Shift+L", platform, .ToggleOverview)
         },
         .Other => {
             km_set_default(mut bindings, "Ctrl+Shift+T", platform, .NewTab)
@@ -491,6 +494,7 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Ctrl+Shift+B", platform, .ShowBoard)
             km_set_default(mut bindings, "Ctrl+Shift+G", platform, .ShowWorkflow)
             km_set_default(mut bindings, "Ctrl+Shift+R", platform, .RefreshLoopData)
+            km_set_default(mut bindings, "Ctrl+Shift+L", platform, .ToggleOverview)
         },
     }
     BtKeymap { bindings, send_texts }
@@ -635,6 +639,7 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .ShowBoard
         | .ShowWorkflow
         | .RefreshLoopData
+        | .ToggleOverview
         | .SendText(_) => false,
     }
 }
@@ -981,6 +986,7 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, bindings, platform, "Show Board", "View", .ShowBoard)
     km_push_palette_cmd(mut out, bindings, platform, "Show Workflow", "View", .ShowWorkflow)
     km_push_palette_cmd(mut out, bindings, platform, "Refresh Agent Loop Data", "View", .RefreshLoopData)
+    km_push_palette_cmd(mut out, bindings, platform, "Toggle Overview", "View", .ToggleOverview)
 
     km_push_palette_cmd(mut out, bindings, platform, "Jump to Previous Prompt", "Navigation", .JumpPrevPrompt)
     km_push_palette_cmd(mut out, bindings, platform, "Jump to Next Prompt", "Navigation", .JumpNextPrompt)

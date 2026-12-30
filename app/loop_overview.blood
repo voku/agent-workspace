@@ -1,0 +1,289 @@
+namespace agent_workspace
+
+// Left overview panel: what the owner JSON already says needs a human, what the agent can continue, blocked
+// tasks, sessions nested on those tasks, and cards the board listed in READY. Drawing reads the snapshot
+// only. A click selects the card or task id and opens the existing Board or Workflow detail; nothing here
+// runs a next action or decides which choice a human should take.
+
+priv const AW_OVERVIEW_W: f32 = 280.0
+/// Smallest main area kept beside a docked panel. Below this the panel overlays instead of shrinking.
+priv const AW_OVERVIEW_MIN_MAIN: f32 = 360.0
+
+@derive(Copy, Eq, Show)
+priv enum AwOverviewKind { Task, Card, Session }
+
+/// One row of the overview. `id` is the card or task id a click selects; a session row uses its parent task.
+priv struct AwOverviewItem {
+    kind: AwOverviewKind,
+    id: str,
+    title: str,
+    detail: str,
+}
+
+priv struct AwOverviewSection {
+    key: str,
+    label: str,
+    items: Vec<AwOverviewItem>,
+    /// False when the source of this section could not be read: then nothing is known, not "none".
+    known: bool,
+}
+
+/// Width of the open panel, or 0 when it is closed or this is the quick terminal.
+priv fn aw_overview_width(m: BtWinModel) -> f32 {
+    if !m.overview_open || m.is_quick { return 0.0 }
+    let w: f32 = if std.f32.is_finite(m.win_w) && m.win_w > 0.0 { m.win_w } else { 0.0 }
+    if w <= 0.0 { return 0.0 }
+    std.f32.min(AW_OVERVIEW_W, w)
+}
+
+/// True when the panel sits beside the main area instead of covering it.
+priv fn aw_overview_docked(m: BtWinModel) -> bool {
+    if !m.overview_open || m.is_quick { return false }
+    let w: f32 = if std.f32.is_finite(m.win_w) { m.win_w } else { 0.0 }
+    w >= AW_OVERVIEW_W + AW_OVERVIEW_MIN_MAIN
+}
+
+/// How far the terminal and the Board/Workflow views shift right when the panel is docked.
+priv fn aw_overview_dock_inset(m: BtWinModel) -> f32 {
+    if aw_overview_docked(m) { aw_overview_width(m) } else { 0.0 }
+}
+
+/// Whether a pointer at (`px`, `py`) is on the open panel, below the tab bar.
+priv fn aw_overview_hit(m: BtWinModel, px: f32, py: f32) -> bool {
+    let panel_w: f32 = aw_overview_width(m)
+    if panel_w <= 0.0 { return false }
+    let bar_h: f32 = bt_chrome_bar_height(m)
+    py >= bar_h && px >= 0.0 && px < panel_w
+}
+
+priv fn aw_overview_task_item(task: AwTask) -> AwOverviewItem {
+    let title: str = match task.board {
+        .Some(board) => if board.card_id.is_empty() { task.task_id.clone() } else { board.card_id.clone() },
+        .None => task.task_id.clone(),
+    }
+    let detail: str = match task.state {
+        .Some(state) => state.clone(),
+        .None => match task.next_action {
+            .Some(action) => action.clone(),
+            .None => "",
+        },
+    }
+    AwOverviewItem { kind: .Task, id: task.task_id.clone(), title, detail }
+}
+
+priv fn aw_overview_group_items(wf: AwWorkflow, key: str) -> Vec<AwOverviewItem> {
+    let items: Vec<AwOverviewItem> = []
+    let g: u64 = 0u64
+    while g < wf.groups.len() {
+        if wf.groups[g].key == key {
+            let t: u64 = 0u64
+            while t < wf.groups[g].tasks.len() {
+                items.push(aw_overview_task_item(wf.groups[g].tasks[t]))
+                t += 1u64
+            }
+        }
+        g += 1u64
+    }
+    items
+}
+
+/// Sessions the workflow status nested on tasks in the attention groups. There is no session-list JSON.
+priv fn aw_overview_session_items(wf: AwWorkflow) -> Vec<AwOverviewItem> {
+    let items: Vec<AwOverviewItem> = []
+    let g: u64 = 0u64
+    while g < wf.groups.len() {
+        let key: str = wf.groups[g].key.clone()
+        if key == "human_decision" || key == "blocked" || key == "runnable_or_repairable" {
+            let t: u64 = 0u64
+            while t < wf.groups[g].tasks.len() {
+                let task: AwTask = wf.groups[g].tasks[t]
+                let s: u64 = 0u64
+                while s < task.sessions.len() {
+                    let session: AwSession = task.sessions[s]
+                    let detail: str = if session.claimed_by is .Some(who) && !who.is_empty() {
+                        "${session.status} · ${who}"
+                    } else {
+                        session.status.clone()
+                    }
+                    items.push(AwOverviewItem {
+                        kind: .Session,
+                        id: task.task_id.clone(),
+                        title: session.session_id.clone(),
+                        detail,
+                    })
+                    s += 1u64
+                }
+                t += 1u64
+            }
+        }
+        g += 1u64
+    }
+    items
+}
+
+/// Cards whose owner lane is exactly `READY`. The lane name is the owner's; this app does not decide
+/// which move is legal.
+priv fn aw_overview_ready_items(list: AwCardList) -> Vec<AwOverviewItem> {
+    let items: Vec<AwOverviewItem> = []
+    let i: u64 = 0u64
+    while i < list.cards.len() {
+        if list.cards[i].lane == "READY" {
+            let detail: str = if !list.cards[i].next_action.is_empty() {
+                list.cards[i].next_action.clone()
+            } else {
+                list.cards[i].status.clone()
+            }
+            items.push(AwOverviewItem {
+                kind: .Card,
+                id: list.cards[i].id.clone(),
+                title: list.cards[i].title.clone(),
+                detail,
+            })
+        }
+        i += 1u64
+    }
+    items
+}
+
+/// Sections built from one snapshot. The sections of a source that could not be read are not `known`.
+priv fn aw_overview_sections(snap: AwSnapshot) -> Vec<AwOverviewSection> {
+    let needs: Vec<AwOverviewItem> = []
+    let blocked: Vec<AwOverviewItem> = []
+    let runnable: Vec<AwOverviewItem> = []
+    let sessions: Vec<AwOverviewItem> = []
+    let ready: Vec<AwOverviewItem> = []
+    let wf_known: bool = snap.workflow.result is .Ok(_)
+    let cards_known: bool = snap.cards.result is .Ok(_)
+    if snap.workflow.result is .Ok(wf) {
+        needs = aw_overview_group_items(wf, "human_decision")
+        blocked = aw_overview_group_items(wf, "blocked")
+        runnable = aw_overview_group_items(wf, "runnable_or_repairable")
+        sessions = aw_overview_session_items(wf)
+    }
+    if snap.cards.result is .Ok(list) {
+        ready = aw_overview_ready_items(list)
+    }
+    [
+        AwOverviewSection { key: "needs", label: "Needs you", items: needs, known: wf_known },
+        AwOverviewSection { key: "blocked", label: "Blocked", items: blocked, known: wf_known },
+        AwOverviewSection { key: "continue", label: "Agent can continue", items: runnable, known: wf_known },
+        AwOverviewSection { key: "sessions", label: "Sessions", items: sessions, known: wf_known },
+        AwOverviewSection { key: "next", label: "Next tasks", items: ready, known: cards_known },
+    ]
+}
+
+priv fn aw_overview_item_msg(m: BtWinModel, item: AwOverviewItem) -> Option<BtMsg> {
+    let .Some(key) = aw_item_key(m, item.id) else { return .None }
+    match item.kind {
+        .Card => .Some(BtMsg.AwSelectCard(key)),
+        .Task | .Session => .Some(BtMsg.AwSelectTask(key)),
+    }
+}
+
+priv fn aw_overview_row(
+    mut v: ui.View<BtMsg>,
+    pal: ChPalette,
+    m: BtWinModel,
+    item: AwOverviewItem,
+    index: u64,
+    panel_w: f32,
+) {
+    let selected: bool = m.loop_selected == .Some(item.id.clone())
+    let text_w: f32 = std.f32.max(40.0, panel_w - 28.0)
+    let base: ui.Color = card_fill(pal)
+    let st = v.style(ui.Style {
+        corners: .Squircle, radius: 8.0, clip_children: true,
+        bg: .Some(if selected { filled(pal, base, FILL_ON) } else { base }),
+        hover_bg: .Some(filled(pal, base, if selected { FILL_ON_HOVER } else { FILL_HOVER })),
+        pressed_bg: .Some(filled(pal, base, FILL_PRESS)),
+        border: .Some(if selected { ch_ink(pal).with_alpha(if pal.is_dark { 0.55 } else { 0.60 }) } else { rim_color(pal, 0.020, 0.14) }),
+        border_w: if selected { 1.0 } else { HAIRLINE_PT },
+    })
+    v.col_ix(index, ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets.xy(10.0, 8.0), style: st }) { mut v =>
+        if aw_overview_item_msg(m, item) is .Some(msg) { v.on_click(msg) }
+        v.describe(ch_selection(selected), "")
+        v.text("id", aw_fit(mut v, item.id, 11.5, ui.FACE_MONO, text_w), ch_text_style(mut v, ch_ink(pal), 11.5, ui.FACE_MONO))
+        if item.kind is .Session {
+            v.text("sid", aw_fit(mut v, item.title, 11.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_REGULAR))
+        } else if !item.title.is_empty() && item.title != item.id {
+            v.text("title", aw_fit(mut v, item.title, 12.0, ui.FACE_MEDIUM, text_w), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
+        }
+        if !item.detail.is_empty() {
+            v.text("detail", aw_fit(mut v, item.detail, 11.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+        }
+    }
+}
+
+priv fn aw_overview_section(
+    mut v: ui.View<BtMsg>,
+    pal: ChPalette,
+    m: BtWinModel,
+    section: AwOverviewSection,
+    panel_w: f32,
+) {
+    v.col(section.key, ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.text("name", section.label, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_SEMIBOLD))
+            v.describe_heading()
+            v.space()
+            v.text("count", if section.known { "${section.items.len()}" } else { "–" }, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+        }
+        if section.items.is_empty() {
+            v.text("empty", if section.known { "None reported" } else { "Not known" }, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+        }
+        let i: u64 = 0u64
+        while i < section.items.len() {
+            aw_overview_row(mut v, pal, m, section.items[i], i, panel_w)
+            i += 1u64
+        }
+    }
+}
+
+/// Draws the left overview. `panel_w` is the width the layout reserved for it.
+priv fn aw_draw_overview(m: BtWinModel, pal: ChPalette, panel_w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let width: f32 = if std.f32.is_finite(panel_w) && panel_w > 0.0 { panel_w } else { 0.0 }
+    let height: f32 = if std.f32.is_finite(h) && h > 0.0 { h } else { 0.0 }
+    let st = v.style(ui.Style { bg: .Some(ch_panel(pal)), clip_children: true })
+    v.row("aw_overview", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: height }, style: st }) { mut v =>
+        v.col("panel", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.row("head", ui.Box {
+                w: .Fill, h: .Fixed { pt: 40.0 }, gap: 8.0, align: .Center,
+                pad: ui.Insets { left: 12.0, top: 0.0, right: 10.0, bottom: 0.0 },
+            }) { mut v =>
+                v.text("title", "Overview", ch_text_style(mut v, ch_ink(pal), 13.0, ui.FACE_SEMIBOLD))
+                v.describe_heading()
+                v.space()
+                v.text("ro", "read-only", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+            }
+            ch_hairline_h(mut v, "head_line", pal, 0.9)
+            v.scroll("body", ui.Box {
+                w: .Fill, h: .Fill, gap: 14.0,
+                pad: ui.Insets { left: 10.0, top: 10.0, right: 10.0, bottom: 12.0 },
+            }) { mut v =>
+                match m.loop_snap {
+                    .None => {
+                        v.text("none", "No Agent Loop project here", aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_MEDIUM))
+                        v.text("hint", "Start the app inside a project, or pass --project <dir>.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+                    },
+                    .Some(snap) => {
+                        if snap.workflow.result is .Err(f) {
+                            aw_failure_block(mut v, pal, "workflow", AW_SRC_WORKFLOW, snap.workflow.exit, snap.workflow.stderr, f)
+                        }
+                        if snap.cards.result is .Err(f) {
+                            aw_failure_block(mut v, pal, "cards", AW_SRC_CARDS, snap.cards.exit, snap.cards.stderr, f)
+                        }
+                        let sections: Vec<AwOverviewSection> = aw_overview_sections(snap)
+                        let i: u64 = 0u64
+                        while i < sections.len() {
+                            aw_overview_section(mut v, pal, m, sections[i], width)
+                            i += 1u64
+                        }
+                        v.text("note", AW_READ_ONLY_NOTE, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                    },
+                }
+            }
+        }
+        v.rect("edge", ui.Box { w: .Fixed { pt: HAIRLINE_PT }, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_line(pal, 0.9)) }) })
+        v.decorative()
+    }
+}

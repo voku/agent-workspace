@@ -29,6 +29,7 @@ priv enum DmHeadlessMode {
     Splits,
     Board,
     Workflow,
+    Overview,
 }
 
 priv struct DmArgs {
@@ -51,7 +52,7 @@ priv struct DmArgs {
 }
 
 priv fn dm_help_text() -> str {
-    "usage: agent-workspace [OPTIONS]\n\n  --demo                Show static ANSI/Unicode/vector showcase\n  --ws <url>            Attach to a remote /api/pty WebSocket URL\n  --auth-env <var>      Read the HTTP Authorization header value from env var <var> (for --ws)\n  --allow-insecure      Allow cleartext ws:// (and http:// resize) with --ws\n  --allow-private-ips   Allow loopback/private IP addresses with --ws\n  --cmd <command>       Run a shell command instead of the login shell\n  --dir <path>          Start the shell in the given working directory. Without --project, the\n                        views look for a project at or above this directory\n  --project <path>      Agent Loop project to show in the Board and Workflow views, and the\n                        shell's working directory unless --dir is given (default: the nearest\n                        directory with .agent-loop at or above the working directory, or at or\n                        above --dir when that flag is given)\n  --snapshot-json <path>  Read the project once through the agent-loop CLI, write the decoded\n                        board and workflow status as JSON to <path> (- for stdout) and exit.\n                        Exit 0 even when a source failed: failures are in the document\n  --persist             Keep sessions running when the app closes and restore the windows, tabs\n                        and splits at the next start (needs tmux; same as persist_sessions = true)\n  --no-persist          Do not persist sessions, whatever the configuration says\n  --config <path>       Load and save TOML configuration at <path> (interactive and --demo;\n                        --ws and non-demo --screenshot read only clipboard_write)\n  --light               Override the configured theme with Blood Light\n  --dark                Override the configured theme with Blood Dark\n  --cols <n>            Target column count (window resizes after font measurement; default 100)\n  --rows <n>            Target row count (window resizes after font measurement; default 30)\n  --screenshot <path>   Render one headless 2x PNG and exit (immediate for --demo; polls up to\n                        500 ms (2 s on Windows) until visible output settles for 80 ms or exits)\n  --headless-mode <m>   Initial view for --demo --screenshot: terminal, settings, palette, splits,\n                        board, or workflow (board and workflow read the project once first)\n  -V, --version         Print version and exit\n  -h, --help            Print this help text\n"
+    "usage: agent-workspace [OPTIONS]\n\n  --demo                Show static ANSI/Unicode/vector showcase\n  --ws <url>            Attach to a remote /api/pty WebSocket URL\n  --auth-env <var>      Read the HTTP Authorization header value from env var <var> (for --ws)\n  --allow-insecure      Allow cleartext ws:// (and http:// resize) with --ws\n  --allow-private-ips   Allow loopback/private IP addresses with --ws\n  --cmd <command>       Run a shell command instead of the login shell\n  --dir <path>          Start the shell in the given working directory. Without --project, the\n                        views look for a project at or above this directory\n  --project <path>      Agent Loop project to show in the Board and Workflow views, and the\n                        shell's working directory unless --dir is given (default: the nearest\n                        directory with .agent-loop at or above the working directory, or at or\n                        above --dir when that flag is given)\n  --snapshot-json <path>  Read the project once through the agent-loop CLI, write the decoded\n                        board and workflow status as JSON to <path> (- for stdout) and exit.\n                        Exit 0 even when a source failed: failures are in the document\n  --persist             Keep sessions running when the app closes and restore the windows, tabs\n                        and splits at the next start (needs tmux; same as persist_sessions = true)\n  --no-persist          Do not persist sessions, whatever the configuration says\n  --config <path>       Load and save TOML configuration at <path> (interactive and --demo;\n                        --ws and non-demo --screenshot read only clipboard_write)\n  --light               Override the configured theme with Blood Light\n  --dark                Override the configured theme with Blood Dark\n  --cols <n>            Target column count (window resizes after font measurement; default 100)\n  --rows <n>            Target row count (window resizes after font measurement; default 30)\n  --screenshot <path>   Render one headless 2x PNG and exit (immediate for --demo; polls up to\n                        500 ms (2 s on Windows) until visible output settles for 80 ms or exits)\n  --headless-mode <m>   Initial view for --demo --screenshot: terminal, settings, palette, splits,\n                        board, workflow, or overview (board, workflow and overview read the project once first)\n  -V, --version         Print version and exit\n  -h, --help            Print this help text\n"
 }
 
 priv fn dm_parse_headless_mode(raw: str) -> Option<DmHeadlessMode> {
@@ -67,6 +68,8 @@ priv fn dm_parse_headless_mode(raw: str) -> Option<DmHeadlessMode> {
         .Some(.Board)
     } else if raw == "workflow" {
         .Some(.Workflow)
+    } else if raw == "overview" {
+        .Some(.Overview)
     } else {
         .None
     }
@@ -247,7 +250,7 @@ priv fn dm_parse_args(words: Vec<str>) -> DmArgs {
                 headless_mode = m
                 i += 2u64
             } else {
-                error = .Some("invalid value for --headless-mode (expected terminal, settings, palette, splits, board, or workflow)")
+                error = .Some("invalid value for --headless-mode (expected terminal, settings, palette, splits, board, workflow, or overview)")
             }
         } else if arg.starts_with("-psn_") {
             i += 1u64

@@ -189,7 +189,7 @@ priv fn aw_worker_main(
 priv fn aw_any_view_open(app: BtApp) -> bool {
     let wi: u64 = 0u64
     while wi < app.wins.len() {
-        if !(app.wins[wi].model.view is AwView.Terminal) { return true }
+        if !(app.wins[wi].model.view is AwView.Terminal) || app.wins[wi].model.overview_open { return true }
         wi += 1u64
     }
     false
@@ -276,7 +276,7 @@ priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
     }
     let wi: u64 = 0u64
     while wi < app.wins.len() {
-        if !(app.wins[wi].model.view is AwView.Terminal) && aw_model_has_age(app.wins[wi].model) {
+        if (!(app.wins[wi].model.view is AwView.Terminal) || app.wins[wi].model.overview_open) && aw_model_has_age(app.wins[wi].model) {
             let tick: u64 = app.wins[wi].model.loop_now_ns.saturating_add(AW_AGE_TICK_NS)
             next = match next {
                 .Some(n) => .Some(if tick < n { tick } else { n }),
@@ -360,7 +360,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
     }
     let wi: u64 = 0u64
     while wi < app.wins.len() {
-        if !(app.wins[wi].model.view is AwView.Terminal) && aw_model_has_age(app.wins[wi].model)
+        if (!(app.wins[wi].model.view is AwView.Terminal) || app.wins[wi].model.overview_open) && aw_model_has_age(app.wins[wi].model)
             && dm_elapsed_ns(app.wins[wi].model.loop_now_ns, now_ns) >= AW_AGE_TICK_NS
         {
             app.wins[wi].model.loop_now_ns = now_ns
@@ -387,7 +387,7 @@ priv fn aw_action_scope(action: BtAction) -> AwActionScope {
     match action {
         .Unbound | .CloseWindow | .QuitApp | .NewWindow | .ToggleQuickTerminal | .OpenSettings | .OpenPalette
         | .FontIncrease | .FontDecrease | .FontReset | .ReloadConfig
-        | .ShowTerminal | .ShowBoard | .ShowWorkflow | .RefreshLoopData => .Global,
+        | .ShowTerminal | .ShowBoard | .ShowWorkflow | .RefreshLoopData | .ToggleOverview => .Global,
         .NewTab | .NextTab | .PrevTab | .SelectTab(_) | .MoveTabLeft | .MoveTabRight | .SplitRight | .SplitDown => .ShowsTerminal,
         .CloseTab | .ClosePane | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .EqualizeSplits | .ToggleZoom
         | .ResizeLeft | .ResizeRight | .ResizeUp | .ResizeDown | .OpenFind | .Copy | .Paste
@@ -414,6 +414,69 @@ priv fn aw_show_view(
     if !(view is AwView.Terminal) {
         let _ = aw_request_refresh(mut app)
     }
+}
+
+/// Opens or closes the left overview. Opening asks for fresh owner JSON, the same as a Board or Workflow view.
+priv fn aw_toggle_overview(
+    mut app: BtApp,
+    win_id: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if app.wins[wi].model.is_quick { return }
+    bt_clear_win_pointer_state(mut app.wins[wi])
+    app.wins[wi].model.overview_open = !app.wins[wi].model.overview_open
+    app.wins[wi].model.loop_now_ns = now_ns
+    app.wins[wi].model.dirty = true
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+    awp_mark_dirty(mut app.aw.ps, now_ns)
+    if app.wins[wi].model.overview_open {
+        let _ = aw_request_refresh(mut app)
+    }
+}
+
+/// Pointer and scroll on the open overview while the terminal is shown. Returns true when the event was
+/// consumed so it does not reach the pane under the panel.
+priv fn aw_overview_pointer(
+    mut app: BtApp,
+    win_id: u64,
+    ev: ui.engine.HostEvent,
+    px: f32,
+    py: f32,
+    mux: view BtMux,
+    now_ns: u64,
+) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
+    if app.wins[wi].model.view is AwView.Terminal {
+        // An existing terminal or scene gesture owns its release, even when
+        // the cursor crosses into the overview. The regular host routing below
+        // already delivers captured events and clears the capture on EV_UP.
+        if app.wins[wi].pane_buttons_down != 0u8 || app.wins[wi].bar_press_active {
+            return false
+        }
+        if !aw_overview_hit(app.wins[wi].model, px, py) { return false }
+        // The overview is part of the same UI scene as the tab bar. Reuse its
+        // capture so a left press also receives motion/release outside the panel.
+        if ev.kind == ui.engine.EV_DOWN {
+            let btn_bit: u8 = bt_button_bit(ev.mods)
+            if !bt_is_left_button(ev.mods) {
+                app.wins[wi].chrome_buttons_down = app.wins[wi].chrome_buttons_down | btn_bit
+                return true
+            }
+            app.wins[wi].chrome_buttons_down = app.wins[wi].chrome_buttons_down & (255u8 ^ btn_bit)
+            app.wins[wi].bar_press_active = true
+        } else if ev.kind == ui.engine.EV_UP {
+            let btn_bit: u8 = bt_button_bit(ev.mods)
+            app.wins[wi].chrome_buttons_down = app.wins[wi].chrome_buttons_down & (255u8 ^ btn_bit)
+        }
+        app.wins[wi].last_ptr_in_bar = true
+        let _ = bt_scene_input(mut app.wins[wi], ev, px, py)
+        app.wins[wi].model.dirty = true
+        bt_drain_win_msgs(mut app, win_id, mux, now_ns)
+        return true
+    }
+    false
 }
 
 /// Reads the trust record at start. Nothing is written here; a missing or broken record only means that no
@@ -465,6 +528,12 @@ priv fn aw_handle_view_msg(
     }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     aw_apply_msg(mut app.wins[wi].model, msg)
+    if msg is .AwSelectCard(_) {
+        aw_show_view(mut app, win_id, AwView.Board, mux, now_ns)
+    }
+    if msg is .AwSelectTask(_) {
+        aw_show_view(mut app, win_id, AwView.Workflow, mux, now_ns)
+    }
     if app.wins[wi].model.loop_refresh_requested {
         app.wins[wi].model.loop_refresh_requested = false
         aw_exec_refresh(mut app, win_id, now_ns)
@@ -535,8 +604,8 @@ priv fn aw_handle_view_event(
 
 // --- one-shot runs -----------------------------------------------------------------------------------------------
 
-/// `--headless-mode board|workflow`: one synchronous read, then the view is drawn. There is no event loop on
-/// this path, so nothing else can be kept waiting.
+/// `--headless-mode board|workflow|overview`: one synchronous read, then the view is drawn. There is no event
+/// loop on this path, so nothing else can be kept waiting.
 priv fn aw_headless_show(
     mut app: BtApp,
     win_id: u64,
@@ -558,6 +627,19 @@ priv fn aw_headless_show(
             let _ = ly_rename_tab(mut app.wins[wi].model.ws, active, .Some(aw_project_title(root)))
         }
         app.wins[wi].model.view = view
+        app.wins[wi].model.dirty = true
+    }
+}
+
+/// `--headless-mode overview`: the terminal stays, the left panel opens, and the project is read once.
+priv fn aw_headless_overview(
+    mut app: BtApp,
+    win_id: u64,
+    now_ns: u64,
+) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    aw_headless_show(mut app, win_id, AwView.Terminal, now_ns)
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        app.wins[wi].model.overview_open = true
         app.wins[wi].model.dirty = true
     }
 }

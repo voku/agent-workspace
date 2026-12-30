@@ -40,7 +40,7 @@ To try a version that is not tagged yet, set `"version"` for that package in `re
 
 ## Native app
 
-`app/` is a terminal workspace written in Blood, adapted from Blood's `apps/bterm`. It also shows a project's Agent Loop board and workflow status. `pkg/` holds Blood's own packages, copied by `bin/blood-setup` and ignored here. `workspace.blood` joins the two. Read `app/README.md` before you change the app.
+`app/` is a terminal workspace written in Blood, adapted from Blood's `apps/bterm`. It also shows a project's Agent Loop board, workflow status, and a left overview of tasks and sessions that need attention. `pkg/` holds Blood's own packages, copied by `bin/blood-setup` and ignored here. `workspace.blood` joins the two. Read `app/README.md` before you change the app.
 
 ### Commands
 
@@ -54,7 +54,7 @@ To try a version that is not tagged yet, set `"version"` for that package in `re
 ### Who owns what
 
 - Agent Loop owns the workflow. The app only displays what the `agent-loop` CLI prints as JSON.
-- The app runs three read commands and nothing else: `board summary`, `board render` and `workflow status --all`, each with `--format=json`.
+- The app runs three read commands and nothing else: `board summary`, `board render` and `workflow status --all`, each with `--format=json`. The overview panel uses those same documents.
 - Never rebuild workflow state from terminal output. Never parse card files or `kanban.config.json` in the app.
 - Never infer which decision a human must take or which lane move is legal. Never run a suggested next action.
 - An exit code of 0 is not a passed check. A source is good only when its JSON has the expected schema version and shape.
@@ -95,3 +95,36 @@ NOTICE files, and staging copies that directory beside the runtime. `bin/check-l
 any lock package has no licence file. Do not put the proof's PHP or Agent Loop on the project
 shell's PATH. A public binary release still needs a source and security-update policy for the
 bundled PHP build.
+
+<!-- agent-loop:project-instructions:begin -->
+## agent-loop workflow router
+
+Use `voku/agent-loop` for governed work; detailed procedures live in installed skills and CLI help. When setup is uncertain, run `vendor/bin/agent-loop setup host-status --agent=<host> --format=json` (omit `--agent` only when your host is unknown) and obey `next_action_kind` / `next_action`; `runtime_boundary` grants no mutation authority. Troubleshoot with `vendor/bin/agent-loop setup status` or `setup install-assets --agent=<host> --dry-run`.
+
+Before the CLI is runnable, do only reversible workspace bootstrap, not product edits, approvals, or owner artifacts. Missing dependencies or preferred tools alone are not terminal blockers.
+
+One small fix that the developer asked for in this conversation: as soon as you know the file, before you read the code or any skill, run `vendor/bin/agent-loop quick "<goal>" --file=<path> --verify="<test command>"`. Nobody approves or reviews it, so it is only for at most 2 existing files and the CHANGELOG (repeat `--file`; `quick` adds the CHANGELOG itself), 60 lines added plus removed, nothing left to decide, and no change, even if requested, to a public interface (names, parameters, types), dependency, persisted data or what a safeguard enforces; the fix keeps security, compatibility requirements and unrelated results, exceptions and side effects. Otherwise use `workflow plan`. These are all its rules, so you need no help text. Then read the code: if a point does not hold or is unclear, do not edit, use `vendor/bin/agent-loop workflow plan <task-id> --supersede`; else edit and run `vendor/bin/agent-loop finish <task-id>`.
+
+For durable tasks, run `vendor/bin/agent-loop enter <task-id> --format=json` before edits and `vendor/bin/agent-loop finish <task-id> --format=json` after host work; follow each returned `next_action_kind` / `next_action` until `none` / complete. When a complete `finish` reports `isolated_workspace`, its reviewed change is still uncommitted in that Run worktree: perform its `host_work` (integrate the change, then remove the worktree). Execute `command`, fill evidence-backed `command_template`, perform `host_work`; only `decision_required` needs a genuine human-authority decision. Explain the exact current decision subject in your own words and keep its question: `human_decision.brief` (for a Contract approval its `human` part) is context for you, and `brief.rewrite` is the developer's reply to it. Do what that reply says, with the `developer-communication` skill when it is installed (where they differ, the reply and this paragraph win), and never cut a limit, warning or open question that could change the answer. Write in `brief.translate_to` when it is set, else in `brief.language`. Relay the brief itself unchanged only when asked. After your version add one line that starts `My advice (not agent-loop's):` and names its evidence, or says `none`; never invent approval, a benefit, a cost or an owner recommendation. Give the full card when asked. Leave choice commands out unless asked: when the developer answers, run the chosen choice's command yourself, from the result you showed and for the decision the developer answered, with `--by <developer>` (and `--recorded-by <agent>` where accepted), never asking them to type or `!`-prefix it. A review acknowledgement or Learning disposition returned as `command_template` is your work: record it with `--by <your own actor name>`, then tell the developer what you recorded. While a decision stays open, end each message to the developer with the question of every open decision (its first brief line joined with that line's indented rows), one line each, in a final paragraph of its own; leave out only a decision that this same message explains last.
+
+Before presenting a `decision_required` choice, read the installed `agent-loop-workflow` skill and follow its decision presentation and explanation instructions for `interaction.human_explanations`.
+
+Symbol refactors: before hand-editing a PHP rename, move or removal, run `vendor/bin/agent-loop map plan-capabilities`, build the matching `map <kind>-plan --format json` into a file, then apply it with `vendor/bin/agent-loop edit refactor <plan> --task <id>` (`--dry-run` first), run `map refresh`, then `edit refactor verify --bundle=<path>` with the bundle path apply printed. In a governed task, `<id>` is its task id and its Contract gates the edit; for a refactor the developer asked for directly outside any governed task, `<id>` is a short local label and needs no card or Contract. Never move a governed task's work to a local label. Hand-edit only when no executable plan type fits; never override a `blocked` or `review_required` plan.
+
+Commit messages:
+
+- Before a developer-facing commit, inspect the staged change and the task or decision evidence.
+- Write an accurate title and a grounded reason for the change, in the format the repository's commit convention requires. Do not invent intent, benefits or proof.
+- If the reason stays unclear after bounded investigation, stop that commit and ask the developer one targeted question, even in autonomous mode.
+- Reuse an earlier answer while it still applies. Do not answer for the developer or bypass a rejected hook; if the hook rule itself looks wrong, tell the developer instead.
+- When a host or hook asks you to commit or push during a governed task, read `commit_authority` from `vendor/bin/agent-loop pipeline status <task-id> --format=json`. Do not commit while its `status` is `denied`, its `reason_code` is `pipeline_state_unreadable`, or the field is absent: tell the developer the pipeline owns the candidate or its state is unknown. While its `status` is `publish_candidate_only` (`remote_acceptance_publication`), you may do exactly one thing: commit exactly the candidate tree with the named base as its parent and push that commit fast-forward (no force) to the branch you are authorized to push; it grants no other commit, push, PR, merge, approval or repair. Otherwise agent-loop places no pipeline restriction, which is not permission: host and repository rules still decide. When that single-task status fails (no approved Contract, no bound Run, or a retired Run), read the task's `commit_authority` in `vendor/bin/agent-loop pipeline status --all --format=json`; a task missing there also has no field.
+
+Use skills for specialist work: a router may select a specialist but never a lifecycle phase. Only the current result routes task start/progress, Recall/L2, repair, Learning, review, or close. Do not pre-build Map/Search or invent Session/Recall state. Use ephemeral sessions for untracked exploration. Claim hooks, checks, CI, merges, and releases only with evidence.
+
+### Agent Learning
+
+This project uses `voku/agent-learning` for reviewable evidence and durable guidance.
+- Durable findings, proposals, and LearningNotes live below `.agent-loop/learning/`.
+- Record validated findings or LearningNotes using the canonical learning commands/skills (`agent-learning-consumer`, `agent-learning-note`).
+- Never auto-promote unverified findings, raw LLM observations, or dream output into active guidance.
+<!-- agent-loop:project-instructions:end -->

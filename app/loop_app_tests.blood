@@ -85,7 +85,9 @@ test "aw app: --project, --snapshot-json and the board and workflow headless mod
     assert b.error is .None && b.mode == DmMode.Demo
     assert b.headless_mode == DmHeadlessMode.Board && b.project == .Some("p") && b.screenshot == .Some("b.png")
     assert dm_parse_args(["--headless-mode", "workflow"]).headless_mode == DmHeadlessMode.Workflow
+    assert dm_parse_args(["--headless-mode", "overview"]).headless_mode == DmHeadlessMode.Overview
     assert dm_parse_headless_mode("board") == .Some(DmHeadlessMode.Board)
+    assert dm_parse_headless_mode("overview") == .Some(DmHeadlessMode.Overview)
     assert dm_parse_headless_mode("Board") is .None
 
     assert dm_parse_args(["--project"]).error == .Some("missing value for --project")
@@ -97,7 +99,7 @@ test "aw app: --project, --snapshot-json and the board and workflow headless mod
 
     let help: str = dm_help_text()
     assert help.contains("--project <path>") && help.contains("--snapshot-json <path>")
-    assert help.contains("board, or workflow")
+    assert help.contains("board, workflow, or overview")
     assert help.contains("Without --project") && help.contains("above --dir")
 }
 
@@ -161,9 +163,12 @@ test "aw app: the view actions have names, default chords on both platforms and 
     assert km_parse_action("show_board", mut texts) == .Some(BtAction.ShowBoard)
     assert km_parse_action("show_workflow", mut texts) == .Some(BtAction.ShowWorkflow)
     assert km_parse_action("refresh_agent_loop", mut texts) == .Some(BtAction.RefreshLoopData)
+    assert km_parse_action("toggle_overview", mut texts) == .Some(BtAction.ToggleOverview)
     assert bt_action_name(.ShowBoard) == .Some("show_board")
     assert bt_action_name(.RefreshLoopData) == .Some("refresh_agent_loop")
+    assert bt_action_name(.ToggleOverview) == .Some("toggle_overview")
     assert !km_action_allows_repeat(.ShowBoard) && !km_action_allows_repeat(.RefreshLoopData)
+    assert !km_action_allows_repeat(.ToggleOverview)
 
     let mods: u32 = KMT_MOD_PRIMARY | KMT_MOD_SHIFT
     let mac = km_default(.MacOs)
@@ -171,12 +176,15 @@ test "aw app: the view actions have names, default chords on both platforms and 
     assert km_match_event(mac, kmt_key_ev(mods, 'b'), .MacOs) == .Some(.ShowBoard)
     assert km_match_event(mac, kmt_key_ev(mods, 'g'), .MacOs) == .Some(.ShowWorkflow)
     assert km_match_event(mac, kmt_key_ev(mods, 'r'), .MacOs) == .Some(.RefreshLoopData)
+    assert km_match_event(mac, kmt_key_ev(mods, 'l'), .MacOs) == .Some(.ToggleOverview)
     let other = km_default(.Other)
     assert km_match_event(other, kmt_key_ev(mods, 'y'), .Other) == .Some(.ShowTerminal)
     assert km_match_event(other, kmt_key_ev(mods, 'b'), .Other) == .Some(.ShowBoard)
     assert km_match_event(other, kmt_key_ev(mods, 'g'), .Other) == .Some(.ShowWorkflow)
     assert km_match_event(other, kmt_key_ev(mods, 'r'), .Other) == .Some(.RefreshLoopData)
+    assert km_match_event(other, kmt_key_ev(mods, 'l'), .Other) == .Some(.ToggleOverview)
     assert km_find_action_shortcut(other.bindings.view_of(), .ShowBoard, .Other) == "Ctrl+Shift+B"
+    assert km_find_action_shortcut(other.bindings.view_of(), .ToggleOverview, .Other) == "Ctrl+Shift+L"
 
     let entries = km_palette_entries_for(.Other, other)
     let found: u64 = 0u64
@@ -190,6 +198,8 @@ test "aw app: the view actions have names, default chords on both platforms and 
             .Some((BtAction.ShowWorkflow, "Ctrl+Shift+G"))
         } else if entries[i].title == "Refresh Agent Loop Data" {
             .Some((BtAction.RefreshLoopData, "Ctrl+Shift+R"))
+        } else if entries[i].title == "Toggle Overview" {
+            .Some((BtAction.ToggleOverview, "Ctrl+Shift+L"))
         } else {
             .None
         }
@@ -199,7 +209,7 @@ test "aw app: the view actions have names, default chords on both platforms and 
         }
         i += 1u64
     }
-    assert found == 4u64
+    assert found == 5u64
     let hits = km_filter_palette(entries.view_of(), "agent loop")
     assert hits.len() == 1u64 && entries[hits[0]].action == BtAction.RefreshLoopData
 }
@@ -207,6 +217,7 @@ test "aw app: the view actions have names, default chords on both platforms and 
 test "aw app: over a view, pane actions are ignored and tab actions bring the terminal back" {
     assert aw_action_scope(.ShowBoard) == .Global && aw_action_scope(.OpenPalette) == .Global
     assert aw_action_scope(.QuitApp) == .Global && aw_action_scope(.RefreshLoopData) == .Global
+    assert aw_action_scope(.ToggleOverview) == .Global
     assert aw_action_scope(.NewTab) == .ShowsTerminal && aw_action_scope(.SelectTab(2u64)) == .ShowsTerminal
     assert aw_action_scope(.SplitRight) == .ShowsTerminal
     assert aw_action_scope(.Paste) == .PaneOnly && aw_action_scope(.SendText(0u64)) == .PaneOnly
@@ -248,6 +259,13 @@ test "aw app: messages, actions and the bar switcher change the view, and openin
         app.aw.want_fetch = false
         bt_handle_msg(mut app, 1u64, BtMsg.AwRefresh, mux, 11u64)
         assert app.aw.want_fetch && !app.wins[0].model.loop_refresh_requested
+
+        // Opening the overview keeps the current view and asks for data.
+        app.aw.want_fetch = false
+        bt_exec_action(mut app, 1u64, BtAction.ToggleOverview, mux, 11u64)
+        assert app.wins[0].model.overview_open && app.wins[0].model.view == AwView.Terminal && app.aw.want_fetch
+        bt_exec_action(mut app, 1u64, BtAction.ToggleOverview, mux, 11u64)
+        assert !app.wins[0].model.overview_open
 
         // A tab action is about the terminal, so it shows it.
         bt_exec_action(mut app, 1u64, BtAction.SelectTab(0u64), mux, 12u64)
@@ -351,6 +369,23 @@ test "aw app: without a worker thread a refresh is reported as unavailable and n
         assert spoken.contains("Refresh is unavailable") && spoken.contains("refresh unavailable")
         // With no worker there is no periodic deadline either: the loop is not woken for nothing.
         assert aw_next_deadline_ns(app, 3u64) is .None
+    }
+}
+
+test "aw app: an open overview keeps periodic refresh alive while the terminal is shown" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.project = .Some("/work/demo")
+        app.aw.worker = .Running
+        assert app.wins[0].model.view == AwView.Terminal && !app.wins[0].model.overview_open
+        assert !aw_any_view_open(app)
+        bt_exec_action(mut app, 1u64, BtAction.ToggleOverview, mux, 1u64)
+        assert app.wins[0].model.overview_open && aw_any_view_open(app)
+        bt_exec_action(mut app, 1u64, BtAction.ToggleOverview, mux, 2u64)
+        assert !app.wins[0].model.overview_open && !aw_any_view_open(app)
     }
 }
 
@@ -687,6 +722,12 @@ priv fn awa_case_headless(dir: str)
     aw_headless_show(mut app, 1u64, AwView.Board, 0u64)
     assert app.wins[0].model.view == AwView.Board && (app.wins[0].model.loop_snap is .None)
     assert awv_spoken(app.wins[0].model).contains("No Agent Loop project here")
+
+    app.aw.project = .Some(root.clone())
+    app.cfg.agent_loop_bin = fake.clone()
+    aw_headless_overview(mut app, 1u64, 0u64)
+    assert app.wins[0].model.overview_open && app.wins[0].model.view == AwView.Terminal
+    assert awa_fetched(app.wins[0].model)
 }
 
 test "aw app: the board and workflow headless modes read the project once before drawing" {

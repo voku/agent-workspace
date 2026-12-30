@@ -40,7 +40,7 @@ To try a version that is not tagged yet, set `"version"` for that package in `re
 
 ## Native app
 
-`app/` is a terminal workspace written in Blood, adapted from Blood's `apps/bterm`. It also shows a project's Agent Loop board, workflow status, the evidence of a task with its pending decision, and a left overview of tasks and sessions that need attention. `pkg/` holds Blood's own packages, copied by `bin/blood-setup` and ignored here. `workspace.blood` joins the two. Read `app/README.md` before you change the app.
+`app/` is a terminal workspace written in Blood, adapted from Blood's `apps/bterm`. It also shows a project's Agent Loop board, workflow status, the evidence of a task with its pending decision, a left overview of tasks and sessions that need attention, and a right panel with the diff of the checkout. `pkg/` holds Blood's own packages, copied by `bin/blood-setup` and ignored here. `workspace.blood` joins the two. Read `app/README.md` before you change the app.
 
 ### Commands
 
@@ -55,10 +55,12 @@ To try a version that is not tagged yet, set `"version"` for that package in `re
 
 - Agent Loop owns the workflow. The app only displays what the `agent-loop` CLI prints as JSON.
 - The app reads with `board summary`, `board render` and `workflow status --all`, and for the task in the Evidence view with `workflow status <id> --details` and `workflow report <id>`. The overview panel uses the first three.
-- The app writes only through the fixed commands in `aw_answer_args` (`app/loop_task.blood`), after a person confirmed the answer in its sheet. Build them from the owner's structured fields, bound to the revision, digest or id that was shown, never from a command text the owner displays. A decision type or choice that is not in that table gets no button.
+- The app writes only through the fixed commands in `aw_form_args` and `aw_answer_args` (`app/loop_task.blood`): the answers to a decision, `board card create` and `board card move`. Each runs after a person confirmed its sheet. Build them from the owner's structured fields, bound to the revision, digest or id that was shown, never from a command text the owner displays. A decision type or choice that is not in that table gets no button.
 - The name of the person, the reason and the answer are typed by the person. Never fill in a decision, and never send one on Enter alone.
 - Never rebuild workflow state from terminal output. Never parse card files or `kanban.config.json` in the app.
-- Never infer which decision a human must take or which lane move is legal. Never run a suggested next action.
+- Never infer which decision a human must take or which lane move is legal: the lanes offered are the `transitions` agent-kanban reports for the card's lane. Never run a suggested next action.
+- "Start agent" opens a tab with the person's own coding agent, only on a click. Its prompt holds the task id and fixed text, never text from a card, and tells the agent not to decide. The app never reads the agent's output.
+- The Changes panel only reads Git, through `aw_git` with `aw_git_args`, `aw_patch_args` and `aw_unfiltered` (`app/changes.blood`), so a repository's configuration cannot start a program. A new Git command needs a case in the test "starts no program". It never stages, reverts or commits.
 - An exit code of 0 is not a passed check. A source is good only when its JSON has the expected schema version and shape.
 - Show a value the app does not know as it is. Show invalid JSON and an unsupported schema version as an error.
 - No web server, HTML, WebView, database or second workflow state machine.

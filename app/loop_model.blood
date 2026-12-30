@@ -40,7 +40,11 @@ priv struct AwBoardSummary {
     lanes: Vec<AwLaneCount>,
     total_cards: Option<u64>,
     done_count: Option<u64>,
+    /// The moves the board allows, per lane. Empty when the owner did not report them.
+    moves: Vec<AwLaneMoves>,
 }
+
+priv struct AwLaneMoves { lane: str, to: Vec<str> }
 
 /// A claim as reported by either source. `expired` only exists in `workflow status`.
 priv struct AwClaim {
@@ -101,6 +105,9 @@ priv struct AwBoardRef { card_id: str, lane: str, revision: str }
 /// shows nor runs it.
 priv struct AwChoice { id: str, label: str, effect: str }
 
+/// One field of a decision's brief; a plain paragraph has no label. `gap` marks the first field of a block.
+priv struct AwBriefField { label: str, values: Vec<str>, literal: bool, gap: bool }
+
 /// A pending human decision, for display only. When `unreadable` is set the decision exists but its schema
 /// or shape is not one this app reads; `lines` and `choices` are then empty rather than partial.
 priv struct AwDecision {
@@ -108,6 +115,8 @@ priv struct AwDecision {
     kind: str,
     action: str,
     lines: Vec<str>,
+    /// The same brief by field. Empty when it has a part this app does not read; `lines` is shown then.
+    fields: Vec<AwBriefField>,
     choices: Vec<AwChoice>,
     unreadable: Option<str>,
 }
@@ -153,6 +162,8 @@ priv struct AwSnapshot {
     /// A `vendor/bin/agent-loop` that exists but was not run, because the project is not trusted and no
     /// `agent_loop_bin` is configured. The views say so; `executable` is what ran instead.
     vendored_unused: Option<str> = .None,
+    /// git's `user.name`: what the sheet of a card command offers as the name.
+    git_user: str = "",
 }
 
 /// A board column. `cards` are indexes into the card list. `in_summary` is false for a lane the summary did

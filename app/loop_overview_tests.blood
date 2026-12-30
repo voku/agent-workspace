@@ -69,8 +69,8 @@ test "aw overview: human_decision, blocked and runnable tasks, nested sessions a
     assert blocked.label == "Blocked" && awo_ids(blocked.items) == "DEMO-3"
     assert cont.label == "Agent can continue" && awo_ids(cont.items) == "DEMO-1 DEMO-5"
     assert sessions.items.is_empty()
-    assert next.label == "Next tasks" && awo_ids(next.items) == "DEMO-2"
-    assert next.items[0].kind == AwOverviewKind.Card
+    // DEMO-2 is READY too, but it is listed once: where it needs a person.
+    assert next.label == "Next tasks" && next.items.is_empty()
 
     let with_session: Vec<AwOverviewSection> = aw_overview_sections(awo_session_demo())
     let .Some(session_sec) = awo_section(with_session, "sessions") else { assert false; return }
@@ -89,8 +89,7 @@ test "aw overview: the drawn panel names the owner groups and does not invent a 
     assert spoken.contains("Blocked")
     assert spoken.contains("Agent can continue") && spoken.contains("DEMO-1") && spoken.contains("DEMO-3") && spoken.contains("DEMO-5")
     assert spoken.contains("Sessions") && spoken.contains("2026-12-28-demo-3-r1-cd6609b8")
-    assert spoken.contains("Next tasks")
-    assert spoken.contains(AW_READ_ONLY_NOTE)
+    assert spoken.contains("Add hello.txt") && !spoken.contains("Next tasks") && !spoken.contains("None reported")
     assert !spoken.contains("session list")
 }
 
@@ -107,6 +106,15 @@ test "aw overview: a wide window docks the panel and a narrow window overlays it
     let closed = awo_model(876.0, 516.0)
     closed.overview_open = false
     assert aw_overview_width(closed) == 0.0 && !aw_overview_hit(closed, 20.0, 80.0)
+}
+
+test "aw overview: a READY card of a task that no section shows stays under the next tasks" {
+    let snap = awo_demo()
+    let .Ok(wf) = snap.workflow.result.clone() else { assert false; return }
+    for g in 0..wf.groups.len() { if wf.groups[g].key == "human_decision" { wf.groups[g].key = "unknown" } }
+    snap.workflow.result = .Ok(wf)
+    let .Some(next) = awo_section(aw_overview_sections(snap), "next") else { assert false; return }
+    assert awo_ids(next.items) == "DEMO-2"
 }
 
 test "aw overview: a click on a task or READY card names that id, and applying it selects the id" {
@@ -127,6 +135,8 @@ test "aw overview: a click on a task or READY card names that id, and applying i
     aw_apply_msg(mut m, m.pending_msgs[0u64])
     assert m.loop_selected == .Some("DEMO-2")
 
+    // Without the workflow source nobody else lists the READY card.
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), "not json")))
     m.pending_msgs.clear()
     scene.invalidate()
     let _ = scene.step_with(m, mut shell, text, awo_draw)

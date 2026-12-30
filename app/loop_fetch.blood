@@ -243,5 +243,13 @@ priv fn aw_fetch_snapshot(
         cards,
         workflow,
         vendored_unused: vendored_unused.clone(),
+        git_user: aw_git_user(project_root, timeout_ms),
+    }
+}
+
+priv fn aw_git_user(project_root: str, timeout_ms: u64) -> str needs { std.sys.Process } {
+    match aw_run_read("git", project_root, ["config", "--get", "user.name"], timeout_ms) {
+        .Ok(obs) => aw_line(obs.stdout.trim()),
+        .Err(_) => "",
     }
 }

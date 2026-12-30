@@ -1,0 +1,411 @@
+namespace agent_workspace
+
+// The Changes panel, running side: when the checkout is read, how the panel opens and closes, and the jump from a line
+// of a patch to that line in an editor.
+
+/// Time between two reads while a panel is open, and after which an unanswered read is asked for again.
+priv const AW_CHG_PERIOD_NS: u64 = 3_000_000_000u64
+priv const AW_CHG_GIVE_UP_NS: u64 = 90_000_000_000u64
+priv const AW_CHG_TIMEOUT_MS: u64 = 20_000u64
+priv const AW_CHG_MAX_W: f32 = 6000.0
+
+// --- worker ------------------------------------------------------------------------------------------------------
+
+/// Answers the waiting reads. Also called by the Agent Loop worker, for machines with too few cores for another one.
+priv fn aw_serve_changes(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, timeout_ms: u64) needs { std.sys.Process, std.sys.Fs, DmHostPostSys } {
+    let waiting: Vec<AwChgReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwChgReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwChgReq> {
+        std.mem.replace(mut stb[0u64].changes, Vec.new<AwChgReq>())
+    })
+    for i in 0..waiting.len() {
+        if aw_worker_stopping(shared) { return }
+        let req: AwChgReq = waiting[i].clone()
+        let now_in: str = ""
+        if !req.session.is_empty() {
+            if awp_session_cwd(AwpRuntime { tmux: req.tmux.clone(), socket: req.socket.clone() }, req.session) is .Some(dir) {
+                if dir != req.dir { now_in = dir.clone() }
+                req.dir = dir
+            }
+        }
+        let done: AwChgDone = AwChgDone {
+            win_id: req.win_id, dir: waiting[i].dir.clone(), scope: req.scope, changes: aw_fetch_changes(req, timeout_ms), now_in,
+        }
+        std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].changed.push(move done) })
+        aw_wake_hosts(waiting[i].hosts)
+    }
+}
+
+/// `wanted` is false when the Agent Loop worker reads the changes as well.
+priv fn aw_changes_worker(
+    parent_tid: u64,
+    move shared: std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>,
+    wake: std.sync.Channel<u64>,
+    wanted: bool,
+) needs { std.sys.Process, std.sys.Fs, DmHostPostSys } {
+    // Without a thread of its own this would never return; the Agent Loop worker reads the changes then.
+    if wanted && std.perf.thread_id() != parent_tid {
+        while !aw_worker_stopping(shared) {
+            aw_serve_changes(shared, AW_CHG_TIMEOUT_MS)
+            let _ = std.sync.Channel.recv(wake) catch { std.sync.ChannelClosed { .. } => break }
+        }
+    }
+    aw_release_shared(move shared)
+}
+
+// --- app state ---------------------------------------------------------------------------------------------------
+
+/// The tmux session of the focused pane, or empty.
+priv fn aw_chg_session(app: BtApp, m: BtWinModel) -> str {
+    if !awp_pane_persists(app, m) { return "" }
+    let .Some(pane) = ly_active_pane(m.ws) else { return "" }
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { return "" }
+    m.panes[pi].session.clone()
+}
+
+/// Asks for a read of the window's checkout. `fresh` also sends a list that did not change. A task's accepted change is
+/// not in the checkout, so nothing is read while the panel shows one.
+priv fn aw_ask_changes(mut app: BtApp, wi: u64, fresh: bool, now_ns: u64) {
+    if app.wins[wi].model.chg.scope is .Task { return }
+    let known: u64 = if fresh { 0u64 } else {
+        match app.wins[wi].model.chg.data {
+            .Some(d) => d.digest,
+            .None => 0u64,
+        }
+    }
+    let win_id: u64 = app.wins[wi].model.win_id
+    app.wins[wi].model.chg.loading = true
+    app.wins[wi].model.chg.asked_ns = now_ns
+    let kept: Vec<AwChgReq> = []
+    for i in 0..app.aw.changes.len() { if app.aw.changes[i].win_id != win_id { kept.push(app.aw.changes[i].clone()) } }
+    kept.push(AwChgReq { win_id, dir: app.wins[wi].model.chg.dir.clone(), scope: app.wins[wi].model.chg.scope, known, hosts: [],
+        session: aw_chg_session(app, app.wins[wi].model), tmux: app.aw.ps.tmux.clone(), socket: app.aw.ps.socket.clone() })
+    app.aw.changes = move kept
+}
+
+/// The checkout to show: the one the focused pane is in, else the project's.
+priv fn aw_chg_directory(app: BtApp, win_id: u64) -> str needs { std.sys.Process } {
+    let dir: str = awp_focused_cwd(app, win_id)
+    if !dir.is_empty() { return dir }
+    match app.aw.project {
+        .Some(root) => root.clone(),
+        .None => "",
+    }
+}
+
+priv fn aw_chg_active_pane(m: BtWinModel) -> Option<PaneId> { ly_active_pane(m.ws) }
+
+/// One step on the window thread: hands over finished reads and starts the ones that are due.
+priv fn aw_pump_changes(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.WindowHost, std.sys.Process } {
+    let done: Vec<AwChgDone> = match link {
+        .Active { shared, .. } => std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwChgDone>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwChgDone> {
+            std.mem.replace(mut stb[0u64].changed, Vec.new<AwChgDone>())
+        }),
+        .None => [],
+    }
+    for i in 0..done.len() {
+        if bt_find_win_idx(app.wins.view_of(), done[i].win_id) is .Some(wi) { aw_chg_take(mut app.wins[wi].model, done[i].clone()) }
+    }
+    for wi in 0..app.wins.len() {
+        if !app.wins[wi].model.chg.open || (app.wins[wi].model.chg.scope is .Task) { continue }
+        let pane: Option<PaneId> = aw_chg_active_pane(app.wins[wi].model)
+        // Without a session the shell reports its directory, so looking costs nothing. For a session the worker looks.
+        if pane != app.wins[wi].model.chg.pane || aw_chg_session(app, app.wins[wi].model).is_empty() {
+            app.wins[wi].model.chg.pane = pane
+            let dir: str = aw_chg_directory(app, app.wins[wi].model.win_id)
+            if dir != app.wins[wi].model.chg.dir {
+                app.wins[wi].model.chg.dir = dir
+                aw_ask_changes(mut app, wi, false, now_ns)
+                continue
+            }
+        }
+        let since: u64 = dm_elapsed_ns(app.wins[wi].model.chg.asked_ns, now_ns)
+        if since >= (if app.wins[wi].model.chg.loading { AW_CHG_GIVE_UP_NS } else { AW_CHG_PERIOD_NS }) { aw_ask_changes(mut app, wi, false, now_ns) }
+    }
+    if app.aw.changes.is_empty() { return }
+    let asked: Vec<AwChgReq> = std.mem.replace(mut app.aw.changes, Vec.new<AwChgReq>())
+    match link {
+        .Active { shared, chg_wake, .. } => {
+            for i in 0..asked.len() { asked[i].hosts = aw_host_handles(app) }
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
+                for i in 0..asked.len() {
+                    let kept: Vec<AwChgReq> = []
+                    for k in 0..stb[0u64].changes.len() { if stb[0u64].changes[k].win_id != asked[i].win_id { kept.push(stb[0u64].changes[k].clone()) } }
+                    kept.push(asked[i].clone())
+                    stb[0u64].changes = move kept
+                }
+            })
+            let _ = std.sync.Sink.send(chg_wake, 1u64)
+        },
+        .None => {},
+    }
+}
+
+/// When the window thread has to wake for an open panel.
+priv fn aw_chg_deadline_ns(app: BtApp) -> Option<u64> {
+    let next: Option<u64> = .None
+    for wi in 0..app.wins.len() {
+        if !app.wins[wi].model.chg.open || app.wins[wi].model.loop_refresh_off || (app.wins[wi].model.chg.scope is .Task) { continue }
+        let due: u64 = app.wins[wi].model.chg.asked_ns.saturating_add(if app.wins[wi].model.chg.loading { AW_CHG_GIVE_UP_NS } else { AW_CHG_PERIOD_NS })
+        next = match next {
+            .Some(n) => .Some(if due < n { due } else { n }),
+            .None => .Some(due),
+        }
+    }
+    next
+}
+
+priv fn aw_toggle_changes(
+    mut app: BtApp,
+    win_id: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Process, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if app.wins[wi].model.is_quick { return }
+    bt_clear_win_pointer_state(mut app.wins[wi])
+    app.wins[wi].model.chg.open = !app.wins[wi].model.chg.open
+    app.wins[wi].model.dirty = true
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+    awp_mark_dirty(mut app.aw.ps, now_ns)
+    if app.wins[wi].model.chg.open {
+        app.wins[wi].model.chg.pane = aw_chg_active_pane(app.wins[wi].model)
+        app.wins[wi].model.chg.dir = aw_chg_directory(app, win_id)
+        aw_ask_changes(mut app, wi, false, now_ns)
+    }
+}
+
+/// Opens the panel on the accepted change of the task in the Evidence view. That change is fixed, so it is not read again.
+priv fn aw_show_task_change(
+    mut app: BtApp,
+    win_id: u64,
+    file: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Process, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(root) = app.aw.project.clone() else { return }
+    let .Some(data) = aw_loaded_task(app.wins[wi].model) else { return }
+    let files: Vec<AwChgFile> = match data.diff {
+        .Some(.Ok(list)) => list.clone(),
+        _ => return,
+    }
+    if !app.wins[wi].model.chg.open { aw_toggle_changes(mut app, win_id, mux, now_ns) }
+    app.wins[wi].model.chg.scope = .Task
+    app.wins[wi].model.chg.loading = false
+    app.wins[wi].model.chg.data = .Some(AwChanges { root, branch: data.task_id.clone(), base: "", files, error: "", digest: 0u64 })
+    aw_chg_select(mut app.wins[wi].model, file)
+    app.wins[wi].model.dirty = true
+}
+
+priv fn aw_step_change(mut app: BtApp, win_id: u64, forward: bool) {
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        if app.wins[wi].model.chg.open { let _ = aw_chg_apply(mut app.wins[wi].model, BtMsg.ChgStep(forward)) }
+    }
+}
+
+priv fn aw_handle_changes_msg(
+    mut app: BtApp,
+    win_id: u64,
+    msg: BtMsg,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    match msg {
+        .ChgToggle => aw_toggle_changes(mut app, win_id, mux, now_ns),
+        .ChgRefresh => {
+            if app.wins[wi].model.chg.scope is .Task { return }
+            app.wins[wi].model.chg.dir = aw_chg_directory(app, win_id)
+            aw_ask_changes(mut app, wi, true, now_ns)
+        },
+        .ChgScope(scope) => {
+            if app.wins[wi].model.chg.scope == scope { return }
+            app.wins[wi].model.chg.scope = scope
+            app.wins[wi].model.chg.data = .None
+            app.wins[wi].model.chg.dir = aw_chg_directory(app, win_id)
+            app.wins[wi].model.chg.top = 0.0
+            app.wins[wi].model.dirty = true
+            aw_ask_changes(mut app, wi, true, now_ns)
+        },
+        .ChgTask(file) => aw_show_task_change(mut app, win_id, file, mux, now_ns),
+        .ChgOpen(row) => aw_open_source(mut app, win_id, row, mux, now_ns),
+        .ChgEdge(_) => {
+            let _ = aw_chg_apply(mut app.wins[wi].model, msg)
+            bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+            awp_mark_dirty(mut app.aw.ps, now_ns)
+        },
+        _ => {
+            let _ = aw_chg_apply(mut app.wins[wi].model, msg)
+        },
+    }
+}
+
+/// The words of a configured command. Quotes and backslashes keep a space inside a word, as in a shell; nothing else
+/// has a meaning.
+priv fn aw_split_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word: str = ""
+    let started: bool = false
+    let quote: u32 = 0u32
+    let i: u64 = 0u64
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        if d.len == 0u64 { break }
+        i += d.len
+        if d.c == 0x5Cu32 && quote != 0x27u32 && i < text.len() {
+            let next = std.text.decode_char(text, i)
+            // Inside double quotes a backslash is itself, except before `"` and `\`.
+            if quote == 0u32 || next.c == 0x22u32 || next.c == 0x5Cu32 {
+                i += next.len
+                std.text.push_char(mut word, next.c)
+            } else { word.push("\\") }
+            started = true
+        } else if quote != 0u32 {
+            if d.c == quote { quote = 0u32 } else { std.text.push_char(mut word, d.c) }
+        } else if d.c == 0x22u32 || d.c == 0x27u32 {
+            quote = if d.c == 0x22u32 { 0x22u32 } else { 0x27u32 }
+            started = true
+        } else if d.c == 0x20u32 || d.c == 0x09u32 {
+            if started { out.push(word.clone()) }
+            word = ""
+            started = false
+        } else {
+            std.text.push_char(mut word, d.c)
+            started = true
+        }
+    }
+    if started { out.push(word) }
+    out
+}
+
+// --- jump to source ----------------------------------------------------------------------------------------------
+
+priv struct AwEditorCall {
+    /// Program and arguments, each one word.
+    words: Vec<str>,
+    /// True for a program with its own window; false for one that needs a terminal.
+    windowed: bool,
+}
+
+/// The command that opens `file` at `line` in the configured editor. Editors differ in how they take the line; one
+/// that is not known here gets `+line`, which vi and nearly every terminal editor understand.
+priv fn aw_editor_call(editor: str, file: str, line: u64) -> AwEditorCall {
+    let words: Vec<str> = aw_split_words(editor)
+    if words.is_empty() { words.push("vi") }
+    let name: str = std.text.ascii_lower_str(aw_base_name(words[0]))
+    if name.ends_with(".sh") { name = name[0u64..name.len() - 3u64].clone() }
+    let at: u64 = if line == 0u64 { 1u64 } else { line }
+    match name {
+        "code" | "code-insiders" | "codium" | "vscodium" | "cursor" | "windsurf" => {
+            words.push("--goto")
+            words.push("${file}:${at}")
+            AwEditorCall { words, windowed: true }
+        },
+        "phpstorm" | "idea" | "webstorm" | "pycharm" | "goland" | "clion" | "rubymine" | "rider" | "rustrover" => {
+            words.push("--line")
+            words.push("${at}")
+            words.push(file.clone())
+            AwEditorCall { words, windowed: true }
+        },
+        "subl" | "sublime_text" | "zed" | "zeditor" => {
+            words.push("${file}:${at}")
+            AwEditorCall { words, windowed: true }
+        },
+        "hx" | "helix" => {
+            words.push("${file}:${at}")
+            AwEditorCall { words, windowed: false }
+        },
+        "kate" => {
+            words.push("--line")
+            words.push("${at}")
+            words.push(file.clone())
+            AwEditorCall { words, windowed: true }
+        },
+        _ => {
+            words.push("+${at}")
+            words.push(file.clone())
+            AwEditorCall { words, windowed: name == "gvim" || name == "gedit" || name == "gnome-text-editor" }
+        },
+    }
+}
+
+/// The words as one command for `/bin/sh`, each quoted, so that a file name is never read as shell code.
+priv fn aw_shell_words(words: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for i in 0..words.len() { out.push(awp_sh_quote(words[i])) }
+    std.text.join(out, " ")
+}
+
+/// The configured `editor`, else what the shell uses.
+priv fn aw_editor(cfg: BtConfig) -> str needs { std.sys.Env } {
+    if !cfg.editor.trim().is_empty() { return cfg.editor.clone() }
+    if std.sys.Env.var_non_empty("VISUAL") is .Some(v) { return v }
+    if std.sys.Env.var_non_empty("EDITOR") is .Some(v) { return v }
+    "vi"
+}
+
+/// The line a click on `row` leads to: that line in the working tree, or the first change when `row` is none.
+priv fn aw_chg_target(f: AwChgFile, row: u64) -> u64 {
+    if row < f.rows.len() { return f.rows[row].new_line }
+    let starts: Vec<u64> = aw_chg_starts(f.rows)
+    if starts.is_empty() { 1u64 } else { f.rows[starts[0]].new_line }
+}
+
+priv fn aw_open_source(
+    mut app: BtApp,
+    win_id: u64,
+    row: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let at: u64 = aw_chg_index(app.wins[wi].model)
+    let (root, path, line): (str, str, u64) = match app.wins[wi].model.chg.data {
+        .Some(d) => if at < d.files.len() { (d.root.clone(), d.files[at].path.clone(), aw_chg_target(d.files[at], row)) } else { return },
+        .None => return,
+    }
+    let file: str = std.path.join(root, path)
+    if !aw_is_file(file) {
+        bt_set_toast(mut app, win_id, "${aw_line(path)} is not in the working tree.", now_ns)
+        return
+    }
+    let call: AwEditorCall = aw_editor_call(aw_editor(app.cfg), file, line)
+    if call.windowed {
+        // The shell starts the editor and ends at once, so the window does not wait for it.
+        let args: Vec<str> = ["-c", "command -v \"$1\" >/dev/null 2>&1 || exit 127; \"$@\" >/dev/null 2>&1 </dev/null &", "sh"]
+        for i in 0..call.words.len() { args.push(call.words[i].clone()) }
+        let started: bool = match aw_run_read("/bin/sh", root, args, 5_000u64) {
+            .Ok(obs) => if obs.exit is .Code(code) { code == 0u8 } else { false },
+            .Err(_) => false,
+        }
+        if !started { bt_set_toast(mut app, win_id, "${aw_line(call.words[0])} was not found. Set `editor` in the configuration.", now_ns) }
+        return
+    }
+    aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns)
+    let title: str = "${aw_base_name(path)}:${line}"
+    if bt_open_tab(mut app, win_id, root, aw_shell_words(call.words), mux, now_ns) {
+        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(twi) {
+            let active: u64 = app.wins[twi].model.ws.active
+            let _ = ly_rename_tab(mut app.wins[twi].model.ws, active, .Some(title))
+            // The editor's directory is this checkout, so the panel stays on it.
+            app.wins[twi].model.chg.pane = aw_chg_active_pane(app.wins[twi].model)
+        }
+    }
+}
+
+// --- one-shot run ------------------------------------------------------------------------------------------------
+
+/// `--headless-mode changes`: the checkout is read once and drawn beside the terminal.
+priv fn aw_headless_changes(mut app: BtApp, win_id: u64, cwd: str, now_ns: u64) needs { std.sys.Fs, std.sys.Process } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let dir: str = if !cwd.is_empty() { cwd.clone() } else {
+        match app.aw.project {
+            .Some(root) => root.clone(),
+            .None => app.initial_cwd.clone(),
+        }
+    }
+    app.wins[wi].model.chg.open = true
+    app.wins[wi].model.chg.dir = dir.clone()
+    app.wins[wi].model.chg.asked_ns = now_ns
+    app.wins[wi].model.chg.data = aw_fetch_changes(AwChgReq { win_id, dir, scope: .Uncommitted, known: 0u64, hosts: [] }, AW_CHG_TIMEOUT_MS)
+    app.wins[wi].model.dirty = true
+}

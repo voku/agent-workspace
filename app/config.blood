@@ -51,6 +51,10 @@ priv struct BtConfig {
     priv quick_terminal_hotkey: str = "",
     /// Path of the agent-loop executable; empty means trusted vendor/bin, then installed bundle, then PATH.
     priv agent_loop_bin: str = "",
+    /// Command that opens a file from the Changes panel; empty means $VISUAL, $EDITOR, then vi.
+    priv editor: str = "",
+    /// Command of the coding agent that "Start agent" opens; empty means the first known one on PATH.
+    priv agent: str = "",
     /// Seconds between background reads while a Board or Workflow view is visible; 0 turns them off.
     priv loop_refresh_secs: u64 = 5,
     /// Run every local pane inside its own tmux session so that work survives closing the app. Read at start.
@@ -279,6 +283,14 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         "agent_loop_bin" => match val {
             .Str(v) => cfg.agent_loop_bin = v.clone(),
             _ => warnings.push("invalid value for agent_loop_bin: expected string"),
+        },
+        "editor" => match val {
+            .Str(v) => cfg.editor = v.clone(),
+            _ => warnings.push("invalid value for editor: expected string"),
+        },
+        "agent" => match val {
+            .Str(v) => cfg.agent = v.clone(),
+            _ => warnings.push("invalid value for agent: expected string"),
         },
         "loop_refresh_secs" => match val {
             .Int(n) => {
@@ -899,6 +911,8 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         cursor_blink,
         quick_terminal_hotkey,
         agent_loop_bin,
+        editor,
+        agent,
         loop_refresh_secs,
         persist_sessions,
         keys,
@@ -926,6 +940,8 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         cursor_blink: d_cursor_blink,
         quick_terminal_hotkey: d_quick_terminal_hotkey,
         agent_loop_bin: d_agent_loop_bin,
+        editor: d_editor,
+        agent: d_agent,
         loop_refresh_secs: d_loop_refresh_secs,
         persist_sessions: d_persist_sessions,
         keys: d_keys,
@@ -1001,6 +1017,12 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
     }
     if include_defaults || agent_loop_bin != d_agent_loop_bin {
         cfg_push_kv_str(mut out, "agent_loop_bin", agent_loop_bin)
+    }
+    if include_defaults || editor != d_editor {
+        cfg_push_kv_str(mut out, "editor", editor)
+    }
+    if include_defaults || agent != d_agent {
+        cfg_push_kv_str(mut out, "agent", agent)
     }
     if include_defaults || loop_refresh_secs != d_loop_refresh_secs {
         let secs: u64 = if loop_refresh_secs > CFG_MAX_LOOP_REFRESH_SECS {

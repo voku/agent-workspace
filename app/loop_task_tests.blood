@@ -156,20 +156,21 @@ test "aw answer: a written answer belongs to one open decision" {
 
 test "aw answer: a sheet needs a reason and a name, and pasted lines stay one text" {
     let form = awtt_some(aw_answer_open(awtt_data(awtt_status()?)?, .Reject, ""), "a sheet")?
-    assert form.actor == "Demo Dev" && !form.on_actor
+    assert aw_form_name(form) == "Demo Dev" && form.at == 0u64 && form.fields.len() == 2u64
     assert !aw_answer_missing(form).is_empty()
     aw_answer_type(mut form, "first\nsecond")
-    assert form.text == "first second" && aw_answer_missing(form).is_empty()
+    assert aw_form_text(form) == "first second" && aw_answer_missing(form).is_empty()
     aw_answer_backspace(mut form)
-    assert form.text == "first secon"
-    form.on_actor = true
-    form.actor = "  "
+    assert aw_form_text(form) == "first secon"
+    aw_answer_next(mut form)
+    assert form.at == 1u64
+    form.fields[1].value = "  "
     assert !aw_answer_missing(form).is_empty()
     form.sending = true
     aw_answer_type(mut form, "x")
-    assert form.actor == "  "
+    assert form.fields[1].value == "  "
     let approve = awtt_some(aw_answer_open(awtt_data(awtt_status()?)?, .Approve, "Ann"), "a sheet")?
-    assert approve.on_actor && approve.actor == "Ann" && aw_answer_missing(approve).is_empty()
+    assert approve.fields.len() == 1u64 && aw_form_name(approve) == "Ann" && aw_answer_missing(approve).is_empty()
 }
 
 // --- drawn -------------------------------------------------------------------------------------------------------
@@ -200,15 +201,76 @@ test "aw evidence: without a loaded task it says so instead of showing another o
     assert awv_spoken(m).contains("No task selected")
 }
 
-test "aw evidence: a diff is drawn to its limit and says what is left out" {
+test "aw evidence: the accepted change is listed by file, and a click opens it in the Changes panel" {
     let data = awtt_data(awtt_status()?)?
-    let text: str = "diff --git a/x b/x\n"
-    for i in 0u64..(AW_DIFF_MAX_LINES + 9u64) { text.push("+line ${i}\n") }
-    data.diff = .Some(.Ok(text))
+    data.diff = .Some(.Ok(aw_patch_files("diff --git a/src/A.php b/src/A.php\nindex 1..2 100644\n--- a/src/A.php\n+++ b/src/A.php\n@@ -1 +1 @@\n-a\n+b\n")))
     let said = awv_spoken(awtt_model(data))
-    assert said.contains("+line 7") && !said.contains("+line ${AW_DIFF_MAX_LINES}") && said.contains("10 more lines")
+    assert said.contains("Show the change of src/A.php, 1 added, 1 removed") && said.contains("Show the accepted change in the Changes panel")
     data.diff = .Some(.Err("git cannot compare the accepted state here: bad object"))
     assert awv_spoken(awtt_model(data)).contains("bad object")
+}
+
+// --- cards and agents --------------------------------------------------------------------------------------------
+
+test "aw card: moves come from the board's own list, and a move is bound to the revision that was shown" {
+    let summary: str = awfx_lanes_summary().replace("\"laneCounts\"", "\"transitions\": {\"READY\": [\"DOING\", \"BLOCKED\"], \"DONE\": []}, \"laneCounts\"")
+    let snap = awt_snapshot(summary, awfx_lanes_cards(), awfx_approval_workflow())
+    assert aw_card_targets(snap, "READY") == ["DOING", "BLOCKED"] && aw_card_targets(snap, "DONE").is_empty() && aw_card_targets(snap, "VERIFY").is_empty()
+    // An owner before 0.6 does not list them: then there is nothing to offer.
+    assert aw_card_targets(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_approval_workflow()), "READY").is_empty()
+
+    let cards: AwCardList = match snap.cards.result { .Ok(list) => list.clone(), .Err(f) => fail f.clone() }
+    let card: AwCard = cards.cards[awtt_some(aw_card_index(cards, "DEMO-2"), "the card")?].clone()
+    let form = aw_move_form(card, "DOING", "Ann")
+    assert awtt_some(aw_form_args(form), "a command")? == ["board", "card", "move", "DEMO-2", "--to=DOING", "--actor=Ann", "--expected-revision=${card.revision}"]
+    card.revision = ""
+    assert aw_form_args(aw_move_form(card, "DOING", "Ann")) is .None
+
+    let m = awv_model(1200.0, 900.0)
+    aw_set_snapshot(mut m, .Some(snap))
+    m.loop_selected = .Some("DEMO-2")
+    let said = awv_board_spoken(m)
+    assert said.contains("Move this card to DOING") && said.contains("Move this card to BLOCKED") && !said.contains("Move this card to VERIFY")
+    assert said.contains("Create a card on this board") && said.contains("Open a tab with a coding agent")
+}
+
+test "aw card: a new card needs a title, and what is typed stays a value" {
+    let form = aw_new_card_form()
+    assert !aw_answer_missing(form).is_empty()
+    aw_answer_type(mut form, "--lane=DONE")
+    assert aw_answer_missing(form).is_empty()
+    assert awtt_some(aw_form_args(form), "a command")? == ["board", "card", "create", "--generate-id", "--title=--lane=DONE"]
+    aw_answer_next(mut form)
+    aw_answer_type(mut form, "Greet people")
+    assert awtt_some(aw_form_args(form), "a command")?[5] == "--brief=Greet people"
+    let m = awv_model(900.0, 700.0)
+    m.loop_answer = .Some(form)
+    m.overlay = BtOverlay.Answer
+    let said = awo_spoken(m)
+    assert said.contains("Create card") && said.contains("Title") && !said.contains("Decided by")
+}
+
+test "aw agent: the prompt is one argument, and an id that is not plain is refused" {
+    assert aw_is_plain_id("DEMO-2") && aw_is_plain_id("a_b.c")
+    for bad in ["", "-x", "a b", "a'b", "a;b", "a$$(x)", "ä"] { std.test.assert_msg(!aw_is_plain_id(bad), bad) }
+    let prompt: str = aw_agent_prompt("DEMO-2", "agent-loop")
+    assert prompt.contains("agent-loop enter DEMO-2 --format=json") && prompt.contains("Never decide for me")
+    assert aw_agent_words("claude --model x", "hi there") == ["claude", "--model", "x", "hi there"]
+    assert aw_agent_words("/opt/gemini", "p") == ["/opt/gemini", "-i", "p"] && aw_agent_words("opencode", "p") == ["opencode", "--prompt", "p"]
+    assert aw_agent_words("  ", "p").is_empty()
+    assert aw_agent_prompt("DEMO-2", "/work/my repo/vendor/bin/agent-loop").contains("`'/work/my repo/vendor/bin/agent-loop' enter DEMO-2")
+}
+
+test "aw agent: only a file that can be run is an agent, also behind a link" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = ciot_temp_dir("agents")?
+            defer { let _ = ciot_remove_tree(dir) }
+            assert awt_ok(awt_run("/bin/sh", ["-c", "mkdir bin real && touch bin/claude real/tool && chmod +x real/tool && ln -s ../real/tool bin/codex && ln -s nowhere bin/gemini"], dir)?)
+            let path: str = "relative:${std.path.join(dir, "bin")}"
+            assert !aw_on_path("claude", path) && aw_on_path("codex", path) && !aw_on_path("gemini", path) && !aw_on_path("tool", path)
+        } catch { _ => assert false }
+    }
 }
 
 // --- commands ----------------------------------------------------------------------------------------------------
@@ -250,7 +312,7 @@ test "aw diff: compares the accepted objects without running a configured progra
             let base: str = std.sys.Fs.read_text(std.path.join(root, "base"))?.trim().clone()
             let tree: str = std.sys.Fs.read_text(std.path.join(root, "tree"))?.trim().clone()
             match aw_fetch_diff(root, base, tree, 20_000u64) {
-                .Ok(text) => assert text.contains("-a\n+b\n") && !text.contains("+c"),
+                .Ok(files) => assert files.len() == 1u64 && files[0].path == "f" && files[0].rows[1].text == "a" && files[0].rows[2].text == "b",
                 .Err(why) => std.test.assert_msg(false, why),
             }
             assert !aw_is_file(std.path.join(root, "ran"))
@@ -260,7 +322,7 @@ test "aw diff: compares the accepted objects without running a configured progra
 }
 
 priv fn awtt_send(root: str, exe: str, form: AwAnswerForm, bound: AwTaskStatus) -> AwAnswerDone needs { std.sys.Process } fails { AwFailure } {
-    let args = awtt_some(aw_answer_args("DEMO-2", bound, .Approve, form.actor, ""), "a command")?
+    let args = awtt_some(aw_answer_args("DEMO-2", bound, .Approve, aw_form_name(form), ""), "a command")?
     aw_run_answer(AwAnswerReq { win_id: 1u64, task_id: "DEMO-2", project_root: root.clone(), executable: exe.clone(), args, hosts: [] }, 60_000u64)
 }
 
@@ -285,5 +347,44 @@ test "aw owner acceptance: a stale approval is refused and a current one is reco
             .Ok(r) => assert r.contract_status == "approved" && r.approved_by == .Some("Acceptance Person"),
             .Err(f) => std.test.assert_msg(false, f.message),
         }
+    }
+}
+
+priv fn awtt_send_card(root: str, exe: str, form: AwAnswerForm) -> AwAnswerDone needs { std.sys.Process } fails { AwFailure } {
+    let args = awtt_some(aw_form_args(form), "a command")?
+    aw_run_answer(AwAnswerReq { win_id: 1u64, task_id: form.task_id.clone(), project_root: root.clone(), executable: exe.clone(), args, hosts: [] }, 60_000u64)
+}
+
+priv fn awtt_card(root: str, exe: str, title: str) -> AwCard needs { std.sys.Process } fails { AwFailure } {
+    let list: AwCardList = match aw_fetch_cards(root, exe, 60_000u64).result { .Ok(l) => l.clone(), .Err(f) => fail f.clone() }
+    for i in 0..list.cards.len() { if list.cards[i].title == title { return list.cards[i].clone() } }
+    awtt_some<AwCard>(.None, "the card ${title}")?
+}
+
+/// Run by tests/acceptance/run.sh like the test above; run.sh then asks agent-loop where the card is.
+@timeout(ms: 120000)
+test "aw owner cards: a card is created and moved, and a move of a changed card is refused" {
+    provide { AwTaskLayers } {
+        let exe: str = std.sys.Env.var_non_empty("AW_OWNER_BIN") ?? ""
+        let root: str = std.sys.Env.var_non_empty("AW_OWNER_PROJECT") ?? ""
+        if exe.is_empty() || root.is_empty() { return () }
+        let title: str = "--lane=DONE is only a title"
+        let form = aw_new_card_form()
+        aw_answer_type(mut form, title)
+        aw_answer_next(mut form)
+        aw_answer_type(mut form, "Greet people.")
+        let made = awtt_send_card(root, exe, form)?
+        std.test.assert_msg(made.accepted, made.message)
+        let card = awtt_card(root, exe, title)?
+        assert card.lane == "BACKLOG" && card.task_brief == "Greet people."
+
+        let old = card.clone()
+        old.revision = "0000000000000000000000000000000000000000000000000000000000000000"
+        let refused = awtt_send_card(root, exe, aw_move_form(old, "READY", "Acceptance Person"))?
+        std.test.assert_msg(!refused.accepted, refused.message)
+        assert awtt_card(root, exe, title)?.lane == "BACKLOG"
+        let done = awtt_send_card(root, exe, aw_move_form(card, "READY", "Acceptance Person"))?
+        std.test.assert_msg(done.accepted, done.message)
+        assert awtt_card(root, exe, title)?.lane == "READY"
     }
 }

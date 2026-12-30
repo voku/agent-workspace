@@ -77,7 +77,7 @@ config_for() { printf 'agent_loop_bin = "%s"\n' "$2" > "$1"; }
 # snapshot <project> <config> <out.json>: one read of the project through the app.
 snapshot() { "$AW" --project "$1" --config "$2" --snapshot-json "$3"; }
 
-# shot <project> <config> <board|workflow|evidence|overview> <out.png> [task]
+# shot <project> <config> <board|workflow|evidence|overview|changes> <out.png> [task]
 shot() { "$AW" --demo --project "$1" --config "$2" --headless-mode "$3" --screenshot "$4" ${5:+--task "$5"}; }
 
 is_png() {
@@ -510,12 +510,42 @@ ac18_decision() {
   (cd "$dir" && "$AL" workflow report DEMO-2 --format json) > "$OUT/json/ac18-owner-report.json" || return 1
   jq -e '.contract.status == "approved" and .contract.approval.by == "Acceptance Person"' "$OUT/json/ac18-owner-report.json"
 }
+
+# The same for the board: the test creates a card, is refused a move of an outdated revision, and moves it to READY.
+ac19_cards() {
+  local dir="$WORK/cards"
+  cp -a "$P" "$dir"
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_PROJECT="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner cards") 2>&1 \
+    | tee "$OUT/logs/blood-owner-cards.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-cards.txt" || return 1
+  (cd "$dir" && "$AL" board render --format=json) > "$OUT/json/ac19-owner-board.json" || return 1
+  jq -e '[.. | objects | select(.title? == "--lane=DONE is only a title")] | length == 1 and .[0].lane == "READY"' "$OUT/json/ac19-owner-board.json"
+}
+
+# The Changes panel shows the checkout: a changed file must change the picture, and reading must not touch the index.
+ac20_changes() {
+  local dir="$WORK/changes"
+  cp -a "$P" "$dir"
+  # Unchanged with a new time: what git would write its index for. `git status` would do so too, so it is not used here.
+  touch -d 2020-01-01 "$dir/README.md"
+  local before; before="$(sha256sum < "$dir/.git/index")"
+  shot "$dir" "$WORK/real.toml" changes "$OUT/screenshots/ac20-before.png" && is_png "$OUT/screenshots/ac20-before.png" || return 1
+  [ "$before" = "$(sha256sum < "$dir/.git/index")" ] || { echo "the first read changed the index"; return 1; }
+  printf '# demo\n\nA second line.\nA third line.\n' > "$dir/README.md"
+  shot "$dir" "$WORK/real.toml" changes "$OUT/screenshots/ac20-changes.png" && is_png "$OUT/screenshots/ac20-changes.png" || return 1
+  [ "$before" = "$(sha256sum < "$dir/.git/index")" ] || { echo "the second read changed the index"; return 1; }
+  ! cmp -s "$OUT/screenshots/ac20-before.png" "$OUT/screenshots/ac20-changes.png"
+}
+check AC-20 "the Changes panel shows a change of the checkout and changes nothing in it" ac20_changes
 if command -v blood > /dev/null; then
+  check AC-19 "a card created in the app is on the board, and only a move of its shown revision counts" ac19_cards
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"
+  fail AC-19 "blood is not on PATH, so the card commands were not run"
 else
   skip AC-18 "blood is not on PATH"
+  skip AC-19 "blood is not on PATH"
 fi
 
 # ---- AC-01 and AC-03: the build and the whole test suite, which run before this script -------------------------

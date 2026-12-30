@@ -213,10 +213,31 @@ priv enum BtMsg {
     AwTrustVendored,
     /// Open the sheet for one answer to the pending decision of the task in the Evidence view.
     AwAnswerOpen(AwAnswer),
-    /// Put the caret in the name (true) or the text field of the sheet.
-    AwAnswerField(bool),
+    /// Put the caret in this field of the sheet.
+    AwAnswerField(u64),
+    /// Open the sheet that moves the selected card to this one of the lanes the board allows.
+    AwCardMove(u64),
+    AwCardNew,
+    /// Open a tab with the coding agent, asked to work on the selected task.
+    AwStartAgent,
     AwAnswerSend,
     AwAnswerCancel,
+    // The Changes panel (`changes_view.blood`).
+    ChgToggle,
+    ChgRefresh,
+    ChgScope(AwChgScope),
+    ChgFile(u64),
+    /// Scroll the patch down and right, in points.
+    ChgScroll(f32, f32),
+    ChgFilesScroll(f32),
+    /// Next (true) or previous change.
+    ChgStep(bool),
+    /// The left edge was dragged to this x.
+    ChgEdge(f32),
+    /// Open the selected file in the editor at the line of this row; `u64.MAX` means the first visible change.
+    ChgOpen(u64),
+    /// Show the accepted change of the task in the Evidence view, at this file.
+    ChgTask(u64),
 }
 
 /// Active `OSC 9;4` progress bar state retained per pane.
@@ -300,6 +321,8 @@ priv struct BtWinModel {
     /// The task last read for the Evidence view. Drawn only while it is the selected one.
     priv loop_task: Option<AwTaskData> = .None,
     priv loop_answer: Option<AwAnswerForm> = .None,
+    /// Right panel with the changes of the checkout.
+    priv chg: AwChgView = AwChgView {},
 }
 
 /// Compact theme snapshot carried across chrome draw helpers.
@@ -963,6 +986,7 @@ priv fn ch_symbol(
             "arrow.up.left.and.arrow.down.right" => "⤢",
             "macwindow.badge.plus" => "⊞",
             "trash" => "⌫",
+            "sidebar.right" => "±",
             "chevron.left" => "‹",
             "chevron.right" => "›",
             _ => "◇",
@@ -1118,7 +1142,7 @@ priv fn bar_metrics(m: BtWinModel) -> BarMetrics {
     let right_cap = ch_has_right_caption(m)
     let pill_height: f32 = if m.is_quick || right_cap { 28.0 } else { 32.0 }
     let compact = width_known(m) && m.win_w < BAR_COMPACT_WIDTH_PT
-    let buttons: f32 = if compact { 1.0 } else { 3.0 }
+    let buttons: f32 = if compact { 1.0 } else if m.is_quick { 3.0 } else { 4.0 }
     let left_padding = if !right_cap && m.top_inset > 0.0 && !m.is_quick {
         TRAFFIC_LIGHT_PADDING_PT
     } else {
@@ -1165,7 +1189,7 @@ priv fn bar_track_border(pal: ChPalette, tone: BarTone) -> ui.Color {
     }
 }
 
-priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette, bar: BarMetrics, tone: BarTone) {
+priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette, bar: BarMetrics, tone: BarTone, changes: Option<bool>) {
     let ground = bar_ground(pal, 0.72)
     let face = if tone is .Quiet { tinted(pal, ground, 0.018, 0.022) } else { bar_track_fill(pal) }
     let ink = if tone is .Quiet { ch_muted(pal) } else { bar_ink(pal) }
@@ -1182,6 +1206,9 @@ priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette, bar: BarMetri
         if !bar.compact {
             ch_bar_button(mut v, "command_palette", pal, "command", "Command Palette", .OpenPalette, size, 12.5, face, ink)
             ch_bar_button(mut v, "open_settings", pal, "gearshape", "Open Settings", .OpenSettings, size, 13.0, face, ink)
+            if changes is .Some(open) {
+                ch_bar_button(mut v, "changes", pal, "sidebar.right", if open { "Close the Changes panel" } else { "Open the Changes panel" }, .ChgToggle, size, 13.0, face, if open { ch_accent(pal, 1.0) } else { ink })
+            }
         }
     }
 }
@@ -1235,8 +1262,12 @@ priv fn draw_bar_title(m: BtWinModel, pal: ChPalette, bar: BarMetrics, mut v: ui
         v.spacer("bt_title_trail", .Fixed { pt: BAR_GAP_PT }, .Fixed { pt: 1.0 })
         return
     }
-    let guard = std.f32.max(bar.left_padding, right_used) + BAR_GAP_PT
-    let room = m.win_w - 2.0 * guard
+    // Centered in the window while that leaves room for a readable title, else in what the buttons leave.
+    let even = std.f32.max(bar.left_padding, right_used) + BAR_GAP_PT
+    let centered = m.win_w - 2.0 * even >= dm_TITLE_CHAR_EST_PT * 16.0
+    let guard_left = if centered { even } else { bar.left_padding + BAR_GAP_PT }
+    let guard_right = if centered { even } else { right_used + BAR_GAP_PT }
+    let room = m.win_w - guard_left - guard_right
     let shown: str = if !known {
         raw_label
     } else if room >= dm_TITLE_CHAR_EST_PT * 4.0 {
@@ -1249,7 +1280,7 @@ priv fn draw_bar_title(m: BtWinModel, pal: ChPalette, bar: BarMetrics, mut v: ui
         return
     }
     if known {
-        v.spacer("bt_title_lead", .Fixed { pt: guard - bar.left_padding }, .Fixed { pt: 1.0 })
+        v.spacer("bt_title_lead", .Fixed { pt: guard_left - bar.left_padding }, .Fixed { pt: 1.0 })
     }
     v.text_box("bt_title", shown, .Fill, .Hug, v.style(ui.Style {
         color: .Some(if pal.focused { ch_quiet(pal) } else { ch_muted(pal) }),
@@ -1257,7 +1288,7 @@ priv fn draw_bar_title(m: BtWinModel, pal: ChPalette, bar: BarMetrics, mut v: ui
         text_align: .Some(.Center), text_trim: .Cap,
     }))
     if known {
-        v.spacer("bt_title_trail", .Fixed { pt: guard - right_used }, .Fixed { pt: 1.0 })
+        v.spacer("bt_title_trail", .Fixed { pt: guard_right - right_used }, .Fixed { pt: 1.0 })
     } else {
         v.spacer("bt_title_trail", .Fixed { pt: BAR_GAP_PT }, .Fixed { pt: 1.0 })
     }
@@ -1296,7 +1327,7 @@ priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.Vie
             if bar.views_width > 0.0 {
                 aw_draw_view_switcher(m, pal, mut v)
             }
-            ch_draw_bar_actions(mut v, pal, bar, if tab_count <= 1u64 { .Quiet } else { .Active })
+            ch_draw_bar_actions(mut v, pal, bar, if tab_count <= 1u64 { .Quiet } else { .Active }, if m.is_quick { .None } else { .Some(m.chg.open) })
         }
         v.col("bt_bar_bottom", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
             v.decorative()
@@ -1913,6 +1944,9 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .ShowEvidence => "doc.text",
         .RefreshLoopData => "arrow.clockwise",
         .ToggleOverview => "sidebar.left",
+        .ToggleChanges => "sidebar.right",
+        .NextChange => "arrow.down",
+        .PrevChange => "arrow.up",
         .FontIncrease => "textformat.size.larger",
         .FontDecrease => "textformat.size.smaller",
         .FontReset => "textformat.size",
@@ -3597,26 +3631,24 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             let docked: bool = aw_overview_docked(m)
             let overlay: bool = m.overview_open && !m.is_quick && !docked
             let panel_w: f32 = aw_overview_width(m)
-            let main_w: f32 = if docked { std.f32.max(0.0, avail_w - panel_w) } else { avail_w }
+            let changes_docked: bool = aw_chg_docked(m)
+            let main_w: f32 = std.f32.max(0.0, avail_w - (if docked { panel_w } else { 0.0 }) - aw_chg_dock_inset(m))
             v.stack("bt_ws_stack", ui.Box.fill()) { mut v =>
-                if docked {
-                    v.row("bt_body", ui.Box.fill()) { mut v =>
-                        aw_draw_overview(m, pal, panel_w, avail_h, mut v)
-                        v.stack("bt_main_stack", ui.Box.fill()) { mut v =>
-                            match m.view {
-                                .Terminal => bt_draw_workspace(m, pal, main_w, avail_h, mut v),
-                                .Board => aw_draw_board(m, pal, main_w, avail_h, mut v),
-                                .Workflow => aw_draw_workflow(m, pal, main_w, avail_h, mut v),
-                                .Evidence => aw_draw_evidence(m, pal, main_w, avail_h, mut v),
-                            }
+                v.row("bt_body", ui.Box.fill()) { mut v =>
+                    if docked { aw_draw_overview(m, pal, panel_w, avail_h, mut v) }
+                    v.stack("bt_main_stack", ui.Box.fill()) { mut v =>
+                        match m.view {
+                            .Terminal => bt_draw_workspace(m, pal, main_w, avail_h, mut v),
+                            .Board => aw_draw_board(m, pal, main_w, avail_h, mut v),
+                            .Workflow => aw_draw_workflow(m, pal, main_w, avail_h, mut v),
+                            .Evidence => aw_draw_evidence(m, pal, main_w, avail_h, mut v),
                         }
                     }
-                } else {
-                    match m.view {
-                        .Terminal => bt_draw_workspace(m, pal, avail_w, avail_h, mut v),
-                        .Board => aw_draw_board(m, pal, avail_w, avail_h, mut v),
-                        .Workflow => aw_draw_workflow(m, pal, avail_w, avail_h, mut v),
-                        .Evidence => aw_draw_evidence(m, pal, avail_w, avail_h, mut v),
+                    if changes_docked { aw_draw_changes(m, pal, aw_chg_width(m), avail_h, mut v) }
+                }
+                if m.chg.open && !m.is_quick && !changes_docked {
+                    v.row("aw_changes_overlay", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+                        aw_draw_changes(m, pal, aw_chg_width(m), avail_h, mut v)
                     }
                 }
                 if bar_h <= 0.0 && m.ws.tabs.len() == 1 {

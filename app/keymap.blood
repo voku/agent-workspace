@@ -49,6 +49,9 @@ priv enum BtAction {
     ShowEvidence,
     RefreshLoopData,
     ToggleOverview,
+    ToggleChanges,
+    NextChange,
+    PrevChange,
     SendText(u64),
 }
 
@@ -114,7 +117,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 52] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 55] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.CloseTab, "close_tab"),
@@ -166,6 +169,9 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 52] = [
     (BtAction.ShowEvidence, "show_evidence"),
     (BtAction.RefreshLoopData, "refresh_agent_loop"),
     (BtAction.ToggleOverview, "toggle_overview"),
+    (BtAction.ToggleChanges, "toggle_changes"),
+    (BtAction.NextChange, "next_change"),
+    (BtAction.PrevChange, "previous_change"),
     (BtAction.SendText(0u64), "text:..."),
 ]
 
@@ -451,6 +457,7 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Cmd+Shift+J", platform, .ShowEvidence)
             km_set_default(mut bindings, "Cmd+Shift+R", platform, .RefreshLoopData)
             km_set_default(mut bindings, "Cmd+Shift+L", platform, .ToggleOverview)
+            km_set_default(mut bindings, "Cmd+Shift+U", platform, .ToggleChanges)
         },
         .Other => {
             km_set_default(mut bindings, "Ctrl+Shift+T", platform, .NewTab)
@@ -499,6 +506,7 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Ctrl+Shift+J", platform, .ShowEvidence)
             km_set_default(mut bindings, "Ctrl+Shift+R", platform, .RefreshLoopData)
             km_set_default(mut bindings, "Ctrl+Shift+L", platform, .ToggleOverview)
+            km_set_default(mut bindings, "Ctrl+Shift+D", platform, .ToggleChanges)
         },
     }
     BtKeymap { bindings, send_texts }
@@ -602,7 +610,9 @@ priv fn km_normalize_host_key(code: i32, mods: vt.KeyMods) -> Option<i32> {
 
 priv fn km_action_allows_repeat(action: BtAction) -> bool {
     match action {
-        .FontIncrease
+        .NextChange
+        | .PrevChange
+        | .FontIncrease
         | .FontDecrease
         | .FontReset
         | .NextTab
@@ -645,6 +655,7 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .ShowEvidence
         | .RefreshLoopData
         | .ToggleOverview
+        | .ToggleChanges
         | .SendText(_) => false,
     }
 }
@@ -993,6 +1004,9 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, bindings, platform, "Show Evidence", "View", .ShowEvidence)
     km_push_palette_cmd(mut out, bindings, platform, "Refresh Agent Loop Data", "View", .RefreshLoopData)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Overview", "View", .ToggleOverview)
+    km_push_palette_cmd(mut out, bindings, platform, "Toggle Changes", "View", .ToggleChanges)
+    km_push_palette_cmd(mut out, bindings, platform, "Next Change", "Navigation", .NextChange)
+    km_push_palette_cmd(mut out, bindings, platform, "Previous Change", "Navigation", .PrevChange)
 
     km_push_palette_cmd(mut out, bindings, platform, "Jump to Previous Prompt", "Navigation", .JumpPrevPrompt)
     km_push_palette_cmd(mut out, bindings, platform, "Jump to Next Prompt", "Navigation", .JumpNextPrompt)

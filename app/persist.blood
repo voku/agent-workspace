@@ -52,6 +52,9 @@ priv struct AwpWindow {
     view: str,
     /// Whether the left overview was open. Missing in older files means closed.
     overview_open: bool = false,
+    /// The Changes panel: open or not, and the width it was dragged to (0 when it was not).
+    changes_open: bool = false,
+    changes_width: f32 = 0.0,
     active_tab: u64,
     tabs: Vec<AwpTab>,
 }

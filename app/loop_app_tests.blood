@@ -102,7 +102,7 @@ test "aw app: --project, --snapshot-json and the board and workflow headless mod
 
     let help: str = dm_help_text()
     assert help.contains("--project <path>") && help.contains("--snapshot-json <path>")
-    assert help.contains("board, workflow, evidence, or overview")
+    assert help.contains("board, workflow, evidence, overview, or changes")
     assert help.contains("Without --project") && help.contains("above --dir")
 }
 
@@ -406,7 +406,7 @@ test "aw app: a worker result reaches every window model and marks each one dirt
         aw_init_window_model(app, mut app.wins[1].model)
         // A wake channel nobody listens on: this test plays the worker's part by hand.
         let wake: std.sync.Channel<u64> = std.sync.Channel.new(0u64)
-        let link: AwLink = AwLink.Active { shared: aw_new_shared(), wake: std.sync.Channel.sink(wake) }
+        let link: AwLink = AwLink.Active { shared: aw_new_shared(), wake: std.sync.Channel.sink(wake), chg_wake: std.sync.Channel.sink(wake) }
 
         // Nothing is asked for while every window shows its terminal.
         let second: u64 = 1_000_000_000u64
@@ -496,7 +496,7 @@ priv fn awa_case_worker(root: str, exe: str, want_cards: u64) -> bool
         threaded = !aw_worker_is_inline(shared)
         if threaded {
             app.aw.worker = .Running
-            let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake) }
+            let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake), chg_wake: std.sync.Channel.sink(wake) }
             bt_exec_action(mut app, 1u64, BtAction.ShowWorkflow, mux, std.sys.Clock.now())
             app.wins[0].model.dirty = false
             app.wins[1].model.dirty = false
@@ -547,7 +547,7 @@ priv fn awa_case_stop_hung(dir: str) -> bool
         }
         threaded = !aw_worker_is_inline(shared)
         if threaded {
-            let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake) }
+            let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake), chg_wake: std.sync.Channel.sink(wake) }
             assert aw_send_request(link, AwFetchReq { project_root: dir.clone(), executable: exe.clone(), vendored_unused: .None, tasks: [], hosts: [] })
             let tries: u64 = 0u64
             while tries < 400u64 && !aw_is_file(started) {

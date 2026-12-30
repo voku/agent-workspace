@@ -1,0 +1,578 @@
+namespace agent_workspace
+
+// The Changes panel, drawing side: a list of changed files over the patch of the selected one, on the right of every
+// view. Rows have one height, so only the visible ones are drawn and a long patch costs no more than a short one.
+
+priv const AW_CHG_MIN_W: f32 = 380.0
+/// Smallest main area kept beside the docked panel. Below this the panel covers it instead.
+priv const AW_CHG_MIN_MAIN: f32 = 300.0
+priv const AW_CHG_SHARE: f32 = 0.48
+priv const AW_CHG_EDGE_W: f32 = 6.0
+priv const AW_CHG_HEAD_H: f32 = 78.0
+priv const AW_CHG_BAR_H: f32 = 34.0
+priv const AW_CHG_FILE_H: f32 = 24.0
+priv const AW_CHG_ROW_H: f32 = 18.0
+priv const AW_CHG_FONT_PT: f32 = 11.5
+/// Rows kept above a change that "next change" jumps to.
+priv const AW_CHG_LEAD: u64 = 3u64
+
+/// What one window's panel shows.
+priv struct AwChgView {
+    priv open: bool = false,
+    /// Width the person dragged it to; 0 means a share of the window.
+    priv width: f32 = 0.0,
+    priv scope: AwChgScope = .Uncommitted,
+    /// Directory whose checkout is shown.
+    priv dir: str = "",
+    priv data: Option<AwChanges> = .None,
+    priv loading: bool = false,
+    priv asked_ns: u64 = 0u64,
+    priv pane: Option<PaneId> = .None,
+    /// Path of the selected file, so that the selection survives a refresh.
+    priv file: str = "",
+    /// Scroll positions: patch in points and columns, file list in points.
+    priv top: f32 = 0.0,
+    priv left: f32 = 0.0,
+    priv files_top: f32 = 0.0,
+}
+
+// --- layout ------------------------------------------------------------------------------------------------------
+
+/// Room for the panel and the main area together.
+priv fn aw_chg_room(m: BtWinModel) -> f32 {
+    let w: f32 = if std.f32.is_finite(m.win_w) && m.win_w > 0.0 { m.win_w } else { 0.0 }
+    std.f32.max(0.0, w - aw_overview_dock_inset(m))
+}
+
+priv fn aw_chg_docked(m: BtWinModel) -> bool {
+    m.chg.open && !m.is_quick && aw_chg_room(m) >= AW_CHG_MIN_W + AW_CHG_MIN_MAIN
+}
+
+/// Width of the open panel, or 0 when it is closed or this is the quick terminal.
+priv fn aw_chg_width(m: BtWinModel) -> f32 {
+    if !m.chg.open || m.is_quick { return 0.0 }
+    let room: f32 = aw_chg_room(m)
+    let want: f32 = if m.chg.width > 0.0 { m.chg.width } else { room * AW_CHG_SHARE }
+    if aw_chg_docked(m) { ch_clamp_f32(want, AW_CHG_MIN_W, room - AW_CHG_MIN_MAIN) } else { std.f32.min(room, std.f32.max(want, AW_CHG_MIN_W)) }
+}
+
+/// How much narrower the terminal and the other views are.
+priv fn aw_chg_dock_inset(m: BtWinModel) -> f32 {
+    if aw_chg_docked(m) { aw_chg_width(m) } else { 0.0 }
+}
+
+priv fn aw_chg_hit(m: BtWinModel, px: f32, py: f32) -> bool {
+    let w: f32 = aw_chg_width(m)
+    w > 0.0 && py >= bt_chrome_bar_height(m) && px >= m.win_w - w && px < m.win_w
+}
+
+/// Whether the pointer is on the edge that changes the width.
+priv fn aw_chg_on_edge(m: BtWinModel, px: f32, py: f32) -> bool {
+    aw_chg_hit(m, px, py) && px < m.win_w - aw_chg_width(m) + AW_CHG_EDGE_W
+}
+
+priv fn aw_chg_height(m: BtWinModel) -> f32 {
+    std.f32.max(0.0, (if std.f32.is_finite(m.win_h) { m.win_h } else { 0.0 }) - bt_chrome_bar_height(m))
+}
+
+priv fn aw_chg_files_len(m: BtWinModel) -> u64 {
+    match m.chg.data {
+        .Some(d) => d.files.len(),
+        .None => 0u64,
+    }
+}
+
+priv fn aw_chg_files_h(m: BtWinModel) -> f32 {
+    let all: f32 = aw_chg_files_len(m).to_f32() * AW_CHG_FILE_H
+    std.f32.min(all, std.f32.max(3.0 * AW_CHG_FILE_H, aw_chg_height(m) * 0.30))
+}
+
+priv fn aw_chg_body_h(m: BtWinModel) -> f32 {
+    std.f32.max(0.0, aw_chg_height(m) - AW_CHG_HEAD_H - aw_chg_files_h(m) - AW_CHG_BAR_H)
+}
+
+/// Index of the selected file: the named one, or the first when it has gone.
+priv fn aw_chg_index(m: BtWinModel) -> u64 {
+    match m.chg.data {
+        .Some(d) => {
+            for i in 0..d.files.len() { if d.files[i].path == m.chg.file { return i } }
+            0u64
+        },
+        .None => 0u64,
+    }
+}
+
+priv fn aw_chg_rows_len(m: BtWinModel) -> u64 {
+    match m.chg.data {
+        .Some(d) => if d.files.is_empty() { 0u64 } else { d.files[aw_chg_index(m)].rows.len() },
+        .None => 0u64,
+    }
+}
+
+priv fn aw_chg_max_top(m: BtWinModel) -> f32 {
+    std.f32.max(0.0, aw_chg_rows_len(m).to_f32() * AW_CHG_ROW_H - aw_chg_body_h(m) + AW_CHG_ROW_H)
+}
+
+/// Columns the selected file can be moved to the left, so that the end of its longest line can be seen.
+priv fn aw_chg_max_left(m: BtWinModel) -> f32 {
+    let .Some(d) = m.chg.data else { return 0.0 }
+    if d.files.is_empty() { return 0.0 }
+    let at: u64 = aw_chg_index(m)
+    let adv: f32 = AW_CHG_FONT_PT * 0.6
+    let numbers: f32 = 2.0 * aw_chg_digits(d.files[at].rows).to_f32() * adv
+    // Four columns to spare: the real font may be a little wider than this estimate.
+    let seen: f32 = (aw_chg_width(m) - numbers - 26.0) / adv - 1.4 - 4.0
+    std.f32.max(0.0, d.files[at].wide.to_f32() - std.f32.max(1.0, seen))
+}
+
+// --- state -------------------------------------------------------------------------------------------------------
+
+priv fn aw_chg_clamp(mut m: BtWinModel) {
+    let top: f32 = ch_clamp_f32(m.chg.top, 0.0, aw_chg_max_top(m))
+    let files_most: f32 = std.f32.max(0.0, aw_chg_files_len(m).to_f32() * AW_CHG_FILE_H - aw_chg_files_h(m))
+    let files_top: f32 = ch_clamp_f32(m.chg.files_top, 0.0, files_most)
+    m.chg.top = top
+    m.chg.files_top = files_top
+    m.chg.left = ch_clamp_f32(m.chg.left, 0.0, aw_chg_max_left(m))
+}
+
+/// Selects the file at `index` and shows its row in the list.
+priv fn aw_chg_select(mut m: BtWinModel, index: u64) {
+    let path: str = match m.chg.data {
+        .Some(d) => if index < d.files.len() { d.files[index].path.clone() } else { return },
+        .None => return,
+    }
+    m.chg.file = path
+    m.chg.top = 0.0
+    m.chg.left = 0.0
+    let y: f32 = index.to_f32() * AW_CHG_FILE_H
+    if y < m.chg.files_top { m.chg.files_top = y }
+    let h: f32 = aw_chg_files_h(m)
+    if y + AW_CHG_FILE_H > m.chg.files_top + h { m.chg.files_top = y + AW_CHG_FILE_H - h }
+    aw_chg_clamp(mut m)
+}
+
+/// The rows where a change begins.
+priv fn aw_chg_starts(rows: Vec<AwChgRow>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let inside: bool = false
+    for i in 0..rows.len() {
+        let changed: bool = rows[i].kind is .Add | .Del
+        if changed && !inside { out.push(i) }
+        inside = changed
+    }
+    out
+}
+
+/// Scrolls to the next or previous change, and past the last one of a file to the next file.
+priv fn aw_chg_step(mut m: BtWinModel, forward: bool) {
+    let at: u64 = aw_chg_index(m)
+    let starts: Vec<u64> = match m.chg.data {
+        .Some(d) => if d.files.is_empty() { return } else { aw_chg_starts(d.files[at].rows) },
+        .None => return,
+    }
+    let here: u64 = (m.chg.top / AW_CHG_ROW_H + 0.5).to_u64()
+    let target: Option<u64> = .None
+    for i in 0..starts.len() {
+        let row: u64 = if starts[i] > AW_CHG_LEAD { starts[i] - AW_CHG_LEAD } else { 0u64 }
+        if forward && row > here && (target is .None) { target = .Some(row) }
+        if !forward && row < here { target = .Some(row) }
+    }
+    if target is .Some(row) {
+        let before: f32 = m.chg.top
+        m.chg.top = row.to_f32() * AW_CHG_ROW_H
+        aw_chg_clamp(mut m)
+        // The rest of the file is on screen already, so go on with the next one.
+        if m.chg.top != before { return }
+    }
+    if forward && at + 1u64 < aw_chg_files_len(m) { aw_chg_select(mut m, at + 1u64) }
+    if !forward && at > 0u64 {
+        aw_chg_select(mut m, at - 1u64)
+        m.chg.top = aw_chg_max_top(m)
+    }
+}
+
+/// Applies a message that only changes what the panel shows. False when it is not one.
+priv fn aw_chg_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
+    match msg {
+        .ChgFile(i) => aw_chg_select(mut m, i),
+        .ChgScroll(dy, dx) => {
+            m.chg.top += dy
+            m.chg.left += dx / 7.0
+            aw_chg_clamp(mut m)
+        },
+        .ChgFilesScroll(dy) => {
+            m.chg.files_top += dy
+            aw_chg_clamp(mut m)
+        },
+        .ChgStep(forward) => aw_chg_step(mut m, forward),
+        .ChgEdge(x) => {
+            m.chg.width = std.f32.max(AW_CHG_MIN_W, m.win_w - x)
+            aw_chg_clamp(mut m)
+        },
+        _ => return false,
+    }
+    m.dirty = true
+    true
+}
+
+/// Takes what the worker read, if it is still what this window asks for.
+priv fn aw_chg_take(mut m: BtWinModel, move done: AwChgDone) {
+    if done.dir != m.chg.dir || done.scope != m.chg.scope { return }
+    m.chg.loading = false
+    if !done.now_in.is_empty() { m.chg.dir = done.now_in.clone() }
+    if move done.changes is .Some(changes) {
+        m.chg.data = .Some(move changes)
+        aw_chg_clamp(mut m)
+        m.dirty = true
+    }
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+priv fn aw_chg_ink(pal: ChPalette, tone: syntax.Tone) -> ui.Color {
+    match tone {
+        .Keyword => ch_tone(pal, 0xCB9CF2, 0x7B2FB5),
+        .StringLit => ch_tone(pal, 0xA3D493, 0x2F6B2C),
+        .Comment => ch_tone(pal, 0x868B96, 0x70747C),
+        .Number | .Constant => ch_tone(pal, 0xE8B884, 0x94490A),
+        .Type => ch_tone(pal, 0x86CDEB, 0x0A657F),
+        .Function => ch_tone(pal, 0x93B6FF, 0x2150AE),
+        .Variable | .Parameter => ch_tone(pal, 0xE9CF9E, 0x74480F),
+        .Operator | .Punctuation => ch_quiet(pal),
+        _ => ch_ink(pal),
+    }
+}
+
+priv fn aw_chg_wash(pal: ChPalette, kind: AwChgKind, strong: bool) -> ui.Color {
+    let (dark, light): (f32, f32) = if strong { (0.17, 0.28) } else { (0.045, 0.10) }
+    let a: f32 = if pal.is_dark { dark } else { light }
+    match kind {
+        .Add => ch_tone(pal, 0x5BD18B, 0x23A35A).with_alpha(a),
+        .Del => ch_tone(pal, 0xFF6B78, 0xD63B4B).with_alpha(a),
+        _ => ui.Color.clear(),
+    }
+}
+
+priv fn aw_chg_added_ink(pal: ChPalette) -> ui.Color { ch_tone_ink(pal, .Success) }
+priv fn aw_chg_removed_ink(pal: ChPalette) -> ui.Color { ch_tone_ink(pal, .Error) }
+
+priv fn aw_chg_status_ink(pal: ChPalette, status: str) -> ui.Color {
+    match status {
+        "A" => ch_tone_ink(pal, .Success),
+        "D" => ch_tone_ink(pal, .Error),
+        "R" => ch_tone_ink(pal, .Info),
+        _ => ch_tone_ink(pal, .Warning),
+    }
+}
+
+priv fn aw_chg_status_word(status: str) -> str {
+    match status { "A" => "Added", "D" => "Deleted", "R" => "Renamed", "" => "Not listed:", _ => "Changed" }
+}
+
+/// "+12 −3" in their two colours.
+priv fn aw_draw_counts(mut v: ui.View<BtMsg>, pal: ChPalette, added: u64, removed: u64) {
+    v.row("counts", ui.Box { w: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        if added > 0u64 { v.text("plus", "+${added}", ch_text_style(mut v, aw_chg_added_ink(pal), 11.0, ui.FACE_TABULAR_MONO)) }
+        if removed > 0u64 { v.text("minus", "−${removed}", ch_text_style(mut v, aw_chg_removed_ink(pal), 11.0, ui.FACE_TABULAR_MONO)) }
+    }
+}
+
+priv fn aw_dir_name(path: str) -> str {
+    let name: str = aw_base_name(path)
+    if path.len() > name.len() + 1u64 { path[0u64..path.len() - name.len() - 1u64].clone() } else { "" }
+}
+
+/// The file name in ink and its directory behind it, as an IDE lists files.
+priv fn aw_draw_path(mut v: ui.View<BtMsg>, pal: ChPalette, path: str, room: f32, face: u8) {
+    let clean: str = aw_line(path)
+    let name: str = aw_base_name(clean)
+    let dir: str = aw_dir_name(clean)
+    let chars: u64 = std.f32.max(8.0, room / 6.4).to_u64()
+    let shown: str = ui.tokens.fit(name, chars, .Right)
+    v.row("path", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        v.text("name", shown, ch_text_style(mut v, ch_ink(pal), 12.0, face))
+        let left: u64 = if chars > shown.len() + 4u64 { chars - shown.len() } else { 0u64 }
+        if !dir.is_empty() && left > 6u64 {
+            v.text("dir", ui.tokens.fit(dir, left, .Left), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+        }
+    }
+}
+
+priv fn aw_draw_changes(m: BtWinModel, pal: ChPalette, panel_w: f32, avail_h: f32, mut v: ui.View<BtMsg>) {
+    let ground: ui.Color = ch_bg(pal, 1.0)
+    v.row("aw_changes", ui.Box {
+        w: .Fixed { pt: panel_w }, h: .Fixed { pt: avail_h },
+        style: v.style(ui.Style { bg: .Some(ground), blocks_input: true, clip_children: true }),
+    }) { mut v =>
+        v.describe_label("Changes")
+        v.row("edge", ui.Box { w: .Fixed { pt: AW_CHG_EDGE_W }, h: .Fill }) { mut v =>
+            v.on_drag(|ev: ui.DragEvent| -> Option<BtMsg> { if ev.kind is .Move { .Some(BtMsg.ChgEdge(ev.x)) } else { .None } })
+            v.describe_label("Width of the Changes panel")
+            v.rect("line", ui.Box { w: .Fixed { pt: HAIRLINE_PT }, h: .Fill, style: v.style(ui.Style { bg: .Some(divider_color(pal)) }) })
+            v.decorative()
+        }
+        let inner: f32 = std.f32.max(0.0, panel_w - AW_CHG_EDGE_W)
+        v.col("content", ui.Box { w: .Fixed { pt: inner }, h: .Fill }) { mut v =>
+            aw_draw_chg_head(m, pal, inner, mut v)
+            match m.chg.data {
+                .Some(d) => {
+                    if d.files.is_empty() {
+                        aw_draw_chg_empty(m, pal, d, mut v)
+                    } else {
+                        aw_draw_chg_files(m, pal, d, inner, mut v)
+                        let at: u64 = aw_chg_index(m)
+                        aw_draw_chg_bar(m, pal, d.files[at], inner, mut v)
+                        aw_draw_chg_rows(m, pal, d.files[at], inner, mut v)
+                    }
+                },
+                .None => v.col("reading", ui.Box { w: .Fill, pad: ui.Insets.xy(12.0, 16.0) }) { mut v =>
+                    v.text("t", if m.loop_refresh_off { "Changes cannot be read in this run." } else { "Reading the checkout…" }, aw_para(mut v, ch_muted(pal), 12.0, ui.FACE_REGULAR))
+                },
+            }
+        }
+    }
+}
+
+priv fn aw_draw_chg_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    v.col("head", ui.Box {
+        w: .Fill, h: .Fixed { pt: AW_CHG_HEAD_H }, gap: 6.0, pad: ui.Insets { left: 8.0, top: 7.0, right: 10.0, bottom: 6.0 },
+    }) { mut v =>
+        let where_: str = match m.chg.data {
+            .Some(d) => if d.root.is_empty() { "" } else if d.branch.is_empty() { aw_base_name(d.root) } else { "${aw_base_name(d.root)} · ${d.branch}" },
+            .None => "",
+        }
+        v.row("title", ui.Box { w: .Fill, h: .Fixed { pt: 26.0 }, gap: 8.0, align: .Center }) { mut v =>
+            v.text("t", "Changes", ch_text_style(mut v, ch_ink(pal), 13.0, ui.FACE_SEMIBOLD))
+            v.text_box("repo", ui.tokens.fit(aw_line(where_), std.f32.max(8.0, (width - 160.0) / 6.0).to_u64(), .Right), .Fill, .Hug, ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+            let face: ui.Color = ch_bg(pal, 1.0)
+            ch_bar_button(mut v, "refresh", pal, "arrow.clockwise", "Read the changes again", .ChgRefresh, 24.0, 12.0, face, ch_quiet(pal))
+            ch_bar_button(mut v, "close", pal, "xmark", "Close the Changes panel", .ChgToggle, 24.0, 12.0, face, ch_quiet(pal))
+        }
+        v.row("scope", ui.Box { w: .Fill, h: .Fixed { pt: 28.0 }, gap: 10.0, align: .Center }) { mut v =>
+            let scopes: Vec<SegOption> = [
+                SegOption { label: "Uncommitted", selected: m.chg.scope == .Uncommitted, msg: .ChgScope(.Uncommitted) },
+                SegOption { label: "Branch", selected: m.chg.scope == .Branch, msg: .ChgScope(.Branch) },
+            ]
+            // Only there while the panel shows a task's change; the Evidence view opens it.
+            if m.chg.scope is .Task { scopes.push(SegOption { label: "Accepted", selected: true, msg: .ChgScope(.Task) }) }
+            draw_segments(mut v, "seg", pal, scopes)
+            if m.chg.data is .Some(d) {
+                let added: u64 = 0u64
+                let removed: u64 = 0u64
+                let listed: u64 = 0u64
+                for i in 0..d.files.len() {
+                    if !d.files[i].status.is_empty() { listed += 1u64 }
+                    added += d.files[i].added
+                    removed += d.files[i].removed
+                }
+                let files: str = if listed < d.files.len() { "More than ${listed} files" } else if listed == 1u64 { "1 file" } else { "${listed} files" }
+                let against: str = if d.base.is_empty() || m.chg.scope is .Uncommitted { "" } else { " since ${aw_line(d.base)}" }
+                v.text_box("sum", if d.files.is_empty() { "" } else { "${files}${against}" }, .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
+                aw_draw_counts(mut v, pal, added, removed)
+            }
+        }
+    }
+    ch_hairline_at(mut v, "head_line", pal)
+}
+
+priv fn ch_hairline_at(mut v: ui.View<BtMsg>, key: str, pal: ChPalette) {
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: HAIRLINE_PT }, style: v.style(ui.Style { bg: .Some(divider_color(pal)) }) })
+    v.decorative()
+}
+
+priv fn aw_draw_chg_empty(m: BtWinModel, pal: ChPalette, d: AwChanges, mut v: ui.View<BtMsg>) {
+    v.col("empty", ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(12.0, 18.0), align: .Start }) { mut v =>
+        let failed: bool = !d.error.is_empty()
+        let text: str = if failed {
+            d.error.clone()
+        } else if m.chg.scope is .Uncommitted {
+            "Nothing changed since the last commit."
+        } else if m.chg.scope is .Task {
+            "The accepted state equals its base commit."
+        } else {
+            "This branch does not differ from ${aw_line(d.base)}."
+        }
+        v.text("t", aw_line(text), aw_para(mut v, if failed { ch_ink(pal) } else { ch_quiet(pal) }, 12.5, ui.FACE_REGULAR))
+        if !failed && m.chg.scope is .Uncommitted {
+            draw_small_button(mut v, pal, "Show the whole branch", "Compare with the default branch", .ChgScope(.Branch))
+        }
+    }
+}
+
+priv fn aw_draw_chg_files(m: BtWinModel, pal: ChPalette, d: AwChanges, width: f32, mut v: ui.View<BtMsg>) {
+    let h: f32 = aw_chg_files_h(m)
+    let first: u64 = (m.chg.files_top / AW_CHG_FILE_H + 0.5).to_u64()
+    let fit: u64 = (h / AW_CHG_FILE_H).to_u64() + 1u64
+    let end: u64 = if first + fit > d.files.len() { d.files.len() } else { first + fit }
+    let at: u64 = aw_chg_index(m)
+    v.col("files", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.describe_label("Changed files")
+        for i in first..end {
+            let f = d.files[i]
+            let selected: bool = i == at
+            v.row_ix(i, ui.Box {
+                w: .Fill, h: .Fixed { pt: AW_CHG_FILE_H }, gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 12.0, bottom: 0.0 },
+                style: v.style(ui.Style { corners: .Squircle, radius: 5.0, ..press_fills(pal, ch_bg(pal, 1.0), if selected { .Selected } else { .Idle }) }),
+            }) { mut v =>
+                v.on_click(.ChgFile(i))
+                v.describe_label("${aw_chg_status_word(f.status)} ${aw_line(f.path)}, ${f.added} added, ${f.removed} removed")
+                v.describe(ch_selection(selected), "")
+                v.text_box("s", f.status, .Fixed { pt: 12.0 }, .Hug, ch_text_style(mut v, aw_chg_status_ink(pal, f.status), 11.0, ui.FACE_MONO))
+                aw_draw_path(mut v, pal, f.path, width - 130.0, if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+                aw_draw_counts(mut v, pal, f.added, f.removed)
+            }
+        }
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| match ev.kind {
+        .Wheel { dy, .. } => ui.Reply.Send(BtMsg.ChgFilesScroll(dy)),
+        _ => ui.Reply.Pass,
+    })
+    ch_hairline_at(mut v, "files_line", pal)
+}
+
+priv fn aw_draw_chg_bar(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32, mut v: ui.View<BtMsg>) {
+    v.row("bar", ui.Box {
+        w: .Fill, h: .Fixed { pt: AW_CHG_BAR_H - 2.0 * HAIRLINE_PT }, gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 10.0, bottom: 0.0 },
+    }) { mut v =>
+        aw_draw_path(mut v, pal, f.path, width - 170.0, ui.FACE_MEDIUM)
+        let face: ui.Color = ch_bg(pal, 1.0)
+        ch_bar_button(mut v, "prev", pal, "arrow.up", "Previous change", .ChgStep(false), 24.0, 12.0, face, ch_quiet(pal))
+        ch_bar_button(mut v, "next", pal, "arrow.down", "Next change", .ChgStep(true), 24.0, 12.0, face, ch_quiet(pal))
+        if f.status != "D" && !f.status.is_empty() {
+            draw_small_button(mut v, pal, "Open", "Open ${aw_line(f.path)} in the editor", .ChgOpen(std.u64.MAX))
+        }
+    }
+    ch_hairline_at(mut v, "bar_line", pal)
+}
+
+/// Width in cells of the largest line number of a file.
+priv fn aw_chg_digits(rows: Vec<AwChgRow>) -> u64 {
+    let most: u64 = 0u64
+    for i in 0..rows.len() {
+        if rows[i].old_line > most { most = rows[i].old_line }
+        if rows[i].new_line > most { most = rows[i].new_line }
+    }
+    let digits: u64 = "${most}".len()
+    if digits < 3u64 { 3u64 } else { digits }
+}
+
+/// Cells `text[from..to]` takes in a monospace font.
+priv fn aw_cells(text: str, from: u64, to: u64) -> f32 {
+    ui.tokens.str_width_range_with(text, from, to, .Unicode, 4u64).to_f32()
+}
+
+priv fn aw_draw_chg_rows(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32, mut v: ui.View<BtMsg>) {
+    let h: f32 = aw_chg_body_h(m)
+    let mono: ui.Font = ui.Font.sized(AW_CHG_FONT_PT, ui.FACE_MONO)
+    let measured: f32 = v.measure_text("MMMMMMMMMM", mono) / 10.0
+    let adv: f32 = if std.f32.is_finite(measured) && measured > 2.0 { measured } else { AW_CHG_FONT_PT * 0.6 }
+    let digits: f32 = aw_chg_digits(f.rows).to_f32()
+    let num_w: f32 = digits * adv
+    let gutter: f32 = 2.0 * num_w + 18.0
+    let text_x: f32 = gutter + 8.0 + adv * 1.4
+    let first: u64 = (m.chg.top / AW_CHG_ROW_H + 0.5).to_u64()
+    let fit: u64 = (h / AW_CHG_ROW_H).to_u64() + 1u64
+    let end: u64 = if first + fit > f.rows.len() { f.rows.len() } else { first + fit }
+    v.col("patch", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.describe_label("Changes in ${aw_line(f.path)}")
+        for i in first..end {
+            let row = f.rows[i]
+            let base: ui.Color = match row.kind {
+                .Hunk => ch_tone(pal, 0x93C8FF, 0x125490).with_alpha(if pal.is_dark { 0.022 } else { 0.06 }),
+                _ => aw_chg_wash(pal, row.kind, false),
+            }
+            v.row_ix(i, ui.Box {
+                w: .Fill, h: .Fixed { pt: AW_CHG_ROW_H },
+                style: v.style(ui.Style { bg: .Some(base), hover_bg: .Some(ui.Color.over_srgb(ch_bg(pal, 1.0), ch_ink(pal), 0.10)), clip_children: true }),
+            }) { mut v =>
+                if !(row.kind is .Note) {
+                    v.on_click(.ChgOpen(i))
+                    v.describe_label("${aw_chg_row_word(row.kind)} line ${row.new_line}: ${row.text}")
+                }
+                let line_h: f32 = AW_CHG_ROW_H
+                let y: f32 = 0.5
+                let right: ui.Font = ui.Font.aligned(AW_CHG_FONT_PT - 1.0, ui.FACE_MONO, .Right)
+                match row.kind {
+                    .Hunk => {
+                        let _ = v.paint_text(if row.text.is_empty() { "Line ${row.new_line}" } else { "Line ${row.new_line}   ${row.text}" }, ui.PaintText {
+                            at: ui.Rect.new(text_x - adv * 1.4, y, std.f32.max(1.0, width - text_x), line_h), color: ch_tone(pal, 0x9DB9D8, 0x3E6187), font: ui.Font.sized(AW_CHG_FONT_PT - 0.5, ui.FACE_MONO),
+                        })
+                    },
+                    .Note => {
+                        let _ = v.paint_text(row.text, ui.PaintText {
+                            at: ui.Rect.new(text_x - adv * 1.4, y, std.f32.max(1.0, width - text_x), line_h), color: ch_muted(pal), font: ui.Font.sized(AW_CHG_FONT_PT, ui.FACE_REGULAR),
+                        })
+                    },
+                    _ => {
+                        let shift: f32 = m.chg.left.to_u64().to_f32() * adv
+                        if row.hot_to > row.hot_from {
+                            let from: f32 = text_x + aw_cells(row.text, 0u64, row.hot_from) * adv - shift
+                            let wide: f32 = aw_cells(row.text, row.hot_from, row.hot_to) * adv
+                            let cut: f32 = std.f32.max(0.0, text_x - from)
+                            if wide > cut {
+                                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(from + cut, 1.0, wide - cut, line_h - 2.0), fill: aw_chg_wash(pal, row.kind, true), radius: 3.0 })
+                            }
+                        }
+                        if row.old_line > 0u64 {
+                            let _ = v.paint_text("${row.old_line}", ui.PaintText { at: ui.Rect.new(4.0, y + 0.5, num_w, line_h), color: ch_muted(pal), font: right })
+                        }
+                        if !(row.kind is .Del) {
+                            let _ = v.paint_text("${row.new_line}", ui.PaintText { at: ui.Rect.new(num_w + 12.0, y + 0.5, num_w, line_h), color: ch_muted(pal), font: right })
+                        }
+                        if row.kind is .Add { let _ = v.paint_text("+", ui.PaintText { at: ui.Rect.new(gutter + 6.0, y, adv + 2.0, line_h), color: aw_chg_added_ink(pal), font: mono }) }
+                        if row.kind is .Del { let _ = v.paint_text("−", ui.PaintText { at: ui.Rect.new(gutter + 6.0, y, adv + 2.0, line_h), color: aw_chg_removed_ink(pal), font: mono }) }
+                        aw_paint_code(mut v, pal, row, mono, adv, text_x, y, width, m.chg.left.to_u64())
+                    },
+                }
+            }
+        }
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| match ev.kind {
+        .Wheel { dx, dy, .. } => ui.Reply.Send(BtMsg.ChgScroll(dy, dx)),
+        _ => ui.Reply.Pass,
+    })
+}
+
+priv fn aw_chg_row_word(kind: AwChgKind) -> str {
+    match kind { .Add => "Added", .Del => "Deleted before", .Hunk => "Change at", _ => "Unchanged" }
+}
+
+/// Paints the tokens of a line from column `skip` on, each at its own cell so that the columns line up.
+priv fn aw_paint_code(mut v: ui.View<BtMsg>, pal: ChPalette, row: AwChgRow, mono: ui.Font, adv: f32, x0: f32, y: f32, width: f32, skip: u64) {
+    let cells: u64 = std.f32.max(1.0, (width - x0) / adv).to_u64() + 1u64
+    for i in 0..row.spans.len() {
+        let span = row.spans[i]
+        let from: u64 = aw_cells(row.text, 0u64, span.start).to_u64()
+        if from >= skip + cells { break }
+        let wide: u64 = aw_cells(row.text, span.start, span.end).to_u64()
+        if from + wide <= skip { continue }
+        let start: u64 = span.start
+        let col: u64 = from
+        // Cut what is scrolled out on the left at a character.
+        while col < skip && start < span.end {
+            let d = std.text.decode_char(row.text, start)
+            if d.len == 0u64 { break }
+            col += aw_cells(row.text, start, start + d.len).to_u64()
+            start += d.len
+        }
+        let stop: u64 = span.end
+        if col + cells < from + wide {
+            // A very long token: keep what fits.
+            let kept: u64 = 0u64
+            stop = start
+            while stop < span.end && kept < cells {
+                let d = std.text.decode_char(row.text, stop)
+                if d.len == 0u64 { break }
+                stop += d.len
+                kept += 1u64
+            }
+        }
+        if stop <= start { continue }
+        let part: str = row.text[start..stop].clone()
+        let _ = v.paint_text(part, ui.PaintText {
+            at: ui.Rect.new(x0 + (col - skip).to_f32() * adv, y, (aw_cells(row.text, start, stop) + 2.0) * adv, AW_CHG_ROW_H),
+            color: aw_chg_ink(pal, span.tone), font: mono,
+        })
+    }
+}

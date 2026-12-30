@@ -14,8 +14,9 @@ Needs PHP 8.3+, Composer and Git.
 
 `app/` is a native terminal workspace, written in [Blood](https://github.com/anomalyco/blood). It has tabs and
 splits, and it shows a project's Agent Loop board, workflow status and the evidence of a task from the JSON
-that the `agent-loop` CLI prints. You can answer a pending decision there. Agent Loop owns the workflow: it
-checks and records the answer.
+that the `agent-loop` CLI prints. You can create and move cards, start your coding agent on one, answer a
+pending decision, and review the diff in a panel beside the terminal. Agent Loop owns the workflow: it checks
+and records every answer.
 
     bin/blood-setup --system-deps
     export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC=clang-19

@@ -3334,7 +3334,8 @@ priv fn bt_spawn_pane_in(
         if allow_cwd_fallback && !cwd.is_empty() && !aw_is_dir(cwd) {
             cwd = ""
         }
-        cmd = awp_attach_command(app.aw.ps.tmux, app.aw.ps.socket, pane_session, cwd, cmd_in)
+        let env: std.sys.EnvMap = std.sys.Env.snapshot()
+        cmd = awp_attach_command(app.aw.ps.tmux, app.aw.ps.socket, pane_session, cwd, cmd_in, bt_scrub_shell_env(env))
     }
     let (theme, theme_kind, _) = bt_resolve_active_theme(app.cfg, app.theme_override)
     let state: ui.terminal.PaneState = ui.terminal.PaneState.with_scrollback(
@@ -3380,6 +3381,7 @@ priv fn bt_spawn_pane_in(
         mut state,
         now_ns,
         mut actions,
+        !pane_session.is_empty(),
     )
     let tr: DmTransport = match move open_tr {
         .Ok(t) => move t,
@@ -3405,6 +3407,7 @@ priv fn bt_spawn_pane_in(
                 mut state,
                 now_ns,
                 mut actions,
+                !pane_session.is_empty(),
             )
             match move retry_tr {
                 .Ok(t2) => move t2,

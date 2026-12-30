@@ -768,6 +768,8 @@ priv fn dm_open_transport_in(
     mut pane: ui.terminal.PaneState,
     now_ns: u64,
     mut actions: Vec<ui.terminal.PaneAction>,
+    // Runs `command` with `/bin/sh` instead of the user's shell: for command lines the app wrote itself.
+    via_sh: bool = false,
 ) -> Result<DmTransport, str>
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, pty.PtySys, std.os.Libc, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
 {
@@ -780,7 +782,7 @@ priv fn dm_open_transport_in(
         .Local { command } => {
             dm_zeroize_auth(move auth_header)
             let is_win: bool = std.os.target() is .Windows
-            let shell: str = dm_resolve_local_shell(is_win)
+            let shell: str = if via_sh { "/bin/sh" } else { dm_resolve_local_shell(is_win) }
             let shell_cmd: std.sys.Command = dm_local_shell_command(shell, command, is_win)
             let (extra_env, bash_rc) = bt_prepare_shell_env(shell, command, enable_shell_integration, login_shell)
             if command.is_empty() && !is_win {

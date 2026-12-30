@@ -414,10 +414,10 @@ priv fn awp_abort_restore(mut app: BtApp, opened: Vec<u64>, mux: view BtMux) nee
 priv fn awp_restore(
     mut app: BtApp,
     state: AwpState,
+    live: Vec<str>,
     mux: view BtMux,
     now_ns: u64,
 ) -> Result<str, str> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let live: Vec<str> = awp_live_sessions(app.aw.ps)?
     if state.next_session > app.aw.ps.next_session {
         app.aw.ps.next_session = state.next_session
     }
@@ -499,6 +499,7 @@ priv fn awp_restore(
 
 /// Restores the stored layout when there is one. Returns the windows it opened; none means the caller opens
 /// the usual first window. A file that cannot be used is set aside as `<name>.rejected` and named in a toast.
+/// When tmux does not answer, nothing is wrong with the file: it stays, and this run is not persistent.
 priv fn awp_restore_at_start(
     mut app: BtApp,
     mux: view BtMux,
@@ -508,6 +509,15 @@ priv fn awp_restore_at_start(
     if !app.aw.ps.enabled {
         return none
     }
+    let live: Vec<str> = match awp_live_sessions(app.aw.ps) {
+        .Ok(names) => names,
+        .Err(why) => {
+            app.aw.ps.enabled = false
+            app.aw.ps.notice = "Sessions are not persistent in this run, a saved layout is kept: ${why}"
+            return none
+        },
+    }
+    awp_skip_live(mut app.aw.ps, live.view_of())
     let problem: str = match awp_load(app.aw.ps.state_path) {
         .Missing => return none,
         .Rejected(why) => why,
@@ -517,7 +527,7 @@ priv fn awp_restore_at_start(
             } else if state.tmux_socket != app.aw.ps.socket {
                 "it belongs to tmux socket ${state.tmux_socket}"
             } else {
-                match awp_restore(mut app, state, mux, now_ns) {
+                match awp_restore(mut app, state, live, mux, now_ns) {
                     .Ok(msg) => {
                         app.aw.ps.notice = msg
                         let ids: Vec<u64> = Vec.with_capacity<u64>(app.wins.len())

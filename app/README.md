@@ -130,9 +130,9 @@ be changed in Settings.
 Off by default. With `persist_sessions = true` in the config, or `--persist` on the command line, closing
 the app does not end what runs in its panes, and the next start in the same project brings back the same
 windows, tabs and splits with every pane attached to its work again. A window that was showing Board or
-Workflow opens on that view again and reads the project, still without changing it. It needs `tmux` on
-`PATH` (tested with 3.4). If tmux is missing the app starts as usual, without persistence, and says so in a
-toast.
+Workflow opens on that view again and reads the project, still without changing it. It needs `tmux` 3.0 or
+newer on `PATH` (tested with 3.0a, 3.1c and 3.4). If tmux is missing the app starts as usual, without
+persistence, and says so in a toast.
 
 ### How it works
 
@@ -140,7 +140,8 @@ Every pane runs a tmux client attached to a session of its own on a private tmux
 
     tmux -L agent-workspace -f /dev/null ... new-session -A -s aw-<project>-<n> -c <directory>
 
-The app is only a client. The programs belong to the tmux server, which keeps running when the app is
+That line is run by `/bin/sh`, whatever your shell is; the program in the session is your `$SHELL`. The app
+is only a client. The programs belong to the tmux server, which keeps running when the app is
 gone. Your own tmux (the default server) is not touched and is not needed.
 
 The layout is written to one JSON file per project root, or per start directory when there is no project:
@@ -159,7 +160,8 @@ killed) is started again under the same id in its last directory, and a toast sa
 happened to. A state file that is not valid JSON, has another `format_version`, belongs to another project
 or tmux socket, or describes a layout that cannot be rebuilt completely is not used at all: the app starts
 fresh, says why in a toast, and keeps the file as `<name>.rejected`. Sessions that file referred to are
-left running; see "Leftover sessions". The first window still fails when `--dir` is not a directory.
+left running; see "Leftover sessions". When tmux does not answer within two seconds at start, the file is
+left alone and this run is not persistent. The first window still fails when `--dir` is not a directory.
 
 ### What closing does
 

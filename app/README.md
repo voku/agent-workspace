@@ -49,14 +49,15 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
   title, priority, claim owner and the workflow group Agent Loop put it in. Click a card for the detail
   panel: workflow status, the next action Agent Loop projects (shown, never run), the decision text when a
   human decision is needed, claim, sessions and the card fields. Lanes that do not fit are listed by name
-  with their counts. **New card** creates a card. The panel has **Start agent** and one **Move to** button for
-  each lane agent-kanban allows from the card's lane (below).
+  with their counts. **New card** creates a card. The panel has **Start agent**, **Edit card** and one **Move to** button
+  for each lane agent-kanban allows from the card's lane (below).
 - **Workflow:** the tasks in the owner's groups, in the order Agent Loop declares them (needs you, agent can
   continue, blocked, completed, unknown), each with its card's title, lane, revision and next action. A group
   without a task is left out. A group the app does not know is listed after these under the owner's name.
 - **Evidence:** one task in depth: its Contract, the pipeline stages with their outcomes, validation results,
   review findings, changed files, learning, recall and sessions. The files of the accepted change open in
-  the Changes panel. When the task waits for a decision, it is on top and can be answered there (below).
+  the Changes panel. When the task waits for a decision, it is on top and can be answered there (below). A
+  task with an open Run has **Pause** and **Abandon** (below).
 - **Overview:** a toggleable left panel. It lists, from the same three JSON documents, tasks in
   `human_decision`, `blocked` and `runnable_or_repairable`, sessions nested on those tasks, and cards whose
   lane is `READY`. A click selects that card or task and opens its detail in the Board or Workflow, or in
@@ -104,14 +105,32 @@ system monitor and fetching are off, so a repository's own configuration starts 
 with a filter, such as one in Git LFS, is named without its lines, and a submodule is listed only when its commit
 changed.
 
-### Creating and moving a card
+### Creating, editing and moving a card
 
     agent-loop board card create --generate-id --title=<title> [--brief=<what is to be done>]
+    agent-loop board card update <id> [--<field>=<new text>...] [--clear=<field,...>] --expected-revision=<the card's revision>
     agent-loop board card move <id> --to=<lane> --actor=<you> --expected-revision=<the card's revision>
 
-Both run only after you confirm their sheet. The lanes offered are the `transitions` of `board summary`. An
-agent-kanban that does not report them (before 0.6.0) gets no move buttons. agent-kanban checks the move and
-refuses it when the card has changed since it was shown.
+Each runs only after you confirm its sheet. **Edit card** offers title, what is to be done, summary, next step,
+validation and priority, and sends only what you changed; to empty a field, delete its text (from agent-kanban
+0.6.1). agent-kanban decides what a lane needs: a `READY` card must say what is to be done.
+
+The lanes offered are the `transitions` of `board summary`. An agent-kanban that does not report them (before
+0.6.0) gets no move buttons. agent-kanban checks each edit and move and refuses it when the card has changed since
+it was shown.
+
+### Pausing and abandoning a task
+
+    agent-loop board card move <id> --to=<lane> --actor=<you> --expected-revision=<the card's revision>
+    agent-loop workflow retire <task> --run <run> --status abandoned --reason <reason> --by <you>
+
+**Pause** moves the card out of work in your name; on the default board that is `BLOCKED`. agent-loop then
+continues nothing for the task until you choose **Continue the task** or **Give the task up**, which the Evidence
+view shows as its decision. **Abandon** ends the Run for good; the code and the card stay as they are. Neither stops
+a program: an agent at work stops at its next `agent-loop` command. To stop it at once, use its own tab.
+
+Both buttons come from `human_actions` of `workflow status`, which names the lane and the Run. An agent-loop that
+does not report it (before 0.26.0) gets no buttons.
 
 ### Starting a coding agent
 
@@ -126,13 +145,16 @@ stays on the project there when you change the directory.
 
 In the Evidence view, a choice that the app can send has a button. It opens a sheet with the question, the
 effect, what the answer is bound to, a field for the reason or answer when one is needed, and the name to
-record. Nothing is sent before you press the button of the sheet or `Ctrl+Enter`; Enter alone does nothing.
+record. Nothing is sent before you press the button of the sheet or `Ctrl+Enter`; Enter alone sends nothing. The
+arrow keys, `Home`, `End` and `Delete` work in every field, with `Ctrl` by word; there is no selection yet.
 
 | Decision | Choices with a button |
 |---|---|
-| Contract approval | Approve, Request changes, Reject |
+| Contract approval | Approve, Request changes, Reject, Abandon |
 | Contract question | Answer, Waive, Request changes, Reject |
-| Execution attention | Answer and resolve, Resolve, Authorize repair |
+| Rejected Contract | Retire the task |
+| Execution attention | Answer and resolve, Resolve, Authorize repair, End the Run |
+| Paused or unwanted task | Continue the task (when it is paused), Give the task up |
 | Review report | Acknowledge, with the findings of the report above it |
 
 Every other choice is shown with its text and taken in a terminal, as is any decision type the app does not

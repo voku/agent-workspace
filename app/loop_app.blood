@@ -673,39 +673,38 @@ priv fn aw_exec_refresh(mut app: BtApp, win_id: u64, now_ns: u64) {
 
 priv const AW_ANSWER_OFF: str = "The background reader could not start in this run, so nothing was sent to agent-loop."
 
+priv fn aw_show_sheet(mut win: BtWin, move form: AwAnswerForm) needs { ui.WindowHost } {
+    bt_clear_win_pointer_state(mut win)
+    win.model.loop_answer = .Some(move form)
+    win.model.overlay = BtOverlay.Answer
+    win.model.dirty = true
+}
+
 /// Opens the answer sheet. It stays closed when the task no longer offers this answer.
 priv fn aw_open_answer(mut app: BtApp, win_id: u64, answer: AwAnswer) needs { ui.WindowHost } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(data) = aw_loaded_task(app.wins[wi].model) else { return }
-    let form: Option<AwAnswerForm> = aw_answer_open(data, answer, app.aw.actor)
-    if form is .None { return }
-    bt_clear_win_pointer_state(mut app.wins[wi])
-    app.wins[wi].model.loop_answer = move form
-    app.wins[wi].model.overlay = BtOverlay.Answer
-    app.wins[wi].model.dirty = true
+    if aw_answer_open(data, answer, app.aw.actor) is .Some(form) { aw_show_sheet(mut app.wins[wi], form) }
 }
 
-/// Opens the sheet for a card command: `to` is one of the lanes the board allows, none makes a new card.
-priv fn aw_open_card_sheet(mut app: BtApp, win_id: u64, to: Option<u64>) needs { ui.WindowHost } {
-    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let form: AwAnswerForm = match to {
-        .None => aw_new_card_form(),
-        .Some(ix) => {
-            let .Some(snap) = app.wins[wi].model.loop_snap else { return }
-            let .Some(ci) = aw_selected_card(app.wins[wi].model, snap) else { return }
-            let card: AwCard = match snap.cards.result {
-                .Ok(list) => list.cards[ci].clone(),
-                .Err(_) => return,
-            }
-            let lanes: Vec<str> = aw_card_targets(snap, card.lane)
-            if ix >= lanes.len() { return }
-            aw_move_form(card, lanes[ix], if app.aw.actor.is_empty() { snap.git_user.clone() } else { app.aw.actor.clone() })
-        },
+priv fn aw_shown_card(m: BtWinModel) -> Option<AwCard> {
+    let .Some(snap) = m.loop_snap else { return .None }
+    let .Some(ci) = aw_selected_card(m, snap) else { return .None }
+    match snap.cards.result {
+        .Ok(list) => .Some(list.cards[ci].clone()),
+        .Err(_) => .None,
     }
-    bt_clear_win_pointer_state(mut app.wins[wi])
-    app.wins[wi].model.loop_answer = .Some(move form)
-    app.wins[wi].model.overlay = BtOverlay.Answer
-    app.wins[wi].model.dirty = true
+}
+
+/// Opens the sheet that moves the selected card to one of the lanes the board allows.
+priv fn aw_open_move(mut app: BtApp, win_id: u64, ix: u64) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(snap) = app.wins[wi].model.loop_snap else { return }
+    let .Some(card) = aw_shown_card(app.wins[wi].model) else { return }
+    let lanes: Vec<str> = aw_card_targets(snap, card.lane)
+    if ix >= lanes.len() { return }
+    let form = aw_move_form(card, lanes[ix], if app.aw.actor.is_empty() { snap.git_user } else { app.aw.actor })
+    aw_show_sheet(mut app.wins[wi], form)
 }
 
 // --- the coding agent --------------------------------------------------------------------------------------------
@@ -847,6 +846,36 @@ priv fn aw_answer_append(mut win: BtWin, extra: str) {
     win.model.dirty = true
 }
 
+/// A key that edits or leaves the field with the caret. `far` steps over words and `shift` turns Tab around.
+priv fn aw_answer_edit_key(mut form: AwAnswerForm, key: i32, far: bool, shift: bool) {
+    if key == ui.engine.HOST_KEY_ENTER && form.fields[form.at].many_lines {
+        aw_answer_type(mut form, "\n")
+    } else if key == ui.engine.HOST_KEY_TAB || key == ui.engine.HOST_KEY_ENTER {
+        aw_answer_next(mut form, shift)
+    } else if key == ui.engine.HOST_KEY_BACKSPACE {
+        aw_answer_delete(mut form, if far { .WordLeft } else { .Left })
+    } else if key == ui.engine.HOST_KEY_DELETE {
+        aw_answer_delete(mut form, if far { .WordRight } else { .Right })
+    } else {
+        let step: Option<AwCaretStep> = if key == ui.engine.HOST_KEY_LEFT {
+            .Some(if far { .WordLeft } else { .Left })
+        } else if key == ui.engine.HOST_KEY_RIGHT {
+            .Some(if far { .WordRight } else { .Right })
+        } else if key == ui.engine.HOST_KEY_UP {
+            .Some(.Up)
+        } else if key == ui.engine.HOST_KEY_DOWN {
+            .Some(.Down)
+        } else if key == ui.engine.HOST_KEY_HOME {
+            .Some(.LineStart)
+        } else if key == ui.engine.HOST_KEY_END {
+            .Some(.LineEnd)
+        } else {
+            .None
+        }
+        if step is .Some(s) { aw_answer_caret(mut form, s) }
+    }
+}
+
 /// Keys of the answer sheet. Enter alone never sends: a decision needs its button or Ctrl+Enter.
 priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) needs { std.sys.Fs } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
@@ -866,11 +895,7 @@ priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) need
     }
     let .Some(taken) = std.mem.replace(mut app.wins[wi].model.loop_answer, .None) else { return }
     let form: AwAnswerForm = move taken
-    if ev.a == ui.engine.HOST_KEY_BACKSPACE {
-        aw_answer_backspace(mut form)
-    } else if ev.a == ui.engine.HOST_KEY_TAB || ev.a == ui.engine.HOST_KEY_ENTER {
-        aw_answer_next(mut form)
-    }
+    aw_answer_edit_key(mut form, ev.a, mods.ctrl || mods.alt, mods.shift)
     app.wins[wi].model.loop_answer = .Some(move form)
     app.wins[wi].model.dirty = true
 }
@@ -902,11 +927,15 @@ priv fn aw_handle_view_msg(
             return
         },
         .AwCardMove(ix) => {
-            aw_open_card_sheet(mut app, win_id, .Some(ix))
+            aw_open_move(mut app, win_id, ix)
             return
         },
         .AwCardNew => {
-            aw_open_card_sheet(mut app, win_id, .None)
+            aw_show_sheet(mut app.wins[wi], aw_new_card_form())
+            return
+        },
+        .AwCardEdit => {
+            if aw_shown_card(app.wins[wi].model) is .Some(card) { aw_show_sheet(mut app.wins[wi], aw_edit_form(card)) }
             return
         },
         .AwStartAgent => {

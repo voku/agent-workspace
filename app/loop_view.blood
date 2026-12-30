@@ -1307,6 +1307,7 @@ priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str,
                 }
                 v.row("start", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     draw_small_button(mut v, pal, "Start agent", "Open a tab with a coding agent that works on this task", .AwStartAgent)
+                    if card_ix is .Some(_) { draw_small_button(mut v, pal, "Edit card", "Change what this card says", .AwCardEdit) }
                 }
                 if card_ix is .Some(ci) {
                     if snap.cards.result is .Ok(list) { aw_detail_moves(mut v, pal, aw_card_targets(snap, list.cards[ci].lane)) }

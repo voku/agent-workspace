@@ -218,6 +218,8 @@ priv enum BtMsg {
     /// Open the sheet that moves the selected card to this one of the lanes the board allows.
     AwCardMove(u64),
     AwCardNew,
+    /// Open the sheet that changes the selected card.
+    AwCardEdit,
     /// Open a tab with the coding agent, asked to work on the selected task.
     AwStartAgent,
     AwAnswerSend,

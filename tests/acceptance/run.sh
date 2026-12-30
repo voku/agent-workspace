@@ -522,6 +522,20 @@ ac19_cards() {
   jq -e '[.. | objects | select(.title? == "--lane=DONE is only a title")] | length == 1 and .[0].lane == "READY"' "$OUT/json/ac19-owner-board.json"
 }
 
+# The test edits a card, then pauses, continues and abandons the task whose Run is opened here.
+ac21_work() {
+  local dir="$WORK/work"
+  cp -a "$P" "$dir"
+  (cd "$dir" && "$AL" enter DEMO-3 --format=json) | jq -e '.run_id != null' || return 1
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_PROJECT="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner work") 2>&1 \
+    | tee "$OUT/logs/blood-owner-work.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-work.txt" || return 1
+  (cd "$dir" && "$AL" board render --format=json) > "$OUT/json/ac21-owner-board.json" || return 1
+  jq -e '[.. | objects | select(.title? == "In verification, still")] | length == 1 and (.[0].taskBrief | endswith("- one\n- two"))' "$OUT/json/ac21-owner-board.json" || return 1
+  (cd "$dir" && "$AL" workflow status DEMO-3 --format=json) > "$OUT/json/ac21-owner-status.json" || return 1
+  jq -e '.state == "retired" and .human_actions == {"pause": null, "abandon": null}' "$OUT/json/ac21-owner-status.json"
+}
+
 # The Changes panel shows the checkout: a changed file must change the picture, and reading must not touch the index.
 ac20_changes() {
   local dir="$WORK/changes"
@@ -539,13 +553,16 @@ ac20_changes() {
 check AC-20 "the Changes panel shows a change of the checkout and changes nothing in it" ac20_changes
 if command -v blood > /dev/null; then
   check AC-19 "a card created in the app is on the board, and only a move of its shown revision counts" ac19_cards
+  check AC-21 "a card edited in the app is changed on the board, and a task is paused, continued and abandoned" ac21_work
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"
   fail AC-19 "blood is not on PATH, so the card commands were not run"
+  fail AC-21 "blood is not on PATH, so the card and task commands were not run"
 else
   skip AC-18 "blood is not on PATH"
   skip AC-19 "blood is not on PATH"
+  skip AC-21 "blood is not on PATH"
 fi
 
 # ---- AC-01 and AC-03: the build and the whole test suite, which run before this script -------------------------

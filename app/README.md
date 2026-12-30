@@ -151,7 +151,7 @@ The Learning view adds:
     agent-loop learn overview --format json
     agent-loop learn show <record> --format json                  # the chosen record
 
-They need an agent-learning that has these commands; with an older one the view says so.
+They need agent-learning 0.28.1 or newer; with an older one the view says so.
 
 The Changes panel needs no project. It runs `git rev-parse`, `symbolic-ref`, `merge-base`, `config`, `diff`,
 `ls-files` and `check-attr` in the checkout. External diff programs, text conversion, filters, hooks, the file

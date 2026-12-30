@@ -622,8 +622,6 @@ ac26_learning() {
   (cd "$dir" && "$AL" learn show "$id" --format json) > "$OUT/json/ac26-owner-record.json" || return 1
   jq -e '.status == "validated" and .record.validated_by == "Acceptance Person" and .record.validated_conclusion == "--status=stays text; $(id)"' "$OUT/json/ac26-owner-record.json"
 }
-# Whether the installed agent-learning is from before `learn overview`. Any other failure is one of the check.
-learning_too_old() { (cd "$P" && "$AL" learn overview --format json 2>&1 || true) | grep -q '^Unknown command: overview'; }
 
 # A project with a second board: each is shown as the owner prints it, and a board that does not exist is an error.
 ac22_boards() {
@@ -651,11 +649,7 @@ if command -v blood > /dev/null; then
   check AC-23 "a card archived in the app is in the archive and ends its Run, and only the shown revision can be archived or restored" ac23_archive
   check AC-24 "the history and the graph of a task are read as the owner prints them" ac24_history
   check AC-25 "a Contract written in the app waits for approval, and only the shown revision can be replaced" ac25_contract
-  if learning_too_old; then
-    skip AC-26 "the installed agent-learning has no 'learn overview'"
-  else
-    check AC-26 "the Learning view lists what agent-learning reports, and a Finding is confirmed only as it was shown" ac26_learning
-  fi
+  check AC-26 "the Learning view lists what agent-learning reports, and a Finding is confirmed only as it was shown" ac26_learning
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"

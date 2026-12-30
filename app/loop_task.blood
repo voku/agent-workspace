@@ -664,13 +664,9 @@ priv fn aw_report_args(task_id: str) -> Vec<str> { ["workflow", "report", task_i
 priv fn aw_diff_args(base: str, tree: str) -> Vec<str> { aw_patch_args([base.clone(), tree.clone(), "--"]) }
 
 priv fn aw_fetch_diff(project_root: str, base: str, tree: str, timeout_ms: u64) -> Result<Vec<AwChgFile>, str> needs { std.sys.Process } {
-    match aw_run_read("git", project_root, aw_diff_args(base, tree), timeout_ms) {
-        .Ok(obs) => if obs.exit is .Code(code) {
-            if code == 0u8 { .Ok(aw_patch_files(obs.stdout)) } else { .Err("git cannot compare the accepted state here: ${aw_first_line(obs.stderr)}") }
-        } else {
-            .Err("git did not finish: ${aw_exit_text(obs.exit)}")
-        },
-        .Err(f) => .Err(f.message.clone()),
+    match aw_git(project_root, aw_diff_args(base, tree), timeout_ms) {
+        .Ok(text) => .Ok(aw_patch_files(text)),
+        .Err(why) => .Err("git cannot compare the accepted state here: ${why}"),
     }
 }
 
@@ -688,14 +684,7 @@ priv fn aw_fetch_task(project_root: str, executable: str, task_id: str, timeout_
         .Ok(s) => s.decision is .Some(_),
         .Err(_) => false,
     }
-    let git_user: str = if asks {
-        match aw_run_read("git", project_root, ["config", "--get", "user.name"], timeout_ms) {
-            .Ok(obs) => aw_line(obs.stdout.trim()),
-            .Err(_) => "",
-        }
-    } else {
-        ""
-    }
+    let git_user: str = if asks { aw_git_user(project_root, timeout_ms) } else { "" }
     let diff: Option<Result<Vec<AwChgFile>, str>> = match report.result {
         .Ok(r) => match r.accepted {
             .Some((base, tree)) => .Some(aw_fetch_diff(project_root, base, tree, timeout_ms)),

@@ -162,6 +162,8 @@ priv struct AwSnapshot {
     /// A `vendor/bin/agent-loop` that exists but was not run, because the project is not trusted and no
     /// `agent_loop_bin` is configured. The views say so; `executable` is what ran instead.
     vendored_unused: Option<str> = .None,
+    /// git's `user.name`: what the sheet of a card command offers as the name.
+    git_user: str = "",
 }
 
 /// A board column. `cards` are indexes into the card list. `in_summary` is false for a lane the summary did

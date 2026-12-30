@@ -96,11 +96,13 @@ The Evidence view adds, for the selected task only:
     agent-loop workflow status <task> --details --format=json
     agent-loop workflow report <task> --format json
     git diff <base commit> <accepted tree>          # only when the report names an accepted state
-    git config --get user.name                      # only when there is a name to fill in
+    git config --get user.name                      # the name offered in a sheet; also read with the board
 
-The Changes panel needs no project. It runs `git rev-parse`, `symbolic-ref`, `merge-base`, `diff` and
-`ls-files` in the checkout, without external diff programs, text conversion or a file system monitor, so a
-repository's own configuration starts nothing.
+The Changes panel needs no project. It runs `git rev-parse`, `symbolic-ref`, `merge-base`, `config`, `diff`,
+`ls-files` and `check-attr` in the checkout. External diff programs, text conversion, filters, hooks, the file
+system monitor and fetching are off, so a repository's own configuration starts nothing. For that reason a file
+with a filter, such as one in Git LFS, is named without its lines, and a submodule is listed only when its commit
+changed.
 
 ### Creating and moving a card
 
@@ -117,7 +119,8 @@ refuses it when the card has changed since it was shown.
 what `agent-loop enter` returns, and never decide for you. The prompt has the task's id and nothing else from the
 card. The agent is `agent` from the config, else the first of `claude`, `codex`, `opencode`, `gemini`, `copilot` on `PATH`.
 It runs with your permissions and its own settings, like one you start yourself. The app does not read what
-it prints. When it ends, the tab is a normal shell.
+it prints. When it ends, your shell starts in the tab, without the app's shell integration: the Changes panel
+stays on the project there when you change the directory.
 
 ### Answering a decision
 

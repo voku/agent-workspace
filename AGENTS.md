@@ -60,7 +60,7 @@ To try a version that is not tagged yet, set `"version"` for that package in `re
 - Never rebuild workflow state from terminal output. Never parse card files or `kanban.config.json` in the app.
 - Never infer which decision a human must take or which lane move is legal: the lanes offered are the `transitions` agent-kanban reports for the card's lane. Never run a suggested next action.
 - "Start agent" opens a tab with the person's own coding agent, only on a click. Its prompt holds the task id and fixed text, never text from a card, and tells the agent not to decide. The app never reads the agent's output.
-- The Changes panel only reads Git, through `aw_git_args` and `aw_patch_args` (`app/changes.blood`), so a repository's configuration cannot start a program. It never stages, reverts or commits.
+- The Changes panel only reads Git, through `aw_git` with `aw_git_args`, `aw_patch_args` and `aw_unfiltered` (`app/changes.blood`), so a repository's configuration cannot start a program. A new Git command needs a case in the test "starts no program". It never stages, reverts or commits.
 - An exit code of 0 is not a passed check. A source is good only when its JSON has the expected schema version and shape.
 - Show a value the app does not know as it is. Show invalid JSON and an unsupported schema version as an error.
 - No web server, HTML, WebView, database or second workflow state machine.

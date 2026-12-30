@@ -3324,6 +3324,8 @@ priv fn bt_spawn_pane_in(
     session: str,
     mux: view BtMux,
     now_ns: u64,
+    // `cmd_in` is a line the app wrote for `/bin/sh`; the user's shell may read another language, as fish does.
+    own_command: bool = false,
 ) -> Result<(), str> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return .Err("failed to open window") }
     let pane_session: str = ""
@@ -3384,7 +3386,7 @@ priv fn bt_spawn_pane_in(
         mut state,
         now_ns,
         mut actions,
-        !pane_session.is_empty(),
+        !pane_session.is_empty() || own_command,
     )
     let tr: DmTransport = match move open_tr {
         .Ok(t) => move t,
@@ -4522,7 +4524,7 @@ priv fn bt_open_tab(
     let bounds: ui.Rect = bt_ws_bounds(app.wins[wi].model)
     let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
     let size: vt.GridSize = metrics.grid_for(bounds.w, bounds.h)
-    if bt_spawn_pane(mut app, win_id, new_pane, size, cwd, cmd, true, mux, now_ns) is .Err(msg) {
+    if bt_spawn_pane_in(mut app, win_id, new_pane, size, cwd, cmd, true, "", mux, now_ns, !cmd.is_empty()) is .Err(msg) {
         std.Log.log(.Warn, "agent-workspace", msg, [])
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
             let _ = ly_close_pane(mut app.wins[wi2].model.ws, new_pane)

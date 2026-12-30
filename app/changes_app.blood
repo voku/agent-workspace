@@ -18,8 +18,16 @@ priv fn aw_serve_changes(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShare
     })
     for i in 0..waiting.len() {
         if aw_worker_stopping(shared) { return }
+        let req: AwChgReq = waiting[i].clone()
+        let now_in: str = ""
+        if !req.session.is_empty() {
+            if awp_session_cwd(AwpRuntime { tmux: req.tmux.clone(), socket: req.socket.clone() }, req.session) is .Some(dir) {
+                if dir != req.dir { now_in = dir.clone() }
+                req.dir = dir
+            }
+        }
         let done: AwChgDone = AwChgDone {
-            win_id: waiting[i].win_id, dir: waiting[i].dir.clone(), scope: waiting[i].scope, changes: aw_fetch_changes(waiting[i], timeout_ms),
+            win_id: req.win_id, dir: waiting[i].dir.clone(), scope: req.scope, changes: aw_fetch_changes(req, timeout_ms), now_in,
         }
         std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].changed.push(move done) })
         aw_wake_hosts(waiting[i].hosts)
@@ -45,8 +53,18 @@ priv fn aw_changes_worker(
 
 // --- app state ---------------------------------------------------------------------------------------------------
 
-/// Asks for a read of the window's checkout. `fresh` also sends a list that did not change.
+/// The tmux session of the focused pane, or empty.
+priv fn aw_chg_session(app: BtApp, m: BtWinModel) -> str {
+    if !awp_pane_persists(app, m) { return "" }
+    let .Some(pane) = ly_active_pane(m.ws) else { return "" }
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { return "" }
+    m.panes[pi].session.clone()
+}
+
+/// Asks for a read of the window's checkout. `fresh` also sends a list that did not change. A task's accepted change is
+/// not in the checkout, so nothing is read while the panel shows one.
 priv fn aw_ask_changes(mut app: BtApp, wi: u64, fresh: bool, now_ns: u64) {
+    if app.wins[wi].model.chg.scope is .Task { return }
     let known: u64 = if fresh { 0u64 } else {
         match app.wins[wi].model.chg.data {
             .Some(d) => d.digest,
@@ -58,7 +76,8 @@ priv fn aw_ask_changes(mut app: BtApp, wi: u64, fresh: bool, now_ns: u64) {
     app.wins[wi].model.chg.asked_ns = now_ns
     let kept: Vec<AwChgReq> = []
     for i in 0..app.aw.changes.len() { if app.aw.changes[i].win_id != win_id { kept.push(app.aw.changes[i].clone()) } }
-    kept.push(AwChgReq { win_id, dir: app.wins[wi].model.chg.dir.clone(), scope: app.wins[wi].model.chg.scope, known, hosts: [] })
+    kept.push(AwChgReq { win_id, dir: app.wins[wi].model.chg.dir.clone(), scope: app.wins[wi].model.chg.scope, known, hosts: [],
+        session: aw_chg_session(app, app.wins[wi].model), tmux: app.aw.ps.tmux.clone(), socket: app.aw.ps.socket.clone() })
     app.aw.changes = move kept
 }
 
@@ -88,7 +107,8 @@ priv fn aw_pump_changes(mut app: BtApp, link: view AwLink, now_ns: u64) needs { 
     for wi in 0..app.wins.len() {
         if !app.wins[wi].model.chg.open || (app.wins[wi].model.chg.scope is .Task) { continue }
         let pane: Option<PaneId> = aw_chg_active_pane(app.wins[wi].model)
-        if pane != app.wins[wi].model.chg.pane {
+        // Without a session the shell reports its directory, so looking costs nothing. For a session the worker looks.
+        if pane != app.wins[wi].model.chg.pane || aw_chg_session(app, app.wins[wi].model).is_empty() {
             app.wins[wi].model.chg.pane = pane
             let dir: str = aw_chg_directory(app, app.wins[wi].model.win_id)
             if dir != app.wins[wi].model.chg.dir {
@@ -219,6 +239,44 @@ priv fn aw_handle_changes_msg(
     }
 }
 
+/// The words of a configured command. Quotes and backslashes keep a space inside a word, as in a shell; nothing else
+/// has a meaning.
+priv fn aw_split_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let word: str = ""
+    let started: bool = false
+    let quote: u32 = 0u32
+    let i: u64 = 0u64
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        if d.len == 0u64 { break }
+        i += d.len
+        if d.c == 0x5Cu32 && quote != 0x27u32 && i < text.len() {
+            let next = std.text.decode_char(text, i)
+            // Inside double quotes a backslash is itself, except before `"` and `\`.
+            if quote == 0u32 || next.c == 0x22u32 || next.c == 0x5Cu32 {
+                i += next.len
+                std.text.push_char(mut word, next.c)
+            } else { word.push("\\") }
+            started = true
+        } else if quote != 0u32 {
+            if d.c == quote { quote = 0u32 } else { std.text.push_char(mut word, d.c) }
+        } else if d.c == 0x22u32 || d.c == 0x27u32 {
+            quote = if d.c == 0x22u32 { 0x22u32 } else { 0x27u32 }
+            started = true
+        } else if d.c == 0x20u32 || d.c == 0x09u32 {
+            if started { out.push(word.clone()) }
+            word = ""
+            started = false
+        } else {
+            std.text.push_char(mut word, d.c)
+            started = true
+        }
+    }
+    if started { out.push(word) }
+    out
+}
+
 // --- jump to source ----------------------------------------------------------------------------------------------
 
 priv struct AwEditorCall {
@@ -231,9 +289,7 @@ priv struct AwEditorCall {
 /// The command that opens `file` at `line` in the configured editor. Editors differ in how they take the line; one
 /// that is not known here gets `+line`, which vi and nearly every terminal editor understand.
 priv fn aw_editor_call(editor: str, file: str, line: u64) -> AwEditorCall {
-    let words: Vec<str> = []
-    let parts = editor.trim().split(" ")
-    for i in 0..parts.len() { if !parts[i].trim().is_empty() { words.push(parts[i].trim().clone()) } }
+    let words: Vec<str> = aw_split_words(editor)
     if words.is_empty() { words.push("vi") }
     let name: str = std.text.ascii_lower_str(aw_base_name(words[0]))
     if name.ends_with(".sh") { name = name[0u64..name.len() - 3u64].clone() }

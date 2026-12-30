@@ -142,6 +142,11 @@ priv fn aw_overview_ready_items(list: AwCardList) -> Vec<AwOverviewItem> {
     items
 }
 
+priv fn aw_overview_has(items: Vec<AwOverviewItem>, id: str) -> bool {
+    for i in 0..items.len() { if items[i].id == id { return true } }
+    false
+}
+
 /// Sections built from one snapshot. The sections of a source that could not be read are not `known`.
 priv fn aw_overview_sections(snap: AwSnapshot) -> Vec<AwOverviewSection> {
     let needs: Vec<AwOverviewItem> = []
@@ -158,14 +163,10 @@ priv fn aw_overview_sections(snap: AwSnapshot) -> Vec<AwOverviewSection> {
         sessions = aw_overview_session_items(wf)
     }
     if snap.cards.result is .Ok(list) {
-        // A card that agent-loop reports as a task is in one of the sections above already.
+        // A card whose task is in one of the sections above is not listed twice.
         let all: Vec<AwOverviewItem> = aw_overview_ready_items(list)
         for i in 0..all.len() {
-            let listed: bool = match snap.workflow.result {
-                .Ok(wf) => aw_task_ref(wf, all[i].id) is .Some(_),
-                .Err(_) => false,
-            }
-            if !listed { ready.push(all[i].clone()) }
+            if !aw_overview_has(needs, all[i].id) && !aw_overview_has(blocked, all[i].id) && !aw_overview_has(runnable, all[i].id) { ready.push(all[i].clone()) }
         }
     }
     [

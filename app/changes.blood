@@ -36,11 +36,13 @@ priv struct AwChgRow {
 
 priv struct AwChgFile {
     path: str,
-    /// "A", "M", "D" or "R".
+    /// "A", "M", "D" or "R"; empty for the entry of `aw_left_out`.
     status: str,
     added: u64,
     removed: u64,
     rows: Vec<AwChgRow>,
+    /// Cells of its longest line.
+    wide: u64 = 0u64,
 }
 
 priv struct AwChanges {
@@ -63,9 +65,14 @@ priv struct AwChgReq {
     /// Digest of what the window shows, so that an unchanged checkout is not sent again.
     known: u64,
     hosts: Vec<u64>,
+    /// The tmux session of the pane, or empty. Only tmux knows its directory, so the worker asks before it reads.
+    session: str = "",
+    tmux: str = "",
+    socket: str = "",
 }
 
-priv struct AwChgDone { win_id: u64, dir: str, scope: AwChgScope, changes: Option<AwChanges> }
+/// `now_in` is where the pane is when that is no longer `dir`; empty when it did not move.
+priv struct AwChgDone { win_id: u64, dir: str, scope: AwChgScope, changes: Option<AwChanges>, now_in: str = "" }
 
 /// Rows kept of one file, untracked files read, and the size up to which one is read.
 priv const AW_CHG_MAX_ROWS: u64 = 6000u64
@@ -79,22 +86,29 @@ priv const AW_GIT_EMPTY_TREE: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 // --- git ---------------------------------------------------------------------------------------------------------
 
-/// Settings a repository or user may have that would change the output, start a program or write the index.
+/// Settings a repository or user may have that would change the output, start a program or write the index. `git diff`
+/// refreshes the index even without optional locks, and that runs a hook.
 priv fn aw_git_args(rest: Vec<str>) -> Vec<str> {
-    let out: Vec<str> = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"]
+    let out: Vec<str> = [
+        "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false", "-c", "diff.autoRefreshIndex=false", "-c", "core.hooksPath=/dev/null",
+    ]
     for i in 0..rest.len() { out.push(rest[i].clone()) }
     out
 }
 
+/// A submodule counts by its commit only: to look into it, git would run with that repository's own configuration.
 priv fn aw_patch_args(rest: Vec<str>) -> Vec<str> {
-    let out: Vec<str> = aw_git_args(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "-M", "-U3", "--patch"])
+    let out: Vec<str> = aw_git_args(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--ignore-submodules=dirty", "-M", "-U3", "--patch"])
     for i in 0..rest.len() { out.push(rest[i].clone()) }
     out
 }
 
 /// What git printed. `Err` holds its first line on stderr. `git diff --no-index` answers 1 when files differ.
+/// A partial clone fetches a missing object with a program its configuration names, so no transport is allowed.
 priv fn aw_git(dir: str, args: Vec<str>, timeout_ms: u64, one_is_ok: bool = false) -> Result<str, str> needs { std.sys.Process } {
-    match aw_run_read("git", dir, args, timeout_ms) {
+    let words: Vec<str> = ["GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1", "git"]
+    for i in 0..args.len() { words.push(args[i].clone()) }
+    match aw_run_read("env", dir, words, timeout_ms) {
         .Ok(obs) => if obs.exit is .Code(code) {
             if code == 0u8 || (one_is_ok && code == 1u8) {
                 .Ok(obs.stdout.clone())
@@ -114,6 +128,56 @@ priv fn aw_git_line(dir: str, args: Vec<str>, timeout_ms: u64) -> str needs { st
         .Ok(text) => text.trim().clone(),
         .Err(_) => "",
     }
+}
+
+/// Names of the filters git is configured to run on files. A name git's `-c` cannot switch off is an error.
+priv fn aw_git_filters(root: str, timeout_ms: u64) -> Result<Vec<str>, str> needs { std.sys.Process } {
+    let keys: Vec<str> = match aw_git(root, aw_git_args(["config", "-z", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process|required)$$"]), timeout_ms, true) {
+        .Ok(text) => aw_nul_list(text),
+        .Err(why) => return .Err(why),
+    }
+    let out: Vec<str> = []
+    for i in 0..keys.len() {
+        let parts = keys[i].split(".")
+        let name: str = keys[i][parts[0].len() + 1u64..keys[i].len() - parts[parts.len() - 1u64].len() - 1u64].clone()
+        if name.contains("=") { return .Err("The filter ${aw_line(name)} in git's configuration cannot be switched off, so the changes are not read.") }
+        if !out.contains(name) { out.push(name) }
+    }
+    .Ok(out)
+}
+
+/// `args` with these filters switched off: they are programs, and a file they apply to is compared as it is on disk.
+priv fn aw_unfiltered(filters: Vec<str>, args: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..filters.len() {
+        for setting in ["clean=", "smudge=", "process=", "required=false"] {
+            out.push("-c")
+            out.push("filter.${filters[i]}.${setting}")
+        }
+    }
+    for i in 0..args.len() { out.push(args[i].clone()) }
+    out
+}
+
+/// Replaces the lines of files that git puts through one of `filters`: compared without it they would mislead.
+priv fn aw_hide_filtered(root: str, filters: Vec<str>, mut files: Vec<AwChgFile>, timeout_ms: u64) -> Result<(), str> needs { std.sys.Process } {
+    if filters.is_empty() || files.is_empty() { return .Ok(()) }
+    let args: Vec<str> = aw_git_args(["check-attr", "-z", "filter", "--"])
+    for i in 0..files.len() { args.push(files[i].path.clone()) }
+    let said = match aw_git(root, args, timeout_ms) {
+        .Ok(text) => text.split("\0"),
+        .Err(why) => return .Err(why),
+    }
+    // Path, "filter" and its value, for each path in order.
+    for i in 0..files.len() {
+        if i * 3u64 + 2u64 >= said.len() { break }
+        let name: str = said[i * 3u64 + 2u64].clone()
+        if !filters.contains(name) { continue }
+        files[i].added = 0u64
+        files[i].removed = 0u64
+        files[i].rows = [aw_note_row("Not compared: git runs the filter ${name} on this file, and this panel does not. Use git diff in a terminal.")]
+    }
+    .Ok(())
 }
 
 /// The branch this one is compared with: what the remote calls its default, else a usual name.
@@ -159,7 +223,11 @@ priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std
         base = against.clone()
         if from.is_empty() { return aw_no_changes(root, branch, base, "This branch shares no commit with ${aw_line(against)}.") }
     }
-    let patch: str = match aw_git(root, aw_patch_args([from.clone(), "--"]), timeout_ms) {
+    let filters: Vec<str> = match aw_git_filters(root, timeout_ms) {
+        .Ok(names) => names,
+        .Err(why) => return aw_no_changes(root, branch, base, why),
+    }
+    let patch: str = match aw_git(root, aw_unfiltered(filters, aw_patch_args([from.clone(), "--"])), timeout_ms) {
         .Ok(text) => text,
         .Err(why) => return aw_no_changes(root, branch, base, why),
     }
@@ -169,6 +237,7 @@ priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std
     }
     let new_patches: str = ""
     let unread: Vec<AwChgFile> = []
+    let left_out: u64 = 0u64
     for i in 0..untracked.len() {
         let why: str = if untracked[i].ends_with("/") {
             "Another git checkout. Open a terminal in it to see its changes."
@@ -178,15 +247,24 @@ priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std
             aw_untracked_problem(std.path.join(root, untracked[i]))
         }
         if why.is_empty() {
-            if aw_git(root, aw_patch_args(["--no-index", "--", "/dev/null", "./${untracked[i]}"]), timeout_ms, true) is .Ok(text) {
-                new_patches.push(text)
-                if !text.is_empty() && !text.ends_with("\n") { new_patches.push("\n") }
+            match aw_git(root, aw_unfiltered(filters, aw_patch_args(["--no-index", "--", "/dev/null", "./${untracked[i]}"])), timeout_ms, true) {
+                // Exit code 1 without a patch is a file git could not open.
+                .Ok(text) => if text.is_empty() { why = "This file cannot be read." } else {
+                    new_patches.push(text)
+                    if !text.ends_with("\n") { new_patches.push("\n") }
+                },
+                .Err(said) => why = said,
             }
-        } else if i < AW_CHG_MAX_FILES {
-            unread.push(AwChgFile { path: untracked[i].clone(), status: "A", added: 0u64, removed: 0u64, rows: [aw_note_row(why)] })
+        }
+        if !why.is_empty() {
+            if unread.len() < AW_CHG_MAX_FILES {
+                unread.push(AwChgFile { path: untracked[i].clone(), status: "A", added: 0u64, removed: 0u64, rows: [aw_note_row(why)] })
+            } else { left_out += 1u64 }
         }
     }
-    let digest: u64 = std.hash.fnv1a("${root}\n${branch}\n${base}\n${from}\n${std.text.join(untracked, "\n")}\n${patch}${new_patches}") | 1u64
+    let notes: str = ""
+    for i in 0..unread.len() { notes.push(unread[i].rows[0].text) }
+    let digest: u64 = std.hash.fnv1a("${root}\n${branch}\n${base}\n${from}\n${std.text.join(filters, "\n")}\n${std.text.join(untracked, "\n")}\n${notes}\n${patch}${new_patches}") | 1u64
     if digest == req.known { return AwChanges { root, branch, base, files: [], error: "", digest } }
     let files: Vec<AwChgFile> = aw_patch_files(patch)
     let added: Vec<AwChgFile> = aw_patch_files(new_patches)
@@ -195,11 +273,19 @@ priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std
         if f.path.starts_with("./") { f.path = f.path[2u64..f.path.len()].clone() }
         files.push(move f)
     }
+    if aw_hide_filtered(root, filters, mut files, timeout_ms) is .Err(why) { return aw_no_changes(root, branch, base, why) }
     for i in 0..unread.len() { files.push(unread[i].clone()) }
+    if left_out > 0u64 { files.push(aw_left_out(left_out)) }
     let ordered: Vec<AwChgFile> = []
-    for i in 0..files.len() { if !files[i].path.starts_with(AW_RECORDS_DIR) { ordered.push(files[i].clone()) } }
-    for i in 0..files.len() { if files[i].path.starts_with(AW_RECORDS_DIR) { ordered.push(files[i].clone()) } }
+    for i in 0..files.len() { if !files[i].status.is_empty() && !files[i].path.starts_with(AW_RECORDS_DIR) { ordered.push(files[i].clone()) } }
+    for i in 0..files.len() { if !files[i].status.is_empty() && files[i].path.starts_with(AW_RECORDS_DIR) { ordered.push(files[i].clone()) } }
+    for i in 0..files.len() { if files[i].status.is_empty() { ordered.push(files[i].clone()) } }
     AwChanges { root, branch, base, files: ordered, error: "", digest }
+}
+
+/// Stands at the end of a list for the files that are not in it. It is the one entry without a status.
+priv fn aw_left_out(count: u64) -> AwChgFile {
+    AwChgFile { path: if count == 1u64 { "1 more file" } else { "${count} more files" }, status: "", added: 0u64, removed: 0u64, rows: [aw_note_row("Not shown: the list ends after ${AW_CHG_MAX_FILES} files. Use git diff in a terminal.")] }
 }
 
 /// Agent Loop's own records are listed after the code, and are the first to be left unread.
@@ -268,12 +354,43 @@ priv fn aw_code_line(raw: str) -> str {
     out
 }
 
-/// A path as a patch header has it: without the prefix, and unquoted when git quoted it.
-priv fn aw_patch_path(label: str) -> str {
-    let raw: str = if label.ends_with("\t") { label[0u64..label.len() - 1u64].clone() } else { label.clone() }
-    if raw.len() >= 2u64 && raw.starts_with("\"") && raw.ends_with("\"") {
-        raw = raw[1u64..raw.len() - 1u64].clone().replace("\\\"", "\"").replace("\\t", "\t").replace("\\\\", "\\")
+/// The path git means. It quotes one with a control character, a quote or a backslash the way C does.
+priv fn aw_unquote(raw: str) -> str {
+    if raw.len() < 2u64 || !raw.starts_with("\"") || !raw.ends_with("\"") { return raw.clone() }
+    let out: Vec<u8> = []
+    let end: u64 = raw.len() - 1u64
+    let i: u64 = 1u64
+    while i < end {
+        let b: u8 = raw.byte(i)
+        i += 1u64
+        if b != 0x5Cu8 || i >= end {
+            out.push(b)
+            continue
+        }
+        let c: u8 = raw.byte(i)
+        i += 1u64
+        if c >= '0' && c <= '3' && i + 2u64 <= end {
+            out.push((c - '0') * 64u8 + (raw.byte(i) - '0') * 8u8 + (raw.byte(i + 1u64) - '0'))
+            i += 2u64
+            continue
+        }
+        out.push(match c {
+            'a' => 0x07u8,
+            'b' => 0x08u8,
+            't' => 0x09u8,
+            'n' => 0x0Au8,
+            'v' => 0x0Bu8,
+            'f' => 0x0Cu8,
+            'r' => 0x0Du8,
+            _ => c,
+        })
     }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// A path as `diff --git`, `---` and `+++` have it: with the prefix `a/` or `b/`, which `rename` lines do not have.
+priv fn aw_patch_path(label: str) -> str {
+    let raw: str = aw_unquote(if label.ends_with("\t") { label[0u64..label.len() - 1u64].clone() } else { label.clone() })
     if raw == "/dev/null" { return "" }
     if raw.starts_with("a/") || raw.starts_with("b/") { raw[2u64..raw.len()].clone() } else { raw }
 }
@@ -387,6 +504,7 @@ priv fn aw_patch_files(patch: str) -> Vec<AwChgFile> {
     let new_lexer: syntax.Lexer = syntax.start("text")
     let next_new: u64 = 0u64
     let dropped: u64 = 0u64
+    let count: u64 = 0u64
     while true {
         let .Some(row) = rows.next() else { break }
         if row is .Meta { text, .. } {
@@ -394,6 +512,7 @@ priv fn aw_patch_files(patch: str) -> Vec<AwChgFile> {
             if line.starts_with("diff --git ") {
                 if move file is .Some(f) { aw_finish_file(mut out, move f, dropped) }
                 dropped = 0u64
+                count += 1u64
                 let path: str = aw_git_header_path(line[11u64..line.len()])
                 language = aw_code_language(path)
                 file = .Some(AwChgFile { path, status: "M", added: 0u64, removed: 0u64, rows: [] })
@@ -406,9 +525,9 @@ priv fn aw_patch_files(patch: str) -> Vec<AwChgFile> {
                 if line.starts_with("new mode ") { f.rows.push(aw_note_row(line)) }
                 if line.starts_with("rename from ") {
                     f.status = "R"
-                    f.rows.push(aw_note_row("Renamed from ${aw_patch_path(line[12u64..line.len()].clone())}"))
+                    f.rows.push(aw_note_row("Renamed from ${aw_unquote(line[12u64..line.len()].clone())}"))
                 }
-                if line.starts_with("rename to ") { f.path = aw_patch_path(line[10u64..line.len()].clone()) }
+                if line.starts_with("rename to ") { f.path = aw_unquote(line[10u64..line.len()].clone()) }
                 if line.starts_with("Binary files ") { f.rows.push(aw_note_row("A binary file. git shows no lines of it.")) }
                 file = .Some(move f)
             } else {
@@ -471,6 +590,7 @@ priv fn aw_patch_files(patch: str) -> Vec<AwChgFile> {
         file = .Some(move f)
     }
     if move file is .Some(f) { aw_finish_file(mut out, move f, dropped) }
+    if count > out.len() { out.push(aw_left_out(count - out.len())) }
     out
 }
 
@@ -478,6 +598,10 @@ priv fn aw_finish_file(mut out: Vec<AwChgFile>, move f: AwChgFile, dropped: u64)
     aw_mark_hot(mut f.rows)
     if dropped > 0u64 { f.rows.push(aw_note_row("${dropped} more lines are not shown.")) }
     if f.rows.is_empty() { f.rows.push(aw_note_row(if f.status == "A" { "An empty file." } else { "No line changed." })) }
+    for i in 0..f.rows.len() {
+        let cells: u64 = if f.rows[i].kind is .Hunk | .Note { 0u64 } else { aw_cells(f.rows[i].text, 0u64, f.rows[i].text.len()).to_u64() }
+        if cells > f.wide { f.wide = cells }
+    }
     if out.len() < AW_CHG_MAX_FILES { out.push(move f) }
 }
 

@@ -245,3 +245,149 @@ test "changes: opening asks for one read, and the open panel is read again later
         assert !app.wins[0].model.chg.open && (aw_chg_deadline_ns(app) is .None)
     }
 }
+
+test "changes: a repository's configuration starts no program and its index stays as it is" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("changes-hostile")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let setup: str = r#"set -e
+root=$PWD
+who() { git -C "$1" config user.name T; git -C "$1" config user.email t@example.org; git -C "$1" config commit.gpgsign false; }
+mark() { printf "touch '%s/ran-%s'; cat" "$root" "$1"; }
+git init -qb main sub && who sub && printf 'one\n' > sub/s.txt && printf '*.txt filter=probe\n' > sub/.gitattributes && git -C sub add -A && git -C sub commit -qm s
+git init -qb main top && who top
+git -C top -c protocol.file.allow=always submodule --quiet add ../sub inner
+printf 'one\n' > top/a.txt; printf 'same\n' > top/b.md; printf 'three\n' > top/c.md; printf '*.txt filter=probe\n' > top/.gitattributes
+git -C top add -A && git -C top commit -qm start
+git -C top config filter.probe.clean "$(mark clean)"
+git -C top config filter.probe.required true
+git -C top/inner config filter.probe.clean "$(mark inner)"
+git -C top config diff.external "$(mark external)"
+git -C top config core.fsmonitor "$(mark monitor)"
+mkdir hooks && printf '#!/bin/sh\ntouch "%s/ran-hook"\n' "$root" > hooks/post-index-change && chmod +x hooks/post-index-change
+git -C top config core.hooksPath "$root/hooks"
+printf 'two\n' > top/a.txt; printf 'two\n' > top/inner/s.txt; printf 'THREE\n' > top/c.md
+touch -d 2020-01-01 top/b.md
+rm -f ran-*
+"#
+            let made = awt_run("/bin/sh", ["-c", setup], dir)?
+            std.test.assert_msg(awt_ok(made), made.stderr)
+            let top: str = std.path.join(dir, "top")
+            let before = awt_run("cksum", [".git/index"], top)?.stdout.clone()
+            let .Some(c) = aw_fetch_changes(AwChgReq { win_id: 1u64, dir: top.clone(), scope: .Uncommitted, known: 0u64, hosts: [] }, 20_000u64) else { assert false; return }
+            assert awt_run("cksum", [".git/index"], top)?.stdout == before
+            std.test.assert_msg(c.error.is_empty(), c.error)
+            let ran = awt_run("/bin/sh", ["-c", "ls | grep ran- || true"], dir)?.stdout.clone()
+            std.test.assert_msg(ran.is_empty(), ran)
+            // The file with a filter is named without lines, the unchanged one and the submodule's inside are not listed.
+            assert c.files.len() == 2u64 && c.files[0].path == "a.txt" && c.files[0].rows.len() == 1u64 && c.files[0].added == 0u64
+            assert c.files[0].rows[0].text.contains("the filter probe") && c.files[1].path == "c.md" && c.files[1].added == 1u64
+
+            // A partial clone whose object is missing does not fetch it.
+            let lost: str = r#"set -e
+o=$(git rev-parse HEAD:c.md); rm -f ".git/objects/$(printf %.2s "$o")/${o#??}"
+git config core.repositoryformatversion 1; git config extensions.partialClone origin
+git config remote.origin.promisor true; git config remote.origin.url ssh://nowhere.invalid/x
+git config core.sshCommand "touch '$PWD/../ran-ssh'; false"
+"#
+            assert awt_ok(awt_run("/bin/sh", ["-c", lost], top)?)
+            let .Some(gone) = aw_fetch_changes(AwChgReq { win_id: 1u64, dir: top.clone(), scope: .Uncommitted, known: 0u64, hosts: [] }, 20_000u64) else { assert false; return }
+            assert !gone.error.is_empty() && !aw_is_file(std.path.join(dir, "ran-ssh"))
+
+            // `-c` cannot name this filter, so nothing is read.
+            assert awt_ok(awt_run("git", ["config", "filter.a=b.clean", "cat"], top)?)
+            let .Some(odd) = aw_fetch_changes(AwChgReq { win_id: 1u64, dir: top.clone(), scope: .Uncommitted, known: 0u64, hosts: [] }, 20_000u64) else { assert false; return }
+            assert odd.error.contains("a=b") && odd.files.is_empty()
+        } catch { _ => assert false }
+    }
+}
+
+test "changes: a new file git cannot read is still listed" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            // Root reads every file, so git is told to compare one that is gone.
+            let dir: str = ciot_temp_dir("changes-unread")?
+            defer { let _ = ciot_remove_tree(dir) }
+            if !awt_has_program("git") { return }
+            assert awt_ok(awt_run("git", ["init", "-qb", "main", "."], dir)?)
+            assert aw_git(dir, aw_patch_args(["--no-index", "--", "/dev/null", "./gone"]), 20_000u64, true) is .Ok("")
+            assert awt_ok(awt_run("mkfifo", ["pipe"], dir)?) && awt_ok(awt_run("touch", ["empty"], dir)?)
+            let .Some(c) = aw_fetch_changes(AwChgReq { win_id: 1u64, dir: dir.clone(), scope: .Uncommitted, known: 0u64, hosts: [] }, 20_000u64) else { assert false; return }
+            assert c.files.len() == 1u64 && c.files[0].path == "empty" && c.files[0].rows[0].text == "An empty file."
+        } catch { _ => assert false }
+    }
+}
+
+test "changes: quoted paths and rename lines give the path git means" {
+    assert aw_unquote("\"n\\nl\\\\t\\\"q\\001\"") == "n\nl\\t\"q\u{1}"
+    assert aw_unquote("plain") == "plain" && aw_patch_path("\"a/x\\ty\"") == "x\ty"
+    let files = aw_patch_files("diff --git a/b/old.txt b/b/new.txt\nsimilarity index 100%\nrename from b/old.txt\nrename to b/new.txt\n")
+    assert files[0].path == "b/new.txt" && files[0].rows[0].text == "Renamed from b/old.txt"
+}
+
+test "changes: a list that ends early says how much is missing" {
+    let patch: str = ""
+    for i in 0u64..AW_CHG_MAX_FILES + 2u64 { patch.push("diff --git a/f${i} b/f${i}\n--- a/f${i}\n+++ b/f${i}\n@@ -1 +1 @@\n-a\n+b\n") }
+    let files = aw_patch_files(patch)
+    assert files.len() == AW_CHG_MAX_FILES + 1u64 && files[AW_CHG_MAX_FILES].path == "2 more files" && files[AW_CHG_MAX_FILES].status.is_empty()
+    let m = chgt_model()
+    m.chg.data = .Some(AwChanges { root: "/work/shop", branch: "feature", base: "last commit", files, error: "", digest: 7u64 })
+    assert awo_spoken(m).contains("More than ${AW_CHG_MAX_FILES} files")
+}
+
+test "changes: a long line can be read to its end, a short one does not move" {
+    let m = chgt_model()
+    let _ = aw_chg_apply(mut m, .ChgScroll(0.0, 90000.0))
+    assert m.chg.left == 0.0
+    let long: str = "x".repeat(3000u64)
+    m.chg.data = .Some(AwChanges { root: "/w", branch: "", base: "", files: aw_patch_files("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+${long}\n"), error: "", digest: 7u64 })
+    let _ = aw_chg_apply(mut m, .ChgScroll(0.0, 90000.0))
+    assert m.chg.left > 2800.0 && m.chg.left < 3000.0
+}
+
+test "changes: an accepted change stays until another comparison is chosen" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.chg.scope = .Task
+        app.wins[0].model.chg.data = chgt_model().chg.data
+        bt_exec_action(mut app, 1u64, BtAction.ToggleChanges, mux, 5u64)
+        assert app.wins[0].model.chg.open && !app.wins[0].model.chg.loading && app.aw.changes.is_empty()
+        assert aw_chg_files_len(app.wins[0].model) == 5u64
+        bt_handle_msg(mut app, 1u64, .ChgScope(.Uncommitted), mux, 6u64)
+        assert app.aw.changes.len() == 1u64
+    }
+}
+
+test "changes: the panel follows the directory of the pane" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let link: AwLink = AwLink.None
+        let .Some(pane) = ly_active_pane(app.wins[0].model.ws) else { assert false; return }
+        let .Some(pi) = bt_find_pane_idx(app.wins[0].model.panes.view_of(), pane) else { assert false; return }
+        app.wins[0].model.panes[pi].cwd = "/work/a"
+        bt_exec_action(mut app, 1u64, BtAction.ToggleChanges, mux, 5u64)
+        assert app.wins[0].model.chg.dir == "/work/a"
+        app.wins[0].model.panes[pi].cwd = "/work/b"
+        aw_pump_changes(mut app, link, 6u64)
+        assert app.wins[0].model.chg.dir == "/work/b"
+        aw_release_link(move link)
+        // In a tmux session the worker finds out, and its answer names the new directory.
+        aw_chg_take(mut app.wins[0].model, AwChgDone { win_id: 1u64, dir: "/work/b", scope: .Uncommitted, changes: .None, now_in: "/work/c" })
+        assert app.wins[0].model.chg.dir == "/work/c"
+    }
+}
+
+test "changes: a configured command keeps quoted words together" {
+    assert aw_split_words("  claude  --x \"use local tools\" ") == ["claude", "--x", "use local tools"]
+    assert aw_split_words("'/opt/my tools/ed' a\\ b \"q\\\"\\n\" ''") == ["/opt/my tools/ed", "a b", "q\"\\n", ""]
+    assert aw_split_words("   ").is_empty()
+    assert aw_editor_call("'/opt/my tools/hx' -v", "/w/a.php", 7u64).words == ["/opt/my tools/hx", "-v", "/w/a.php:7"]
+}

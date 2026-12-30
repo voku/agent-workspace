@@ -113,6 +113,18 @@ priv fn aw_chg_max_top(m: BtWinModel) -> f32 {
     std.f32.max(0.0, aw_chg_rows_len(m).to_f32() * AW_CHG_ROW_H - aw_chg_body_h(m) + AW_CHG_ROW_H)
 }
 
+/// Columns the selected file can be moved to the left, so that the end of its longest line can be seen.
+priv fn aw_chg_max_left(m: BtWinModel) -> f32 {
+    let .Some(d) = m.chg.data else { return 0.0 }
+    if d.files.is_empty() { return 0.0 }
+    let at: u64 = aw_chg_index(m)
+    let adv: f32 = AW_CHG_FONT_PT * 0.6
+    let numbers: f32 = 2.0 * aw_chg_digits(d.files[at].rows).to_f32() * adv
+    // Four columns to spare: the real font may be a little wider than this estimate.
+    let seen: f32 = (aw_chg_width(m) - numbers - 26.0) / adv - 1.4 - 4.0
+    std.f32.max(0.0, d.files[at].wide.to_f32() - std.f32.max(1.0, seen))
+}
+
 // --- state -------------------------------------------------------------------------------------------------------
 
 priv fn aw_chg_clamp(mut m: BtWinModel) {
@@ -121,7 +133,7 @@ priv fn aw_chg_clamp(mut m: BtWinModel) {
     let files_top: f32 = ch_clamp_f32(m.chg.files_top, 0.0, files_most)
     m.chg.top = top
     m.chg.files_top = files_top
-    m.chg.left = ch_clamp_f32(m.chg.left, 0.0, 400.0)
+    m.chg.left = ch_clamp_f32(m.chg.left, 0.0, aw_chg_max_left(m))
 }
 
 /// Selects the file at `index` and shows its row in the list.
@@ -208,6 +220,7 @@ priv fn aw_chg_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
 priv fn aw_chg_take(mut m: BtWinModel, move done: AwChgDone) {
     if done.dir != m.chg.dir || done.scope != m.chg.scope { return }
     m.chg.loading = false
+    if !done.now_in.is_empty() { m.chg.dir = done.now_in.clone() }
     if move done.changes is .Some(changes) {
         m.chg.data = .Some(move changes)
         aw_chg_clamp(mut m)
@@ -254,7 +267,7 @@ priv fn aw_chg_status_ink(pal: ChPalette, status: str) -> ui.Color {
 }
 
 priv fn aw_chg_status_word(status: str) -> str {
-    match status { "A" => "Added", "D" => "Deleted", "R" => "Renamed", _ => "Changed" }
+    match status { "A" => "Added", "D" => "Deleted", "R" => "Renamed", "" => "Not listed:", _ => "Changed" }
 }
 
 /// "+12 −3" in their two colours.
@@ -347,11 +360,13 @@ priv fn aw_draw_chg_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.Vi
             if m.chg.data is .Some(d) {
                 let added: u64 = 0u64
                 let removed: u64 = 0u64
+                let listed: u64 = 0u64
                 for i in 0..d.files.len() {
+                    if !d.files[i].status.is_empty() { listed += 1u64 }
                     added += d.files[i].added
                     removed += d.files[i].removed
                 }
-                let files: str = if d.files.len() == 1u64 { "1 file" } else { "${d.files.len()} files" }
+                let files: str = if listed < d.files.len() { "More than ${listed} files" } else if listed == 1u64 { "1 file" } else { "${listed} files" }
                 let against: str = if d.base.is_empty() || m.chg.scope is .Uncommitted { "" } else { " since ${aw_line(d.base)}" }
                 v.text_box("sum", if d.files.is_empty() { "" } else { "${files}${against}" }, .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
                 aw_draw_counts(mut v, pal, added, removed)
@@ -424,7 +439,7 @@ priv fn aw_draw_chg_bar(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32,
         let face: ui.Color = ch_bg(pal, 1.0)
         ch_bar_button(mut v, "prev", pal, "arrow.up", "Previous change", .ChgStep(false), 24.0, 12.0, face, ch_quiet(pal))
         ch_bar_button(mut v, "next", pal, "arrow.down", "Next change", .ChgStep(true), 24.0, 12.0, face, ch_quiet(pal))
-        if f.status != "D" {
+        if f.status != "D" && !f.status.is_empty() {
             draw_small_button(mut v, pal, "Open", "Open ${aw_line(f.path)} in the editor", .ChgOpen(std.u64.MAX))
         }
     }

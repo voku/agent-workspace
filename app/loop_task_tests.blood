@@ -258,6 +258,19 @@ test "aw agent: the prompt is one argument, and an id that is not plain is refus
     assert aw_agent_words("claude --model x", "hi there") == ["claude", "--model", "x", "hi there"]
     assert aw_agent_words("/opt/gemini", "p") == ["/opt/gemini", "-i", "p"] && aw_agent_words("opencode", "p") == ["opencode", "--prompt", "p"]
     assert aw_agent_words("  ", "p").is_empty()
+    assert aw_agent_prompt("DEMO-2", "/work/my repo/vendor/bin/agent-loop").contains("`'/work/my repo/vendor/bin/agent-loop' enter DEMO-2")
+}
+
+test "aw agent: only a file that can be run is an agent, also behind a link" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = ciot_temp_dir("agents")?
+            defer { let _ = ciot_remove_tree(dir) }
+            assert awt_ok(awt_run("/bin/sh", ["-c", "mkdir bin real && touch bin/claude real/tool && chmod +x real/tool && ln -s ../real/tool bin/codex && ln -s nowhere bin/gemini"], dir)?)
+            let path: str = "relative:${std.path.join(dir, "bin")}"
+            assert !aw_on_path("claude", path) && aw_on_path("codex", path) && !aw_on_path("gemini", path) && !aw_on_path("tool", path)
+        } catch { _ => assert false }
+    }
 }
 
 // --- commands ----------------------------------------------------------------------------------------------------

@@ -526,11 +526,14 @@ ac19_cards() {
 ac20_changes() {
   local dir="$WORK/changes"
   cp -a "$P" "$dir"
+  # Unchanged with a new time: what git would write its index for. `git status` would do so too, so it is not used here.
+  touch -d 2020-01-01 "$dir/README.md"
+  local before; before="$(sha256sum < "$dir/.git/index")"
   shot "$dir" "$WORK/real.toml" changes "$OUT/screenshots/ac20-before.png" && is_png "$OUT/screenshots/ac20-before.png" || return 1
+  [ "$before" = "$(sha256sum < "$dir/.git/index")" ] || { echo "the first read changed the index"; return 1; }
   printf '# demo\n\nA second line.\nA third line.\n' > "$dir/README.md"
-  local before; before="$(git -C "$dir" status --porcelain | sha256sum; sha256sum < "$dir/.git/index")"
   shot "$dir" "$WORK/real.toml" changes "$OUT/screenshots/ac20-changes.png" && is_png "$OUT/screenshots/ac20-changes.png" || return 1
-  [ "$before" = "$(git -C "$dir" status --porcelain | sha256sum; sha256sum < "$dir/.git/index")" ] || { echo "the checkout was changed"; return 1; }
+  [ "$before" = "$(sha256sum < "$dir/.git/index")" ] || { echo "the second read changed the index"; return 1; }
   ! cmp -s "$OUT/screenshots/ac20-before.png" "$OUT/screenshots/ac20-changes.png"
 }
 check AC-20 "the Changes panel shows a change of the checkout and changes nothing in it" ac20_changes

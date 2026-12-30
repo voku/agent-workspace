@@ -785,7 +785,7 @@ priv fn awj_task(mut out: std.bytes.Bytes, task: AwTask) {
 ///   }
 /// }
 /// ```
-priv fn aw_snapshot_json(snap: AwSnapshot) -> str {
+priv fn aw_snapshot_json(snap: AwSnapshot, learning: Option<AwSource<Vec<AwLearnRow>>> = .None) -> str {
     let summary: Option<AwBoardSummary> = aw_summary_data(snap)
     let cards: Option<AwCardList> = aw_cards_data(snap)
     let workflow: Option<AwWorkflow> = aw_workflow_data(snap)
@@ -826,7 +826,19 @@ priv fn aw_snapshot_json(snap: AwSnapshot) -> str {
             .Err(f) => .Some(f.clone()),
         })
     }
+    if learning is .Some(l) {
+        out.push_str(",")
+        awj_key(mut out, "learn_overview")
+        awj_source(mut out, l.exit, l.stderr, match l.result {
+            .Ok(_) => .None,
+            .Err(f) => .Some(f.clone()),
+        })
+    }
     out.push_str("},")
+
+    awj_key(mut out, "learning")
+    awj_learning(mut out, learning)
+    out.push_str(",")
 
     awj_key(mut out, "board")
     out.push_str("{")

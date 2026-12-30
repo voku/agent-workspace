@@ -102,7 +102,7 @@ test "aw app: --project, --snapshot-json and the board and workflow headless mod
 
     let help: str = dm_help_text()
     assert help.contains("--project <path>") && help.contains("--snapshot-json <path>")
-    assert help.contains("board, archive, workflow, evidence, overview, or changes")
+    assert help.contains("board, archive, workflow, evidence, learning, overview, or changes")
     assert help.contains("Without --project") && help.contains("above --dir")
 }
 
@@ -464,6 +464,10 @@ test "aw app: a worker result reaches every window model and marks each one dirt
         assert app.aw.in_flight
         aw_pump(mut app, link, done + 600u64 * second + AW_FETCH_GIVE_UP_NS + 1u64)
         assert !app.aw.in_flight && app.wins[0].model.loop_refresh_off && !app.wins[0].model.loop_refreshing
+        // The worker was only slow: once its result arrives, refreshing and answering work again.
+        awa_push_result(link, awv_demo())
+        aw_pump(mut app, link, done + 700u64 * second + AW_FETCH_GIVE_UP_NS)
+        assert app.aw.worker == .Running && !app.wins[0].model.loop_refresh_off && !app.wins[1].model.loop_refresh_off
         aw_release_link(move link)
         std.sync.Channel.release(move wake)
     }

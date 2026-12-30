@@ -101,6 +101,31 @@ test "aw contract: the revisions carry what each changed, and an unknown differe
     let second = awtt_some(h.revisions[1].changes.clone(), "changes")?
     assert second.len() == 2u64 && second[0].field == "scope" && second[0].added == ["src/Uses1.php"] && second[1].removed == ["Old"]
     assert awtt_some(h.revisions[2].changes.clone(), "no change")?.is_empty()
+    // Only an empty list is an empty map. One that holds something is a shape the app does not know.
+    assert awct_err<AwHistory>(aw_decode_history(text.replace("\"delta\":[]", "\"delta\":[1]"), "SUB-1")).message.contains("delta")
+}
+
+test "aw contract: a sheet that could not be saved keeps its text when the task is read again" {
+    provide { MultiPaneLayers } {
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        for answer in [AwAnswer.WriteContract, AwAnswer.PlanAgain] {
+            let form = awct_form(AWC_DRAFT)?
+            form.answer = answer
+            form.at = 1u64
+            aw_answer_type(mut form, "\nsrc/Typed.php")
+            form.error = "Fill in “Goal” first."
+            app.wins[0].model.loop_selected = .Some("SUB-1")
+            app.wins[0].model.loop_answer = .Some(form)
+            app.wins[0].model.overlay = BtOverlay.Answer
+            let read = awtt_data(aw_no_status())?
+            read.task_id = "SUB-1"
+            aw_apply_task(mut app, read, 1u64)
+            let kept = awtt_some(app.wins[0].model.loop_answer.clone(), "the sheet")?
+            assert kept.fields[1].value.contains("src/Typed.php") && kept.error == "Fill in “Goal” first."
+            assert app.wins[0].model.overlay is BtOverlay.Answer
+        }
+    }
 }
 
 priv fn awct_shown(edit: str, to: str) -> str needs { std.test.Asserts } fails { AwFailure } {

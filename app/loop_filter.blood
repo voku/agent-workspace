@@ -109,7 +109,8 @@ priv fn aw_filter_show(m: BtWinModel) -> AwShow {
 }
 
 priv fn aw_filter_on(m: BtWinModel) -> bool {
-    !(aw_filter_show(m) is AwShow.All) || !m.loop_filter.text.value.trim().is_empty()
+    let picked: bool = if m.view is AwView.Learning { !(m.learn.show is AwLearnShow.All) } else { !(aw_filter_show(m) is AwShow.All) }
+    picked || !m.loop_filter.text.value.trim().is_empty()
 }
 
 /// Works out what matches. Called when the snapshot or the filter changed, so that drawing only looks it up.
@@ -124,6 +125,7 @@ priv fn aw_filter_apply(mut m: BtWinModel) {
         .Some(snap) => aw_archive_hits(snap, words),
         .None => [],
     }
+    aw_learn_filter(mut m, words)
     if m.loop_snap is .Some(snap) {
         let list: Option<AwCardList> = aw_cards_data(snap)
         let wf: Option<AwWorkflow> = aw_workflow_data(snap)
@@ -201,6 +203,10 @@ priv fn aw_filter_found(m: BtWinModel, view: AwView) -> (u64, u64) {
     let shown: u64 = 0u64
     let all: u64 = 0u64
     if view == .Board && m.loop_archive { return (aw_archive_rows(m).len(), m.loop_filter.archived.len()) }
+    if view == .Learning {
+        for i in 0..m.learn.hits.len() { if m.learn.hits[i] { shown += 1u64 } }
+        return (shown, m.learn.hits.len())
+    }
     if view == .Board {
         for c in 0..m.loop_cols.len() {
             shown += aw_column_hits(m.loop_filter, m.loop_cols[c])
@@ -246,6 +252,7 @@ priv fn aw_filter_clear(mut m: BtWinModel) {
     m.loop_filter.text.value = ""
     m.loop_filter.text.caret = 0u64
     m.loop_filter.show = .All
+    m.learn.show = .All
     m.loop_filter.typing = false
     aw_filter_apply(mut m)
 }
@@ -272,7 +279,11 @@ priv fn aw_filter_key(mut m: BtWinModel, key: i32, far: bool) {
     } else if key == ui.engine.HOST_KEY_ENTER {
         m.loop_filter.typing = false
         if aw_filter_on(m) {
-            if aw_filter_first(m) is .Some(id) { m.loop_selected = .Some(id) }
+            if m.view is AwView.Learning {
+                if aw_learn_first(m) is .Some(id) { m.learn.chosen = .Some(id) }
+            } else if aw_filter_first(m) is .Some(id) {
+                m.loop_selected = .Some(id)
+            }
         }
         m.dirty = true
     } else if key == ui.engine.HOST_KEY_TAB {
@@ -300,7 +311,7 @@ priv fn aw_show_label(show: AwShow) -> str {
     }
 }
 
-priv fn aw_filter_chip(mut v: ui.View<BtMsg>, pal: ChPalette, index: u64, show: AwShow, count: u64, on: bool) {
+priv fn aw_filter_chip(mut v: ui.View<BtMsg>, pal: ChPalette, index: u64, label: str, count: u64, on: bool, msg: BtMsg) {
     let base: ui.Color = ch_bg(pal, 1.0)
     v.row_ix(index, ui.Box {
         w: .Hug, h: .Fixed { pt: 24.0 }, gap: 5.0, align: .Center, pad: ui.Insets.xy(9.0, 0.0),
@@ -310,9 +321,9 @@ priv fn aw_filter_chip(mut v: ui.View<BtMsg>, pal: ChPalette, index: u64, show: 
             hover_bg: .Some(filled(pal, base, if on { FILL_ON_HOVER } else { FILL_HOVER })),
         }),
     }) { mut v =>
-        v.on_click(.AwFilterShow(show))
+        v.on_click(msg)
         v.describe(ch_selection(on), "")
-        v.text("name", aw_show_label(show), ch_text_style(mut v, if on { ch_ink(pal) } else { ch_quiet(pal) }, 11.5, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+        v.text("name", label, ch_text_style(mut v, if on { ch_ink(pal) } else { ch_quiet(pal) }, 11.5, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
         v.text("n", "${count}", ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
     }
 }
@@ -331,6 +342,7 @@ priv fn aw_filter_shown(mut v: ui.View<BtMsg>, field: AwField, on: bool, room: f
 
 /// True when the view shows the search field: its list was read, and has something or is being filtered.
 priv fn aw_has_filter(m: BtWinModel, view: AwView) -> bool {
+    if view == .Learning { return !m.learn.hits.is_empty() }
     if view != .Board && view != .Workflow { return false }
     let .Some(snap) = m.loop_snap else { return false }
     let known: bool = if view == .Workflow { snap.workflow.result is .Ok(_) } else if m.loop_archive { aw_archive_data(snap) is .Some(_) } else { snap.cards.result is .Ok(_) }
@@ -345,7 +357,11 @@ priv fn aw_draw_filter(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtM
     let archive: bool = view == .Board && m.loop_archive
     let (shown, all): (u64, u64) = aw_filter_found(m, view)
     let on: bool = aw_filter_on(m)
-    let what: str = if view == .Board { "cards" } else { "tasks" }
+    let what: str = match view {
+        .Board => "cards",
+        .Learning => "records",
+        _ => "tasks",
+    }
     let f: AwFilter = m.loop_filter
     let field_w: f32 = ch_clamp_f32(w * 0.26, 130.0, 260.0)
     v.row("filter", ui.Box {
@@ -366,11 +382,17 @@ priv fn aw_draw_filter(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtM
             v.text("t", text, ch_text_style(mut v, if empty { ch_muted(pal) } else { ch_ink(pal) }, 12.0, ui.FACE_REGULAR))
         }
         // Without the workflow status no quick filter is known, so none is offered.
-        if !archive && (snap.workflow.result is .Ok(_)) {
+        if view == .Learning {
+            for s in 0..AW_LEARN_SHOWS.len() {
+                let picked: bool = m.learn.show == AW_LEARN_SHOWS[s]
+                let count: u64 = if s < m.learn.counts.len() { m.learn.counts[s] } else { 0u64 }
+                if s == 0u64 || count > 0u64 || picked { aw_filter_chip(mut v, pal, s, aw_learn_show_label(AW_LEARN_SHOWS[s]), count, picked, .AwLearnOnly(AW_LEARN_SHOWS[s])) }
+            }
+        } else if !archive && (snap.workflow.result is .Ok(_)) {
             let current: AwShow = aw_filter_show(m)
             for s in 0..AW_SHOWS.len() {
                 let count: u64 = if view == .Board { f.card_counts[s] } else { f.task_counts[s] }
-                if s == 0u64 || count > 0u64 || current == AW_SHOWS[s] { aw_filter_chip(mut v, pal, s, AW_SHOWS[s], count, current == AW_SHOWS[s]) }
+                if s == 0u64 || count > 0u64 || current == AW_SHOWS[s] { aw_filter_chip(mut v, pal, s, aw_show_label(AW_SHOWS[s]), count, current == AW_SHOWS[s], .AwFilterShow(AW_SHOWS[s])) }
             }
         }
         if on {

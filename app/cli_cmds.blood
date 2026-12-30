@@ -242,6 +242,7 @@ priv fn bt_action_name(action: BtAction) -> Option<str> {
         .ShowBoard => BtAction.ShowBoard,
         .ShowWorkflow => BtAction.ShowWorkflow,
         .ShowEvidence => BtAction.ShowEvidence,
+        .ShowLearning => BtAction.ShowLearning,
         .RefreshLoopData => BtAction.RefreshLoopData,
         .ToggleOverview => BtAction.ToggleOverview,
         .ToggleChanges => BtAction.ToggleChanges,

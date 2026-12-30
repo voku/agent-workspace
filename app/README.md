@@ -2,8 +2,8 @@
 
 A native terminal workspace with tabs and split panes, plus views of the Agent Loop project
 you are working in: the **Board** (cards in lanes), the **Workflow** status (what needs you, what the
-agent can continue), the **Evidence** of one task, where you also answer a pending decision, a left
-**Overview** of those items, and a right **Changes** panel with the diff of the checkout. It is written in [Blood](https://github.com/anomalyco/blood), entry point
+agent can continue), the **Evidence** of one task, where you also answer a pending decision, the **Learning** records of the
+project, a left **Overview** of those items, and a right **Changes** panel with the diff of the checkout. It is written in [Blood](https://github.com/anomalyco/blood), entry point
 `agent_workspace.main`, and is adapted from Blood's `apps/bterm` (see
 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)). The terminal, tabs, splits, themes, settings and
 command palette are bterm's.
@@ -40,7 +40,7 @@ The toolchain setup is in the [repository README](../README.md).
 
 ## The views
 
-The bar at the top of every window has a switch: **Terminal | Board | Workflow | Evidence**. Each window has its own
+The bar at the top of every window has a switch: **Terminal | Board | Workflow | Evidence | Learning**. Each window has its own
 view; the terminal sessions keep running while another view is shown. **Ctrl+Shift+L** (Cmd+Shift+L on
 macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (Cmd+Shift+U on macOS) or the
 **±** button the Changes panel on the right.
@@ -62,6 +62,9 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
   first, over all Contract revisions; it says when a part could not be read or a time was not recorded. The files of the accepted change open in
   the Changes panel. When the task waits for a decision, it is on top and can be answered there (below). A
   task with an open Run has **Pause** and **Abandon** (below).
+- **Learning:** every Finding, Proposal and note agent-learning keeps for the project, grouped by what each waits
+  for, open ones first. A record shows its text, the task and the records it is linked to, what agent-learning found
+  about it and what happened to it. One that waits for a person can be decided there (below).
 - **Overview:** a toggleable left panel. It lists, from the same three JSON documents, tasks in
   `human_decision`, `blocked` and `runnable_or_repairable`, sessions nested on those tasks, and cards whose
   lane is `READY`. A click selects that card or task and opens its detail in the Board or Workflow, or in
@@ -142,6 +145,13 @@ The Evidence view adds, for the selected task only:
     agent-loop workflow context <task> --explain --format json    # only with a Contract
     git diff <base commit> <accepted tree>          # only when the report names an accepted state
     git config --get user.name                      # the name offered in a sheet; also read with the board
+
+The Learning view adds:
+
+    agent-loop learn overview --format json
+    agent-loop learn show <record> --format json                  # the chosen record
+
+They need agent-learning 0.28.1 or newer; with an older one the view says so.
 
 The Changes panel needs no project. It runs `git rev-parse`, `symbolic-ref`, `merge-base`, `config`, `diff`,
 `ls-files` and `check-attr` in the checkout. External diff programs, text conversion, filters, hooks, the file
@@ -237,6 +247,21 @@ or attention id), never from the command text shown for a choice. Agent Loop ref
 those changed in the meantime; its message appears in the sheet. After every answer the task is read again,
 and only that shows whether it counted.
 
+### Deciding about a Learning record
+
+A record in the Learning view has a button for each decision agent-learning accepts in its status, as far as the
+sheet can ask for everything the decision needs:
+
+| Record | Choices with a button |
+|---|---|
+| Finding | Confirm (with its conclusion), Mark as wrong, Reject, Archive, Mark as superseded |
+| Proposal | Approve, Reject, or Close without a change when it asks for none |
+
+The rest is named as "Only in a terminal", for example recording that a Proposal was applied, which needs the commit
+and its checks. So is every decision about a record whose text is too long for the sheet to show all of it. The sheet
+names the revision of the record that was shown, and agent-learning refuses the decision when the record changed since.
+Approving a Proposal changes no file.
+
 ### Trusting a project's own agent-loop
 
 A project's `vendor/bin/agent-loop` is code that came with the project: opening a cloned repository must not
@@ -259,9 +284,9 @@ already running finishes.
 |---|---|
 | `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
-| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `overview` or `changes`. The last six read the project or its checkout once before drawing. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `overview` or `changes`. The last seven read the project or its checkout once before drawing. |
 | `--board <id>` | The board to show first in a project with several. Default: the one shown last when sessions persist, else the project's default board. |
-| `--task <id>` | The task or card selected in the view of `--headless-mode`. |
+| `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
 | `--demo` | A static terminal showcase instead of a shell. |
 | `--dir <path>` | Start the shell in this directory. Without `--project`, the views also look for a project at or above this directory. |
@@ -284,10 +309,11 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+B` | Show Board | `show_board` |
 | `Ctrl+Shift+G` | Show Workflow | `show_workflow` |
 | `Ctrl+Shift+J` | Show Evidence | `show_evidence` |
+| `Ctrl+Shift+M` | Show Learning | `show_learning` |
 | `Ctrl+Shift+R` | Refresh Agent Loop Data | `refresh_agent_loop` |
 | `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
-| `/`, `Ctrl+Shift+F` (in Board or Workflow) | Search | `start_search` |
+| `/`, `Ctrl+Shift+F` (in Board, Workflow or Learning) | Search | `start_search` |
 | `Esc` (in Board or Workflow) | Close the detail panel, then drop the filter, then go back to the terminal | |
 | `Ctrl+Shift+P` | Command palette (has the View actions, including Toggle Overview) | `toggle_command_palette` |
 | `Ctrl+Shift+T`, `Ctrl+Shift+O`, `Ctrl+Shift+E` | New tab, split right, split down | |
@@ -429,6 +455,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_task.blood` | One task: its three reads, the diff, and the fixed commands for answers |
 | `loop_evidence.blood` | Drawing of the Evidence view and the answer sheet |
 | `loop_history.blood` | The history of a task: decoding, where the shapes of the graph stand, drawing |
+| `loop_learning.blood` | The Learning view: decoding, reading in the background, the commands of its sheets, drawing |
 | `loop_trust.blood` | Which project roots may run their own `vendor/bin/agent-loop` |
 | `loop_view.blood` | Drawing of the Board and Workflow views |
 | `loop_filter.blood` | Search and quick filters of the Board and Workflow views |

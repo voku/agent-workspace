@@ -4626,6 +4626,7 @@ priv fn bt_exec_action(
         .ShowBoard => aw_show_view(mut app, win_id, AwView.Board, mux, now_ns),
         .ShowWorkflow => aw_show_view(mut app, win_id, AwView.Workflow, mux, now_ns),
         .ShowEvidence => aw_show_view(mut app, win_id, AwView.Evidence, mux, now_ns),
+        .ShowLearning => aw_show_view(mut app, win_id, AwView.Learning, mux, now_ns),
         .RefreshLoopData => aw_exec_refresh(mut app, win_id, now_ns),
         .ToggleOverview => aw_toggle_overview(mut app, win_id, mux, now_ns),
         .ToggleChanges => aw_toggle_changes(mut app, win_id, mux, now_ns),
@@ -4862,7 +4863,7 @@ priv fn bt_handle_msg(
         .SetView(_) | .AwSelectCard(_) | .AwSelectTask(_) | .AwCloseDetail | .AwRefresh | .AwTrustVendored
         | .AwFilterFocus | .AwFilterShow(_) | .AwFilterClear | .AwShowBoard(_) | .AwShowDefaultBoard | .AwShowArchive(_) | .AwSelectArchived(_) | .AwCardArchive(_) | .AwCardRestore
         | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerSend | .AwAnswerCancel | .AwCardMove(_) | .AwCardNew | .AwCardEdit | .AwStartAgent | .AwHistoryAll(_) | .AwReachAll(_) | .AwWhyAll(_)
-        | .AwContractWrite => {
+        | .AwContractWrite | .AwLearnPick(_) | .AwLearnOnly(_) | .AwLearnTask(_) | .AwLearnDecide(_) => {
             aw_handle_view_msg(mut app, win_id, msg, mux, now_ns)
         }
         .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgEdge(_) | .ChgOpen(_) | .ChgTask(_) => {
@@ -6582,6 +6583,7 @@ priv fn bt_run_headless_demo(
         .Archive => aw_headless_show(mut app, win_id, AwView.Board, parsed.task, now0, true),
         .Workflow => aw_headless_show(mut app, win_id, AwView.Workflow, parsed.task, now0),
         .Evidence => aw_headless_show(mut app, win_id, AwView.Evidence, parsed.task, now0),
+        .Learning => aw_headless_learning(mut app, win_id, parsed.task, now0),
         .Overview => aw_headless_overview(mut app, win_id, now0),
         .Changes => aw_headless_changes(mut app, win_id, parsed.cwd ?? "", now0),
         .Splits => {

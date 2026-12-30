@@ -100,7 +100,7 @@ priv struct AwTaskData {
 
 /// The answers this app can send. Everything else a decision offers stays in the terminal.
 @derive(Copy, Eq, Show)
-priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge, Pause, Continue, AbandonRun, AbandonContract, MoveCard, NewCard, EditCard, ArchiveCard, RestoreCard, WriteContract, PlanAgain }
+priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge, Pause, Continue, AbandonRun, AbandonContract, MoveCard, NewCard, EditCard, ArchiveCard, RestoreCard, WriteContract, PlanAgain, ApproveProposal, RejectProposal, CloseProposal, ChangeFinding }
 
 /// One line of the sheet. The last field of a decision is the person's name.
 priv struct AwField {
@@ -121,8 +121,8 @@ priv struct AwField {
 @derive(Copy, Eq, Show)
 priv enum AwCaretStep { Left, Right, WordLeft, WordRight, Up, Down, LineStart, LineEnd }
 
-/// The card a command is about, as it was shown when the sheet opened. `to` is the lane of a move or the disposition
-/// of an archive. `board` is empty
+/// The card or the Learning record a command is about, as it was shown when the sheet opened. `to` is the lane of a move,
+/// the disposition of an archive or the new status of a record. `board` is empty
 /// for the board agent-kanban uses by itself.
 priv struct AwCardBound { id: str, to: str, revision: str, board: str }
 
@@ -284,7 +284,8 @@ priv fn aw_answer_args(task_id: str, bound: AwTaskStatus, answer: AwAnswer, acto
             if answer == .AnswerStage { aw_push_pair(mut out, "--response", text) }
             if answer == .Repair { out.push("--repair") }
         },
-        .Acknowledge | .Pause | .Continue | .MoveCard | .NewCard | .EditCard | .ArchiveCard | .RestoreCard | .WriteContract | .PlanAgain => return .None,
+        .Acknowledge | .Pause | .Continue | .MoveCard | .NewCard | .EditCard | .ArchiveCard | .RestoreCard | .WriteContract | .PlanAgain
+        | .ApproveProposal | .RejectProposal | .CloseProposal | .ChangeFinding => return .None,
     }
     .Some(out)
 }
@@ -348,6 +349,7 @@ priv fn aw_form_args(form: AwAnswerForm) -> Option<Vec<str>> {
         },
         .ArchiveCard | .RestoreCard => aw_archive_command(form),
         .WriteContract | .PlanAgain => aw_contract_args(form),
+        .ApproveProposal | .RejectProposal | .CloseProposal | .ChangeFinding => aw_learn_command(form),
         _ => aw_answer_args(form.task_id, form.bound, form.answer, aw_form_name(form), aw_form_text(form)),
     }
 }
@@ -364,6 +366,10 @@ priv fn aw_card_done(form: AwAnswerForm) -> Option<str> {
         .ArchiveCard => .Some("${aw_line(form.task_id)} is in the archive"),
         .RestoreCard => .Some("${aw_line(form.task_id)} is back on the board"),
         .WriteContract | .PlanAgain => .Some("The Contract of ${aw_line(form.task_id)} is written and waits for approval"),
+        .ApproveProposal | .RejectProposal | .CloseProposal | .ChangeFinding => match form.card {
+            .Some(record) => .Some("${aw_line(record.id)} is ${aw_line(record.to)}"),
+            .None => .None,
+        },
         .Pause => .Some("${aw_line(form.task_id)} is paused. An agent at work stops at its next agent-loop command."),
         .Continue => .Some("${aw_line(form.task_id)} continues. Tell its agent, or start one."),
         .AbandonRun | .AbandonContract => .Some("${aw_line(form.task_id)} is abandoned"),
@@ -520,6 +526,8 @@ priv fn aw_answer_open(data: AwTaskData, answer: AwAnswer, actor: str) -> Option
 /// Whether the decision an answer was written for is still the open one. A newer revision of the same question
 /// counts as open: the person has to see that this answer does not fit it.
 priv fn aw_answer_still_open(form: AwAnswerForm, now: AwTaskStatus) -> bool {
+    // A Contract sheet answers no decision. Its text stays until the person closes it.
+    if form.answer == .WriteContract || form.answer == .PlanAgain { return true }
     if form.answer == .Pause || form.answer == .AbandonRun { return aw_own_action(now, form.task_id, form.answer) is .Some(_) }
     (aw_answer_choice(now, form.task_id, form.answer) is .Some(_)) && now.question_id == form.bound.question_id
         && now.attention_id == form.bound.attention_id

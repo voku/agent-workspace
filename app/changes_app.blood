@@ -45,6 +45,7 @@ priv fn aw_changes_worker(
     if wanted && std.perf.thread_id() != parent_tid {
         while !aw_worker_stopping(shared) {
             aw_serve_changes(shared, AW_CHG_TIMEOUT_MS)
+            aw_serve_learning(shared, AW_FETCH_TIMEOUT_MS)
             let _ = std.sync.Channel.recv(wake) catch { std.sync.ChannelClosed { .. } => break }
         }
     }

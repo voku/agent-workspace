@@ -106,7 +106,7 @@
     },
     {
       "name": "voku/agent-learning",
-      "version": "0.28.0",
+      "version": "0.28.1",
       "lock_licence": "MIT",
       "chosen_licence": "MIT"
     },

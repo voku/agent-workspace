@@ -90,9 +90,9 @@ priv fn awd_revisions(root: std.json.DocNode) -> Vec<AwRevision> fails { AwShape
     while it.next(list) is .Some(r) {
         let ctx: str = "history.revisions[]"
         let changes: Option<Vec<AwFieldChange>> = .None
-        // PHP prints an empty map as a list: nothing changed.
+        // PHP prints an empty map as an empty list: nothing changed.
         let same: bool = match r.get("delta") {
-            .Some(d) => d.is_array(),
+            .Some(d) => d.is_array() && awd_req_list(r, ctx, "delta")?.len() == 0u64,
             .None => false,
         }
         if same {
@@ -289,7 +289,8 @@ priv fn aw_list_field(option: str, label: str, items: Vec<str>, required: bool) 
     AwField { label: "${label}, one in each line", value: value.clone(), required, is_name: false, many_lines: true, caret: value.len(), option: option.clone(), was: value }
 }
 
-/// Whether every entry fits in one line of the sheet. One that has line breaks would come back as several.
+/// Whether the sheet can hold the Contract and send it back unchanged: each entry in one line, without space around it,
+/// and no more text than a field takes.
 priv fn aw_draft_fits(d: AwDraft) -> bool {
     let lists: [Vec<str>; 4] = [d.scope.clone(), d.validation.clone(), d.acceptance.clone(), d.non_goals.clone()]
     for l in 0..lists.len() {
@@ -419,7 +420,7 @@ priv fn aw_ev_write(mut v: ui.View<BtMsg>, pal: ChPalette, data: AwTaskData) {
         .Err(f) => v.text("no_draft", "It cannot be changed here: ${aw_line(f.message)}", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)),
         .Ok(d) => v.row("write", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             if !aw_draft_fits(d) {
-                v.text("no_fit", "An entry of this Contract has more than one line, so it can only be changed in a terminal.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                v.text("no_fit", "This sheet cannot hold the Contract unchanged: an entry has several lines or space around it, or the text is too long. Change it in a terminal.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
             } else if d.rejected is .Some(_) {
                 draw_small_button(mut v, pal, "Plan again…", "Write the next revision after the rejection, asks for confirmation", .AwContractWrite)
             } else if d.replaces is .Some(_) {

@@ -1,7 +1,7 @@
 namespace agent_workspace
 
 // Glue between the app and the Agent Loop data: which project is shown, the background worker that runs the
-// owner's commands, handing its results to every window, view switching and input for the three views.
+// owner's commands, handing its results to every window, view switching and input for the views.
 //
 // The window thread never runs a subprocess in the event loop. It asks the worker and goes back to polling;
 // the worker posts a wake event when a snapshot is ready. Only the one-shot headless paths
@@ -41,6 +41,8 @@ priv struct AwAppState {
     priv answers: Vec<AwAnswerReq> = [],
     /// Reads of the Changes panel the worker has not been given yet.
     priv changes: Vec<AwChgReq> = [],
+    /// Reads of the Learning view, at most one per window.
+    priv learn: Vec<AwLearnReq> = [],
     /// The name the last answer was recorded under, offered for the next one.
     priv actor: str = "",
     /// Persistent sessions; see `persist.blood`.
@@ -71,6 +73,9 @@ priv struct AwShared {
     /// Reads of the Changes panel, at most one per window.
     changes: Vec<AwChgReq>,
     changed: Vec<AwChgDone>,
+    /// Reads of the Learning view, at most one per window.
+    learn: Vec<AwLearnReq>,
+    learned: Vec<AwLearnDone>,
     shutdown: bool,
     inline_fallback: bool,
 }
@@ -91,7 +96,7 @@ priv enum AwLink {
 priv fn aw_new_shared() -> std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> {
     let boxed: Vec<AwShared> = Vec.with_capacity<AwShared>(1u64)
     boxed.push(AwShared {
-        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], shutdown: false, inline_fallback: false,
+        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], shutdown: false, inline_fallback: false,
     })
     std.sync.Shared.new_mutex<Vec<AwShared>>(move boxed)
 }
@@ -184,6 +189,7 @@ priv fn aw_worker_main(
     }
     while !aw_worker_stopping(shared) {
         aw_serve_changes(shared, timeout_ms)
+        aw_serve_learning(shared, timeout_ms)
         let answers: Vec<AwAnswerReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwAnswerReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwAnswerReq> {
             std.mem.replace(mut stb[0u64].answers, Vec.new<AwAnswerReq>())
         })
@@ -308,6 +314,16 @@ priv fn aw_mark_refreshing(mut app: BtApp, on: bool) {
     }
 }
 
+/// A worker that was given up as stuck and answers after all was only slow.
+priv fn aw_mark_worker_back(mut app: BtApp) {
+    if !(app.aw.worker is AwWorker.Unavailable) { return }
+    app.aw.worker = .Running
+    for wi in 0..app.wins.len() {
+        app.wins[wi].model.loop_refresh_off = false
+        app.wins[wi].model.dirty = true
+    }
+}
+
 priv fn aw_mark_refresh_off(mut app: BtApp) {
     app.aw.worker = .Unavailable
     let wi: u64 = 0u64
@@ -386,6 +402,7 @@ priv fn aw_drain_results(mut app: BtApp, link: view AwLink, now_ns: u64) -> bool
     match move last {
         .Some(snap) => {
             aw_apply_snapshot(mut app, move snap, now_ns)
+            aw_mark_worker_back(mut app)
             true
         }
         .None => false,
@@ -456,6 +473,7 @@ priv fn aw_apply_answer(mut app: BtApp, done: AwAnswerDone, now_ns: u64) {
                 let name: str = aw_form_name(f)
                 if !name.is_empty() { app.aw.actor = name }
                 said = aw_card_done(f) ?? said
+                if aw_is_learn_answer(f.answer) { aw_ask_learning(mut app, wi, true) }
                 // The card is now in the list that is not shown.
                 if f.answer == .ArchiveCard || f.answer == .RestoreCard { app.wins[wi].model.loop_selected = .None }
                 if open { app.wins[wi].model.overlay = BtOverlay.None }
@@ -489,6 +507,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
     let _ = aw_drain_results(mut app, link, now_ns)
     aw_drain_tasks(mut app, link, now_ns)
     aw_pump_changes(mut app, link, now_ns)
+    aw_pump_learning(mut app, link)
     let answers: Vec<AwAnswerReq> = std.mem.replace(mut app.aw.answers, Vec.new<AwAnswerReq>())
     for i in 0..answers.len() {
         let req: AwAnswerReq = answers[i].clone()
@@ -526,6 +545,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
                 app.aw.in_flight = true
                 app.aw.last_fetch_ns = now_ns
                 aw_mark_refreshing(mut app, true)
+                aw_refresh_learning(mut app)
             } else {
                 aw_mark_refresh_off(mut app)
             }
@@ -560,7 +580,7 @@ priv fn aw_action_scope(action: BtAction) -> AwActionScope {
     match action {
         .Unbound | .CloseWindow | .QuitApp | .NewWindow | .ToggleQuickTerminal | .OpenSettings | .OpenPalette
         | .FontIncrease | .FontDecrease | .FontReset | .ReloadConfig
-        | .ShowTerminal | .ShowBoard | .ShowWorkflow | .ShowEvidence | .RefreshLoopData | .ToggleOverview
+        | .ShowTerminal | .ShowBoard | .ShowWorkflow | .ShowEvidence | .ShowLearning | .RefreshLoopData | .ToggleOverview
         | .ToggleChanges | .NextChange | .PrevChange => .Global,
         .NewTab | .NextTab | .PrevTab | .SelectTab(_) | .MoveTabLeft | .MoveTabRight | .SplitRight | .SplitDown => .ShowsTerminal,
         .CloseTab | .ClosePane | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .EqualizeSplits | .ToggleZoom
@@ -587,6 +607,7 @@ priv fn aw_show_view(
     app.wins[wi].ime_has_state = false
     app.wins[wi].model.dirty = true
     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+    if view is AwView.Learning { aw_ask_learning(mut app, wi, true) }
     if !(view is AwView.Terminal) {
         let _ = aw_request_refresh(mut app)
     }
@@ -976,6 +997,21 @@ priv fn aw_handle_view_msg(
             aw_start_agent(mut app, win_id, mux, now_ns)
             return
         },
+        .AwLearnPick(k) => {
+            aw_pick_record(mut app, win_id, k)
+            return
+        },
+        .AwLearnTask(k) => {
+            if aw_task_id_for(app.wins[wi].model, k) is .Some(id) {
+                app.wins[wi].model.loop_selected = .Some(id)
+                aw_show_view(mut app, win_id, AwView.Evidence, mux, now_ns)
+            }
+            return
+        },
+        .AwLearnDecide(ix) => {
+            aw_open_learn(mut app, win_id, ix)
+            return
+        },
         _ => {},
     }
     aw_apply_msg(mut app.wins[wi].model, msg)
@@ -1060,14 +1096,16 @@ priv fn aw_handle_view_event(
     }
     if ev.kind == ui.engine.EV_KEY && app.wins[wi].model.loop_filter.typing {
         let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+        let before: Option<str> = app.wins[wi].model.learn.chosen.clone()
         aw_filter_key(mut app.wins[wi].model, ev.a, mods.ctrl || mods.alt)
+        if app.wins[wi].model.learn.chosen != before { aw_ask_learning(mut app, wi, false) }
         return true
     }
     if ev.kind == ui.engine.EV_KEY {
         if ev.a == ui.engine.HOST_KEY_ESCAPE {
             if (ev.mods & ui.engine.MOD_REPEAT) != 0u32 { return true }
-            // The Evidence view is about the selected task and has no panel to close.
-            if (app.wins[wi].model.loop_selected is .Some(_)) && !(app.wins[wi].model.view is AwView.Evidence) {
+            // The Evidence and Learning views have no panel to close.
+            if (app.wins[wi].model.loop_selected is .Some(_)) && !(app.wins[wi].model.view is AwView.Evidence) && !(app.wins[wi].model.view is AwView.Learning) {
                 aw_handle_view_msg(mut app, win_id, BtMsg.AwCloseDetail, mux, now_ns)
             } else if aw_has_filter(app.wins[wi].model, app.wins[wi].model.view) && aw_filter_on(app.wins[wi].model) {
                 aw_filter_clear(mut app.wins[wi].model)
@@ -1185,7 +1223,7 @@ priv fn aw_run_snapshot_json(parsed: DmArgs, out_path: str) -> u8
     let exe: str = aw_resolve_executable(config_bin, root, trusted)
     let unused: Option<str> = aw_unused_vendored(config_bin, root, trusted)
     let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS, parsed.board ?? "", true)
-    let json: str = aw_snapshot_json(snap)
+    let json: str = aw_snapshot_json(snap, .Some(aw_fetch_overview(root, exe, AW_FETCH_TIMEOUT_MS)))
     if out_path == "-" {
         return if dm_write_stdout(json) { 0u8 } else { 1u8 }
     }

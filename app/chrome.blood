@@ -236,6 +236,8 @@ priv enum BtMsg {
     AwCardRestore,
     /// Open a tab with the coding agent, asked to work on the selected task.
     AwStartAgent,
+    /// List every event of the task's history, or only the newest.
+    AwHistoryAll(bool),
     AwAnswerSend,
     AwAnswerCancel,
     // The Changes panel (`changes_view.blood`).
@@ -346,6 +348,7 @@ priv struct BtWinModel {
     priv overview_open: bool = false,
     /// The task last read for the Evidence view. Drawn only while it is the selected one.
     priv loop_task: Option<AwTaskData> = .None,
+    priv loop_history_all: bool = false,
     priv loop_answer: Option<AwAnswerForm> = .None,
     /// Right panel with the changes of the checkout.
     priv chg: AwChgView = AwChgView {},

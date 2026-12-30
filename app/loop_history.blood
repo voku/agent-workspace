@@ -1,0 +1,567 @@
+namespace agent_workspace
+
+// What `workflow history` says about one task: the way through its pipeline as a graph, and the list of everything
+// that happened. Drawing only. Which stages and routes there are, which were taken and in which order things
+// happened is agent-loop's to say; only the position of a shape is decided here.
+
+priv const AW_SRC_HISTORY: str = "workflow history"
+priv const AW_HISTORY_SCHEMA: str = "1.0"
+/// So many events are listed until the person asks for all.
+priv const AW_HISTORY_SHORT: u64 = 12u64
+
+priv struct AwFlowStage { id: str, round: bool, status: str, attempt: Option<u64> }
+
+/// `to` is `.None` for the end of the plan.
+priv struct AwFlowRoute { from: str, to: Option<str>, outcome: str, human_only: bool, taken: u64 }
+
+priv struct AwFlow { stages: Vec<AwFlowStage>, routes: Vec<AwFlowRoute>, complete: bool }
+
+priv struct AwEvent {
+    /// The time its owner recorded, `.None` when it recorded none.
+    at: Option<str>,
+    owner: str,
+    kind: str,
+    title: str,
+    by: str,
+    detail: str,
+    revision: Option<i64>,
+}
+
+priv struct AwHistory {
+    events: Vec<AwEvent>,
+    flow: Option<AwFlow>,
+    /// The parts agent-loop could not read. The list has a gap where they belong.
+    unreadable: Vec<str>,
+}
+
+// --- reading -----------------------------------------------------------------------------------------------------
+
+priv fn aw_history_args(task_id: str) -> Vec<str> { ["workflow", "history", task_id.clone(), "--format", "json"] }
+
+/// A list that must be there: without it this is another document, not a task where nothing happened.
+priv fn awd_req_list(n: std.json.DocNode, ctx: str, key: str) -> std.json.DocNode fails { AwShape } {
+    if awd_has_array(n, ctx, key)? {
+        if n.get(key) is .Some(list) { return list }
+    }
+    fail awd_missing(ctx, key, "a list")
+}
+
+priv fn awd_flow(n: std.json.DocNode) -> AwFlow fails { AwShape } {
+    let stages: Vec<AwFlowStage> = []
+    let names: Vec<str> = []
+    let list = awd_req_list(n, "history.flow", "stages")?
+    let it = list.elems()
+    while it.next(list) is .Some(s) {
+        let ctx: str = "history.flow.stages[]"
+        let id: str = awd_req_str(s, ctx, "id")?
+        names.push(id.clone())
+        stages.push(AwFlowStage { id, round: awd_opt_bool(s, ctx, "review_round")? ?? false, status: awd_req_str(s, ctx, "status")?, attempt: awd_opt_u64(s, ctx, "attempt")? })
+    }
+    let routes: Vec<AwFlowRoute> = []
+    let ways = awd_req_list(n, "history.flow", "routes")?
+    let next = ways.elems()
+    while next.next(ways) is .Some(r) {
+        let ctx: str = "history.flow.routes[]"
+        let route: AwFlowRoute = AwFlowRoute {
+            from: awd_req_str(r, ctx, "from")?, to: awd_opt_str(r, ctx, "to")?, outcome: awd_req_str(r, ctx, "outcome")?,
+            human_only: awd_opt_bool(r, ctx, "human_only")? ?? false, taken: 0u64,
+        }
+        if !names.contains(route.from) || !names.contains(route.to ?? route.from) {
+            fail AwShape { message: "${ctx} from ${route.from} to ${route.to ?? "the end"} names a stage that is not listed" }
+        }
+        routes.push(route)
+    }
+    let taken = awd_req_list(n, "history.flow", "transitions")?
+    let step = taken.elems()
+    while step.next(taken) is .Some(t) {
+        let used = awd_req_list(t, "history.flow.transitions[]", "routes")?
+        let at = used.elems()
+        while at.next(used) is .Some(i) {
+            let ix: u64 = i.as_u64() ?? routes.len()
+            if ix >= routes.len() { fail awd_bad("history.flow.transitions[]", "routes[]", "the index of a route", i) }
+            routes[ix].taken += 1u64
+        }
+    }
+    AwFlow { stages, routes, complete: awd_opt_bool(n, "history.flow", "complete")? ?? false }
+}
+
+priv fn awd_history_body(root: std.json.DocNode) -> AwHistory fails { AwShape } {
+    let events: Vec<AwEvent> = []
+    let list = awd_req_list(root, "history", "events")?
+    let it = list.elems()
+    while it.next(list) is .Some(e) {
+        let ctx: str = "history.events[]"
+        events.push(AwEvent {
+            at: awd_opt_str(e, ctx, "at")?,
+            owner: awd_req_str(e, ctx, "owner")?,
+            kind: awd_req_str(e, ctx, "kind")?,
+            title: awd_req_str(e, ctx, "title")?,
+            by: awd_str_or_empty(e, ctx, "by")?,
+            detail: awd_str_or_empty(e, ctx, "detail")?,
+            revision: awd_opt_i64(e, ctx, "revision")?,
+        })
+    }
+    let _ = awd_req_list(root, "history", "unreadable")?
+    let flow: Option<AwFlow> = .None
+    if awd_has_object(root, "history", "flow")? {
+        if root.get("flow") is .Some(n) { flow = .Some(awd_flow(n)?) }
+    }
+    AwHistory { events, flow, unreadable: awd_strings(root, "history", "unreadable")? }
+}
+
+priv fn aw_decode_history(stdout: str, task_id: str) -> Result<AwHistory, AwFailure> {
+    // Until 0.26 the same command printed the Contract revisions alone, without a schema version.
+    if awd_parse(AW_SRC_HISTORY, stdout) is .Ok(old) {
+        let root = old.root()
+        if root.is_object() && (root.get("schema_version") is .None) && (root.get("revisions") is .Some(_)) {
+            return .Err(aw_failure(.UnsupportedSchema, "This agent-loop is too old to print the history of a task. Update voku/agent-loop in the project."))
+        }
+    }
+    let doc: std.json.Doc = match awd_task_doc(AW_SRC_HISTORY, stdout, AW_HISTORY_SCHEMA, task_id, "task") {
+        .Ok(d) => d,
+        .Err(f) => return .Err(f),
+    }
+    let root = doc.root()
+    if root.get("error") is .Some(e) {
+        if e.as_str() is .Some(text) { return .Err(aw_failure(.OwnerError, text)) }
+    }
+    try { .Ok(awd_history_body(root)?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "workflow history has an unexpected shape: ${message}.")),
+    }
+}
+
+priv fn aw_fetch_history(project_root: str, executable: str, task_id: str, timeout_ms: u64) -> AwSource<AwHistory> needs { std.sys.Process } {
+    match aw_run_read(executable, project_root, aw_history_args(task_id), timeout_ms) {
+        .Ok(obs) => aw_said_on_stderr<AwHistory>(obs, aw_decode_history(obs.stdout, task_id)),
+        .Err(f) => aw_failed_source<AwHistory>(f),
+    }
+}
+
+// --- where the shapes of the graph stand -------------------------------------------------------------------------
+
+priv const AW_FLOW_NAME_PT: f32 = 11.0
+priv const AW_FLOW_WORD_PT: f32 = 10.0
+priv const AW_FLOW_LINE_H: f32 = 14.0
+priv const AW_FLOW_ROW_GAP: f32 = 30.0
+priv const AW_FLOW_LANE_GAP: f32 = 22.0
+priv const AW_FLOW_FRAME: f32 = 8.0
+/// The narrowest gap between two columns, without room for the words of a route.
+priv const AW_FLOW_GAP: f32 = 26.0
+priv const AW_FLOW_GAP_MOST: f32 = 104.0
+
+/// `stage` is the index of a stage, or the number of stages for the end of the plan.
+priv struct AwFlowBox { stage: u64, column: u64, last: bool, name: Vec<str>, at: ui.Rect }
+
+/// A route from its first to its last point, in straight pieces. The arrow head stands at the last point and looks
+/// up, or to the right.
+priv struct AwFlowLine { route: u64, points: Vec<(f32, f32)>, up: bool, label: str, label_at: ui.Rect, label_right: bool }
+
+priv struct AwFlowShape { w: f32, h: f32, boxes: Vec<AwFlowBox>, lines: Vec<AwFlowLine>, frame: Option<ui.Rect> }
+
+/// Room for a text without a font: a little more than the average character needs, so a position is the same everywhere.
+priv fn aw_flow_text_w(text: str, size: f32) -> f32 { text.len().to_f32() * size * 0.56 }
+
+/// A long stage name on several lines, broken after its hyphens.
+priv fn aw_flow_name(id: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let line: str = ""
+    let parts = id.split("-")
+    for i in 0..parts.len() {
+        let part: str = if i + 1u64 < parts.len() { "${parts[i]}-" } else { parts[i].clone() }
+        if !line.is_empty() && line.len() + part.len() > 13u64 {
+            out.push(line.clone())
+            line = ""
+        }
+        line.push(part)
+    }
+    out.push(line)
+    out
+}
+
+priv fn aw_flow_status(stage: AwFlowStage) -> str {
+    match stage.attempt {
+        .Some(n) => if n > 1u64 { "${stage.status}, attempt ${n}" } else { stage.status.clone() },
+        .None => stage.status.clone(),
+    }
+}
+
+priv fn aw_flow_label(route: AwFlowRoute) -> str {
+    let out: str = aw_line(route.outcome)
+    if route.human_only { out.push(", human") }
+    if route.taken > 1u64 { out.push(" ×${route.taken}") }
+    out
+}
+
+/// The stages by column, in plan order: the reviews of one round share a column, and the end has its own when a route
+/// leads there.
+priv fn aw_flow_columns(flow: AwFlow) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    let round: Option<u64> = .None
+    for i in 0..flow.stages.len() {
+        if flow.stages[i].round {
+            if round is .Some(c) {
+                out[c].push(i)
+                continue
+            }
+            round = .Some(out.len())
+        } else {
+            round = .None
+        }
+        out.push([i])
+    }
+    for i in 0..flow.routes.len() {
+        if flow.routes[i].to is .None {
+            out.push([flow.stages.len()])
+            break
+        }
+    }
+    out
+}
+
+priv fn aw_flow_stage_at(flow: AwFlow, id: Option<str>) -> u64 {
+    if id is .Some(name) {
+        for i in 0..flow.stages.len() {
+            if flow.stages[i].id == name { return i }
+        }
+    }
+    flow.stages.len()
+}
+
+/// The graph in at most `width`, or `.None` when it does not fit. A route to the next column runs straight; every
+/// other one, a way back above all, gets a lane of its own below the stages, the shortest nearest to them.
+priv fn aw_flow_layout(flow: AwFlow, width: f32) -> Option<AwFlowShape> {
+    let columns = aw_flow_columns(flow)
+    if flow.stages.is_empty() { return .None }
+    let boxes: Vec<AwFlowBox> = []
+    let box_of: Vec<u64> = []
+    for _ in 0..flow.stages.len() + 1u64 { box_of.push(0u64) }
+    let widths: Vec<f32> = []
+    let used: f32 = 0.0
+    let lines_most: u64 = 1u64
+    let rows: u64 = 1u64
+    for c in 0..columns.len() {
+        let col_w: f32 = 0.0
+        for r in 0..columns[c].len() {
+            let s: u64 = columns[c][r]
+            let name: Vec<str> = if s < flow.stages.len() { aw_flow_name(aw_line(flow.stages[s].id)) } else { ["End"] }
+            for l in 0..name.len() { col_w = std.f32.max(col_w, aw_flow_text_w(name[l], AW_FLOW_NAME_PT) + 20.0) }
+            if s < flow.stages.len() { col_w = std.f32.max(std.f32.max(col_w, 74.0), aw_flow_text_w(aw_flow_status(flow.stages[s]), AW_FLOW_WORD_PT) + 20.0) }
+            lines_most = std.num.max(lines_most, name.len())
+            box_of[s] = boxes.len()
+            boxes.push(AwFlowBox { stage: s, column: c, last: r + 1u64 == columns[c].len(), name, at: ui.Rect.new(0.0, 0.0, 0.0, 0.0) })
+        }
+        rows = std.num.max(rows, columns[c].len())
+        widths.push(col_w)
+        used += col_w
+    }
+    let gaps: f32 = std.num.max(columns.len(), 2u64).to_f32() - 1.0
+    // The words of a straight route stand in the gap it crosses. Without room for them the picture still says which
+    // way was taken, and the history below it says with what result.
+    let words: f32 = AW_FLOW_GAP
+    for i in 0..flow.routes.len() {
+        let from: AwFlowBox = boxes[box_of[aw_flow_stage_at(flow, .Some(flow.routes[i].from.clone()))]]
+        let to: AwFlowBox = boxes[box_of[aw_flow_stage_at(flow, flow.routes[i].to.clone())]]
+        if to.column == from.column + 1u64 { words = std.f32.max(words, aw_flow_text_w(aw_flow_label(flow.routes[i]), AW_FLOW_WORD_PT) + 18.0) }
+    }
+    let edge: f32 = AW_FLOW_FRAME + 1.0
+    let room: f32 = (width - edge * 2.0 - used) / gaps
+    if room < AW_FLOW_GAP { return .None }
+    let worded: bool = room >= words
+    let gap: f32 = std.f32.floor(std.f32.min(room, std.f32.max(AW_FLOW_GAP_MOST, words)))
+
+    let node_h: f32 = 26.0 + lines_most.to_f32() * AW_FLOW_LINE_H
+    let top: f32 = if rows > 1u64 { AW_FLOW_FRAME + 18.0 } else { 14.0 }
+    let body: f32 = rows.to_f32() * node_h + (rows.to_f32() - 1.0) * AW_FLOW_ROW_GAP
+    let x: f32 = edge
+    let b: u64 = 0u64
+    for c in 0..columns.len() {
+        let n: f32 = columns[c].len().to_f32()
+        let y: f32 = top + (body - n * node_h - (n - 1.0) * AW_FLOW_ROW_GAP) / 2.0
+        for _ in 0..columns[c].len() {
+            boxes[b].at = ui.Rect.new(x, y, widths[c], node_h)
+            y += node_h + AW_FLOW_ROW_GAP
+            b += 1u64
+        }
+        x += widths[c] + gap
+    }
+    let bottom: f32 = top + body + (if rows > 1u64 { AW_FLOW_FRAME } else { 0.0 })
+
+    // Lanes by the distance they bridge, so that they nest instead of crossing.
+    let order: Vec<u64> = []
+    for far in 0..columns.len() {
+        for lower in 0u64..2u64 {
+            for i in 0..flow.routes.len() {
+                let from: AwFlowBox = boxes[box_of[aw_flow_stage_at(flow, .Some(flow.routes[i].from.clone()))]]
+                let to: AwFlowBox = boxes[box_of[aw_flow_stage_at(flow, flow.routes[i].to.clone())]]
+                let distance: u64 = if to.column > from.column { to.column - from.column } else { from.column - to.column }
+                if distance == far && from.last == (lower == 0u64) && to.column != from.column + 1u64 { order.push(i) }
+            }
+        }
+    }
+    let lines: Vec<AwFlowLine> = []
+    for i in 0..flow.routes.len() {
+        let route: AwFlowRoute = flow.routes[i]
+        let to_ix: u64 = box_of[aw_flow_stage_at(flow, route.to.clone())]
+        let from: AwFlowBox = boxes[box_of[aw_flow_stage_at(flow, .Some(route.from.clone()))]]
+        let to: AwFlowBox = boxes[to_ix]
+        if to.column == from.column + 1u64 {
+            let y1: f32 = from.at.y + node_h / 2.0
+            let y2: f32 = to.at.y + node_h / 2.0
+            let mid: f32 = from.at.right() + std.f32.floor(gap / 2.0)
+            let points: Vec<(f32, f32)> = if y1 == y2 { [(from.at.right(), y1), (to.at.x, y2)] } else { [(from.at.right(), y1), (mid, y1), (mid, y2), (to.at.x, y2)] }
+            // Beside the end that has the row for itself, on the side the line does not come from.
+            let own: f32 = if columns[to.column].len() >= columns[from.column].len() { y2 } else { y1 }
+            let other: f32 = if own == y2 { y1 } else { y2 }
+            lines.push(AwFlowLine {
+                route: i, points, up: false, label: if worded { aw_flow_label(route) } else { "" },
+                label_at: ui.Rect.new(from.at.right(), if own > other { own + 3.0 } else { own - 16.0 }, gap, 13.0), label_right: false,
+            })
+        } else {
+            let place: u64 = 0u64
+            let before: u64 = 0u64
+            let share: u64 = 0u64
+            for k in 0..order.len() {
+                if order[k] == i {
+                    place = k
+                    before = share
+                }
+                if box_of[aw_flow_stage_at(flow, flow.routes[order[k]].to.clone())] == to_ix { share += 1u64 }
+            }
+            let lane: f32 = bottom + (place.to_f32() + 1.0) * AW_FLOW_LANE_GAP
+            let beside: f32 = std.f32.min(7.0 + 5.0 * place.to_f32(), gap / 2.0 - 3.0)
+            let points: Vec<(f32, f32)> = []
+            let x1: f32 = std.f32.floor(from.at.x + from.at.w * 0.88)
+            if from.last {
+                points.push((x1, from.at.bottom()))
+            } else {
+                // Another review stands below: leave to the right and go down beside it.
+                x1 = from.at.right() + beside
+                points.push((from.at.right(), from.at.bottom() - 9.0))
+                points.push((x1, from.at.bottom() - 9.0))
+            }
+            points.push((x1, lane))
+            let x2: f32 = std.f32.floor(to.at.x + to.at.w * 0.72 * (share - before).to_f32() / share.to_f32())
+            if to.last {
+                points.push((x2, lane))
+                points.push((x2, to.at.bottom()))
+            } else {
+                x2 = to.at.x - beside
+                points.push((x2, lane))
+                points.push((x2, to.at.bottom() - 9.0))
+                points.push((to.at.x, to.at.bottom() - 9.0))
+            }
+            let left: f32 = std.f32.min(x1, x2)
+            lines.push(AwFlowLine {
+                route: i, points, up: to.last, label: aw_flow_label(route),
+                label_at: ui.Rect.new(left + 6.0, lane - 15.0, std.f32.max(std.f32.max(x1, x2) - left - 12.0, 120.0), 13.0), label_right: x2 < x1,
+            })
+        }
+    }
+    let frame: Option<ui.Rect> = .None
+    for c in 0..columns.len() {
+        if columns[c].len() > 1u64 {
+            let first: ui.Rect = boxes[box_of[columns[c][0u64]]].at
+            let last: ui.Rect = boxes[box_of[columns[c][columns[c].len() - 1u64]]].at
+            frame = .Some(ui.Rect.new(first.x - AW_FLOW_FRAME, first.y - AW_FLOW_FRAME, first.w + AW_FLOW_FRAME * 2.0, last.bottom() - first.y + AW_FLOW_FRAME * 2.0))
+        }
+    }
+    .Some(AwFlowShape { w: x - gap + edge, h: bottom + (order.len().to_f32() + 0.5) * AW_FLOW_LANE_GAP, boxes, lines, frame })
+}
+
+// --- drawing the graph -------------------------------------------------------------------------------------------
+
+priv fn aw_flow_tone(status: str) -> AwTone {
+    match status {
+        "done" => .Ok,
+        "current" => .Attention,
+        "waiting" => .Blocked,
+        _ => .Neutral,
+    }
+}
+
+/// One straight piece, solid or dashed.
+priv fn aw_flow_piece(mut v: ui.View<BtMsg>, a: (f32, f32), b: (f32, f32), thick: f32, dashed: bool, ink: ui.Color) {
+    let flat: bool = a.1 == b.1
+    let from: f32 = if flat { std.f32.min(a.0, b.0) } else { std.f32.min(a.1, b.1) }
+    let until: f32 = if flat { std.f32.max(a.0, b.0) } else { std.f32.max(a.1, b.1) }
+    let at: f32 = from
+    while at < until {
+        let long: f32 = if dashed { std.f32.min(4.0, until - at) } else { until - at }
+        let _ = v.paint_rect(ui.PaintRect {
+            at: if flat { ui.Rect.new(at, a.1 - thick / 2.0, long, thick) } else { ui.Rect.new(a.0 - thick / 2.0, at, thick, long) },
+            fill: ink,
+        })
+        at += if dashed { 8.0 } else { long }
+    }
+}
+
+priv fn aw_flow_head(mut v: ui.View<BtMsg>, tip: (f32, f32), up: bool, ink: ui.Color) {
+    for i in 0u64..7u64 {
+        let back: f32 = i.to_f32()
+        let half: f32 = 0.6 + back * 0.62
+        let _ = v.paint_rect(ui.PaintRect {
+            at: if up { ui.Rect.new(tip.0 - half, tip.1 + back, half * 2.0, 1.2) } else { ui.Rect.new(tip.0 - back - 1.0, tip.1 - half, 1.2, half * 2.0) },
+            fill: ink,
+        })
+    }
+}
+
+/// The routes in words, for a reader that does not see the lines.
+priv fn aw_flow_spoken(flow: AwFlow) -> str {
+    let out: str = "Pipeline of the current Run."
+    for i in 0..flow.routes.len() {
+        let r = flow.routes[i]
+        out.push(" ${aw_line(r.from)} to ${aw_line(r.to ?? "the end")} on ${aw_line(r.outcome)}${if r.human_only { ", only by a human" } else { "" }}: ")
+        out.push(if r.taken == 0u64 { "not taken." } else if r.taken == 1u64 { "taken." } else { "taken ${r.taken} times." })
+    }
+    out
+}
+
+priv fn aw_draw_flow(mut v: ui.View<BtMsg>, pal: ChPalette, flow: AwFlow, shape: AwFlowShape) {
+    v.stack("flow", ui.Box { w: .Fixed { pt: shape.w }, h: .Fixed { pt: shape.h } }) { mut v =>
+        v.describe_label(aw_flow_spoken(flow))
+        if shape.frame is .Some(at) {
+            let _ = v.paint_rect(ui.PaintRect { at, fill: ui.Color.clear(), radius: 10.0, border_w: 1.0, border_color: rim_color(pal, 0.10, 0.20) })
+        }
+        // What was taken lies over what was only possible, where two routes share a piece.
+        for pass in 0u64..2u64 {
+            for i in 0..shape.lines.len() {
+                let line = shape.lines[i]
+                let taken: bool = flow.routes[line.route].taken > 0u64
+                if taken != (pass == 1u64) { continue }
+                let ink: ui.Color = if taken { aw_tone_ink(pal, .Ok) } else { ch_quiet(pal).with_alpha(0.75) }
+                for p in 1u64..line.points.len() { aw_flow_piece(mut v, line.points[p - 1u64], line.points[p], if taken { 2.0 } else { 1.0 }, !taken, ink) }
+                aw_flow_head(mut v, line.points[line.points.len() - 1u64], line.up, ink)
+            }
+        }
+        for i in 0..shape.lines.len() {
+            let line = shape.lines[i]
+            if line.label.is_empty() { continue }
+            let font = ui.Font.sized(AW_FLOW_WORD_PT, ui.FACE_REGULAR)
+            let wide: f32 = v.measure_text(line.label, font)
+            // Placed by its measured width, because the text of a mark is not aligned in its box.
+            let left: f32 = if line.up || line.label_right || line.points.len() > 4u64 {
+                if line.label_right { line.label_at.right() - wide } else { line.label_at.x }
+            } else { line.label_at.x + (line.label_at.w - wide) / 2.0 }
+            let _ = v.paint_text(line.label, ui.PaintText {
+                at: ui.Rect.new(left, line.label_at.y, wide + 2.0, line.label_at.h), font,
+                color: if flow.routes[line.route].taken > 0u64 { ch_ink(pal) } else { ch_muted(pal) },
+            })
+        }
+        if shape.frame is .Some(at) {
+            let _ = v.paint_text("one review round", ui.PaintText { at: ui.Rect.new(at.x + 2.0, at.y - 16.0, 110.0, 13.0), font: ui.Font.sized(AW_FLOW_WORD_PT, ui.FACE_REGULAR), color: ch_muted(pal) })
+        }
+        for i in 0..shape.boxes.len() {
+            let b = shape.boxes[i]
+            let end: bool = b.stage == flow.stages.len()
+            let status: str = if end { "" } else { aw_flow_status(flow.stages[b.stage]) }
+            let tone: AwTone = if end { if flow.complete { .Ok } else { .Neutral } } else { aw_flow_tone(flow.stages[b.stage].status) }
+            v.col("n${i}", ui.Box { w: .Fixed { pt: shape.w }, h: .Fixed { pt: shape.h }, pad: ui.Insets { left: b.at.x, top: b.at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.col("box", ui.Box {
+                    w: .Fixed { pt: b.at.w }, h: .Fixed { pt: b.at.h }, align: .Center, justify: .Center, gap: 2.0,
+                    style: v.style(ui.Style {
+                        bg: .Some(if tone == .Neutral { card_fill(pal) } else { aw_tone_wash(pal, tone) }),
+                        corners: .Squircle, radius: if end { b.at.h / 2.0 } else { 8.0 },
+                        border: .Some(if tone == .Neutral { rim_color(pal, 0.12, 0.26) } else { aw_tone_ink(pal, tone).with_alpha(0.55) }), border_w: 1.0,
+                    }),
+                }) { mut v =>
+                    for l in 0..b.name.len() { v.text("l${l}", b.name[l], ch_text_style(mut v, ch_ink(pal), AW_FLOW_NAME_PT, ui.FACE_MEDIUM)) }
+                    if !end { v.text("status", status, ch_text_style(mut v, if tone == .Neutral { ch_muted(pal) } else { aw_tone_ink(pal, tone) }, AW_FLOW_WORD_PT, ui.FACE_REGULAR)) }
+                }
+            }
+        }
+    }
+}
+
+/// The pipeline of the current Run with every route its plan allows. False when there is none or no room for it; then
+/// the stages are listed one after another instead.
+priv fn aw_ev_flow(mut v: ui.View<BtMsg>, pal: ChPalette, history: AwSource<AwHistory>, width: f32) -> bool {
+    let flow: AwFlow = match history.result {
+        .Ok(h) => match h.flow {
+            .Some(f) => f.clone(),
+            .None => return false,
+        },
+        .Err(_) => return false,
+    }
+    let shape: AwFlowShape = match aw_flow_layout(flow, width - 24.0) {
+        .Some(s) => s,
+        .None => return false,
+    }
+    v.col("flow_card", aw_ev_card(mut v, pal)) { mut v =>
+        aw_section(mut v, pal, "head", "Pipeline of the current Run", "agent-loop")
+        v.row("center", ui.Box { w: .Fill, justify: .Center }) { mut v => aw_draw_flow(mut v, pal, flow, shape) }
+        v.text("legend", "A solid line was taken, a dashed one is possible.", aw_para(mut v, ch_muted(pal), 10.5, ui.FACE_REGULAR))
+    }
+    true
+}
+
+// --- the history -------------------------------------------------------------------------------------------------
+
+/// A UTC time in its short form. Any other text stays as its owner wrote it.
+priv fn aw_event_time(at: Option<str>) -> str {
+    let .Some(text) = at else { return "time not recorded" }
+    let clean: str = aw_line(text)
+    let zone: str = if clean.len() > 19u64 && clean.is_ascii() && clean.byte(10u64) == 'T' { clean[19u64..clean.len()] } else { "" }
+    if zone != "+00:00" && zone != "Z" { return clean }
+    "${clean[0u64..10u64]} ${clean[11u64..19u64]} UTC"
+}
+
+priv fn aw_event_tone(kind: str) -> AwTone {
+    if kind.starts_with("stage_") { return aw_tone(kind[6u64..kind.len()]) }
+    if kind.starts_with("verification_") { return aw_tone(kind[13u64..kind.len()]) }
+    match kind {
+        "contract_approved" | "attention_resolved" | "review_acknowledged" => .Ok,
+        "attention_required" | "contract_change_requested" => .Attention,
+        "contract_rejected" | "contract_retired" | "run_retired" => .Blocked,
+        _ => .Neutral,
+    }
+}
+
+priv fn aw_ev_history(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, source: AwSource<AwHistory>, width: f32) {
+    let h: AwHistory = match source.result {
+        .Ok(h) => h.clone(),
+        .Err(f) => {
+            aw_failure_block(mut v, pal, "history_failed", AW_SRC_HISTORY, source.exit, source.stderr, f)
+            return
+        },
+    }
+    v.col("history", aw_ev_card(mut v, pal)) { mut v =>
+        aw_section(mut v, pal, "head", "History", "newest first")
+        if !h.unreadable.is_empty() {
+            v.text("gap", "agent-loop could not read a part of it: ${aw_line(std.text.join(h.unreadable, ", "))}. This list is not complete.", aw_para(mut v, aw_tone_ink(pal, .Blocked), 11.5, ui.FACE_REGULAR))
+        }
+        if h.events.is_empty() { v.text("none", "agent-loop reported no event.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)) }
+        let shown: u64 = if m.loop_history_all { h.events.len() } else { std.num.min(h.events.len(), AW_HISTORY_SHORT) }
+        let wide: bool = width >= 520.0
+        for i in 0..shown {
+            let e = h.events[i]
+            v.row("e${i}", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                v.col("dot", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    ch_dot(mut v, "d", 7.0, aw_tone_ink(pal, aw_event_tone(e.kind)))
+                    v.decorative()
+                }
+                let when: str = aw_event_time(e.at)
+                if wide { v.text_box("when", when, .Fixed { pt: 158.0 }, .Hug, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
+                v.col("what", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    v.text("title", aw_line(e.title), aw_para(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
+                    let facts: Vec<str> = []
+                    if !wide { facts.push(when) }
+                    if !e.by.is_empty() { facts.push("by ${aw_line(e.by)}") }
+                    if e.revision is .Some(rev) { facts.push("Contract revision ${rev}") }
+                    facts.push(aw_line(e.owner))
+                    v.text("facts", std.text.join(facts, " · "), aw_para(mut v, ch_muted(pal), 10.5, ui.FACE_REGULAR))
+                    if !e.detail.is_empty() { v.text("detail", ch_truncate_utf8(aw_line(e.detail), 400u64), aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR)) }
+                }
+            }
+        }
+        if h.events.len() > AW_HISTORY_SHORT {
+            v.row("more", ui.Box { w: .Hug }) { mut v =>
+                if m.loop_history_all {
+                    draw_small_button(mut v, pal, "Show fewer", "Show only the newest events", .AwHistoryAll(false))
+                } else {
+                    draw_small_button(mut v, pal, "Show all ${h.events.len()}", "Show every event of this task", .AwHistoryAll(true))
+                }
+            }
+        }
+    }
+}

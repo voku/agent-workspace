@@ -55,8 +55,11 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
 - **Workflow:** the tasks in the owner's groups, in the order Agent Loop declares them (needs you, agent can
   continue, blocked, completed, unknown), each with its card's title, lane, revision and next action. A group
   without a task is left out. A group the app does not know is listed after these under the owner's name.
-- **Evidence:** one task in depth: its Contract, the pipeline stages with their outcomes, validation results,
-  review findings, changed files, learning, recall and sessions. The files of the accepted change open in
+- **Evidence:** one task in depth: its Contract, the pipeline, validation results, review findings, changed files,
+  learning, recall, sessions and history. The pipeline of the current Run is drawn as a graph: a solid line is a
+  route the Run took, with how often, and a dashed one is possible. In a narrow window the stages are listed
+  instead. The history lists what Agent Loop, the board and Agent Learning recorded about the task, the newest
+  first, over all Contract revisions; it says when a part could not be read or a time was not recorded. The files of the accepted change open in
   the Changes panel. When the task waits for a decision, it is on top and can be answered there (below). A
   task with an open Run has **Pause** and **Abandon** (below).
 - **Overview:** a toggleable left panel. It lists, from the same three JSON documents, tasks in
@@ -133,6 +136,7 @@ The Evidence view adds, for the selected task only:
 
     agent-loop workflow status <task> --details --format=json
     agent-loop workflow report <task> --format json
+    agent-loop workflow history <task> --format json
     git diff <base commit> <accepted tree>          # only when the report names an accepted state
     git config --get user.name                      # the name offered in a sheet; also read with the board
 
@@ -402,8 +406,9 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_model.blood` | The data the views show: snapshot, sources, failures |
 | `loop_decode.blood` | Strict decoding of the three JSON documents (schema version and shape) |
 | `loop_fetch.blood` | Project discovery, the three read commands, the snapshot JSON |
-| `loop_task.blood` | One task: its two reads, the diff, and the fixed commands for answers |
+| `loop_task.blood` | One task: its three reads, the diff, and the fixed commands for answers |
 | `loop_evidence.blood` | Drawing of the Evidence view and the answer sheet |
+| `loop_history.blood` | The history of a task: decoding, where the shapes of the graph stand, drawing |
 | `loop_trust.blood` | Which project roots may run their own `vendor/bin/agent-loop` |
 | `loop_view.blood` | Drawing of the Board and Workflow views |
 | `loop_filter.blood` | Search and quick filters of the Board and Workflow views |
@@ -434,8 +439,8 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 - Quitting ends an `agent-loop` command that is still running, together with its process group. An
   answer that is being recorded is not interrupted: the app waits for it.
 - `--ws` sessions and `--cmd` with `--screenshot` use bterm's single-pane runner and have no views.
-- Supported owner output: board summary and card list with `schemaVersion` 1, workflow status with
-  `schema_version` "1.0" and workflow report with `schema_version` "2.0". Anything else is shown as an unsupported-schema error.
+- Supported owner output: board summary and card list with `schemaVersion` 1, workflow status and
+  workflow history with `schema_version` "1.0" and workflow report with `schema_version` "2.0". Anything else is shown as an unsupported-schema error.
 
 ## Portable runtime proof (Linux x86_64)
 

@@ -571,6 +571,25 @@ ac23_archive() {
   jq -e '.state == "retired"' "$OUT/json/ac23-owner-status.json"
 }
 
+# The history and the graph of a task with an open Run, as the app reads them, line by line against the owner's JSON.
+ac24_history() {
+  local dir="$WORK/history" read="$OUT/json/ac24-app.txt"
+  cp -a "$P" "$dir"
+  (cd "$dir" && "$AL" enter DEMO-3 --format=json) | jq -e '.run_id != null' || return 1
+  (cd "$dir" && "$AL" workflow history DEMO-3 --format json) > "$OUT/json/ac24-owner-history.json" || return 1
+  jq -e '.unreadable == [] and ([.events[].kind] | contains(["card_created", "contract_planned", "contract_approved", "run_started"]))' "$OUT/json/ac24-owner-history.json" || return 1
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_PROJECT="$dir" AW_OWNER_OUT="$read" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner history") 2>&1 \
+    | tee "$OUT/logs/blood-owner-history.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-history.txt" || return 1
+  jq -r '(.events[] | "event|\(.at // "-")|\(.owner)|\(.kind)|\(.title)|\(.by // "")|\(.detail // "")|\(.revision // "-")"),
+    (.flow.stages[] | "stage|\(.id)|\(.status)|\(.review_round)"),
+    (.flow as $f | range($f.routes | length) as $i | $f.routes[$i]
+      | "route|\(.from)|\(.to // "-")|\(.outcome)|\(.human_only)|\([$f.transitions[].routes[] | select(. == $i)] | length)")' \
+    "$OUT/json/ac24-owner-history.json" > "$OUT/json/ac24-owner.txt" || return 1
+  diff "$OUT/json/ac24-owner.txt" "$read" || return 1
+  shot "$dir" "$WORK/real.toml" evidence "$OUT/screenshots/ac24-evidence.png" DEMO-3 && is_png "$OUT/screenshots/ac24-evidence.png"
+}
+
 # A project with a second board: each is shown as the owner prints it, and a board that does not exist is an error.
 ac22_boards() {
   local dir="$WORK/boards" config=.agent-loop/todo/kanban.config.json
@@ -595,17 +614,25 @@ if command -v blood > /dev/null; then
   check AC-19 "a card created in the app is on the board, and only a move of its shown revision counts" ac19_cards
   check AC-21 "a card edited in the app is changed on the board, and a task is paused, continued and abandoned" ac21_work
   check AC-23 "a card archived in the app is in the archive and ends its Run, and only the shown revision can be archived or restored" ac23_archive
+  # Until 0.26 agent-loop prints the Contract revisions alone, without a schema version, and the app says that it is too old.
+  if (cd "$P" && "$AL" workflow history DEMO-3 --format json) | jq -e '.schema_version == "1.0"' > /dev/null; then
+    check AC-24 "the history and the graph of a task are read as the owner prints them" ac24_history
+  else
+    skip AC-24 "the installed agent-loop does not print the history of a task"
+  fi
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"
   fail AC-19 "blood is not on PATH, so the card commands were not run"
   fail AC-21 "blood is not on PATH, so the card and task commands were not run"
   fail AC-23 "blood is not on PATH, so the archive commands were not run"
+  fail AC-24 "blood is not on PATH, so the history was not read"
 else
   skip AC-18 "blood is not on PATH"
   skip AC-19 "blood is not on PATH"
   skip AC-21 "blood is not on PATH"
   skip AC-23 "blood is not on PATH"
+  skip AC-24 "blood is not on PATH"
 fi
 
 # ---- AC-01 and AC-03: the build and the whole test suite, which run before this script -------------------------

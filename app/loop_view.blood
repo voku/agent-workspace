@@ -159,6 +159,7 @@ priv fn aw_apply_msg(mut m: BtWinModel, msg: BtMsg) {
             if found is .Some(a) { m.loop_selected = .Some(a.card.id) }
         },
         .AwCloseDetail => m.loop_selected = .None,
+        .AwHistoryAll(on) => m.loop_history_all = on,
         .AwRefresh => m.loop_refresh_requested = true,
         .AwTrustVendored => m.loop_trust_requested = true,
         .AwAnswerField(at) => {

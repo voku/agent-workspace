@@ -1,6 +1,6 @@
 namespace agent_workspace
 
-// One task in depth: its evidence report and its pending decision, each from one owner read command, and the
+// One task in depth: its evidence report, its history and its pending decision, each from one owner read command, and the
 // answers a human can give to that decision from the app. The card commands use the same sheet.
 //
 // An answer is one of the fixed owner commands in `aw_answer_args`. It is built from the owner's structured
@@ -90,6 +90,7 @@ priv struct AwTaskData {
     task_id: str,
     status: AwSource<AwTaskStatus>,
     report: AwSource<AwTaskReport>,
+    history: AwSource<AwHistory>,
     /// The accepted change as `git diff` prints it, or why it cannot be shown. `.None` without an accepted state.
     diff: Option<Result<Vec<AwChgFile>, str>>,
     /// `git config user.name` of the project, offered as the name to record. Empty when git has none.
@@ -906,8 +907,8 @@ priv fn awd_task_status_body(root: std.json.DocNode) -> AwTaskStatus fails { AwS
     out
 }
 
-/// Parses owner stdout and checks its `schema_version` and `task_id`.
-priv fn awd_task_doc(source: str, stdout: str, schema: str, task_id: str) -> Result<std.json.Doc, AwFailure> {
+/// Parses owner stdout and checks its `schema_version` and the task it is about.
+priv fn awd_task_doc(source: str, stdout: str, schema: str, task_id: str, named_in: str = "task_id") -> Result<std.json.Doc, AwFailure> {
     let doc: std.json.Doc = match awd_parse(source, stdout) {
         .Ok(d) => d,
         .Err(f) => return .Err(f),
@@ -923,7 +924,7 @@ priv fn awd_task_doc(source: str, stdout: str, schema: str, task_id: str) -> Res
     if version != schema {
         return .Err(aw_failure(.UnsupportedSchema, "${source} reports schema_version ${version}; this app reads schema_version \"${schema}\"."))
     }
-    let named: str = match root.get("task_id") {
+    let named: str = match root.get(named_in) {
         .Some(v) => v.as_str() ?? awd_raw(v),
         .None => "none",
     }
@@ -981,7 +982,7 @@ priv fn aw_fetch_diff(project_root: str, base: str, tree: str, timeout_ms: u64) 
     }
 }
 
-/// Reads one task with the owner's two commands, its accepted change and git's `user.name` when there is something to answer.
+/// Reads one task with the owner's three commands, its accepted change and git's `user.name` when there is something to answer.
 priv fn aw_fetch_task(project_root: str, executable: str, task_id: str, timeout_ms: u64) -> AwTaskData needs { std.sys.Process } {
     let status: AwSource<AwTaskStatus> = match aw_run_read(executable, project_root, aw_task_args(task_id), timeout_ms) {
         .Ok(obs) => aw_said_on_stderr<AwTaskStatus>(obs, aw_decode_task_status(obs.stdout, task_id)),
@@ -1004,7 +1005,7 @@ priv fn aw_fetch_task(project_root: str, executable: str, task_id: str, timeout_
         },
         .Err(_) => .None,
     }
-    AwTaskData { task_id: task_id.clone(), status, report, diff, git_user }
+    AwTaskData { task_id: task_id.clone(), status, report, history: aw_fetch_history(project_root, executable, task_id, timeout_ms), diff, git_user }
 }
 
 priv fn aw_first_line(text: str) -> str {

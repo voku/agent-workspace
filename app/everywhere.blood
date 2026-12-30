@@ -79,7 +79,9 @@ priv fn aw_shift_twice(mut taps: AwTaps, ev: ui.engine.HostEvent, platform: ui.t
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
         || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_SCROLL
     {
-        taps = AwTaps { tail: taps.tail || other || mods.shift }
+        // The other kinds have the length of a text there, or repeat what a key said.
+        let held: bool = (ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_SCROLL) && (other || mods.shift)
+        taps = AwTaps { tail: taps.tail || held }
         return false
     }
     // What was pressed in another window does not count.
@@ -116,12 +118,14 @@ priv fn aw_names_query(typed: str) -> str {
     let (text, _): (str, u64) = aw_any_line(typed)
     let out: str = text.replace(" ", "")
     if out.char_count() < AW_ANY_LEAST || out.starts_with("-") { return "" }
+    let any: bool = false
     for i in 0..out.len() {
         let b: u8 = out.byte(i)
         let word: bool = std.text.is_ascii_alnum(b) || b >= 128u8 || b == '_' || b == '\\' || b == ':' || b == '$' || b == '-' || b == '>' || b == '(' || b == ')'
         if !word { return "" }
+        any = any || std.text.is_ascii_alnum(b) || b >= 128u8 || b == '_'
     }
-    out
+    if any { out } else { "" }
 }
 
 priv fn aw_names_args(query: str) -> Vec<str> { ["map", "symbols", query.clone(), "--limit=${AW_ANY_MANY}", "--format=json"] }
@@ -173,6 +177,7 @@ priv fn aw_names_reason(reason: str, omitted: u64) -> str {
         "" => if omitted == 0u64 { "" } else { "More names fit. Type more to narrow it down." },
         "no_map" => "No class names yet: `agent-loop map build` makes the map.",
         "map_of_other_builder" => "Names may be missing: `agent-loop map refresh` renews the map.",
+        "too_many_files" => "Many names have changed since the map was made: `agent-loop map refresh` renews it.",
         "structural_only_map" => "The map has no properties and constants.",
         _ => aw_line(reason),
     }
@@ -254,6 +259,7 @@ priv fn aw_any_name_hit(n: AwNamed, root: str) -> AwAnyHit {
         "method" => ("m", "${n.name}()"),
         "property" => ("p", "$$${n.name}"),
         "class_constant" => ("c", n.name.clone()),
+        "enum_case" => ("e", n.name.clone()),
         _ => ("?", n.name.clone()),
     }
     AwAnyHit { group: "Classes and names", title, note: n.owner.clone(), side: "${n.path}:${n.line}", sign, to: .Place(AwPlace { root: root.clone(), path: n.path.clone(), line: n.line }) }
@@ -420,12 +426,19 @@ priv fn aw_any_need(mut m: BtWinModel) {
 
 /// Takes an answer, if it is for the text as it is now.
 priv fn aw_any_take(mut m: BtWinModel, move names: AwNames) {
+    // Also an answer nobody wants any more ends its request, so the same text can be asked for again.
+    if names.query == m.any.asked && names.root == m.any.asked_root { m.any.asked = "" }
     if !(m.overlay is BtOverlay.Everywhere) || names.query != aw_names_query(m.any.field.value) || names.root != aw_any_root(m) { return }
     m.any.names = .Some(move names)
-    m.any.asked = ""
     aw_any_offer(mut m)
-    if m.any.go && !m.any.hits.is_empty() { m.pending_msgs.push(BtMsg.AnyPick(AwHitAt { gen: m.any.gen, hit: m.any.at })) }
+}
+
+/// Does what Enter was pressed for, once the names are there. Only after everything that arrived together was taken: a
+/// list that changes again would be another list.
+priv fn aw_any_arrive(mut m: BtWinModel) {
+    if !m.any.go || aw_any_waits(m) { return }
     m.any.go = false
+    if !m.any.hits.is_empty() { m.pending_msgs.push(BtMsg.AnyPick(AwHitAt { gen: m.any.gen, hit: m.any.at })) }
 }
 
 /// Something the list is made of was read again.

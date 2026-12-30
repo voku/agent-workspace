@@ -182,6 +182,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
     for i in 0..done.len() {
         if bt_find_win_idx(app.wins.view_of(), done[i].win_id) is .Some(wi) { aw_code_take(mut app.wins[wi].model, done[i].clone()) }
     }
+    for wi in 0..app.wins.len() { aw_any_arrive(mut app.wins[wi].model) }
     for wi in 0..app.wins.len() {
         if app.wins[wi].model.code.finder.ask { aw_ask_search(mut app, wi) }
         if app.wins[wi].model.any.ask { aw_ask_names(mut app, wi) }
@@ -209,6 +210,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
                 if asked[i].names.is_empty() { continue }
                 if bt_find_win_idx(app.wins.view_of(), asked[i].win_id) is .Some(wi) {
                     aw_any_take(mut app.wins[wi].model, AwNames { root: asked[i].root.clone(), query: asked[i].names.clone(), list: [], note: "Class names cannot be read in this run." })
+                    aw_any_arrive(mut app.wins[wi].model)
                 }
             }
             for wi in 0..app.wins.len() { app.wins[wi].model.code.loading = false }

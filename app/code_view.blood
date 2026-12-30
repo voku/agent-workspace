@@ -187,7 +187,7 @@ priv fn aw_code_place(mut m: BtWinModel, to: AwPlace) -> bool {
         m.code.links = .None
         m.code.places = .None
         m.code.found = []
-        let seen: Vec<AwPlace> = [AwPlace { root: to.root.clone(), path: to.path.clone(), line: 0u64 }]
+        let seen: Vec<AwPlace> = if to.path.is_empty() { [] } else { [AwPlace { root: to.root.clone(), path: to.path.clone(), line: 0u64 }] }
         for i in 0..m.code.seen.len() {
             if (m.code.seen[i].path != to.path || m.code.seen[i].root != to.root) && seen.len() < AW_CODE_SEEN { seen.push(m.code.seen[i].clone()) }
         }

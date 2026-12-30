@@ -73,6 +73,9 @@ test "everywhere: only two short presses of Shift alone open it" {
     // A held key repeats without a modifier: the next two presses count.
     let _ = aw_shift_twice(mut taps, evt_ev(ui.engine.EV_KEY, ui.engine.MOD_REPEAT, 97i32, 1100u64), .Other)
     assert taps == AwTaps {}
+    // An input method says how long its text is where a key says what is held.
+    let _ = aw_shift_twice(mut taps, evt_ev(ui.engine.EV_PREEDIT, 1u32, 0i32, 1200u64), .Other)
+    assert taps == AwTaps {}
     // Another window was in front between the presses. X11 lets go of the modifiers when the focus leaves.
     let last: bool = false
     for (kind, mods, ms) in [(ui.engine.EV_MODS, 2u32, 2000u64), (ui.engine.EV_MODS, 0u32, 2100u64), (ui.engine.EV_BLUR, 0u32, 2100u64), (ui.engine.EV_FOCUS, 0u32, 2200u64), (ui.engine.EV_MODS, 2u32, 2200u64), (ui.engine.EV_MODS, 0u32, 2300u64)] {
@@ -88,6 +91,7 @@ test "everywhere: the owner is asked for names only, and its answer is checked" 
     let .Ok((names, reason, omitted)) = aw_decode_names(EVT_NAMES, "foo") else { assert false; return }
     assert names.len() == 3u64 && names[0].owner == "App\\Shop" && names[1].owner == "App\\Shop\\Foo" && names[1].line == 9u64
     assert omitted == 2u64 && aw_names_reason(reason, omitted).contains("map refresh") && aw_names_reason("something new", 0u64) == "something new"
+    assert aw_names_query("::").is_empty() && aw_names_reason("too_many_files", 9u64).contains("map refresh")
     assert aw_names_reason("", 2u64).starts_with("More names fit") && aw_names_reason("", 0u64).is_empty()
     for (bad, query) in [(EVT_NAMES, "other"), (EVT_NAMES.replace("1.0", "2.0"), "foo"), (EVT_NAMES.replace("symbol_matches", "x"), "foo"), (EVT_NAMES.replace("\"line\":9", "\"line\":\"9\""), "foo"), ("[]", "foo"), ("oops", "foo")] {
         assert aw_decode_names(bad, query) is .Err(_)
@@ -224,6 +228,7 @@ test "everywhere: Shift twice opens it over any view, typing and Enter go there"
         aw_any_take(mut app.wins[0].model, AwNames { root: "/work/shop", query: "fo", list: [evt_named("wrong", 1u64)], note: "" })
         assert app.wins[0].model.pending_msgs.is_empty()
         aw_any_take(mut app.wins[0].model, AwNames { root: "/work/shop", query: "foo", list: [], note: "" })
+        aw_any_arrive(mut app.wins[0].model)
         bt_drain_win_msgs(mut app, 1u64, mux, 2300u64)
         assert (app.wins[0].model.overlay is BtOverlay.None) && (app.wins[0].model.view is AwView.Code) && app.wins[0].model.code.at.path == "src/Foo.php"
 
@@ -302,6 +307,7 @@ test "everywhere: Enter before the names are there runs no action that only stoo
         aw_any_changed(mut app.wins[0].model)
         assert bt_handle_host_event(mut app, 1u64, enter, "", mux, 3u64)
         aw_any_take(mut app.wins[0].model, AwNames { root: "/work/shop", query: "close", list: [evt_named("close", 7u64)], note: "" })
+        aw_any_arrive(mut app.wins[0].model)
         bt_drain_win_msgs(mut app, 1u64, mux, 4u64)
         assert app.wins[0].model.code.at == AwPlace { root: "/work/shop", path: "src/X.php", line: 7u64 }
         // A line the person moved to opens at once.
@@ -345,6 +351,35 @@ test "everywhere: the owner is asked once for a text, not after closing, and aga
         aw_ask_names(mut app, 0u64)
         assert app.aw.code.is_empty() && !app.wins[0].model.any.ask
     }
+}
+
+test "everywhere: an answer that came too late is asked for again, and Enter outlives the list of files" {
+    let m = evt_model()
+    m.code.books = []
+    // `foob` was asked for, and the text is `foo` again when its answer comes. Then the letter is typed once more.
+    m.any.asked_root = "/work/shop"
+    m.any.asked = "foob"
+    m.any.field.value = "foo"
+    aw_any_changed(mut m)
+    aw_any_take(mut m, AwNames { root: "/work/shop", query: "foob", list: [evt_named("late", 1u64)], note: "" })
+    assert m.any.names is .None
+    m.any.field.value = "foob"
+    aw_any_changed(mut m)
+    assert m.any.ask
+    m.any.field.value = "foo"
+    aw_any_changed(mut m)
+    // The names and the files come together: the names first, and then the list changes once more.
+    m.any.go = true
+    aw_any_take(mut m, AwNames { root: "/work/shop", query: "foo", list: [evt_named("foo", 1u64)], note: "" })
+    assert m.any.go && m.pending_msgs.is_empty()
+    m.code.books = cdt_model().code.books.clone()
+    aw_any_refresh(mut m)
+    aw_any_arrive(mut m)
+    assert !m.any.go && m.pending_msgs.len() == 1u64
+    if m.pending_msgs[0] is .AnyPick(at) { assert at.gen == m.any.gen && at.hit == 0u64 } else { assert false }
+    // A checkout without a file is no recent file.
+    assert aw_code_goto(mut m, AwPlace { root: "/work/shop", path: "", line: 0u64 })
+    for i in 0..m.code.seen.len() { assert !m.code.seen[i].path.is_empty() }
 }
 
 test "everywhere: a chosen name stays chosen, and a press on a line is no click on a newer list" {

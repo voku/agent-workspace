@@ -1166,8 +1166,14 @@ priv fn aw_handle_view_event(
     if app.wins[wi].model.view is AwView.Code {
         if app.wins[wi].model.code.typing {
             if !typed.is_empty() { aw_code_type(mut app.wins[wi].model, typed) }
+        } else if typed == "?" {
+            aw_handle_code_msg(mut app, win_id, .CodeKeys, mux, now_ns)
         } else if typed == "/" && !app.wins[wi].model.code.at.path.is_empty() {
             aw_code_focus(mut app.wins[wi].model, .Text)
+        } else if !typed.is_empty() && typed != " " && aw_code_pane(app.wins[wi].model) == .Tree {
+            // Typing in the tree looks for a file.
+            aw_code_focus(mut app.wins[wi].model, .Files)
+            aw_code_type(mut app.wins[wi].model, typed)
         }
     } else if app.wins[wi].model.loop_filter.typing {
         if !typed.is_empty() { aw_filter_type(mut app.wins[wi].model, typed) }

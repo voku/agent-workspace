@@ -7,8 +7,7 @@ namespace agent_workspace
 priv const AW_CODE_HEAD_H: f32 = 40.0
 priv const AW_CODE_BAR_H: f32 = 36.0
 priv const AW_CODE_STATUS_H: f32 = 26.0
-priv const AW_CODE_OUTLINE_W: f32 = 216.0
-/// Narrower than this the declarations are left out.
+/// Narrower than this the left column is left out.
 priv const AW_CODE_OUTLINE_MIN: f32 = 720.0
 priv const AW_CODE_PLACE_H: f32 = 40.0
 /// Files offered while a name is typed, and matches kept in one file.
@@ -59,6 +58,15 @@ priv struct AwCodeView {
     /// The files of the project, and of the checkout of the shown file when that is another one.
     priv books: Vec<AwBook> = [],
     priv gen: u64 = 0u64,
+    /// The left column and the keys (`code_tree.blood`).
+    priv pane: AwCodePane = .Code,
+    priv tree: AwTree = AwTree {},
+    priv outline: AwRail = AwRail {},
+    priv list: AwRail = AwRail {},
+    /// The name the keys have chosen: its row and first byte.
+    priv name: Option<(u64, u64)> = .None,
+    /// The shortcuts are shown in place of the code.
+    priv help: bool = false,
 }
 
 // --- layout ------------------------------------------------------------------------------------------------------
@@ -66,17 +74,6 @@ priv struct AwCodeView {
 priv fn aw_code_width(m: BtWinModel) -> f32 {
     let w: f32 = if std.f32.is_finite(m.win_w) && m.win_w > 0.0 { m.win_w } else { 0.0 }
     std.f32.max(0.0, w - aw_overview_dock_inset(m) - aw_chg_dock_inset(m))
-}
-
-priv fn aw_code_outline_w(m: BtWinModel) -> f32 {
-    let has: bool = match m.code.links {
-        .Some((digest, source)) => match source.result {
-            .Ok(l) => aw_code_digest(m) == .Some(digest) && !l.decls.is_empty(),
-            .Err(_) => false,
-        },
-        .None => false,
-    }
-    if has && aw_code_width(m) >= AW_CODE_OUTLINE_MIN { AW_CODE_OUTLINE_W } else { 0.0 }
 }
 
 priv fn aw_code_places_h(m: BtWinModel) -> f32 {
@@ -115,7 +112,7 @@ priv fn aw_code_clamp(mut m: BtWinModel) {
 
 /// How many columns of text fit beside the line numbers.
 priv fn aw_code_cols(m: BtWinModel) -> f32 {
-    std.f32.max(1.0, (aw_code_width(m) - aw_code_outline_w(m) - 30.0) / (AW_CHG_FONT_PT * 0.6) - aw_code_digits(aw_code_rows_len(m)) - 4.0)
+    std.f32.max(1.0, (aw_code_width(m) - aw_code_side_w(m) - 30.0) / (AW_CHG_FONT_PT * 0.6) - aw_code_digits(aw_code_rows_len(m)) - 4.0)
 }
 
 // --- state -------------------------------------------------------------------------------------------------------
@@ -144,7 +141,9 @@ priv fn aw_code_show_line(mut m: BtWinModel, line: u64) {
     let row: f32 = if line > 0u64 { (line - 1u64).to_f32() } else { 0.0 }
     m.code.top = std.f32.floor((row * AW_CHG_ROW_H - aw_code_body_h(m) / 3.0) / AW_CHG_ROW_H) * AW_CHG_ROW_H
     m.code.left = 0.0
+    m.code.name = .None
     aw_code_clamp(mut m)
+    aw_outline_follow(mut m)
     m.dirty = true
 }
 
@@ -173,6 +172,9 @@ priv fn aw_code_place(mut m: BtWinModel, to: AwPlace) -> bool {
     let same: bool = m.code.at.root == to.root && m.code.at.path == to.path
     m.code.at = to.clone()
     m.code.typing = false
+    m.code.help = false
+    m.code.pane = .Code
+    m.code.name = .None
     m.code.files.value = ""
     m.code.files.caret = 0u64
     m.dirty = true
@@ -186,6 +188,7 @@ priv fn aw_code_place(mut m: BtWinModel, to: AwPlace) -> bool {
             if (m.code.seen[i].path != to.path || m.code.seen[i].root != to.root) && seen.len() < AW_CODE_SEEN { seen.push(m.code.seen[i].clone()) }
         }
         m.code.seen = move seen
+        aw_tree_reveal(mut m)
     }
     aw_code_settle(mut m)
     !same
@@ -218,12 +221,18 @@ priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone) {
         if first { aw_code_settle(mut m) } else { aw_code_clamp(mut m) }
         // The list below may name lines of the text before.
         if !first { m.code.places = .None }
+        m.code.name = .None
         aw_code_search(mut m)
     }
     // Two workers read. A late answer for a text that is not shown any more must not replace the one that fits.
     if move done.links is .Some(links) {
         let (digest, _) = links
-        if aw_code_digest(m) == .Some(digest) { m.code.links = .Some(move links) }
+        if aw_code_digest(m) == .Some(digest) {
+            m.code.links = .Some(move links)
+            aw_code_clamp(mut m)
+            aw_outline_follow(mut m)
+            m.code.tree.rail = aw_rail_to(m.code.tree.rail, m.code.tree.rail.at, m.code.tree.rows.len(), AW_SIDE_ROW_H, aw_tree_h(m))
+        }
     }
     m.dirty = true
 }
@@ -237,6 +246,8 @@ priv fn aw_code_take_book(mut m: BtWinModel, move book: AwBook) {
         .Some(i) => m.code.books[i] = move book,
         .None => m.code.books.push(move book),
     }
+    aw_tree_build(mut m)
+    if at is .None { aw_tree_reveal(mut m) }
     aw_code_offer(mut m)
     m.dirty = true
 }
@@ -308,16 +319,20 @@ priv fn aw_code_step(mut m: BtWinModel, by: i64) {
     if by > 0i64 { m.code.found_at = (m.code.found_at + 1u64) % n }
     if by < 0i64 { m.code.found_at = (m.code.found_at + n - 1u64) % n }
     let (row, from, to) = m.code.found[m.code.found_at]
-    let (starts, ends): (f32, f32) = match m.code.file {
-        .Some(f) => (aw_cells(f.rows[row].text, 0u64, from), aw_cells(f.rows[row].text, 0u64, to)),
-        .None => return,
-    }
     let y: f32 = row.to_f32() * AW_CHG_ROW_H
     if y < m.code.top + AW_CHG_ROW_H || y > m.code.top + aw_code_body_h(m) - 3.0 * AW_CHG_ROW_H {
         aw_code_show_line(mut m, row + 1u64)
     }
     m.code.at.line = row + 1u64
-    // From the start of the line when the match fits there, else with some text before it.
+    aw_code_reveal_cells(mut m, row, from, to)
+}
+
+/// Scrolls sideways to bytes of a row: to the start of the line when they fit there, else with some text before them.
+priv fn aw_code_reveal_cells(mut m: BtWinModel, row: u64, from: u64, to: u64) {
+    let (starts, ends): (f32, f32) = match m.code.file {
+        .Some(f) => if row < f.rows.len() { (aw_cells(f.rows[row].text, 0u64, from), aw_cells(f.rows[row].text, 0u64, to)) } else { return },
+        .None => return,
+    }
     let cols: f32 = aw_code_cols(m)
     m.code.left = if ends <= cols { 0.0 } else { std.f32.floor(std.f32.max(0.0, starts - cols / 3.0)) }
     aw_code_clamp(mut m)
@@ -393,30 +408,6 @@ priv fn aw_code_field_key(mut m: BtWinModel, key: i32, far: bool, back: bool) ->
     .None
 }
 
-/// A key that moves through the file while no field has the caret. False when it is not one.
-priv fn aw_code_move_key(mut m: BtWinModel, key: i32) -> bool {
-    let page: f32 = std.f32.max(AW_CHG_ROW_H, aw_code_body_h(m) - 2.0 * AW_CHG_ROW_H)
-    if key == ui.engine.HOST_KEY_UP {
-        m.code.top -= 3.0 * AW_CHG_ROW_H
-    } else if key == ui.engine.HOST_KEY_DOWN {
-        m.code.top += 3.0 * AW_CHG_ROW_H
-    } else if key == ui.engine.HOST_KEY_PAGE_UP {
-        m.code.top -= page
-    } else if key == ui.engine.HOST_KEY_PAGE_DOWN {
-        m.code.top += page
-    } else if key == ui.engine.HOST_KEY_HOME {
-        m.code.top = 0.0
-        m.code.left = 0.0
-    } else if key == ui.engine.HOST_KEY_END {
-        m.code.top = aw_code_rows_len(m).to_f32() * AW_CHG_ROW_H
-    } else {
-        return false
-    }
-    aw_code_clamp(mut m)
-    m.dirty = true
-    true
-}
-
 priv fn aw_kind_word(kind: str) -> str { kind.replace("_", " ") }
 
 /// What a click on a name does: the place to go to, or a list to choose from when the owner is not sure.
@@ -429,13 +420,11 @@ priv fn aw_code_follow(mut m: BtWinModel, ix: u64) -> Option<AwPlace> {
     if l.targets.len() == 1u64 && l.certain {
         return .Some(AwPlace { root: m.code.at.root.clone(), path: l.targets[0].path.clone(), line: l.targets[0].line })
     }
-    m.code.places = .Some(AwCodePlaces {
+    aw_code_list(mut m, AwCodePlaces {
         title: "${aw_line(l.text)}: ${if l.targets.len() == 1u64 { "one possible place" } else { "${l.targets.len()} possible places" }}",
         note: if l.certain { "" } else { "The map does not know the type here, so these were found by name only." },
         list: l.targets.clone(),
     })
-    aw_code_clamp(mut m)
-    m.dirty = true
     .None
 }
 
@@ -447,12 +436,11 @@ priv fn aw_code_show_uses(mut m: BtWinModel, ix: u64) {
     let n: u64 = d.uses.len() + d.uses_omitted
     let note: str = if d.uses_omitted > 0u64 { "The first ${d.uses.len()} of them." } else if n == 0u64 && !links.reason.is_empty() { aw_links_reason(links.reason) } else { "" }
     m.code.at.line = d.line
-    m.code.places = .Some(AwCodePlaces {
+    aw_code_list(mut m, AwCodePlaces {
         title: "${aw_line(d.name)}: ${if n == 0u64 { "the map knows no use of it" } else if n == 1u64 { "used in one place" } else { "used in ${n} places" }}",
         note, list: d.uses.clone(),
     })
-    aw_code_clamp(mut m)
-    m.dirty = true
+    aw_outline_follow(mut m)
 }
 
 /// Applies a message that only changes what is shown. False when it is not one.
@@ -466,10 +454,21 @@ priv fn aw_code_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
             m.code.left += dx / 7.0
             aw_code_clamp(mut m)
         },
-        .CodeLine(line) => m.code.at.line = line,
+        .CodeLine(line) => {
+            m.code.at.line = line
+            m.code.name = .None
+            m.code.pane = .Code
+            aw_outline_follow(mut m)
+        },
+        .CodeRail(pane, dy) => aw_rail_scroll(mut m, pane, dy),
+        .CodePane(pane) => aw_code_show_pane(mut m, pane),
+        .CodeKeys => {
+            m.code.help = !m.code.help
+        },
         .CodeUses(ix) => aw_code_show_uses(mut m, ix),
         .CodeClose => {
             m.code.places = .None
+            m.code.pane = .Code
             aw_code_clamp(mut m)
         },
         _ => return false,
@@ -587,14 +586,21 @@ priv fn aw_draw_code(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
     v.col("aw_code", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
         aw_draw_code_head(m, pal, width, mut v)
         aw_draw_code_bar(m, pal, width, mut v)
-        if (m.code.typing && (m.code.mode is .Files)) || m.code.at.path.is_empty() {
-            aw_draw_code_files(m, pal, width, mut v)
+        let side: f32 = aw_code_side_w(m)
+        let body: f32 = aw_side_h(m)
+        if aw_code_asking(m) {
+            v.row("ask", ui.Box { w: .Fill, h: .Fixed { pt: body } }) { mut v =>
+                if side > 0.0 { aw_draw_side(m, pal, body, mut v) }
+                if m.code.help { aw_draw_code_keys(m, pal, mut v) } else { aw_draw_code_files(m, pal, width - side, mut v) }
+            }
             return
         }
-        let outline: f32 = aw_code_outline_w(m)
-        let body: f32 = aw_code_body_h(m)
         v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: body } }) { mut v =>
-            if outline > 0.0 { aw_draw_outline(m, pal, outline, body, mut v) }
+            if side > 0.0 { aw_draw_side(m, pal, body, mut v) }
+            if m.code.help {
+                aw_draw_code_keys(m, pal, mut v)
+                return
+            }
             match m.code.file {
                 .Some(f) => {
                     if !f.problem.is_empty() {
@@ -602,13 +608,13 @@ priv fn aw_draw_code(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
                     } else if f.rows.is_empty() || (f.rows.len() == 1u64 && f.rows[0].text.is_empty()) {
                         aw_state(mut v, pal, "empty", "An empty file", "")
                     } else {
-                        aw_draw_code_rows(m, pal, f, width - outline, body, mut v)
+                        aw_draw_code_rows(m, pal, f, width - side, body, mut v)
                     }
                 },
                 .None => aw_state(mut v, pal, "reading", if m.loop_refresh_off { "Files cannot be read in this run" } else { "Reading the file…" }, ""),
             }
         }
-        if m.code.places is .Some(p) { aw_draw_places(p, pal, width, aw_code_places_h(m), mut v) }
+        if m.code.places is .Some(p) { aw_draw_places(m, p, pal, width, aw_code_places_h(m), mut v) }
         aw_draw_code_status(m, pal, width, mut v)
     }
 }
@@ -617,6 +623,7 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
     v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: AW_CODE_HEAD_H }, gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: AW_PAD + 2.0, bottom: 0.0 } }) { mut v =>
         let face: ui.Color = ch_bg(pal, 1.0)
         let off: ui.Color = ch_muted(pal).with_alpha(0.45)
+        ch_bar_button(mut v, "tree", pal, "sidebar.left", if aw_tree_on(m) { "Go to the files, or hide them" } else { "Show the files" }, .CodePane(.Tree), 26.0, 13.0, face, if m.code.tree.rows.is_empty() { off } else { ch_ink(pal) })
         ch_bar_button(mut v, "back", pal, "chevron.left", "Back to the place before", .CodeTurn(false), 26.0, 13.0, face, if m.code.back.is_empty() { off } else { ch_ink(pal) })
         ch_bar_button(mut v, "ahead", pal, "chevron.right", "Forward again", .CodeTurn(true), 26.0, 13.0, face, if m.code.ahead.is_empty() { off } else { ch_ink(pal) })
         if m.code.at.path.is_empty() {
@@ -639,6 +646,7 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
         let left: f32 = width - 300.0 - v.measure_text(name, ui.Font.sized(15.0, ui.FACE_SEMIBOLD))
         if !here.is_empty() && left > 50.0 { v.text("dir", aw_fit(mut v, here, 12.0, ui.FACE_REGULAR, left), ch_text_style(mut v, ch_muted(pal), 12.0, ui.FACE_REGULAR)) }
         v.space()
+        draw_small_button(mut v, pal, "Keys", "Show the shortcuts of this view", .CodeKeys)
         draw_small_button(mut v, pal, "Copy path", "Copy the path with the line", .CodeCopy)
         draw_small_button(mut v, pal, "Open in editor", "Open ${path} in the editor at this line", .CodeEdit)
     }
@@ -688,7 +696,7 @@ priv fn aw_draw_code_files(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.
         let book: Option<u64> = aw_book_at(m, root)
         if m.code.hits.is_empty() {
             let why: str = match book {
-                .Some(b) => if !m.code.books[b].error.is_empty() { "The files cannot be listed: ${m.code.books[b].error}" } else if m.code.files.value.trim().is_empty() { "No other file." } else { "No file matches." },
+                .Some(b) => if !m.code.books[b].error.is_empty() { "The files cannot be listed: ${m.code.books[b].error}" } else if m.code.files.value.trim().is_empty() { "No other file." } else if m.code.files.value.trim().starts_with(":") { "Type a line number and press Enter." } else { "No file matches." },
                 .None => if root.is_empty() { "No Agent Loop project here, so there are no files to list." } else if m.loop_refresh_off { "Files cannot be read in this run." } else { "Listing the files…" },
             }
             v.text("none", aw_line(why), aw_para(mut v, ch_quiet(pal), 12.5, ui.FACE_REGULAR))
@@ -703,59 +711,6 @@ priv fn aw_draw_code_files(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.
                 v.describe_label("Show ${aw_line(m.code.hits[i])}")
                 v.describe(ch_selection(on), "")
                 aw_draw_path(mut v, pal, m.code.hits[i], width - 60.0, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
-            }
-        }
-    }
-}
-
-/// A letter for the kind of a declaration.
-priv fn aw_kind_mark(kind: str) -> str {
-    match kind {
-        "class" => "C",
-        "interface" => "I",
-        "trait" => "T",
-        "enum" => "E",
-        "enum_case" => "e",
-        "method" => "m",
-        "function" => "f",
-        "property" => "p",
-        "class_constant" | "constant" => "c",
-        _ => "·",
-    }
-}
-
-priv fn aw_kind_ink(pal: ChPalette, kind: str) -> ui.Color {
-    match kind {
-        "class" | "interface" | "trait" | "enum" => aw_chg_ink(pal, .Type),
-        "method" | "function" => aw_chg_ink(pal, .Function),
-        "property" => aw_chg_ink(pal, .Variable),
-        _ => aw_chg_ink(pal, .Constant),
-    }
-}
-
-/// The declarations of the file, as the owner lists them. The one the current line is in is marked.
-priv fn aw_draw_outline(m: BtWinModel, pal: ChPalette, width: f32, height: f32, mut v: ui.View<BtMsg>) {
-    let .Some((_, source)) = m.code.links else { return }
-    let .Ok(links) = source.result else { return }
-    let at: Option<u64> = .None
-    for i in 0..links.decls.len() { if links.decls[i].line <= m.code.at.line { at = .Some(i) } }
-    v.scroll("outline", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: height }, gap: 0.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 6.0, bottom: AW_PAD } }) { mut v =>
-        v.describe_label("Declarations")
-        for i in 0..links.decls.len() {
-            let d = links.decls[i]
-            let on: bool = at == .Some(i)
-            let inset: f32 = if d.owner.is_empty() { 6.0 } else { 18.0 }
-            v.row_ix(i, ui.Box {
-                w: .Fill, h: .Fixed { pt: 22.0 }, gap: 6.0, align: .Center, pad: ui.Insets { left: inset, top: 0.0, right: 6.0, bottom: 0.0 },
-                style: v.style(ui.Style { corners: .Squircle, radius: 5.0, ..press_fills(pal, ch_bg(pal, 1.0), if on { .Selected } else { .Idle }) }),
-            }) { mut v =>
-                v.on_click(.CodeGo(d.line))
-                v.describe_label("${aw_kind_word(aw_line(d.kind))} ${aw_line(d.name)}, line ${d.line}")
-                v.describe(ch_selection(on), "")
-                v.text_box("k", aw_kind_mark(d.kind), .Fixed { pt: 9.0 }, .Hug, ch_text_style(mut v, aw_kind_ink(pal, d.kind), 11.0, ui.FACE_MONO))
-                let uses: u64 = d.uses.len() + d.uses_omitted
-                v.text_box("t", aw_fit(mut v, d.name, 11.5, ui.FACE_REGULAR, width - inset - (if uses > 0u64 { 62.0 } else { 40.0 })), .Fill, .Hug, ch_text_style(mut v, ch_ink(pal), 11.5, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
-                if uses > 0u64 { v.text("n", "${uses}", ch_text_style(mut v, ch_muted(pal), 10.5, ui.FACE_TABULAR_MONO)) }
             }
         }
     }
@@ -873,13 +828,14 @@ priv fn aw_draw_spots(mut v: ui.View<BtMsg>, pal: ChPalette, f: AwCodeFile, spot
             .Decl(ix) => (BtMsg.CodeUses(ix), "Show where ${f.rows[at].text[s.from..s.to]} is used"),
         }
         let ink: ui.Color = if s.what is .Link(_) { aw_link_ink(pal) } else { ch_quiet(pal) }
+        let chosen: bool = m.code.name == .Some((s.row, s.from))
         v.row("k${s.from}", ui.Box {
             w: .Fixed { pt: to - from }, h: .Fixed { pt: AW_CHG_ROW_H },
-            style: v.style(ui.Style { corners: .Squircle, radius: 3.0, hover_bg: .Some(ink.with_alpha(0.22)), pressed_bg: .Some(ink.with_alpha(0.34)) }),
+            style: v.style(ui.Style { bg: .Some(if chosen { ink.with_alpha(0.22) } else { ui.Color.clear() }), corners: .Squircle, radius: 3.0, hover_bg: .Some(ink.with_alpha(0.22)), pressed_bg: .Some(ink.with_alpha(0.34)) }),
         }) { mut v =>
             v.on_click(msg)
             v.describe_label(said)
-            if v.hovered() == v.scope_id() {
+            if chosen || v.hovered() == v.scope_id() {
                 let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, AW_CHG_ROW_H - 2.0, to - from, 1.0), fill: ink, radius: 0.0 })
             }
         }
@@ -887,7 +843,7 @@ priv fn aw_draw_spots(mut v: ui.View<BtMsg>, pal: ChPalette, f: AwCodeFile, spot
     }
 }
 
-priv fn aw_draw_places(p: AwCodePlaces, pal: ChPalette, width: f32, h: f32, mut v: ui.View<BtMsg>) {
+priv fn aw_draw_places(m: BtWinModel, p: AwCodePlaces, pal: ChPalette, width: f32, h: f32, mut v: ui.View<BtMsg>) {
     v.col("places", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(card_fill(pal)), clip_children: true }) }) { mut v =>
         ch_hairline_at(mut v, "line", pal)
         v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: 31.0 }, gap: 8.0, align: .Center, pad: ui.Insets { left: AW_PAD, top: 0.0, right: 10.0, bottom: 0.0 } }) { mut v =>
@@ -896,15 +852,18 @@ priv fn aw_draw_places(p: AwCodePlaces, pal: ChPalette, width: f32, h: f32, mut 
             v.space()
             ch_bar_button(mut v, "close", pal, "xmark", "Close this list", .CodeClose, 24.0, 12.0, card_fill(pal), ch_quiet(pal))
         }
-        v.scroll("list", ui.Box { w: .Fill, h: .Fill, gap: 0.0, pad: ui.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 6.0 } }) { mut v =>
-            if !p.note.is_empty() {
-                v.col("note", ui.Box { w: .Fill, pad: ui.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 6.0 } }) { mut v => v.text("t", aw_line(p.note), aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR)) }
-            }
-            for i in 0..p.list.len() {
+        if !p.note.is_empty() {
+            v.row("note", ui.Box { w: .Fill, h: .Fixed { pt: 24.0 }, pad: ui.Insets { left: 12.0, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v => v.text("t", aw_fit(mut v, p.note, 11.5, ui.FACE_REGULAR, width - 40.0), ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR)) }
+        }
+        let keys: bool = !m.code.typing && aw_code_pane(m) == .Places
+        let rows_h: f32 = aw_places_h(m)
+        v.col("list", ui.Box { w: .Fill, h: .Fixed { pt: rows_h }, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            let (first, end): (u64, u64) = aw_rail_range(m.code.list, p.list.len(), AW_CODE_PLACE_H, rows_h)
+            for i in first..end {
                 let u = p.list[i]
                 v.col_ix(i, ui.Box {
-                    w: .Fill, h: .Fixed { pt: AW_CODE_PLACE_H - 1.0 }, gap: 5.0, justify: .Center, pad: ui.Insets.xy(6.0, 0.0),
-                    style: v.style(ui.Style { corners: .Squircle, radius: 6.0, ..press_fills(pal, card_fill(pal), .Idle) }),
+                    w: .Fill, h: .Fixed { pt: AW_CODE_PLACE_H }, gap: 5.0, justify: .Center, pad: ui.Insets.xy(6.0, 0.0),
+                    style: v.style(aw_side_row(pal, card_fill(pal), 6.0, false, keys && i == m.code.list.at)),
                 }) { mut v =>
                     v.on_click(.CodeTo(i))
                     v.describe_label("Go to ${aw_line(u.path)}, line ${u.line}")
@@ -916,6 +875,10 @@ priv fn aw_draw_places(p: AwCodePlaces, pal: ChPalette, width: f32, h: f32, mut 
                 }
             }
         }
+        v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| match ev.kind {
+            .Wheel { dy, .. } => ui.Reply.Send(BtMsg.CodeRail(.Places, dy)),
+            _ => ui.Reply.Pass,
+        })
     }
 }
 

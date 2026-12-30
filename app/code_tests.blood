@@ -188,7 +188,7 @@ test "code: a click on a name, on a line and on a declaration asks for what stan
     let row = body.child("code").index(3u64)
     let .Some(name) = scene.rect_of(row.child("k27")) else { assert false; return }
     let .Some(line) = scene.rect_of(row) else { assert false; return }
-    let .Some(decl) = scene.rect_of(body.child("outline").index(1u64)) else { assert false; return }
+    let .Some(decl) = scene.rect_of(body.child("side").child("outline").index(1u64)) else { assert false; return }
     cdt_click(mut scene, mut m, name)
     cdt_click(mut scene, mut m, line)
     cdt_click(mut scene, mut m, decl)

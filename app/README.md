@@ -129,9 +129,37 @@ In a PHP file, move the pointer over a name:
 
 - A click on a class, method, property or constant goes to its declaration. When agent-map found it only by its name, the
   possible places are listed below the code instead.
-- A click on a declaration lists where it is used. The left column has the declarations of the file with the number of
-  known uses.
+- A click on a declaration lists where it is used.
 - `Alt+Left` and `Alt+Right`, or the arrows at the top, go back and forward through the places you visited.
+
+The left column has the files of the checkout as a tree and below it, under **Structure**, the declarations of the shown
+file with the number of known uses. The tree unfolds to the file you open, and while the Changes panel is open it shows changed
+files in the colours of the panel. It lists files and does not create, rename or delete them. In a window too narrow for
+it, use **Go to file**.
+
+Everything here also works without the mouse, with the shortcuts of PhpStorm where the app does not need them itself. **Keys**
+or `F1` lists them in the view. They count only while the Code view is shown:
+
+| Keys | What they do |
+| --- | --- |
+| `Alt+1` | Go to the tree; pressed again there, hide it. Arrows move and unfold, `Enter` opens, typing looks for a file |
+| `Alt+7`, `Ctrl+F12` | Go to the declarations; arrows show each one |
+| `Alt+F1` | Show the current file in the tree |
+| `Ctrl+N`, `Ctrl+Shift+S` | Go to file |
+| `Ctrl+E` | The files opened before |
+| `Ctrl+G` | Go to line |
+| `Ctrl+F`, `/` | Find in the file, `F3` and `Shift+F3` for the next and previous match |
+| `Up`, `Down`, `Page Up`, `Page Down`, `Home`, `End` | Move the current line |
+| `Tab`, `Shift+Tab` | Next and previous name that leads somewhere; `Left` and `Right` stay on the line |
+| `Enter`, `Ctrl+B` | Go to where the chosen name leads; on a declaration, list its uses |
+| `Alt+F7` | List the uses of the declaration the current line is in |
+| `Alt+Up`, `Alt+Down` | Previous and next declaration |
+| `Alt+Left`, `Alt+Right` | Back and forward |
+| `F4` | Open in the editor at the current line |
+| `Ctrl+Shift+C` | Copy the path with the line |
+| `Esc` | Close the list or the shortcuts, back to the code, then to the view before |
+
+`Alt+1` and `Alt+7` choose a tab in every other view. On macOS it is `Cmd` in place of `Ctrl`, and `Cmd+1` and `Cmd+7`.
 
 The line at the bottom says when something is missing: no project map yet, a file the map does not have, or one that
 changed since. **Copy path** copies `path:line`, for example for your agent. While the Changes panel is open, changed lines are
@@ -501,6 +529,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
 | `code.blood` | The Code view: reading a file and the list of files, decoding the links, finding file names in texts |
 | `code_view.blood` | Drawing of the Code view, and the links in the other views |
+| `code_tree.blood` | The left column of the view, its lists, and moving in the view with the keyboard |
 | `code_app.blood` | The view's reads in the background, going to a place, its keys |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
 | `changes_view.blood` | Drawing of the Changes panel |

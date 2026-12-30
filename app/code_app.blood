@@ -306,6 +306,16 @@ priv fn aw_handle_code_msg(
             .Some(p) => if i < p.list.len() { .Some(AwPlace { root: app.wins[wi].model.code.at.root.clone(), path: p.list[i].path.clone(), line: p.list[i].line }) } else { .None },
             .None => .None,
         },
+        .CodeTree(at) => {
+            if at.gen != app.wins[wi].model.code.tree.gen || at.row >= app.wins[wi].model.code.tree.rows.len() { return }
+            if app.wins[wi].model.code.tree.rows[at.row].dir {
+                app.wins[wi].model.code.typing = false
+                app.wins[wi].model.code.pane = .Tree
+                aw_tree_toggle(mut app.wins[wi].model, at.row)
+                return
+            }
+            .Some(AwPlace { root: app.wins[wi].model.code.tree.root.clone(), path: app.wins[wi].model.code.tree.rows[at.row].path.clone(), line: 0u64 })
+        },
         .CodeGo(line) => .Some(AwPlace { root: app.wins[wi].model.code.at.root.clone(), path: app.wins[wi].model.code.at.path.clone(), line }),
         .CodeTurn(forward) => {
             if aw_code_turn(mut app.wins[wi].model, forward) { aw_ask_code(mut app, wi, false, now_ns) }
@@ -350,10 +360,24 @@ priv fn aw_code_key(
     mods: vt.KeyMods,
     mux: view BtMux,
     now_ns: u64,
-) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log } {
+) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
-    if mods.alt && (key == ui.engine.HOST_KEY_LEFT || key == ui.engine.HOST_KEY_RIGHT) && !app.wins[wi].model.code.typing {
-        if aw_code_turn(mut app.wins[wi].model, key == ui.engine.HOST_KEY_RIGHT) { aw_ask_code(mut app, wi, false, now_ns) }
+    if aw_code_chord(app.wins[wi].model, key, mods) is .Some(chord) {
+        match chord {
+            .Msg(msg) => aw_handle_code_msg(mut app, win_id, msg, mux, now_ns),
+            .Line => {
+                aw_code_focus(mut app.wins[wi].model, .Files)
+                aw_code_type(mut app.wins[wi].model, ":")
+            },
+            .Press => if aw_name_press(mut app.wins[wi].model) is .Some(place) { aw_open_place(mut app, win_id, place, mux, now_ns) },
+            .Uses => if aw_decl_here(app.wins[wi].model) is .Some(ix) { aw_code_show_uses(mut app.wins[wi].model, ix) },
+            .Declaration(forward) => aw_decl_step(mut app.wins[wi].model, forward),
+            .Reveal => {
+                app.wins[wi].model.code.tree.shown = true
+                app.wins[wi].model.code.pane = .Tree
+                aw_tree_reveal(mut app.wins[wi].model)
+            },
+        }
         return true
     }
     if app.wins[wi].model.code.typing {
@@ -363,9 +387,16 @@ priv fn aw_code_key(
         }
         return true
     }
+    let pane: AwCodePane = aw_code_pane(app.wins[wi].model)
     if key == ui.engine.HOST_KEY_ESCAPE {
-        if app.wins[wi].model.code.places is .Some(_) {
+        if app.wins[wi].model.code.help {
+            app.wins[wi].model.code.help = false
+            app.wins[wi].model.dirty = true
+        } else if app.wins[wi].model.code.places is .Some(_) {
             let _ = aw_code_apply(mut app.wins[wi].model, .CodeClose)
+        } else if pane != .Code && !app.wins[wi].model.code.at.path.is_empty() {
+            app.wins[wi].model.code.pane = .Code
+            app.wins[wi].model.dirty = true
         } else if !app.wins[wi].model.code.text.value.is_empty() {
             app.wins[wi].model.code.text.value = ""
             app.wins[wi].model.code.found = []
@@ -376,7 +407,88 @@ priv fn aw_code_key(
         }
         return true
     }
-    aw_code_move_key(mut app.wins[wi].model, key)
+    if mods.ctrl || mods.alt || mods.super_key { return false }
+    match pane {
+        .Tree => {
+            if aw_tree_key(mut app.wins[wi].model, key) is .Some(path) {
+                let root: str = app.wins[wi].model.code.tree.root.clone()
+                aw_open_place(mut app, win_id, AwPlace { root, path, line: 0u64 }, mux, now_ns)
+            }
+            true
+        },
+        .Outline => {
+            let rail: AwRail = app.wins[wi].model.code.outline
+            if aw_rail_key(rail, key, aw_code_decls_len(app.wins[wi].model), AW_SIDE_ROW_H, aw_outline_h(app.wins[wi].model)) is .Some(to) {
+                aw_code_show_line(mut app.wins[wi].model, aw_decl_line(app.wins[wi].model, to))
+            } else if key == ui.engine.HOST_KEY_ENTER {
+                app.wins[wi].model.code.pane = .Code
+                app.wins[wi].model.dirty = true
+            }
+            true
+        },
+        .Places => {
+            let rail: AwRail = app.wins[wi].model.code.list
+            let rows: u64 = aw_places_len(app.wins[wi].model)
+            let h: f32 = aw_places_h(app.wins[wi].model)
+            if aw_rail_key(rail, key, rows, AW_CODE_PLACE_H, h) is .Some(to) {
+                app.wins[wi].model.code.list = aw_rail_to(rail, to, rows, AW_CODE_PLACE_H, h)
+                app.wins[wi].model.dirty = true
+            } else if key == ui.engine.HOST_KEY_ENTER {
+                aw_handle_code_msg(mut app, win_id, .CodeTo(rail.at), mux, now_ns)
+            }
+            true
+        },
+        .Code => {
+            if key == ui.engine.HOST_KEY_LEFT || key == ui.engine.HOST_KEY_RIGHT {
+                aw_name_step(mut app.wins[wi].model, key == ui.engine.HOST_KEY_RIGHT, true)
+                return true
+            }
+            if key == ui.engine.HOST_KEY_TAB && !app.wins[wi].model.code.at.path.is_empty() {
+                aw_name_step(mut app.wins[wi].model, !mods.shift, false)
+                return true
+            }
+            aw_code_line_key(mut app.wins[wi].model, key)
+        },
+    }
+}
+
+priv const AW_KEY_B: i32 = 98i32
+priv const AW_KEY_E: i32 = 101i32
+priv const AW_KEY_F: i32 = 102i32
+priv const AW_KEY_G: i32 = 103i32
+priv const AW_KEY_N: i32 = 110i32
+
+/// What a shortcut of the view asks for.
+priv enum AwCodeChord { Msg(BtMsg), Line, Press, Uses, Declaration(bool), Reveal }
+
+/// The shortcuts PhpStorm has for the same thing, as far as the app does not use them for itself. While a field has the
+/// caret only those that go to a field or on to the next match work.
+priv fn aw_code_chord(m: BtWinModel, raw: i32, mods: vt.KeyMods) -> Option<AwCodeChord> {
+    let key: i32 = km_normalize_host_key(raw, mods) ?? raw
+    let mac: bool = m.platform is .MacOs
+    let main: bool = if mac { mods.super_key } else { mods.ctrl }
+    let file: bool = !m.code.at.path.is_empty()
+    let plain: bool = !mods.ctrl && !mods.alt && !mods.super_key
+    if main && !mods.shift && !mods.alt {
+        if key == AW_KEY_N || key == AW_KEY_E { return .Some(.Msg(.CodeFind(.Files))) }
+        if key == AW_KEY_G && file { return .Some(.Line) }
+        if key == AW_KEY_F && file { return .Some(.Msg(.CodeFind(.Text))) }
+    }
+    if plain && key == ui.engine.HOST_KEY_F3 { return .Some(.Msg(.CodeStep(!mods.shift))) }
+    if plain && !mods.shift && key == ui.engine.HOST_KEY_F1 { return .Some(.Msg(.CodeKeys)) }
+    if m.code.typing { return .None }
+    if mods.alt && !mods.shift && (key == ui.engine.HOST_KEY_LEFT || key == ui.engine.HOST_KEY_RIGHT) { return .Some(.Msg(.CodeTurn(key == ui.engine.HOST_KEY_RIGHT))) }
+    if main && !mods.shift && !mods.alt && key == ui.engine.HOST_KEY_F12 { return .Some(.Msg(.CodePane(.Outline))) }
+    if !file { return .None }
+    if main && !mods.shift && !mods.alt && key == AW_KEY_B { return .Some(.Press) }
+    if plain && key == ui.engine.HOST_KEY_ENTER && aw_code_pane(m) == .Code { return .Some(.Press) }
+    if plain && !mods.shift && key == ui.engine.HOST_KEY_F4 { return .Some(.Msg(.CodeEdit)) }
+    if mods.alt && !main && !mods.shift {
+        if key == ui.engine.HOST_KEY_F7 { return .Some(.Uses) }
+        if key == ui.engine.HOST_KEY_F1 { return .Some(.Reveal) }
+        if key == ui.engine.HOST_KEY_UP || key == ui.engine.HOST_KEY_DOWN { return .Some(.Declaration(key == ui.engine.HOST_KEY_DOWN)) }
+    }
+    .None
 }
 
 // --- one-shot run ------------------------------------------------------------------------------------------------

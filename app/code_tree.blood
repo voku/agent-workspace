@@ -1,0 +1,611 @@
+namespace agent_workspace
+
+// The left column of the Code view, and moving in the view with the keyboard. The tree shows the list of files git gives
+// (`AwBook`) by directory, and below it stand the declarations of the shown file as agent-map lists them. Both, and the
+// list below the code, have a row the arrow keys move. The rows have one height, so only the visible ones are drawn.
+
+priv const AW_SIDE_W: f32 = 248.0
+priv const AW_SIDE_HEAD_H: f32 = 24.0
+priv const AW_SIDE_ROW_H: f32 = 22.0
+priv const AW_TREE_INDENT: f32 = 13.0
+
+/// The part of the view the arrow keys act on.
+@derive(Copy, Eq, Show)
+priv enum AwCodePane { Code, Tree, Outline, Places }
+
+/// A list that scrolls: its marked row and its scroll position in points.
+@derive(Copy, Eq, Show)
+priv struct AwRail { at: u64 = 0u64, top: f32 = 0.0 }
+
+priv struct AwTreeRow { path: str, depth: u64, dir: bool, open: bool }
+
+priv struct AwTree {
+    priv shown: bool = true,
+    /// The checkout the rows are of.
+    priv root: str = "",
+    /// New with every change of the rows, so a click on an older row is not taken for one of these.
+    priv gen: u64 = 0u64,
+    /// The directories that are unfolded.
+    priv open: Vec<str> = [],
+    priv rows: Vec<AwTreeRow> = [],
+    priv rail: AwRail = AwRail {},
+}
+
+/// A row of the tree in a click message.
+@derive(Copy, Eq, Show)
+priv struct AwTreeAt { gen: u64, row: u64 }
+
+// --- lists -------------------------------------------------------------------------------------------------------
+
+priv fn aw_rail_clamp(rail: AwRail, rows: u64, row_h: f32, h: f32) -> AwRail {
+    AwRail {
+        at: if rows == 0u64 { 0u64 } else if rail.at >= rows { rows - 1u64 } else { rail.at },
+        top: ch_clamp_f32(rail.top, 0.0, std.f32.max(0.0, rows.to_f32() * row_h - h)),
+    }
+}
+
+/// Marks a row and scrolls no further than needed to show it.
+priv fn aw_rail_to(rail: AwRail, at: u64, rows: u64, row_h: f32, h: f32) -> AwRail {
+    let next: AwRail = AwRail { at: if rows == 0u64 { 0u64 } else if at >= rows { rows - 1u64 } else { at }, top: rail.top }
+    let y: f32 = next.at.to_f32() * row_h
+    if y < next.top { next.top = y }
+    if y + row_h > next.top + h { next.top = y + row_h - h }
+    aw_rail_clamp(next, rows, row_h, h)
+}
+
+/// The row an arrow or page key leads to; `None` for another key.
+priv fn aw_rail_key(rail: AwRail, key: i32, rows: u64, row_h: f32, h: f32) -> Option<u64> {
+    if rows == 0u64 { return .None }
+    let page: u64 = std.f32.max(1.0, h / row_h - 1.0).to_u64()
+    let last: u64 = rows - 1u64
+    if key == ui.engine.HOST_KEY_UP { return .Some(rail.at.saturating_sub(1u64)) }
+    if key == ui.engine.HOST_KEY_DOWN { return .Some(if rail.at < last { rail.at + 1u64 } else { last }) }
+    if key == ui.engine.HOST_KEY_PAGE_UP { return .Some(rail.at.saturating_sub(page)) }
+    if key == ui.engine.HOST_KEY_PAGE_DOWN { return .Some(if rail.at + page < last { rail.at + page } else { last }) }
+    if key == ui.engine.HOST_KEY_HOME { return .Some(0u64) }
+    if key == ui.engine.HOST_KEY_END { return .Some(last) }
+    .None
+}
+
+/// The rows to draw: from the first visible one on.
+priv fn aw_rail_range(rail: AwRail, rows: u64, row_h: f32, h: f32) -> (u64, u64) {
+    // Rounded up, so that the last row is whole at the end of the list.
+    let first: u64 = (rail.top / row_h + 0.999).to_u64()
+    let end: u64 = first + (h / row_h).to_u64() + 1u64
+    (if first < rows { first } else { rows }, if end < rows { end } else { rows })
+}
+
+// --- tree --------------------------------------------------------------------------------------------------------
+
+/// The rows of `paths[lo..hi]`, which all lie in the directory that takes the first `prefix` bytes. Directories come
+/// first, both in alphabetical order whatever their case.
+priv fn aw_tree_push(mut rows: Vec<AwTreeRow>, paths: Vec<str>, lo: u64, hi: u64, prefix: u64, depth: u64, open: Vec<str>) {
+    let dirs: Vec<(u64, u64, str)> = []
+    let files: Vec<str> = []
+    let i: u64 = lo
+    while i < hi {
+        let slash: u64 = std.text.find_byte_in(paths[i], prefix, paths[i].len(), '/')
+        if slash >= paths[i].len() {
+            files.push(paths[i].clone())
+            i += 1u64
+            continue
+        }
+        // The list is sorted, so what lies below one directory stands together.
+        let below: str = paths[i][0u64..slash + 1u64].clone()
+        let end: u64 = i + 1u64
+        while end < hi && paths[end].starts_with(below) { end += 1u64 }
+        dirs.push((i, end, paths[i][0u64..slash].clone()))
+        i = end
+    }
+    dirs.sort_by { (a: (u64, u64, str), b: (u64, u64, str)) -> Ordering =>
+        let (_, _, pa) = a
+        let (_, _, pb) = b
+        aw_fold(pa).cmp(aw_fold(pb))
+    }
+    files.sort_by { (a: str, b: str) -> Ordering => aw_fold(a).cmp(aw_fold(b)) }
+    for d in 0..dirs.len() {
+        let (from, to, path) = dirs[d]
+        let unfolded: bool = open.contains(path)
+        rows.push(AwTreeRow { path: path.clone(), depth, dir: true, open: unfolded })
+        if unfolded { aw_tree_push(mut rows, paths, from, to, path.len() + 1u64, depth + 1u64, open) }
+    }
+    for f in 0..files.len() { rows.push(AwTreeRow { path: files[f].clone(), depth, dir: false, open: false }) }
+}
+
+/// Works the rows out again and keeps the marked one.
+priv fn aw_tree_build(mut m: BtWinModel) {
+    let root: str = aw_code_root(m)
+    let marked: str = if m.code.tree.root == root && m.code.tree.rail.at < m.code.tree.rows.len() { m.code.tree.rows[m.code.tree.rail.at].path.clone() } else { "" }
+    if m.code.tree.root != root { m.code.tree.open = [] }
+    let rows: Vec<AwTreeRow> = []
+    if aw_book_at(m, root) is .Some(b) {
+        aw_tree_push(mut rows, m.code.books[b].paths, 0u64, m.code.books[b].paths.len(), 0u64, 0u64, m.code.tree.open)
+    }
+    m.code.tree.root = root
+    m.code.tree.gen += 1u64
+    m.code.tree.rows = move rows
+    if aw_tree_row(m, marked) is .Some(at) { m.code.tree.rail.at = at }
+    m.code.tree.rail = aw_rail_clamp(m.code.tree.rail, m.code.tree.rows.len(), AW_SIDE_ROW_H, aw_tree_h(m))
+    m.dirty = true
+}
+
+priv fn aw_tree_row(m: BtWinModel, path: str) -> Option<u64> {
+    if path.is_empty() { return .None }
+    for i in 0..m.code.tree.rows.len() { if m.code.tree.rows[i].path == path { return .Some(i) } }
+    .None
+}
+
+priv fn aw_tree_mark(mut m: BtWinModel, row: u64) {
+    m.code.tree.rail = aw_rail_to(m.code.tree.rail, row, m.code.tree.rows.len(), AW_SIDE_ROW_H, aw_tree_h(m))
+    m.dirty = true
+}
+
+/// Unfolds what the shown file lies in and marks it, as when it was opened from another view.
+priv fn aw_tree_reveal(mut m: BtWinModel) {
+    let path: str = m.code.at.path.clone()
+    if path.is_empty() { return }
+    if m.code.tree.root != aw_code_root(m) { m.code.tree.open = [] }
+    m.code.tree.root = aw_code_root(m)
+    for i in 0..path.len() {
+        if path.byte(i) != '/' { continue }
+        let dir: str = path[0u64..i].clone()
+        if !m.code.tree.open.contains(dir) { m.code.tree.open.push(dir) }
+    }
+    aw_tree_build(mut m)
+    if aw_tree_row(m, path) is .Some(at) { aw_tree_mark(mut m, at) }
+}
+
+/// Unfolds or folds a directory.
+priv fn aw_tree_toggle(mut m: BtWinModel, row: u64) {
+    if row >= m.code.tree.rows.len() || !m.code.tree.rows[row].dir { return }
+    let path: str = m.code.tree.rows[row].path.clone()
+    let kept: Vec<str> = []
+    let was: bool = false
+    for i in 0..m.code.tree.open.len() { if m.code.tree.open[i] == path { was = true } else { kept.push(m.code.tree.open[i].clone()) } }
+    if !was { kept.push(path) }
+    m.code.tree.open = move kept
+    m.code.tree.rail.at = row
+    aw_tree_build(mut m)
+}
+
+/// A key while the tree has them. Returns the file to open.
+priv fn aw_tree_key(mut m: BtWinModel, key: i32) -> Option<str> {
+    let rows: u64 = m.code.tree.rows.len()
+    let at: u64 = m.code.tree.rail.at
+    if at >= rows { return .None }
+    if aw_rail_key(m.code.tree.rail, key, rows, AW_SIDE_ROW_H, aw_tree_h(m)) is .Some(to) {
+        aw_tree_mark(mut m, to)
+        return .None
+    }
+    let dir: bool = m.code.tree.rows[at].dir
+    let open: bool = m.code.tree.rows[at].open
+    if key == ui.engine.HOST_KEY_RIGHT && dir {
+        if open { aw_tree_mark(mut m, at + 1u64) } else { aw_tree_toggle(mut m, at) }
+    } else if key == ui.engine.HOST_KEY_LEFT {
+        if open {
+            aw_tree_toggle(mut m, at)
+        } else if aw_tree_row(m, aw_dir_name(m.code.tree.rows[at].path)) is .Some(up) {
+            aw_tree_mark(mut m, up)
+        }
+    } else if key == ui.engine.HOST_KEY_ENTER {
+        if !dir { return .Some(m.code.tree.rows[at].path.clone()) }
+        aw_tree_toggle(mut m, at)
+    }
+    .None
+}
+
+// --- layout ------------------------------------------------------------------------------------------------------
+
+/// Whether a file is being looked for, so its candidates stand where the code was.
+priv fn aw_code_asking(m: BtWinModel) -> bool { (m.code.typing && (m.code.mode is .Files)) || m.code.at.path.is_empty() }
+
+priv fn aw_side_h(m: BtWinModel) -> f32 {
+    if aw_code_asking(m) { std.f32.max(0.0, aw_chg_height(m) - AW_CODE_HEAD_H - AW_CODE_BAR_H) } else { aw_code_body_h(m) }
+}
+
+priv fn aw_tree_on(m: BtWinModel) -> bool { m.code.tree.shown && !m.code.tree.rows.is_empty() && aw_code_width(m) >= AW_CODE_OUTLINE_MIN }
+
+priv fn aw_outline_on(m: BtWinModel) -> bool { aw_code_decls_len(m) > 0u64 && aw_code_width(m) >= AW_CODE_OUTLINE_MIN }
+
+priv fn aw_code_side_w(m: BtWinModel) -> f32 { if aw_tree_on(m) || aw_outline_on(m) { AW_SIDE_W } else { 0.0 } }
+
+/// Height of the tree's rows. The declarations get the rest, or their own height when they need less.
+priv fn aw_tree_h(m: BtWinModel) -> f32 {
+    let h: f32 = aw_side_h(m)
+    let below: f32 = if aw_outline_on(m) { std.f32.min(h * 0.45, AW_SIDE_HEAD_H + aw_code_decls_len(m).to_f32() * AW_SIDE_ROW_H + 8.0) } else { 0.0 }
+    std.f32.max(0.0, h - below - AW_SIDE_HEAD_H)
+}
+
+priv fn aw_outline_h(m: BtWinModel) -> f32 {
+    let above: f32 = if aw_tree_on(m) { AW_SIDE_HEAD_H + aw_tree_h(m) } else { 0.0 }
+    std.f32.max(0.0, aw_side_h(m) - above - AW_SIDE_HEAD_H)
+}
+
+/// Height of the rows of the list below the code.
+priv fn aw_places_h(m: BtWinModel) -> f32 {
+    let .Some(p) = m.code.places else { return 0.0 }
+    std.f32.max(0.0, aw_code_places_h(m) - 32.0 - (if p.note.is_empty() { 0.0 } else { 24.0 }) - 6.0)
+}
+
+// --- moving ------------------------------------------------------------------------------------------------------
+
+/// The part that has the keys. One that is not on screen gives them back to the code.
+priv fn aw_code_pane(m: BtWinModel) -> AwCodePane {
+    let there: bool = match m.code.pane {
+        .Code => true,
+        .Tree => aw_tree_on(m),
+        .Outline => aw_outline_on(m),
+        .Places => m.code.places is .Some(_),
+    }
+    if there { m.code.pane } else { .Code }
+}
+
+/// Alt+1 and Alt+7: gives the tree or the declarations the keys. Asked again, the tree is hidden.
+priv fn aw_code_show_pane(mut m: BtWinModel, pane: AwCodePane) {
+    m.dirty = true
+    if pane is .Tree {
+        if aw_code_width(m) < AW_CODE_OUTLINE_MIN {
+            // There is no room for the column, but a file can still be found.
+            aw_code_focus(mut m, .Files)
+            return
+        }
+        if m.code.tree.shown && aw_code_pane(m) == .Tree {
+            m.code.tree.shown = false
+            m.code.pane = .Code
+            aw_code_clamp(mut m)
+            return
+        }
+        m.code.tree.shown = true
+    }
+    m.code.typing = false
+    m.code.help = false
+    m.code.pane = pane
+    aw_code_clamp(mut m)
+    aw_outline_follow(mut m)
+}
+
+/// The tab shortcuts PhpStorm uses for its project and structure windows do the same here, while the Code view is shown.
+/// They are found by what they are bound to, so a person's own shortcuts stay as they are.
+priv fn aw_code_takes(m: BtWinModel, action: BtAction) -> Option<AwCodePane> {
+    if !(m.view is AwView.Code) { return .None }
+    match action {
+        .SelectTab(0u64) => .Some(.Tree),
+        .SelectTab(6u64) => .Some(.Outline),
+        _ => .None,
+    }
+}
+
+priv fn aw_code_decls_len(m: BtWinModel) -> u64 {
+    let .Some((digest, source)) = m.code.links else { return 0u64 }
+    if aw_code_digest(m) != .Some(digest) { return 0u64 }
+    match source.result {
+        .Ok(l) => l.decls.len(),
+        .Err(_) => 0u64,
+    }
+}
+
+/// The line of a declaration.
+priv fn aw_decl_line(m: BtWinModel, ix: u64) -> u64 {
+    let .Some((_, source)) = m.code.links else { return 0u64 }
+    match source.result {
+        .Ok(l) => if ix < l.decls.len() { l.decls[ix].line } else { 0u64 },
+        .Err(_) => 0u64,
+    }
+}
+
+/// The declaration the current line is in or below.
+priv fn aw_decl_here(m: BtWinModel) -> Option<u64> {
+    let at: Option<u64> = .None
+    for i in 0..aw_code_decls_len(m) { if aw_decl_line(m, i) <= m.code.at.line { at = .Some(i) } }
+    at
+}
+
+/// Keeps the declaration of the current line in sight.
+priv fn aw_outline_follow(mut m: BtWinModel) {
+    if aw_decl_here(m) is .Some(at) { m.code.outline = aw_rail_to(m.code.outline, at, aw_code_decls_len(m), AW_SIDE_ROW_H, aw_outline_h(m)) }
+}
+
+/// Alt+Up and Alt+Down: to the declaration before or after the current line.
+priv fn aw_decl_step(mut m: BtWinModel, forward: bool) {
+    let to: u64 = 0u64
+    for i in 0..aw_code_decls_len(m) {
+        let line: u64 = aw_decl_line(m, i)
+        if forward && line > m.code.at.line {
+            to = line
+            break
+        }
+        if !forward && line < m.code.at.line { to = line }
+    }
+    if to == 0u64 { return }
+    aw_code_show_line(mut m, to)
+    m.code.name = .None
+    aw_outline_follow(mut m)
+}
+
+/// Makes a line the current one and scrolls no further than needed to show it.
+priv fn aw_code_to_line(mut m: BtWinModel, line: u64) {
+    let rows: u64 = aw_code_rows_len(m)
+    if rows == 0u64 { return }
+    m.code.at.line = if line == 0u64 { 1u64 } else if line > rows { rows } else { line }
+    m.code.name = .None
+    let y: f32 = (m.code.at.line - 1u64).to_f32() * AW_CHG_ROW_H
+    let low: f32 = m.code.top + aw_code_body_h(m) - 3.0 * AW_CHG_ROW_H
+    if y < m.code.top + AW_CHG_ROW_H { m.code.top = y - AW_CHG_ROW_H }
+    if y > low { m.code.top += y - low }
+    aw_code_clamp(mut m)
+    aw_outline_follow(mut m)
+    m.dirty = true
+}
+
+/// Up, Down and the page keys in the code. Without a current line they start at the first one on screen.
+priv fn aw_code_line_key(mut m: BtWinModel, key: i32) -> bool {
+    let page: u64 = std.f32.max(1.0, aw_code_body_h(m) / AW_CHG_ROW_H - 3.0).to_u64()
+    let first: u64 = (m.code.top / AW_CHG_ROW_H + 0.5).to_u64() + 1u64
+    let here: u64 = if m.code.at.line == 0u64 { first } else { m.code.at.line }
+    if key == ui.engine.HOST_KEY_UP {
+        aw_code_to_line(mut m, here.saturating_sub(1u64))
+    } else if key == ui.engine.HOST_KEY_DOWN {
+        aw_code_to_line(mut m, if m.code.at.line == 0u64 { first } else { here + 1u64 })
+    } else if key == ui.engine.HOST_KEY_PAGE_UP {
+        aw_code_to_line(mut m, here.saturating_sub(page))
+    } else if key == ui.engine.HOST_KEY_PAGE_DOWN {
+        aw_code_to_line(mut m, here + page)
+    } else if key == ui.engine.HOST_KEY_HOME {
+        m.code.left = 0.0
+        aw_code_to_line(mut m, 1u64)
+    } else if key == ui.engine.HOST_KEY_END {
+        aw_code_to_line(mut m, aw_code_rows_len(m))
+    } else {
+        return false
+    }
+    true
+}
+
+/// Index of the name the keys have chosen, if the text still has it there.
+priv fn aw_name_at(m: BtWinModel, spots: Vec<AwCodeSpot>) -> Option<u64> {
+    let .Some((row, from)) = m.code.name else { return .None }
+    let i: u64 = aw_spots_from(spots, row)
+    while i < spots.len() && spots[i].row == row {
+        if spots[i].from == from { return .Some(i) }
+        i += 1u64
+    }
+    .None
+}
+
+/// Chooses the next or previous name that leads somewhere: on the current line, or in the whole file.
+priv fn aw_name_step(mut m: BtWinModel, forward: bool, on_line: bool) {
+    let .Some(links) = aw_code_links(m) else { return }
+    let n: u64 = links.spots.len()
+    let row: u64 = m.code.at.line.saturating_sub(1u64)
+    let from: u64 = aw_spots_from(links.spots, row)
+    let to: Option<u64> = match aw_name_at(m, links.spots) {
+        .Some(i) => if forward { if i + 1u64 < n { .Some(i + 1u64) } else { .None } } else if i > 0u64 { .Some(i - 1u64) } else { .None },
+        .None => if forward {
+            if from < n { .Some(from) } else { .None }
+        } else {
+            // Backwards the current line counts as well.
+            let end: u64 = aw_spots_from(links.spots, row + 1u64)
+            if end > 0u64 { .Some(end - 1u64) } else { .None }
+        },
+    }
+    let .Some(at) = to else { return }
+    let s = links.spots[at]
+    if on_line && s.row != row { return }
+    aw_code_to_line(mut m, s.row + 1u64)
+    m.code.name = .Some((s.row, s.from))
+    aw_code_reveal_cells(mut m, s.row, s.from, s.to)
+}
+
+/// Enter: does what a click on the chosen name does, or on the first one of the line.
+priv fn aw_name_press(mut m: BtWinModel) -> Option<AwPlace> {
+    let .Some(links) = aw_code_links(m) else { return .None }
+    let row: u64 = m.code.at.line.saturating_sub(1u64)
+    let first: u64 = aw_spots_from(links.spots, row)
+    let at: u64 = match aw_name_at(m, links.spots) {
+        .Some(i) => i,
+        .None => if first < links.spots.len() && links.spots[first].row == row && m.code.at.line > 0u64 { first } else { return .None },
+    }
+    match links.spots[at].what {
+        .Link(ix) => aw_code_follow(mut m, ix),
+        .Decl(ix) => {
+            aw_code_show_uses(mut m, ix)
+            .None
+        },
+    }
+}
+
+/// Opens the list below the code and gives it the keys.
+priv fn aw_code_list(mut m: BtWinModel, move places: AwCodePlaces) {
+    m.code.places = .Some(move places)
+    m.code.list = AwRail {}
+    m.code.pane = .Places
+    aw_code_clamp(mut m)
+    m.dirty = true
+}
+
+/// The mouse wheel over one of the lists.
+priv fn aw_rail_scroll(mut m: BtWinModel, pane: AwCodePane, dy: f32) {
+    match pane {
+        .Tree => {
+            m.code.tree.rail.top += dy
+            m.code.tree.rail = aw_rail_clamp(m.code.tree.rail, m.code.tree.rows.len(), AW_SIDE_ROW_H, aw_tree_h(m))
+        },
+        .Outline => {
+            m.code.outline.top += dy
+            m.code.outline = aw_rail_clamp(m.code.outline, aw_code_decls_len(m), AW_SIDE_ROW_H, aw_outline_h(m))
+        },
+        .Places => {
+            m.code.list.top += dy
+            m.code.list = aw_rail_clamp(m.code.list, aw_places_len(m), AW_CODE_PLACE_H, aw_places_h(m))
+        },
+        .Code => {},
+    }
+    m.dirty = true
+}
+
+priv fn aw_places_len(m: BtWinModel) -> u64 {
+    match m.code.places {
+        .Some(p) => p.list.len(),
+        .None => 0u64,
+    }
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+priv fn aw_side_head(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, title: str, on: bool) {
+    v.row(key, ui.Box { w: .Fill, h: .Fixed { pt: AW_SIDE_HEAD_H }, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+        v.text("t", title, ch_text_style(mut v, if on { ch_ink(pal) } else { ch_muted(pal) }, 11.0, ui.FACE_SEMIBOLD))
+        v.describe_heading()
+    }
+}
+
+/// How a row of a list looks. `here` marks what is shown, `keyed` the row Enter would act on.
+priv fn aw_side_row(pal: ChPalette, ground: ui.Color, radius: f32, here: bool, keyed: bool) -> ui.Style {
+    ui.Style {
+        corners: .Squircle, radius,
+        border: if keyed { .Some(aw_link_ink(pal)) } else { .None }, border_w: if keyed { 1.0 } else { 0.0 },
+        ..press_fills(pal, ground, if here { .Selected } else { .Idle })
+    }
+}
+
+priv fn aw_draw_side(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View<BtMsg>) {
+    v.col("side", ui.Box { w: .Fixed { pt: AW_SIDE_W }, h: .Fixed { pt: height }, pad: ui.Insets { left: 6.0, top: 0.0, right: 8.0, bottom: 0.0 }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if aw_tree_on(m) { aw_draw_tree(m, pal, mut v) }
+        if aw_outline_on(m) { aw_draw_outline(m, pal, mut v) }
+    }
+}
+
+/// "A", "M" and the like for a file the open Changes panel lists; else empty.
+priv fn aw_tree_status(m: BtWinModel, path: str) -> str {
+    if !m.chg.open || (m.chg.scope is .Task) { return "" }
+    let .Some(d) = m.chg.data else { return "" }
+    if d.root != m.code.tree.root { return "" }
+    for i in 0..d.files.len() { if d.files[i].path == path { return d.files[i].status.clone() } }
+    ""
+}
+
+priv fn aw_draw_tree(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let keys: bool = !m.code.typing && aw_code_pane(m) == .Tree
+    let h: f32 = aw_tree_h(m)
+    aw_side_head(mut v, pal, "tree_head", aw_line(aw_base_name(m.code.tree.root)), keys)
+    v.col("tree", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.describe_label("Files")
+        let (first, end): (u64, u64) = aw_rail_range(m.code.tree.rail, m.code.tree.rows.len(), AW_SIDE_ROW_H, h)
+        for i in first..end {
+            let row = m.code.tree.rows[i]
+            let here: bool = !row.dir && row.path == m.code.at.path
+            let inset: f32 = 4.0 + row.depth.to_f32() * AW_TREE_INDENT
+            let status: str = if row.dir { "" } else { aw_tree_status(m, row.path) }
+            let ink: ui.Color = if status.is_empty() { ch_ink(pal) } else { aw_chg_status_ink(pal, status) }
+            v.row_ix(i, ui.Box {
+                w: .Fill, h: .Fixed { pt: AW_SIDE_ROW_H }, gap: 4.0, align: .Center, pad: ui.Insets { left: inset, top: 0.0, right: 4.0, bottom: 0.0 },
+                style: v.style(aw_side_row(pal, ch_bg(pal, 1.0), 5.0, here, keys && i == m.code.tree.rail.at)),
+            }) { mut v =>
+                v.on_click(.CodeTree(AwTreeAt { gen: m.code.tree.gen, row: i }))
+                v.describe_label("${if row.dir { if row.open { "Fold" } else { "Unfold" } } else { "Show" }} ${aw_line(row.path)}")
+                v.describe(ch_selection(here), "")
+                v.text_box("k", if !row.dir { "" } else if row.open { "▾" } else { "▸" }, .Fixed { pt: 11.0 }, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_REGULAR))
+                v.text_box("t", aw_fit(mut v, aw_base_name(row.path), 12.0, ui.FACE_REGULAR, AW_SIDE_W - inset - 36.0), .Fill, .Hug, ch_text_style(mut v, ink, 12.0, if here { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+            }
+        }
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| match ev.kind {
+        .Wheel { dy, .. } => ui.Reply.Send(BtMsg.CodeRail(.Tree, dy)),
+        _ => ui.Reply.Pass,
+    })
+}
+
+/// A letter for the kind of a declaration.
+priv fn aw_kind_mark(kind: str) -> str {
+    match kind {
+        "class" => "C",
+        "interface" => "I",
+        "trait" => "T",
+        "enum" => "E",
+        "enum_case" => "e",
+        "method" => "m",
+        "function" => "f",
+        "property" => "p",
+        "class_constant" | "constant" => "c",
+        _ => "·",
+    }
+}
+
+priv fn aw_kind_ink(pal: ChPalette, kind: str) -> ui.Color {
+    match kind {
+        "class" | "interface" | "trait" | "enum" => aw_chg_ink(pal, .Type),
+        "method" | "function" => aw_chg_ink(pal, .Function),
+        "property" => aw_chg_ink(pal, .Variable),
+        _ => aw_chg_ink(pal, .Constant),
+    }
+}
+
+/// The declarations of the file, as the owner lists them. The one the current line is in is marked.
+priv fn aw_draw_outline(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let .Some((_, source)) = m.code.links else { return }
+    let .Ok(links) = source.result else { return }
+    let keys: bool = !m.code.typing && aw_code_pane(m) == .Outline
+    let at: Option<u64> = aw_decl_here(m)
+    let h: f32 = aw_outline_h(m)
+    aw_side_head(mut v, pal, "outline_head", "Structure", keys)
+    v.col("outline", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.describe_label("Declarations")
+        let (first, end): (u64, u64) = aw_rail_range(m.code.outline, links.decls.len(), AW_SIDE_ROW_H, h)
+        for i in first..end {
+            let d = links.decls[i]
+            let on: bool = at == .Some(i)
+            let inset: f32 = if d.owner.is_empty() { 4.0 } else { 4.0 + AW_TREE_INDENT }
+            v.row_ix(i, ui.Box {
+                w: .Fill, h: .Fixed { pt: AW_SIDE_ROW_H }, gap: 6.0, align: .Center, pad: ui.Insets { left: inset, top: 0.0, right: 6.0, bottom: 0.0 },
+                style: v.style(aw_side_row(pal, ch_bg(pal, 1.0), 5.0, on, keys && on)),
+            }) { mut v =>
+                v.on_click(.CodeGo(d.line))
+                v.describe_label("${aw_kind_word(aw_line(d.kind))} ${aw_line(d.name)}, line ${d.line}")
+                v.describe(ch_selection(on), "")
+                v.text_box("k", aw_kind_mark(d.kind), .Fixed { pt: 9.0 }, .Hug, ch_text_style(mut v, aw_kind_ink(pal, d.kind), 11.0, ui.FACE_MONO))
+                let uses: u64 = d.uses.len() + d.uses_omitted
+                v.text_box("t", aw_fit(mut v, d.name, 11.5, ui.FACE_REGULAR, AW_SIDE_W - inset - (if uses > 0u64 { 72.0 } else { 46.0 })), .Fill, .Hug, ch_text_style(mut v, ch_ink(pal), 11.5, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+                if uses > 0u64 { v.text("n", "${uses}", ch_text_style(mut v, ch_muted(pal), 10.5, ui.FACE_TABULAR_MONO)) }
+            }
+        }
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| match ev.kind {
+        .Wheel { dy, .. } => ui.Reply.Send(BtMsg.CodeRail(.Outline, dy)),
+        _ => ui.Reply.Pass,
+    })
+}
+
+/// The shortcuts of the view, where the code was. F1 or `?` shows and hides them.
+priv fn aw_draw_code_keys(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let ctrl: str = if m.platform is .MacOs { "Cmd" } else { "Ctrl" }
+    let tab: str = if m.platform is .MacOs { "Cmd" } else { "Alt" }
+    let keys: [(str, str); 16] = [
+        ("${tab}+1", "Files: go to the tree, again to hide it. Arrows, Enter; typing looks for a file"),
+        ("${tab}+7, ${ctrl}+F12", "Structure: the declarations of this file"),
+        ("${ctrl}+N, ${ctrl}+Shift+S", "Go to file"),
+        ("${ctrl}+E", "Files opened before"),
+        ("${ctrl}+G", "Go to line"),
+        ("${ctrl}+F, /", "Find in this file; F3 and Shift+F3 go on and back"),
+        ("Tab, Shift+Tab", "Next and previous name that leads somewhere"),
+        ("Left, Right", "The same on the current line"),
+        ("Enter, ${ctrl}+B", "Go to the declaration of the name; on a declaration, list its uses"),
+        ("Alt+F7", "List the uses of the declaration the current line is in"),
+        ("Alt+Up, Alt+Down", "Previous and next declaration"),
+        ("Alt+Left, Alt+Right", "Back and forward"),
+        ("Alt+F1", "Show this file in the tree"),
+        ("F4", "Open in the editor at the current line"),
+        ("${ctrl}+Shift+C", "Copy the path with the line"),
+        ("Esc", "Close a list, back to the code, then to the view before"),
+    ]
+    v.scroll("keys", ui.Box { w: .Fill, h: .Fill, gap: 7.0, pad: ui.Insets { left: 18.0, top: 6.0, right: AW_PAD, bottom: AW_PAD } }) { mut v =>
+        v.text("title", "Shortcuts of the Code view", ch_text_style(mut v, ch_ink(pal), 13.0, ui.FACE_SEMIBOLD))
+        v.describe_heading()
+        for i in 0..keys.len() {
+            let (chord, what) = keys[i]
+            v.row_ix(i, ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+                v.text_box("k", chord, .Fixed { pt: 150.0 }, .Hug, ch_text_style(mut v, ch_ink(pal), 11.5, ui.FACE_MONO))
+                v.text_box("t", what, .Fill, .Hug, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+            }
+        }
+    }
+}

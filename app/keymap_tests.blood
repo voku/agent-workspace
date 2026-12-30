@@ -169,11 +169,11 @@ test "km_default has unique chords and km_build applies overrides, unbinds, and 
 
     let def_mac: BtKeymap = km_default(mac)
     // 48 and 38 upstream, plus the four view chords, Toggle Overview and Toggle Changes.
-    assert def_mac.bindings.len() == 55
+    assert def_mac.bindings.len() == 56
     kmt_assert_unique_chords(def_mac.bindings.view_of())
 
     let def_other: BtKeymap = km_default(other)
-    assert def_other.bindings.len() == 45
+    assert def_other.bindings.len() == 46
     kmt_assert_unique_chords(def_other.bindings.view_of())
 
     let overrides: Vec<BtKeybind> = [
@@ -184,7 +184,7 @@ test "km_default has unique chords and km_build applies overrides, unbinds, and 
         BtKeybind { chord: "bad+chord+", action: "text:ignored" },
     ]
     let built: BtKeymap = km_build(mac, overrides.view_of())
-    assert built.bindings.len() == 56
+    assert built.bindings.len() == 57
     kmt_assert_unique_chords(built.bindings.view_of())
     assert built.send_texts.len() == 1u64
     assert built.send_texts[0u64] == "ls -la\n"
@@ -300,8 +300,8 @@ test "km_palette_entries_for includes all built-in themes and km_filter_palette 
     let mac_entries = km_palette_entries_for(.MacOs, km_default(.MacOs))
     let other_entries = km_palette_entries_for(.Other, km_default(.Other))
     // 34 upstream, plus Show Terminal, Show Board, Show Workflow, Show Evidence, Refresh Agent Loop Data, Toggle Overview and the three of the Changes panel.
-    assert mac_entries.len() == 43 + BT_THEME_NAMES.len()
-    assert other_entries.len() == 43 + BT_THEME_NAMES.len()
+    assert mac_entries.len() == 44 + BT_THEME_NAMES.len()
+    assert other_entries.len() == 44 + BT_THEME_NAMES.len()
     assert mac_entries[0u64].shortcut == "⌘T"
     assert other_entries[0u64].shortcut == "Ctrl+Shift+T"
 

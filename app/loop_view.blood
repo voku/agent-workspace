@@ -9,7 +9,7 @@ namespace agent_workspace
 // leaves out.
 
 @derive(Copy, Eq, Show)
-priv enum AwView { Terminal, Board, Workflow, Evidence }
+priv enum AwView { Terminal, Board, Workflow, Evidence, Learning }
 
 /// agent-ui's four presentation tones.
 @derive(Copy, Eq, Show)
@@ -141,6 +141,10 @@ priv fn aw_apply_msg(mut m: BtWinModel, msg: BtMsg) {
         .AwFilterShow(show) => aw_filter_pick(mut m, show),
         .AwFilterClear => aw_filter_clear(mut m),
         .SetView(view) => m.view = view,
+        .AwLearnOnly(show) => {
+            m.learn.show = if m.learn.show == show { .All } else { show }
+            aw_filter_apply(mut m)
+        },
         .AwSelectCard(k) => {
             let id = aw_card_id_for(m, k)
             if id is .Some(_) {
@@ -639,6 +643,7 @@ priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, vie
     let title: str = match view {
         .Board => if m.loop_archive { "Archive" } else { "Board" },
         .Evidence => "Evidence",
+        .Learning => "Learning",
         _ => "Workflow",
     }
     let sub: str = match m.loop_snap {
@@ -646,6 +651,8 @@ priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, vie
             aw_archive_subtitle(snap)
         } else if view == .Board {
             aw_board_subtitle(snap)
+        } else if view == .Learning {
+            aw_learn_subtitle(m)
         } else {
             aw_workflow_subtitle(snap)
         },
@@ -693,6 +700,7 @@ priv fn aw_owner_time(snap: AwSnapshot, view: AwView) -> str {
         }
         return ""
     }
+    if view == .Learning { return "" }
     if snap.workflow.result is .Ok(wf) {
         if !wf.observed_at.is_empty() { return "observed ${aw_line(wf.observed_at)}" }
     }

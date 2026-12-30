@@ -600,8 +600,8 @@ test "OSC 9;4 progress and OSC 22 pointer shape helpers and tab progress renderi
     assert ly_select_tab(mut ws, 0)
     let m = cht_model()
     m.ws = move ws
-    // The fourth view of the switcher takes 42 pt of the bar.
-    m.win_w = 902.0
+    // The views this app adds to the switcher take 108 pt of the bar.
+    m.win_w = 968.0
     m.top_inset = 38.0
     let e0 = cht_pane(p0)
     e0.progress = .Some(PaneProgress { state: .Normal, progress: .Some(60) })
@@ -1144,7 +1144,7 @@ test "the bar line appears for a visible split and the focus tick only when pane
 test "single-tab title and multi-tab island center across the full window width" {
     let m = cht_model()
     // Wider than upstream's 860 pt: the tab island only centres when it clears the view switcher.
-    m.win_w = 1400.0
+    m.win_w = 1540.0
     m.top_inset = BT_TABBAR_H_PT
     let (ws, p0) = ly_workspace_new()
     m.ws = move ws
@@ -1622,13 +1622,13 @@ test "Windows unified titlebar clears caption buttons, exposes HTCLIENT cutouts,
 
     // Narrow single-tab window keeps the actions clear of caption buttons. Upstream also kept the title
     // here; the view switcher now takes that room.
-    m.win_w = 460.0
-    scene.input_with(mut m, .Resize { width: 460.0, height: 560.0 }, bt_draw_window, bt_on_msg)
+    m.win_w = 670.0
+    scene.input_with(mut m, .Resize { width: 670.0, height: 560.0 }, bt_draw_window, bt_on_msg)
     scene.invalidate()
     let _ = scene.step_with(m, mut shell, text, bt_draw_window)
     assert scene.rect_of(bar_id.child("aw_views")) is .Some(_)
     let .Some(actions_narrow) = scene.rect_of(bar_id.child("bt_bar_actions")) else { assert false; return }
-    assert actions_narrow.right() <= 460.0 - BT_WIN_CAPTION_W_PT
+    assert actions_narrow.right() <= 670.0 - BT_WIN_CAPTION_W_PT
 
     // Multi-tab: 3 tabs at 842 pt exceed the unconstrained strip width so BT_WIN_DRAG_GAP_PT binds.
     m.win_w = 842.0

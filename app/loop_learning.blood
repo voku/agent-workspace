@@ -1,0 +1,939 @@
+namespace agent_workspace
+
+// The Learning view: every Finding, Proposal and LearningNote of the project with what it waits for, one of them in
+// full with the records it is linked to, and the sheets in which a person decides about it. agent-learning says what
+// there is, what it waits for and which decisions it accepts; `agent-loop learn` hands every command over to it.
+// The app recommends nothing and judges no record.
+
+priv const AW_SRC_LEARNING: str = "learn overview"
+priv const AW_SRC_RECORD: str = "learn show"
+priv const AW_LEARNING_SCHEMA: str = "1.0"
+/// Rows that are drawn at once. The list says when there are more.
+priv const AW_LEARN_ROWS: u64 = 200u64
+
+/// The quick filters of this view, one at a time.
+@derive(Copy, Eq, Show)
+priv enum AwLearnShow { All, Waiting, Findings, Proposals, Notes }
+
+priv const AW_LEARN_SHOWS: [AwLearnShow; 5] = [.All, .Waiting, .Findings, .Proposals, .Notes]
+
+/// What a record waits for, in the order of the list. A word that is not here comes after these as it is.
+priv const AW_LEARN_WAITS: [str; 5] = ["decision", "check", "handling", "application", "evidence"]
+
+/// One line of `learn overview`. `waits` is empty for a record that waits for nothing.
+priv struct AwLearnRow { kind: str, id: str, status: str, waits: str, title: str, created_at: str, tasks: Vec<str>, target: str }
+
+priv struct AwLearnLink { relation: str, kind: str, id: str, status: Option<str>, title: str }
+
+/// A decision agent-learning accepts for a record in its status, and what a person has to state for it.
+priv struct AwLearnAction { command: str, status: str, needed: Vec<str>, accepts: Vec<str> }
+
+/// `learn show`. The texts are the record's own, in the order they are shown.
+priv struct AwLearnRecord {
+    kind: str,
+    id: str,
+    status: str,
+    waits: str,
+    revision: str,
+    says: Vec<(str, str)>,
+    past: Vec<(str, str)>,
+    tasks: Vec<str>,
+    links: Vec<AwLearnLink>,
+    signals: Vec<str>,
+    actions: Vec<AwLearnAction>,
+}
+
+/// Learning state of a window.
+priv struct AwLearnView {
+    priv list: Option<AwSource<Vec<AwLearnRow>>> = .None,
+    /// What matches the filter, parallel to the list, and how many records each of `AW_LEARN_SHOWS` has.
+    priv hits: Vec<bool> = [],
+    priv counts: Vec<u64> = [],
+    priv show: AwLearnShow = .All,
+    priv chosen: Option<str> = .None,
+    /// The record that was read last. Drawn only while it is the chosen one.
+    priv record: Option<(str, AwSource<AwLearnRecord>)> = .None,
+    /// `AwItemKey` of each record of the list, and of each link and task of `record`.
+    priv keys: Vec<AwItemKey> = [],
+    priv link_keys: Vec<AwItemKey> = [],
+    priv task_keys: Vec<AwItemKey> = [],
+    /// git's `user.name`, offered as the name to record.
+    priv git_user: str = "",
+    priv loading: bool = false,
+}
+
+/// A read for one window: the list, one record, or both.
+priv struct AwLearnReq { win_id: u64, project_root: str, executable: str, list: bool, record: Option<str>, hosts: Vec<u64> }
+
+priv struct AwLearnDone {
+    win_id: u64,
+    list: Option<AwSource<Vec<AwLearnRow>>>,
+    record: Option<(str, AwSource<AwLearnRecord>)>,
+    git_user: str,
+    /// No more of this read follows.
+    last: bool,
+}
+
+// --- reading -----------------------------------------------------------------------------------------------------
+
+priv fn aw_overview_args() -> Vec<str> { ["learn", "overview", "--format", "json"] }
+
+priv fn aw_record_args(id: str) -> Vec<str> { ["learn", "show", id.clone(), "--format", "json"] }
+
+/// A value of a record as text. Records hold sentences, lists and small objects; each entry gets a line.
+priv fn awd_text(n: std.json.DocNode) -> str {
+    if n.as_str() is .Some(s) { return s }
+    if n.is_null() { return "" }
+    if n.is_array() {
+        let lines: Vec<str> = []
+        let it = n.elems()
+        while it.next(n) is .Some(e) { lines.push(awd_text(e)) }
+        return std.text.join(lines, "\n")
+    }
+    if n.is_object() {
+        let words: Vec<str> = []
+        let it = n.fields()
+        while it.next(n) is .Some(f) {
+            let value: str = awd_text(f.value)
+            if !value.is_empty() { words.push("${f.key_str()}: ${value}") }
+        }
+        return std.text.join(words, "\n")
+    }
+    awd_raw(n)
+}
+
+/// The counts of an object in one line, without those that are 0.
+priv fn awd_counts(n: std.json.DocNode) -> str {
+    let words: Vec<str> = []
+    if n.is_object() {
+        let it = n.fields()
+        while it.next(n) is .Some(f) {
+            let count: str = awd_text(f.value)
+            if !count.is_empty() && count != "0" { words.push("${f.key_str()} ${count}") }
+        }
+    }
+    std.text.join(words, " · ")
+}
+
+/// The labelled texts of a record, without those that say nothing.
+priv fn awd_texts(record: std.json.DocNode, wanted: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for i in 0..wanted.len() {
+        let (key, label) = wanted[i]
+        if record.get(key) is .Some(v) {
+            let text: str = awd_text(v)
+            if !text.trim().is_empty() { out.push((label.clone(), text)) }
+        }
+    }
+    out
+}
+
+/// What was done with a record: who, and when.
+priv fn awd_past(record: std.json.DocNode, wanted: Vec<(str, str, str)>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for i in 0..wanted.len() {
+        let (label, by, at) = wanted[i]
+        let words: Vec<str> = []
+        for key in [by.clone(), at.clone()] {
+            if record.get(key) is .Some(v) {
+                let text: str = awd_text(v)
+                if !text.is_empty() { words.push(text) }
+            }
+        }
+        if !words.is_empty() { out.push((label.clone(), std.text.join(words, ", "))) }
+    }
+    out
+}
+
+priv fn awd_overview_body(root: std.json.DocNode) -> Vec<AwLearnRow> fails { AwShape } {
+    let out: Vec<AwLearnRow> = []
+    let list = awd_req_list(root, "overview", "records")?
+    let it = list.elems()
+    while it.next(list) is .Some(r) {
+        let ctx: str = "overview.records[${out.len()}]"
+        out.push(AwLearnRow {
+            kind: awd_req_str(r, ctx, "kind")?, id: awd_req_str(r, ctx, "id")?, status: awd_req_str(r, ctx, "status")?,
+            waits: awd_str_or_empty(r, ctx, "waiting_for")?, title: awd_req_str(r, ctx, "title")?, created_at: awd_str_or_empty(r, ctx, "created_at")?,
+            tasks: awd_req_strings(r, ctx, "tasks")?, target: awd_str_or_empty(r, ctx, "target")?,
+        })
+    }
+    out
+}
+
+priv fn awd_learn_links(root: std.json.DocNode) -> Vec<AwLearnLink> fails { AwShape } {
+    let out: Vec<AwLearnLink> = []
+    let list = awd_req_list(root, "record", "related")?
+    let it = list.elems()
+    while it.next(list) is .Some(r) {
+        let ctx: str = "record.related[${out.len()}]"
+        out.push(AwLearnLink {
+            relation: awd_req_str(r, ctx, "relation")?, kind: awd_req_str(r, ctx, "kind")?, id: awd_req_str(r, ctx, "id")?,
+            status: awd_opt_str(r, ctx, "status")?, title: awd_str_or_empty(r, ctx, "title")?,
+        })
+    }
+    out
+}
+
+priv fn awd_learn_actions(root: std.json.DocNode) -> Vec<AwLearnAction> fails { AwShape } {
+    let out: Vec<AwLearnAction> = []
+    let list = awd_req_list(root, "record", "actions")?
+    let it = list.elems()
+    while it.next(list) is .Some(a) {
+        let ctx: str = "record.actions[${out.len()}]"
+        out.push(AwLearnAction {
+            command: awd_req_str(a, ctx, "command")?, status: awd_req_str(a, ctx, "status")?,
+            needed: awd_req_strings(a, ctx, "requires")?, accepts: awd_req_strings(a, ctx, "accepts")?,
+        })
+    }
+    out
+}
+
+/// The parts of each kind of record that a person reads, in reading order.
+priv fn aw_learn_says(kind: str) -> Vec<(str, str)> {
+    match kind {
+        "finding" => [("validated_conclusion", "Conclusion"), ("observation", "Observed"), ("hypothesis", "Suspected cause"), ("evidence", "Evidence"),
+            ("scope", "Files"), ("confidence", "Confidence"), ("validation_status", "Evidence was"), ("classification", "Classified as")],
+        "proposal" => [("proposed_change", "Change"), ("current_wording", "Wording until now"), ("constraint", "Rule"), ("action", "Action"), ("target_type", "Kind of target"), ("target", "Target"), ("reason", "Reason"),
+            ("proposal_reason", "Proposed because"), ("boundary", "Boundary"), ("validation", "Validation"), ("scope", "Files")],
+        _ => [],
+    }
+}
+
+/// The same for a LearningNote, whose texts are in its `content`.
+priv fn aw_note_says() -> Vec<(str, str)> {
+    [("title", "Title"), ("guidance", "Guidance"), ("context", "Context"), ("symptoms", "Symptoms"), ("root_cause", "Cause"), ("why_it_works", "Why it works"),
+        ("when_to_apply", "When"), ("when_not_to_apply", "When not"), ("verification", "How to check"), ("failed_approaches", "What failed"), ("examples", "Examples")]
+}
+
+/// The decisions that were taken about a record, each with the fields that hold the person and the time.
+priv fn aw_learn_past() -> Vec<(str, str, str)> {
+    [("Written", "created_by", "created_at"), ("Proposed by", "proposed_by", ""), ("Validated", "validated_by", "validated_at"),
+        ("Status set", "status_changed_by", "status_changed_at"), ("Because", "status_reason", ""), ("Approved", "approved_by", "approved_at"),
+        ("Rejected", "rejected_by", "rejected_at"), ("Acknowledged", "acknowledged_by", "acknowledged_at"), ("Applied", "applied_by", "applied_at"),
+        ("Retired", "retired_by", "retired_at"), ("Retired because", "retired_reason", ""), ("Session", "session", "")]
+}
+
+priv fn awd_record_body(root: std.json.DocNode) -> AwLearnRecord fails { AwShape } {
+    let kind: str = awd_req_str(root, "record", "kind")?
+    let record = awd_object(root, "record", "record")?
+    let says: Vec<(str, str)> = awd_texts(record, aw_learn_says(kind))
+    if kind == "note" {
+        let content = awd_object(record, "record.record", "content")?
+        says = awd_texts(content, aw_note_says())
+        let more = awd_texts(record, [("scope", "Files"), ("repository_evidence", "Proof")])
+        for i in 0..more.len() { says.push(more[i].clone()) }
+    }
+    if record.get("usage") is .Some(usage) {
+        let counted: str = awd_counts(usage)
+        if !counted.is_empty() { says.push(("Used in tasks", counted)) }
+    }
+    let tasks: Vec<str> = []
+    if awd_opt_str(record, "record.record", "task_id")? is .Some(id) { tasks.push(id) }
+    let sources: Vec<str> = awd_strings(record, "record.record", "source_tasks")?
+    for i in 0..sources.len() { if !tasks.contains(sources[i]) { tasks.push(sources[i].clone()) } }
+    AwLearnRecord {
+        kind, id: awd_req_str(root, "record", "id")?, status: awd_req_str(root, "record", "status")?, waits: awd_str_or_empty(root, "record", "waiting_for")?,
+        revision: awd_req_str(root, "record", "revision")?, says, past: awd_past(record, aw_learn_past()), tasks,
+        links: awd_learn_links(root)?, signals: awd_req_strings(root, "record", "signals")?, actions: awd_learn_actions(root)?,
+    }
+}
+
+priv fn awd_learn_doc(source: str, stdout: str) -> Result<std.json.Doc, AwFailure> {
+    let doc: std.json.Doc = match awd_parse(source, stdout) { .Ok(d) => d, .Err(f) => return .Err(f) }
+    let root = doc.root()
+    if !root.is_object() { return .Err(aw_failure(.UnexpectedShape, "${source} printed ${awd_kind_name(root)}, not a JSON object.")) }
+    let version: str = match root.get("schema_version") {
+        .Some(v) => v.as_str() ?? awd_raw(v),
+        .None => "none",
+    }
+    if version != AW_LEARNING_SCHEMA {
+        return .Err(aw_failure(.UnsupportedSchema, "${source} reports schema_version ${version}; this app reads schema_version \"${AW_LEARNING_SCHEMA}\"."))
+    }
+    .Ok(doc)
+}
+
+priv fn aw_decode_overview(stdout: str) -> Result<Vec<AwLearnRow>, AwFailure> {
+    let doc: std.json.Doc = match awd_learn_doc(AW_SRC_LEARNING, stdout) { .Ok(d) => d, .Err(f) => return .Err(f) }
+    try { .Ok(awd_overview_body(doc.root())?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "${AW_SRC_LEARNING} has an unexpected shape: ${message}.")),
+    }
+}
+
+priv fn aw_decode_record(stdout: str, id: str) -> Result<AwLearnRecord, AwFailure> {
+    let doc: std.json.Doc = match awd_learn_doc(AW_SRC_RECORD, stdout) { .Ok(d) => d, .Err(f) => return .Err(f) }
+    let record: AwLearnRecord = try { awd_record_body(doc.root())? } catch {
+        AwShape { message } => return .Err(aw_failure(.UnexpectedShape, "${AW_SRC_RECORD} has an unexpected shape: ${message}.")),
+    }
+    if record.id != id { return .Err(aw_failure(.UnexpectedShape, "${AW_SRC_RECORD} answered for ${record.id}, not ${id}.")) }
+    .Ok(record)
+}
+
+/// An agent-learning from before these commands says that it does not know them and prints its help.
+priv fn aw_learn_source<T>(obs: AwRunObs, move result: Result<T, AwFailure>) -> AwSource<T> {
+    if obs.stderr.contains("Unknown command: ") {
+        return aw_failed_source<T>(aw_failure(.UnsupportedSchema, "The agent-learning of this project is too old for this view. Update voku/agent-learning, or voku/agent-loop, which brings it."))
+    }
+    aw_said_on_stderr<T>(obs, move result)
+}
+
+priv fn aw_fetch_overview(project_root: str, executable: str, timeout_ms: u64) -> AwSource<Vec<AwLearnRow>> needs { std.sys.Process } {
+    match aw_run_read(executable, project_root, aw_overview_args(), timeout_ms) {
+        .Ok(obs) => aw_learn_source<Vec<AwLearnRow>>(obs, aw_decode_overview(obs.stdout)),
+        .Err(f) => aw_failed_source<Vec<AwLearnRow>>(f),
+    }
+}
+
+priv fn aw_fetch_record(project_root: str, executable: str, id: str, timeout_ms: u64) -> AwSource<AwLearnRecord> needs { std.sys.Process } {
+    match aw_run_read(executable, project_root, aw_record_args(id), timeout_ms) {
+        .Ok(obs) => aw_learn_source<AwLearnRecord>(obs, aw_decode_record(obs.stdout, id)),
+        .Err(f) => aw_failed_source<AwLearnRecord>(f),
+    }
+}
+
+/// Answers the waiting reads, the chosen record first. Both workers call it, so a record that was clicked does not wait
+/// for a long read of the project.
+priv fn aw_serve_learning(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, timeout_ms: u64) needs { std.sys.Process, DmHostPostSys } {
+    let waiting: Vec<AwLearnReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwLearnReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwLearnReq> {
+        std.mem.replace(mut stb[0u64].learn, Vec.new<AwLearnReq>())
+    })
+    for i in 0..waiting.len() {
+        let req: AwLearnReq = waiting[i].clone()
+        if req.record is .Some(id) {
+            if aw_worker_stopping(shared) { return }
+            let read = aw_fetch_record(req.project_root, req.executable, id, timeout_ms)
+            let done: AwLearnDone = AwLearnDone {
+                win_id: req.win_id, list: .None, record: .Some((id.clone(), read)), git_user: aw_git_user(req.project_root, timeout_ms), last: !req.list,
+            }
+            aw_learn_post(shared, done, req.hosts)
+        }
+        if req.list {
+            if aw_worker_stopping(shared) { return }
+            let done: AwLearnDone = AwLearnDone {
+                win_id: req.win_id, list: .Some(aw_fetch_overview(req.project_root, req.executable, timeout_ms)), record: .None, git_user: "", last: true,
+            }
+            aw_learn_post(shared, done, req.hosts)
+        }
+    }
+}
+
+priv fn aw_learn_post(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, done: AwLearnDone, hosts: Vec<u64>) needs { DmHostPostSys } {
+    std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].learned.push(done.clone()) })
+    aw_wake_hosts(hosts)
+}
+
+// --- window state ------------------------------------------------------------------------------------------------
+
+priv fn aw_learn_rows(m: BtWinModel) -> Vec<AwLearnRow> {
+    let .Some(source) = m.learn.list else { return [] }
+    match source.result {
+        .Ok(rows) => rows.clone(),
+        .Err(_) => [],
+    }
+}
+
+/// The record that is shown in full, once it was read.
+priv fn aw_learn_record(m: BtWinModel) -> Option<AwLearnRecord> {
+    let .Some((id, source)) = m.learn.record else { return .None }
+    if m.learn.chosen != .Some(id.clone()) { return .None }
+    match source.result {
+        .Ok(record) => .Some(record.clone()),
+        .Err(_) => .None,
+    }
+}
+
+priv fn aw_learn_matches(show: AwLearnShow, row: AwLearnRow) -> bool {
+    match show {
+        .All => true,
+        .Waiting => !row.waits.is_empty(),
+        .Findings => row.kind == "finding",
+        .Proposals => row.kind == "proposal",
+        .Notes => row.kind == "note",
+    }
+}
+
+/// Works out what matches, for the list as it is now. The words are those of the other views.
+priv fn aw_learn_filter(mut m: BtWinModel, words: Vec<str>) {
+    let rows: Vec<AwLearnRow> = aw_learn_rows(m)
+    let hits: Vec<bool> = []
+    let counts: Vec<u64> = [0u64, 0u64, 0u64, 0u64, 0u64]
+    for i in 0..rows.len() {
+        let r = rows[i]
+        for s in 0..AW_LEARN_SHOWS.len() { if aw_learn_matches(AW_LEARN_SHOWS[s], r) { counts[s] += 1u64 } }
+        let text: str = aw_fold("${r.id}\n${r.title}\n${r.status}\n${r.target}\n${std.text.join(r.tasks, "\n")}")
+        hits.push(aw_learn_matches(m.learn.show, r) && (words.is_empty() || aw_has_words(text, words)))
+    }
+    m.learn.hits = move hits
+    m.learn.counts = move counts
+}
+
+/// The place of a wait in the list.
+priv fn aw_learn_rank(waits: str) -> u64 {
+    for i in 0..AW_LEARN_WAITS.len() { if AW_LEARN_WAITS[i] == waits { return i } }
+    if waits.is_empty() { AW_LEARN_WAITS.len() + 1u64 } else { AW_LEARN_WAITS.len() }
+}
+
+/// The records that match, as indexes into the list, in groups by what they wait for: open ones first, and in each
+/// group the owner's order, which is newest first.
+priv fn aw_learn_groups(m: BtWinModel, rows: Vec<AwLearnRow>) -> Vec<(str, Vec<u64>)> {
+    let out: Vec<(str, Vec<u64>)> = []
+    for rank in 0..AW_LEARN_WAITS.len() + 2u64 {
+        for i in 0..rows.len() {
+            if (i < m.learn.hits.len() && !m.learn.hits[i]) || aw_learn_rank(rows[i].waits) != rank { continue }
+            let at: Option<u64> = .None
+            for g in 0..out.len() {
+                let (name, _) = out[g]
+                if name == rows[i].waits { at = .Some(g) }
+            }
+            match at {
+                .Some(g) => {
+                    let (name, list) = out[g].clone()
+                    list.push(i)
+                    out[g] = (name, list)
+                },
+                .None => out.push((rows[i].waits.clone(), [i])),
+            }
+        }
+    }
+    out
+}
+
+/// The first record in the order of the view.
+priv fn aw_learn_first(m: BtWinModel) -> Option<str> {
+    let rows: Vec<AwLearnRow> = aw_learn_rows(m)
+    let groups = aw_learn_groups(m, rows)
+    if groups.is_empty() { return .None }
+    let (_, list) = groups[0]
+    .Some(rows[list[0]].id.clone())
+}
+
+/// Takes what was read into the window. Returns true when a record has to be read because none was chosen yet.
+priv fn aw_learn_take(mut m: BtWinModel, done: AwLearnDone) -> bool {
+    m.dirty = true
+    if done.last { m.learn.loading = false }
+    if done.record is .Some((id, source)) {
+        // The person may have chosen another one in the meantime.
+        if m.learn.chosen == .Some(id.clone()) {
+            m.learn.git_user = done.git_user.clone()
+            let links: Vec<AwItemKey> = []
+            let tasks: Vec<AwItemKey> = []
+            if source.result is .Ok(r) {
+                for i in 0..r.links.len() { links.push(aw_intern_id(mut m.loop_ids, r.links[i].id)) }
+                for i in 0..r.tasks.len() { tasks.push(aw_intern_id(mut m.loop_ids, r.tasks[i])) }
+            }
+            m.learn.link_keys = move links
+            m.learn.task_keys = move tasks
+            m.learn.record = .Some((id.clone(), source.clone()))
+        }
+    }
+    let .Some(list) = done.list else { return false }
+    m.learn.list = .Some(list.clone())
+    let keys: Vec<AwItemKey> = []
+    let rows: Vec<AwLearnRow> = aw_learn_rows(m)
+    for i in 0..rows.len() { keys.push(aw_intern_id(mut m.loop_ids, rows[i].id)) }
+    m.learn.keys = move keys
+    aw_learn_filter(mut m, aw_filter_words(m.loop_filter.text.value))
+    if m.learn.chosen is .Some(_) { return false }
+    m.learn.chosen = aw_learn_first(m)
+    m.learn.chosen is .Some(_)
+}
+
+// --- reading in the background -----------------------------------------------------------------------------------
+
+/// Asks for a read of the window's records. One that still waits is joined with this one.
+priv fn aw_ask_learning(mut app: BtApp, wi: u64, list: bool) {
+    let .Some(root) = app.aw.project else { return }
+    let req: AwLearnReq = AwLearnReq {
+        win_id: app.wins[wi].model.win_id, project_root: root.clone(), executable: "", list, record: app.wins[wi].model.learn.chosen.clone(), hosts: [],
+    }
+    app.aw.learn = aw_learn_join(app.aw.learn, req)
+    app.wins[wi].model.learn.loading = true
+    app.wins[wi].model.dirty = true
+}
+
+/// At most one read per window waits: the newest, with the list when any of them wanted it.
+priv fn aw_learn_join(waiting: Vec<AwLearnReq>, req: AwLearnReq) -> Vec<AwLearnReq> {
+    let kept: Vec<AwLearnReq> = []
+    let next: AwLearnReq = req.clone()
+    for i in 0..waiting.len() {
+        if waiting[i].win_id == req.win_id { next.list = next.list || waiting[i].list } else { kept.push(waiting[i].clone()) }
+    }
+    kept.push(next)
+    kept
+}
+
+/// Reads the records again in every window that shows them, unless a read is on its way.
+priv fn aw_refresh_learning(mut app: BtApp) {
+    for wi in 0..app.wins.len() {
+        if (app.wins[wi].model.view is AwView.Learning) && !app.wins[wi].model.learn.loading { aw_ask_learning(mut app, wi, true) }
+    }
+}
+
+/// One step on the window thread: hands over what was read and passes on what was asked for.
+priv fn aw_pump_learning(mut app: BtApp, link: view AwLink) needs { ui.WindowHost, std.sys.Fs } {
+    let done: Vec<AwLearnDone> = match link {
+        .Active { shared, .. } => std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwLearnDone>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwLearnDone> {
+            std.mem.replace(mut stb[0u64].learned, Vec.new<AwLearnDone>())
+        }),
+        .None => [],
+    }
+    for i in 0..done.len() {
+        if bt_find_win_idx(app.wins.view_of(), done[i].win_id) is .Some(wi) {
+            if aw_learn_take(mut app.wins[wi].model, done[i].clone()) { aw_ask_learning(mut app, wi, false) }
+        }
+    }
+    if app.aw.learn.is_empty() { return }
+    let asked: Vec<AwLearnReq> = std.mem.replace(mut app.aw.learn, Vec.new<AwLearnReq>())
+    match link {
+        .Active { shared, chg_wake, .. } => {
+            for i in 0..asked.len() {
+                let root: str = asked[i].project_root.clone()
+                asked[i].executable = aw_resolve_executable(app.cfg.agent_loop_bin, root, awtr_is_trusted(app.aw.trusted_roots.view_of(), root))
+                asked[i].hosts = aw_host_handles(app)
+            }
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
+                for i in 0..asked.len() { stb[0u64].learn = aw_learn_join(stb[0u64].learn, asked[i]) }
+            })
+            let _ = std.sync.Sink.send(chg_wake, 1u64)
+        },
+        .None => {
+            for wi in 0..app.wins.len() { app.wins[wi].model.learn.loading = false }
+        },
+    }
+}
+
+priv fn aw_pick_record(mut app: BtApp, win_id: u64, k: AwItemKey) {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if k.key >= app.wins[wi].model.loop_ids.len() { return }
+    app.wins[wi].model.loop_filter.typing = false
+    app.wins[wi].model.learn.chosen = .Some(app.wins[wi].model.loop_ids[k.key].clone())
+    aw_ask_learning(mut app, wi, false)
+}
+
+/// `--headless-mode learning`: the list and one record, read once.
+priv fn aw_headless_learning(mut app: BtApp, win_id: u64, id: Option<str>, now_ns: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    aw_headless_show(mut app, win_id, AwView.Learning, .None, now_ns)
+    let .Some(root) = app.aw.project else { return }
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let exe: str = aw_resolve_executable(app.cfg.agent_loop_bin, root, awtr_is_trusted(app.aw.trusted_roots.view_of(), root))
+    app.wins[wi].model.learn.chosen = id.clone()
+    let _ = aw_learn_take(mut app.wins[wi].model, AwLearnDone {
+        win_id, list: .Some(aw_fetch_overview(root, exe, AW_FETCH_TIMEOUT_MS)), record: .None, git_user: "", last: true,
+    })
+    if app.wins[wi].model.learn.chosen is .Some(chosen) {
+        let read = aw_fetch_record(root, exe, chosen, AW_FETCH_TIMEOUT_MS)
+        let _ = aw_learn_take(mut app.wins[wi].model, AwLearnDone { win_id, list: .None, record: .Some((chosen.clone(), read)), git_user: "", last: true })
+    }
+}
+
+// --- decisions ---------------------------------------------------------------------------------------------------
+
+/// The answer behind an action, when this app can send it: by the owner's command and target status, and only while it
+/// asks for nothing the sheet does not have. Every other action stays in a terminal.
+priv fn aw_learn_answer(action: AwLearnAction) -> Option<AwAnswer> {
+    for i in 0..action.needed.len() {
+        let what: str = action.needed[i].clone()
+        if what != "actor" && what != "reason" && what != "conclusion" { return .None }
+    }
+    match action.command {
+        "proposal-approve" => if action.status == "approved" { .Some(.ApproveProposal) } else { .None },
+        "proposal-reject" => if action.status == "rejected" { .Some(.RejectProposal) } else { .None },
+        "proposal-acknowledge" => if action.status == "acknowledged" { .Some(.CloseProposal) } else { .None },
+        "finding-transition" => match action.status {
+            "validated" | "invalidated" | "rejected" | "archived" | "superseded" => .Some(.ChangeFinding),
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
+
+priv fn aw_learn_label(answer: AwAnswer, status: str) -> str {
+    match answer {
+        .ApproveProposal => "Approve",
+        .RejectProposal => "Reject",
+        .CloseProposal => "Close without a change",
+        _ => match status {
+            "validated" => "Confirm",
+            "invalidated" => "Mark as wrong",
+            "rejected" => "Reject",
+            "archived" => "Archive",
+            _ => "Mark as ${status}",
+        },
+    }
+}
+
+priv fn aw_learn_effect(answer: AwAnswer, status: str) -> str {
+    let what: str = match answer {
+        .ApproveProposal => "The Proposal becomes approved. That changes no file: somebody still has to make the change and record it as applied.",
+        .RejectProposal => "The Proposal becomes rejected and stays on record with your reason.",
+        .CloseProposal => "The Proposal, which asks for no lasting change, is closed as acknowledged: neither approved nor rejected.",
+        _ => if status == "validated" {
+            "The Finding becomes validated: its conclusion counts as confirmed, on your word."
+        } else {
+            "The Finding becomes ${status}, with your name on it."
+        },
+    }
+    "${what} agent-learning refuses this when the record changed since it was shown."
+}
+
+/// What a sheet repeats of its record: all that a Proposal would change, or the text a Finding or a note starts with.
+priv fn aw_learn_question(record: AwLearnRecord) -> str {
+    let parts: Vec<str> = []
+    for i in 0..record.says.len() {
+        let (label, text) = record.says[i]
+        if record.kind != "proposal" { return text.clone() }
+        if label == "Change" || label == "Wording until now" || label == "Rule" || label == "Action" || label == "Reason" { parts.push("${label}: ${text}") }
+    }
+    std.text.join(parts, "\n")
+}
+
+/// The sheet of an action, with one field for each thing the owner asks for or accepts.
+priv fn aw_learn_form(record: AwLearnRecord, action: AwLearnAction, name: str) -> Option<AwAnswerForm> {
+    let .Some(answer) = aw_learn_answer(action) else { return .None }
+    let fields: Vec<AwField> = []
+    for what in ["conclusion", "reason"] {
+        let needed: bool = action.needed.contains(what)
+        if !needed && !action.accepts.contains(what) { continue }
+        let label: str = if what == "conclusion" {
+            if needed { "Your conclusion" } else { "A new conclusion, or empty to keep the recorded one" }
+        } else if needed { "Reason" } else { "Reason, if there is one to record" }
+        fields.push(AwField { label, value: "", required: needed, is_name: false, many_lines: what == "conclusion", caret: 0u64, option: what.clone(), was: "" })
+    }
+    fields.push(aw_needed_field("Decided by", name, true))
+    .Some(AwAnswerForm {
+        task_id: record.id.clone(), answer, label: aw_learn_label(answer, action.status),
+        effect: aw_learn_effect(answer, action.status), question: aw_learn_question(record),
+        bound: aw_no_status(), card: .Some(AwCardBound { id: record.id.clone(), to: action.status.clone(), revision: record.revision.clone(), board: "" }),
+        fields: move fields, at: 0u64, sending: false, error: "",
+    })
+}
+
+/// The command of such a sheet. The values follow a `=`, so that none of them can be read as an option.
+priv fn aw_learn_command(form: AwAnswerForm) -> Option<Vec<str>> {
+    let .Some(record) = form.card else { return .None }
+    if record.id.is_empty() || record.id.starts_with("-") || record.revision.is_empty() || record.to.is_empty() { return .None }
+    let out: Vec<str> = ["learn", match form.answer {
+        .ApproveProposal => "proposal-approve",
+        .RejectProposal => "proposal-reject",
+        .CloseProposal => "proposal-acknowledge",
+        .ChangeFinding => "finding-transition",
+        _ => return .None,
+    }, record.id.clone()]
+    if form.answer == .ChangeFinding { out.push(record.to.clone()) }
+    for i in 0..form.fields.len() {
+        let f = form.fields[i]
+        let value: str = f.value.trim()
+        if !f.option.is_empty() && !value.is_empty() { out.push("--${f.option}=${value}") }
+    }
+    out.push("--by=${aw_form_name(form)}")
+    out.push("--revision=${record.revision}")
+    .Some(out)
+}
+
+priv fn aw_is_learn_answer(answer: AwAnswer) -> bool {
+    answer == .ApproveProposal || answer == .RejectProposal || answer == .CloseProposal || answer == .ChangeFinding
+}
+
+/// Opens the sheet for one of the actions of the shown record.
+priv fn aw_open_learn(mut app: BtApp, win_id: u64, ix: u64) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(record) = aw_learn_record(app.wins[wi].model) else { return }
+    if ix >= record.actions.len() { return }
+    let name: str = if app.aw.actor.is_empty() { app.wins[wi].model.learn.git_user } else { app.aw.actor }
+    if aw_learn_form(record, record.actions[ix], name) is .Some(form) { aw_show_sheet(mut app.wins[wi], form) }
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+priv fn aw_learn_show_label(show: AwLearnShow) -> str {
+    match show {
+        .All => "All",
+        .Waiting => "Open",
+        .Findings => "Findings",
+        .Proposals => "Proposals",
+        .Notes => "Notes",
+    }
+}
+
+priv fn aw_learn_kind(kind: str) -> str {
+    match kind {
+        "finding" => "Finding",
+        "proposal" => "Proposal",
+        "note" => "Note",
+        _ => aw_line(kind),
+    }
+}
+
+/// What a record waits for, as the heading of its group.
+priv fn aw_learn_wait_label(waits: str) -> str {
+    match waits {
+        "" => "Nothing open",
+        "decision" => "Waits for a decision",
+        "check" => "Reported, not checked yet",
+        "handling" => "Confirmed, but not used yet",
+        "application" => "Approved, but not applied yet",
+        "evidence" => "Its proof changed or is missing",
+        _ => "Waits for ${aw_line(waits)}",
+    }
+}
+
+priv fn aw_learn_wait_tone(waits: str) -> AwTone { if waits.is_empty() { .Neutral } else { .Attention } }
+
+priv fn aw_learn_relation(relation: str) -> str {
+    match relation {
+        "source" => "Made from",
+        "proposal" => "Proposal",
+        "note" => "Note",
+        "supersedes" => "Replaces",
+        "conflicts_with" => "Conflicts with",
+        "corrects" => "Corrects",
+        "contradicts" => "Contradicts",
+        _ => aw_line(relation),
+    }
+}
+
+/// The day of an owner's time stamp.
+priv fn aw_day(at: str) -> str { if at.len() > 10u64 && at.byte(10u64) == 'T' { at[0u64..10u64].clone() } else { aw_line(at) } }
+
+/// A row that is clicked: a record of the list, or one that is linked to the shown one.
+priv fn aw_learn_row_box(mut v: ui.View<BtMsg>, pal: ChPalette, on: bool) -> ui.Box {
+    let base: ui.Color = card_fill(pal)
+    ui.Box {
+        w: .Fill, gap: 5.0, pad: ui.Insets.xy(10.0, 8.0),
+        style: v.style(ui.Style {
+            corners: .Squircle, radius: 8.0, clip_children: true,
+            bg: .Some(if on { filled(pal, base, FILL_ON) } else { base }),
+            hover_bg: .Some(filled(pal, base, if on { FILL_ON_HOVER } else { FILL_HOVER })),
+            pressed_bg: .Some(filled(pal, base, FILL_PRESS)),
+            border: .Some(if on { ch_ink(pal).with_alpha(if pal.is_dark { 0.55 } else { 0.60 }) } else { rim_color(pal, 0.020, 0.14) }),
+            border_w: if on { 1.0 } else { HAIRLINE_PT },
+        }),
+    }
+}
+
+priv fn aw_learn_list(m: BtWinModel, rows: Vec<AwLearnRow>, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>) {
+    v.scroll("records", ui.Box { w: .Fixed { pt: w }, h: .Fill, gap: 6.0, pad: ui.Insets { left: AW_PAD, top: 0.0, right: 6.0, bottom: AW_PAD } }) { mut v =>
+        let groups = aw_learn_groups(m, rows)
+        if groups.is_empty() { v.text("none", "No record matches.", ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR)) }
+        let room: f32 = std.f32.max(60.0, w - AW_PAD - 34.0)
+        let drawn: u64 = 0u64
+        let total: u64 = 0u64
+        for g in 0..groups.len() {
+            let (waits, list) = groups[g]
+            total += list.len()
+            if drawn >= AW_LEARN_ROWS { continue }
+            v.row("g${g}", ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { left: 4.0, top: if g == 0u64 { 0.0 } else { 8.0 }, right: 0.0, bottom: 0.0 } }) { mut v =>
+                ch_dot(mut v, "dot", 7.0, aw_tone_ink(pal, aw_learn_wait_tone(waits)))
+                v.decorative()
+                v.text("t", aw_learn_wait_label(waits), ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_SEMIBOLD))
+                v.describe_heading()
+                v.text("n", "${list.len()}", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+            }
+            for i in 0..list.len() {
+                if drawn >= AW_LEARN_ROWS { break }
+                drawn += 1u64
+                let r = rows[list[i]]
+                let on: bool = m.learn.chosen == .Some(r.id.clone())
+                v.col("r${list[i]}", aw_learn_row_box(mut v, pal, on)) { mut v =>
+                    if aw_key_at(m.learn.keys, list[i]) is .Some(k) { v.on_click(.AwLearnPick(k)) }
+                    v.describe(ch_selection(on), "")
+                    v.text("title", aw_fit(mut v, r.title, 12.0, ui.FACE_MEDIUM, room * 1.85), aw_para(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
+                    let facts: Vec<str> = [aw_learn_kind(r.kind), aw_line(r.status), aw_day(r.created_at)]
+                    if !r.tasks.is_empty() { facts.push(aw_line(r.tasks[0])) }
+                    v.text("facts", aw_fit(mut v, std.text.join(facts, " · "), 10.5, ui.FACE_REGULAR, room), ch_text_style(mut v, ch_muted(pal), 10.5, ui.FACE_REGULAR))
+                }
+            }
+        }
+        if drawn < total { v.text("more", "The first ${drawn} of ${total} records. Use the filter to find the others.", aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR)) }
+    }
+}
+
+/// The buttons for what can be decided here, and the names of the other possible steps.
+priv fn aw_learn_decide(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwLearnRecord, w: f32) {
+    let here: Vec<u64> = []
+    let elsewhere: Vec<str> = []
+    for i in 0..r.actions.len() {
+        if aw_learn_answer(r.actions[i]) is .Some(_) { here.push(i) } else { elsewhere.push("${aw_line(r.actions[i].command)} (${aw_line(r.actions[i].status)})") }
+    }
+    // Three buttons fit in one line of the narrowest record.
+    let per_line: u64 = if w < 620.0 { 3u64 } else { 6u64 }
+    let line: u64 = 0u64
+    while line * per_line < here.len() {
+        v.row("act${line}", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            for i in line * per_line..std.num.min(here.len(), (line + 1u64) * per_line) {
+                let a = r.actions[here[i]]
+                if aw_learn_answer(a) is .Some(answer) {
+                    let label: str = aw_learn_label(answer, a.status)
+                    draw_small_button(mut v, pal, "${label}…", "${label}: ${aw_line(r.id)}, asks for confirmation", .AwLearnDecide(here[i]))
+                }
+            }
+        }
+        line += 1u64
+    }
+    if !elsewhere.is_empty() { v.text("terminal", "Only in a terminal: ${std.text.join(elsewhere, ", ")}", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
+}
+
+priv fn aw_learn_texts(mut v: ui.View<BtMsg>, pal: ChPalette, texts: Vec<(str, str)>) {
+    for i in 0..texts.len() {
+        let (label, text) = texts[i]
+        aw_kv(mut v, pal, "t${i}", label, text, if label == "Files" { ui.FACE_MONO } else { ui.FACE_REGULAR })
+    }
+}
+
+priv fn aw_learn_linked(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, r: AwLearnRecord, w: f32) {
+    if r.links.is_empty() && r.tasks.is_empty() { return }
+    v.col("linked", aw_ev_card(mut v, pal)) { mut v =>
+        aw_section(mut v, pal, "head", "Linked", "")
+        for i in 0..r.tasks.len() {
+            let known: bool = match aw_key_at(m.learn.task_keys, i) {
+                .Some(k) => aw_task_id_for(m, k) is .Some(_),
+                .None => false,
+            }
+            v.row("task${i}", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.text("t", aw_fit(mut v, "Task ${r.tasks[i]}", 11.5, ui.FACE_REGULAR, w - 170.0), ch_text_style(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR))
+                if known {
+                    if aw_key_at(m.learn.task_keys, i) is .Some(k) { draw_small_button(mut v, pal, "Show evidence", "Show the evidence of ${aw_line(r.tasks[i])}", .AwLearnTask(k)) }
+                }
+            }
+        }
+        for i in 0..r.links.len() {
+            let l = r.links[i]
+            v.col("link${i}", aw_learn_row_box(mut v, pal, false)) { mut v =>
+                if l.status is .Some(_) { if aw_key_at(m.learn.link_keys, i) is .Some(k) { v.on_click(.AwLearnPick(k)) } }
+                if !l.title.is_empty() { v.text("title", aw_fit(mut v, l.title, 12.0, ui.FACE_REGULAR, (w - 70.0) * 1.85), aw_para(mut v, ch_ink(pal), 12.0, ui.FACE_REGULAR)) }
+                let state: str = match l.status {
+                    .Some(s) => aw_line(s),
+                    .None => "not in this project",
+                }
+                v.text("facts", aw_fit(mut v, "${aw_learn_relation(l.relation)} · ${aw_line(l.id)} · ${state}", 10.5, ui.FACE_REGULAR, w - 70.0), ch_text_style(mut v, ch_muted(pal), 10.5, ui.FACE_REGULAR))
+            }
+        }
+    }
+}
+
+priv fn aw_learn_full(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, r: AwLearnRecord, w: f32) {
+    v.scroll("record", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets { left: 6.0, top: 0.0, right: AW_PAD, bottom: AW_PAD } }) { mut v =>
+        v.col("top", aw_ev_card(mut v, pal)) { mut v =>
+            v.row("name", ui.Box { w: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.text("kind", aw_learn_kind(r.kind), ch_text_style(mut v, ch_ink(pal), 13.0, ui.FACE_SEMIBOLD))
+                v.describe_heading()
+                aw_pill(mut v, "status", pal, aw_line(r.status), aw_tone(r.status))
+                v.text("id", aw_fit(mut v, r.id, 11.0, ui.FACE_MONO, std.f32.max(60.0, w - 230.0)), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_MONO))
+            }
+            if !r.waits.is_empty() { v.text("waits", aw_learn_wait_label(r.waits), aw_para(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_MEDIUM)) }
+            aw_learn_decide(mut v, pal, r, w)
+        }
+        v.col("says", aw_ev_card(mut v, pal)) { mut v =>
+            aw_section(mut v, pal, "head", "What it says", "agent-learning")
+            aw_learn_texts(mut v, pal, r.says)
+        }
+        aw_learn_linked(m, mut v, pal, r, w)
+        if !r.signals.is_empty() {
+            v.col("signals", aw_ev_card(mut v, pal)) { mut v =>
+                aw_section(mut v, pal, "head", "What was found about it", "agent-learning")
+                for i in 0..r.signals.len() { v.text("s${i}", aw_line(r.signals[i]), aw_para(mut v, ch_ink(pal), 11.0, ui.FACE_MONO)) }
+            }
+        }
+        v.col("past", aw_ev_card(mut v, pal)) { mut v =>
+            aw_section(mut v, pal, "head", "What happened to it", "")
+            aw_learn_texts(mut v, pal, r.past)
+            aw_kv(mut v, pal, "revision", "Revision", r.revision, ui.FACE_MONO)
+        }
+    }
+}
+
+priv fn aw_learn_failed(mut v: ui.View<BtMsg>, pal: ChPalette, source: str, exit: AwExit, stderr: str, f: AwFailure) {
+    if f.kind == .UnsupportedSchema && (exit is AwExit.NotObserved) {
+        aw_state(mut v, pal, "state", "No records to show", f.message)
+        return
+    }
+    v.scroll("state", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.xy(AW_PAD + 12.0, 12.0) }) { mut v =>
+        v.text("title", "No records to show", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+        aw_failure_block(mut v, pal, "failed", source, exit, stderr, f)
+    }
+}
+
+priv fn aw_learn_body(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>) {
+    let .Some(source) = m.learn.list else {
+        if m.learn.loading { aw_state(mut v, pal, "state", "Reading the records from agent-learning…", "") } else { aw_waiting_state(m, mut v, pal, "Learning record") }
+        return
+    }
+    match source.result {
+        .Err(f) => aw_learn_failed(mut v, pal, AW_SRC_LEARNING, source.exit, source.stderr, f),
+        .Ok(rows) => {
+            if rows.is_empty() {
+                aw_state(mut v, pal, "state", "Nothing recorded yet", "Findings, Proposals and notes appear here once a task has recorded what was learned from it.")
+                return
+            }
+            let list_w: f32 = ch_clamp_f32(w * 0.36, 220.0, 420.0)
+            let main_w: f32 = std.f32.max(0.0, w - list_w)
+            aw_learn_list(m, rows, pal, list_w, mut v)
+            v.col("main", ui.Box { w: .Fixed { pt: main_w }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                let .Some(id) = m.learn.chosen else {
+                    aw_state(mut v, pal, "state", "No record selected", "Pick one from the list.")
+                    return
+                }
+                match m.learn.record {
+                    .Some((shown, read)) => {
+                        if shown != id {
+                            aw_state(mut v, pal, "state", "Reading ${aw_line(id)}…", "")
+                        } else {
+                            match read.result {
+                                .Ok(r) => aw_learn_full(m, mut v, pal, r, main_w),
+                                .Err(f) => aw_learn_failed(mut v, pal, AW_SRC_RECORD, read.exit, read.stderr, f),
+                            }
+                        }
+                    },
+                    .None => aw_state(mut v, pal, "state", if m.loop_refresh_off { "Refresh is unavailable" } else { "Reading ${aw_line(id)}…" }, ""),
+                }
+            }
+        },
+    }
+}
+
+priv fn aw_learn_subtitle(m: BtWinModel) -> str {
+    let n: u64 = aw_learn_rows(m).len()
+    let open: u64 = if m.learn.counts.len() > 1u64 { m.learn.counts[1u64] } else { 0u64 }
+    if n == 0u64 { "" } else { "${n} ${if n == 1u64 { "record" } else { "records" }} · ${open} open" }
+}
+
+priv fn aw_draw_learning(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let width: f32 = if std.f32.is_finite(w) && w > 0.0 { w } else { 0.0 }
+    v.col("aw_learning", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
+        aw_draw_header(m, pal, mut v, .Learning, "", width)
+        if m.loop_snap is .Some(_) {
+            aw_draw_filter(m, pal, width, mut v, .Learning)
+            v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v => aw_learn_body(m, pal, width, mut v) }
+        } else {
+            aw_state(mut v, pal, "state", "No Agent Loop project here",
+                "No .agent-loop directory was found in the start directory or above it. Start the app inside a project, or pass --project <dir>. The terminal works as usual.")
+        }
+        aw_draw_footer(m, pal, width, mut v, .Learning)
+    }
+}
+
+/// The list as JSON for `--snapshot-json`, or null when it was not read.
+priv fn awj_learning(mut out: std.bytes.Bytes, source: Option<AwSource<Vec<AwLearnRow>>>) {
+    let .Some(read) = source else {
+        out.push_str("null")
+        return
+    }
+    let .Ok(rows) = read.result else {
+        out.push_str("null")
+        return
+    }
+    out.push_str("[")
+    for i in 0..rows.len() {
+        if i > 0u64 { out.push_str(",") }
+        out.push_str("{")
+        for f in [("kind", rows[i].kind.clone()), ("id", rows[i].id.clone()), ("status", rows[i].status.clone()), ("title", rows[i].title.clone())] {
+            let (key, value) = f
+            awj_key(mut out, key)
+            awj_str(mut out, value)
+            out.push_str(",")
+        }
+        awj_key(mut out, "waiting_for")
+        awj_opt_str(mut out, if rows[i].waits.is_empty() { .None } else { .Some(rows[i].waits.clone()) })
+        out.push_str("}")
+    }
+    out.push_str("]")
+}

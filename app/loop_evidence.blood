@@ -494,6 +494,10 @@ priv fn aw_answer_binding(form: AwAnswerForm) -> str {
             .Some(card) => "Card revision ${aw_line(card.revision)}",
             .None => "",
         },
+        .ApproveProposal | .RejectProposal | .CloseProposal | .ChangeFinding => match form.card {
+            .Some(record) => "Revision ${aw_line(record.revision)}",
+            .None => "",
+        },
         .NewCard | .EditCard => "",
         .WriteContract | .PlanAgain => match form.bound.revision {
             .Some(rev) => "Contract revision ${rev}",
@@ -604,7 +608,7 @@ priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                     }
                     v.row("actions", ui.Box { h: .Fixed { pt: 64.0 }, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
                         v.button_box("cancel", "Cancel", .Fill, .Fill, ch_confirm_button(mut v, pal, .Cancel), .AwAnswerCancel)
-                        let role: ConfirmRole = if form.answer == .Reject || form.answer == .AbandonRun || form.answer == .AbandonContract { .Destroy } else { .Proceed }
+                        let role: ConfirmRole = if form.answer == .Reject || form.answer == .RejectProposal || form.answer == .AbandonRun || form.answer == .AbandonContract { .Destroy } else { .Proceed }
                         v.button_box("accept", aw_line(form.label), .Fill, .Fill, ch_confirm_button(mut v, pal, role), .AwAnswerSend)
                     }
                 }

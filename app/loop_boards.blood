@@ -20,14 +20,21 @@ priv fn aw_board_choices(snap: AwSnapshot) -> Vec<AwBoardEntry> {
     }
 }
 
-/// The board the cards of this snapshot are on, for a command about one of them: what was asked for, else the one the
-/// owner chose by itself. Empty when there is no other board it could be confused with.
-priv fn aw_board_of(snap: AwSnapshot) -> str {
-    if !snap.board.is_empty() { return snap.board.clone() }
-    let boards: Vec<AwBoardEntry> = aw_board_choices(snap)
-    for i in 0..boards.len() { if boards[i].selected { return boards[i].id.clone() } }
+/// The board to read the cards and the archive from after `summary` was read: the one asked for, else the one the summary
+/// is about, so that a default that changes between two reads cannot mix two boards. Empty when the owner names none.
+priv fn aw_board_after(asked: str, summary: AwSource<AwBoardSummary>) -> str {
+    if !asked.is_empty() { return asked.clone() }
+    if summary.result is .Ok(s) {
+        if s.boards.len() > 1u64 {
+            for i in 0..s.boards.len() { if s.boards[i].selected { return s.boards[i].id.clone() } }
+        }
+    }
     ""
 }
+
+/// The board the cards of this snapshot are on, for a command about one of them: what was asked for, else the one the
+/// owner chose by itself. Empty when there is no other board it could be confused with.
+priv fn aw_board_of(snap: AwSnapshot) -> str { aw_board_after(snap.board, snap.summary) }
 
 /// What a person calls a board: its title, else its id.
 priv fn aw_board_name(b: AwBoardEntry) -> str { aw_line(b.title ?? b.id) }

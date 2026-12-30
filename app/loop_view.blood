@@ -101,6 +101,8 @@ priv fn aw_set_snapshot(mut m: BtWinModel, move snap: Option<AwSnapshot>) {
     m.loop_task_keys = move task_keys
     m.loop_snap = move snap
     aw_filter_apply(mut m)
+    // A field that is no longer drawn takes no keys. What was typed stays for when the source is back.
+    if !aw_has_filter(m, m.view) { m.loop_filter.typing = false }
     m.dirty = true
 }
 
@@ -440,7 +442,8 @@ priv fn aw_failure_block(
     v.col(key, ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
         v.text("head", aw_failure_head(source, exit, f), aw_para(mut v, aw_tone_ink(pal, .Blocked), 12.0, ui.FACE_SEMIBOLD))
         aw_lines(mut v, "msg", f.message, aw_para(mut v, ch_ink(pal), 12.0, ui.FACE_REGULAR))
-        if !stderr.trim().is_empty() {
+        // Not twice, when the message is what the command said there.
+        if !stderr.trim().is_empty() && stderr != f.message {
             aw_lines(mut v, "stderr", "stderr: ${stderr.trim()}", aw_para(mut v, ch_quiet(pal), 11.0, ui.FACE_MONO))
         }
     }
@@ -505,13 +508,13 @@ priv fn aw_banner_box(mut v: ui.View<BtMsg>, pal: ChPalette, tone: AwTone) -> ui
 }
 
 /// True when the view's body already gives the full account of that failed source, so the banner skips it.
-priv fn aw_body_tells_board(snap: AwSnapshot, view: AwView) -> bool {
-    view == .Board && snap.summary.result is .Err(_) && snap.cards.result is .Err(_)
+priv fn aw_body_tells_board(snap: AwSnapshot, view: AwView, archive: bool) -> bool {
+    view == .Board && !archive && snap.summary.result is .Err(_) && snap.cards.result is .Err(_)
 }
 
-priv fn aw_banner_failures(snap: AwSnapshot, view: AwView) -> u64 {
+priv fn aw_banner_failures(snap: AwSnapshot, view: AwView, archive: bool) -> u64 {
     let n: u64 = 0u64
-    if !aw_body_tells_board(snap, view) {
+    if !aw_body_tells_board(snap, view, archive) {
         if snap.summary.result is .Err(f) { if !aw_is_not_run(f) { n += 1u64 } }
         if snap.cards.result is .Err(f) { if !aw_is_not_run(f) { n += 1u64 } }
     }
@@ -538,11 +541,11 @@ priv fn aw_unreadable_count(snap: AwSnapshot) -> u64 {
 
 /// Failed sources, and on the board also the sources agent-loop could not read. The Workflow view lists the
 /// latter in full in its body instead.
-priv fn aw_draw_banner(snap: AwSnapshot, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>, view: AwView) {
+priv fn aw_draw_banner(snap: AwSnapshot, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>, view: AwView, archive: bool = false) {
     let text_w: f32 = std.f32.max(120.0, w - AW_PAD * 2.0 - 24.0)
     let unreadable: u64 = if view == .Board { aw_unreadable_count(snap) } else { 0u64 }
-    let failures: u64 = aw_banner_failures(snap, view)
-    let board_in_body: bool = aw_body_tells_board(snap, view)
+    let failures: u64 = aw_banner_failures(snap, view, archive)
+    let board_in_body: bool = aw_body_tells_board(snap, view, archive)
     if failures == 0u64 && unreadable == 0u64 && (snap.vendored_unused is .None) { return }
     v.col("banner", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_GAP } }) { mut v =>
         if snap.vendored_unused is .Some(vendored) {
@@ -1436,7 +1439,7 @@ priv fn aw_draw_view(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
                 }
                 let note: str = std.text.join(notes, " · ")
                 aw_draw_header(m, pal, mut v, view, note, width)
-                aw_draw_banner(snap, pal, width, mut v, view)
+                aw_draw_banner(snap, pal, width, mut v, view, archive)
                 aw_draw_filter(m, pal, width, mut v, view)
                 v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     if archive {

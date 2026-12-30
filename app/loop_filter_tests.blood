@@ -50,6 +50,7 @@ test "aw filter: every word has to occur in what a person reads in a card, witho
     assert awfl_cards(m) == "DEMO-1 DEMO-2 DEMO-3 DEMO-4 DEMO-5" && !aw_filter_on(m)
 
     assert aw_fold("ÜBER Straße ÀÞ ×÷ ABC") == "über straße àþ ×÷ abc"
+    assert aw_fold("ŒUVRE Ÿ ŠŽ ő 😀") == "œuvre ÿ šž ő 😀" && aw_fold("œÿšž") == "œÿšž"
     assert aw_has_words(aw_filter_text("Größe ÄNDERN", .None, .None), aw_filter_words("ändern GRÖSSE")) == false
     assert aw_has_words(aw_filter_text("Größe ÄNDERN", .None, .None), aw_filter_words("ändern GRÖßE"))
 }
@@ -198,4 +199,17 @@ test "aw filter: / starts a search, Enter opens the first match, and Esc goes ba
         assert bt_handle_host_event(mut app, 1u64, awfl_char('/'), "", mux, 7u64)
         assert !app.wins[0].model.loop_filter.typing
     }
+}
+
+test "aw filter: a field that disappears with its source takes no more keys, and keeps its text for later" {
+    let m = awv_demo_model()
+    m.view = .Board
+    aw_apply_msg(mut m, .AwFilterFocus)
+    aw_filter_type(mut m, "greeting")
+    aw_set_snapshot(mut m, .Some(awv_demo()))
+    assert m.loop_filter.typing && aw_has_filter(m, .Board)
+    aw_set_snapshot(mut m, .Some(awt_snapshot("{", "{", "{")))
+    assert !m.loop_filter.typing && !aw_has_filter(m, .Board) && m.loop_filter.text.value == "greeting"
+    aw_set_snapshot(mut m, .Some(awv_demo()))
+    assert !m.loop_filter.typing && awfl_cards(m) == "DEMO-2"
 }

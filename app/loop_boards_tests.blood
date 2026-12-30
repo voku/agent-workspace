@@ -107,3 +107,27 @@ test "aw boards: --board parses, and the shown board is remembered with the wind
     // A file from before the switcher shows the default board.
     assert awp_decode(text.replace("\"board\":\"ops\",", "").replace("\"board\": \"ops\",", "")) is .Ok(older) && older.board.is_empty()
 }
+
+priv fn awbd_case_one_board(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let root: str = aw_absolute(dir)
+    awt_write(std.path.join(root, "summary.json"), awbd_summary("ops"))?
+    awt_write(std.path.join(root, "cards.json"), awfx_lanes_cards())?
+    awt_write(std.path.join(root, "workflow.json"), awfx_lanes_workflow())?
+    let fake: str = awt_fake_owner(root, r#"echo "$*" >> calls
+case "$1 $2" in
+  "board summary") cat summary.json ;;
+  "board render") cat cards.json ;;
+  *) cat workflow.json ;;
+esac
+"#)?
+    let snap = aw_fetch_snapshot(root, fake, .None, 10_000u64, "", true)
+    let calls: str = std.sys.Fs.read_text(std.path.join(root, "calls"))?
+    assert calls.contains("board summary --format=json\n") && calls.contains("board render --format=json --board=ops\n")
+    assert !calls.contains("board render --format=json\n") && aw_board_of(snap) == "ops"
+}
+
+test "aw boards: the cards are read from the board the summary is about, whatever the default becomes" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live } {
+        std.test.with_temp_dir("aw-one-board") { dir => awbd_case_one_board(dir)? }?
+    }
+}

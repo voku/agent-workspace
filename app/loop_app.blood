@@ -204,10 +204,11 @@ priv fn aw_worker_main(
                     aw_wake_hosts(r.hosts)
                 }
                 let summary: AwSource<AwBoardSummary> = aw_fetch_summary(r.project_root, r.executable, r.board, timeout_ms)
+                let shown: str = aw_board_after(r.board, summary)
                 let cards: AwSource<AwCardList> = if aw_worker_stopping(shared) {
                     aw_not_run<AwCardList>()
                 } else {
-                    aw_fetch_cards(r.project_root, r.executable, r.board, timeout_ms)
+                    aw_fetch_cards(r.project_root, r.executable, shown, timeout_ms)
                 }
                 let workflow: AwSource<AwWorkflow> = if aw_worker_stopping(shared) {
                     aw_not_run<AwWorkflow>()
@@ -215,7 +216,7 @@ priv fn aw_worker_main(
                     aw_fetch_workflow(r.project_root, r.executable, timeout_ms)
                 }
                 let archive: Option<AwSource<AwArchive>> = if r.archive && !aw_worker_stopping(shared) {
-                    .Some(aw_fetch_archive(r.project_root, r.executable, r.board, timeout_ms))
+                    .Some(aw_fetch_archive(r.project_root, r.executable, shown, timeout_ms))
                 } else {
                     .None
                 }
@@ -989,19 +990,9 @@ priv fn aw_handle_view_msg(
     }
 }
 
-/// Whether the view has a search field, and one that is drawn.
-priv fn aw_has_filter(m: BtWinModel) -> bool {
-    let .Some(snap) = m.loop_snap else { return false }
-    match m.view {
-        .Board => if m.loop_archive { aw_archive_data(snap) is .Some(_) } else { snap.cards.result is .Ok(_) },
-        .Workflow => snap.workflow.result is .Ok(_),
-        _ => false,
-    }
-}
-
 /// What a pane action means over a view: Find goes to the search field, and Paste into it while it has the caret.
 priv fn aw_view_action(mut win: BtWin, action: BtAction) needs { ui.WindowHost } {
-    if !aw_has_filter(win.model) { return }
+    if !aw_has_filter(win.model, win.model.view) { return }
     if action is .OpenFind {
         aw_apply_msg(mut win.model, .AwFilterFocus)
     } else if (action is .Paste) && win.model.loop_filter.typing {
@@ -1066,7 +1057,7 @@ priv fn aw_handle_view_event(
             // The Evidence view is about the selected task and has no panel to close.
             if (app.wins[wi].model.loop_selected is .Some(_)) && !(app.wins[wi].model.view is AwView.Evidence) {
                 aw_handle_view_msg(mut app, win_id, BtMsg.AwCloseDetail, mux, now_ns)
-            } else if aw_has_filter(app.wins[wi].model) && aw_filter_on(app.wins[wi].model) {
+            } else if aw_has_filter(app.wins[wi].model, app.wins[wi].model.view) && aw_filter_on(app.wins[wi].model) {
                 aw_filter_clear(mut app.wins[wi].model)
             } else if aw_archive_open(app.wins[wi].model) {
                 aw_set_archive(mut app.wins[wi].model, false)
@@ -1087,7 +1078,7 @@ priv fn aw_handle_view_event(
     let typed: str = if ev.kind == ui.engine.EV_TEXT { aw_typed(ev, app.platform) } else if ev.kind == ui.engine.EV_COMMIT { ime_text.clone() } else { "" }
     if app.wins[wi].model.loop_filter.typing {
         if !typed.is_empty() { aw_filter_type(mut app.wins[wi].model, typed) }
-    } else if typed == "/" && aw_has_filter(app.wins[wi].model) {
+    } else if typed == "/" && aw_has_filter(app.wins[wi].model, app.wins[wi].model.view) {
         aw_apply_msg(mut app.wins[wi].model, .AwFilterFocus)
     }
     ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT

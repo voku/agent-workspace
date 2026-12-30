@@ -960,7 +960,7 @@ priv fn aw_said_on_stderr<T>(obs: AwRunObs, move result: Result<T, AwFailure>) -
     AwSource {
         exit: obs.exit,
         elapsed_ms: obs.elapsed_ms,
-        stderr: if failed { "" } else { awd_keep_stderr(obs.stderr) },
+        stderr: awd_keep_stderr(obs.stderr),
         result: if failed { .Err(aw_failure(.OwnerError, awd_keep_stderr(obs.stderr))) } else { move result },
     }
 }

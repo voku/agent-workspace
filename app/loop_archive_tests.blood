@@ -112,6 +112,27 @@ test "aw archive: a refused read says why and leaves a way back to the board" {
     assert !aw_archive_open(m) && !awv_board_spoken(m).contains("No archive to show")
 }
 
+test "aw archive: what a failed command said on stderr is kept, and shown once" {
+    let source = aw_said_on_stderr<AwArchive>(AwRunObs { stdout: "", stderr: "boom", exit: .Code(3u8), elapsed_ms: 1u64 }, aw_decode_archive(""))
+    assert source.stderr == "boom" && source.exit == .Code(3u8)
+    let m = awv_model(1200.0, 700.0)
+    m.view = .Board
+    let snap = awar_snapshot("")
+    snap.archive = .Some(source)
+    aw_set_snapshot(mut m, .Some(snap))
+    m.loop_archive = true
+    assert awv_board_spoken(m).split("boom").len() == 2u64
+}
+
+test "aw archive: a board that cannot be read is named above the archive too" {
+    let m = awv_model(1200.0, 700.0)
+    m.view = .Board
+    aw_set_snapshot(mut m, .Some(awt_snapshot("no summary", "no cards", awfx_lanes_workflow())))
+    m.loop_archive = true
+    assert aw_banner_failures(m.loop_snap ?? aw_snapshot_not_run("", ""), .Board, true) == 2u64
+    assert awv_board_spoken(m).contains("board summary") && awv_board_spoken(m).contains("board render")
+}
+
 /// Run by tests/acceptance/run.sh in a project where DEMO-3 has an open Run; run.sh then asks agent-loop what it holds.
 @timeout(ms: 120000)
 test "aw owner archive: cards are archived and brought back, and only as they were shown" {

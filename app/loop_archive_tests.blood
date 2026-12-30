@@ -1,0 +1,160 @@
+namespace agent_workspace
+
+// The archive of a board: what agent-kanban prints of it, the two commands, and the list in the Board view.
+
+priv fn awar_list() -> str {
+    // Two cards of the board fixture, as the archive prints them.
+    let one: str = r#"{"id": "DEMO-6", "title": "Old login", "lane": "VERIFY", "revision": "r6", "extensionFields": {"Archive disposition": "completed"}, "archive": {"disposition": "completed", "by": "Lars"}}"#
+    let two: str = r#"{"id": "DEMO-7", "title": "Dark mode", "lane": "BACKLOG", "revision": "r7", "extensionFields": [], "archive": {"disposition": null, "by": null}}"#
+    "{\"schemaVersion\": 1, \"type\": \"archived-card-list\", \"generatedAt\": \"2026-12-30T12:00:00+00:00\", \"count\": 2, \"cards\": [${one}, ${two}]}"
+}
+
+priv fn awar_snapshot(archive: str) -> AwSnapshot {
+    let snap = awt_snapshot(awfx_lanes_summary().replace("\"totalCards\": 5,", "\"hasArchive\": true, \"totalCards\": 5,"), awfx_lanes_cards(), awfx_lanes_workflow())
+    if !archive.is_empty() { snap.archive = .Some(awtt_source<AwArchive>(aw_decode_archive(archive))) }
+    snap
+}
+
+test "aw archive: the list keeps what the archive recorded, and another shape is an error" {
+    let list = awtt_some(aw_archive_data(awar_snapshot(awar_list())), "a list")?
+    assert list.cards.len() == 2u64 && list.cards[0].card.id == "DEMO-6" && list.cards[0].disposition == .Some("completed") && list.cards[0].by == .Some("Lars")
+    assert (list.cards[1].disposition is .None) && (list.cards[1].by is .None)
+    assert aw_decode_archive(awar_list().replace("archived-card-list", "card-list")) is .Err(_)
+    assert aw_decode_archive(awar_list().replace("\"archive\": {\"disposition\": null, \"by\": null}", "\"note\": 1")) is .Err(_)
+    assert aw_decode_archive(awar_list().replace("\"schemaVersion\": 1", "\"schemaVersion\": 2")) is .Err(f) && f.kind == .UnsupportedSchema
+    assert aw_snapshot_json(awar_snapshot(awar_list())).contains("\"by\": \"Lars\"")
+    // An owner that does not say so has no archive to offer.
+    assert !aw_has_archive(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_lanes_workflow()))
+}
+
+test "aw archive: both commands name the person and the card as it was shown" {
+    assert aw_archive_args("ops") == ["board", "render", "--archived", "--format=json", "--board=ops"]
+    let card = awtt_card_of("DEMO-2")?
+    let form = aw_archive_form(card, "dropped", "", "ops")
+    assert aw_answer_missing(form) == "Say who decides first."
+    aw_answer_type(mut form, "--Ann")
+    assert awtt_some(aw_form_args(form), "a command")?
+        == ["board", "card", "archive", "DEMO-2", "--disposition=dropped", "--by=--Ann", "--expected-revision=${card.revision}", "--board=ops"]
+    let back = aw_restore_form(card, "Ann", "")
+    assert awtt_some(aw_form_args(back), "a command")? == ["board", "card", "restore", "DEMO-2", "--by=Ann", "--expected-revision=${card.revision}"]
+    // Without a revision nothing would bind the command to what was shown.
+    card.revision = ""
+    assert (aw_form_args(aw_restore_form(card, "Ann", "")) is .None) && (aw_form_args(aw_archive_form(card, "dropped", "Ann", "")) is .None)
+    // What ends a Run says so before it is confirmed.
+    assert aw_archive_form(card, "completed", "Ann", "").effect.contains("nothing is checked")
+}
+
+test "aw archive: a card offers it only on a board that has one" {
+    let m = awv_model(1200.0, 900.0)
+    m.view = .Board
+    m.loop_selected = .Some("DEMO-2")
+    aw_set_snapshot(mut m, .Some(awar_snapshot("")))
+    let said = awv_board_spoken(m)
+    assert said.contains("Archive this card as completed") && said.contains("Archive this card as dropped") && said.contains("Show the archived cards of this board")
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_lanes_workflow())))
+    let without = awv_board_spoken(m)
+    assert !without.contains("Archive this card") && !without.contains("Show the archived cards")
+}
+
+test "aw archive: the list opens, filters, shows a card with one way back, and leaves again" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.project = .Some("/work/demo")
+        app.wins[0].model.win_w = 1200.0
+        app.wins[0].model.win_h = 900.0
+        aw_apply_snapshot(mut app, awar_snapshot(""), 1u64)
+        app.wins[0].model.view = AwView.Board
+        app.wins[0].model.loop_selected = .Some("DEMO-2")
+        assert !aw_wants_archive(app)
+        bt_handle_msg(mut app, 1u64, BtMsg.AwShowArchive(true), mux, 2u64)
+        assert aw_wants_archive(app) && app.aw.want_fetch && (app.wins[0].model.loop_selected is .None)
+        aw_apply_snapshot(mut app, awar_snapshot(awar_list()), 3u64)
+        let said = awv_board_spoken(app.wins[0].model)
+        assert said.contains("Old login") && said.contains("archived by Lars") && said.contains("no reason recorded") && !said.contains("New card")
+        // The highest number comes first, and the search reads the name and the reason too.
+        assert aw_archive_rows(app.wins[0].model) == [1u64, 0u64]
+        aw_filter_type(mut app.wins[0].model, "lars completed")
+        assert aw_archive_rows(app.wins[0].model) == [0u64] && aw_filter_first(app.wins[0].model) == .Some("DEMO-6")
+
+        bt_handle_msg(mut app, 1u64, BtMsg.AwSelectArchived(app.wins[0].model.loop_archive_keys[0]), mux, 4u64)
+        let detail = awv_board_spoken(app.wins[0].model)
+        assert detail.contains("Bring this card back") && !detail.contains("Edit card") && !detail.contains("coding agent") && !detail.contains("Archive this card")
+        bt_handle_msg(mut app, 1u64, BtMsg.AwCardRestore, mux, 5u64)
+        assert app.wins[0].model.loop_answer is .Some(form) && form.answer == .RestoreCard && form.task_id == "DEMO-6"
+        aw_apply_answer(mut app, AwAnswerDone { win_id: 1u64, task_id: "DEMO-6", accepted: true, message: "ok" }, 6u64)
+        assert (app.wins[0].model.loop_answer is .None) && (app.wins[0].model.loop_selected is .None)
+
+        // Esc drops the filter, then leads back to the board, not to the terminal.
+        let esc = awfl_key(ui.engine.HOST_KEY_ESCAPE)
+        app.wins[0].model.loop_filter.typing = false
+        assert bt_handle_host_event(mut app, 1u64, esc, "", mux, 6u64) && app.wins[0].model.loop_archive && !aw_filter_on(app.wins[0].model)
+        assert bt_handle_host_event(mut app, 1u64, esc, "", mux, 6u64) && !app.wins[0].model.loop_archive && (app.wins[0].model.view is AwView.Board)
+
+        // A card picked in the overview is on the board, not in the archive.
+        bt_handle_msg(mut app, 1u64, BtMsg.AwShowArchive(true), mux, 7u64)
+        bt_handle_msg(mut app, 1u64, BtMsg.AwSelectCard(app.wins[0].model.loop_card_keys[0]), mux, 7u64)
+        assert !app.wins[0].model.loop_archive && (app.wins[0].model.loop_selected is .Some(_)) && !aw_filter_on(app.wins[0].model)
+    }
+}
+
+test "aw archive: a refused read says why and leaves a way back to the board" {
+    let m = awv_model(1200.0, 700.0)
+    m.view = .Board
+    let refused: str = r#"{"schemaVersion": 1, "type": "error", "exception": "ConfigurationException", "message": "No archiveDirectory is configured for this board."}"#
+    aw_set_snapshot(mut m, .Some(awar_snapshot(refused)))
+    m.loop_archive = true
+    let said = awv_board_spoken(m)
+    assert said.contains("No archive to show") && said.contains("No archiveDirectory is configured") && said.contains("Show the lanes of the board")
+    aw_set_archive(mut m, false)
+    assert !aw_archive_open(m) && !awv_board_spoken(m).contains("No archive to show")
+}
+
+test "aw archive: what a failed command said on stderr is kept, and shown once" {
+    let source = aw_said_on_stderr<AwArchive>(AwRunObs { stdout: "", stderr: "boom", exit: .Code(3u8), elapsed_ms: 1u64 }, aw_decode_archive(""))
+    assert source.stderr == "boom" && source.exit == .Code(3u8)
+    let m = awv_model(1200.0, 700.0)
+    m.view = .Board
+    let snap = awar_snapshot("")
+    snap.archive = .Some(source)
+    aw_set_snapshot(mut m, .Some(snap))
+    m.loop_archive = true
+    assert awv_board_spoken(m).split("boom").len() == 2u64
+}
+
+test "aw archive: a board that cannot be read is named above the archive too" {
+    let m = awv_model(1200.0, 700.0)
+    m.view = .Board
+    aw_set_snapshot(mut m, .Some(awt_snapshot("no summary", "no cards", awfx_lanes_workflow())))
+    m.loop_archive = true
+    assert aw_banner_failures(m.loop_snap ?? aw_snapshot_not_run("", ""), .Board, true) == 2u64
+    assert awv_board_spoken(m).contains("board summary") && awv_board_spoken(m).contains("board render")
+}
+
+/// Run by tests/acceptance/run.sh in a project where DEMO-3 has an open Run; run.sh then asks agent-loop what it holds.
+@timeout(ms: 120000)
+test "aw owner archive: cards are archived and brought back, and only as they were shown" {
+    provide { AwTaskLayers } {
+        let exe: str = std.sys.Env.var_non_empty("AW_OWNER_BIN") ?? ""
+        let root: str = std.sys.Env.var_non_empty("AW_OWNER_PROJECT") ?? ""
+        if exe.is_empty() || root.is_empty() { return () }
+        let running = awtt_card(root, exe, "Add bye.txt")?
+        std.test.assert_msg(awtt_send_card(root, exe, aw_archive_form(running, "completed", "Demo Dev", ""))?.accepted, "the running task was not archived")
+        let idea = awtt_card(root, exe, "Backlog idea: Grüße 😀")?
+        let stale = idea.clone()
+        stale.revision = running.revision.clone()
+        std.test.assert_msg(!awtt_send_card(root, exe, aw_archive_form(stale, "dropped", "Demo Dev", ""))?.accepted, "an archive of an outdated revision was taken")
+        std.test.assert_msg(awtt_send_card(root, exe, aw_archive_form(idea, "dropped", "Demo Dev", ""))?.accepted, "the idea was not archived")
+
+        let list: AwArchive = match aw_fetch_archive(root, exe, "", 60_000u64).result { .Ok(l) => l.clone(), .Err(f) => fail f }
+        let found: Option<AwArchived> = .None
+        for i in 0..list.cards.len() { if list.cards[i].card.id == idea.id { found = .Some(list.cards[i].clone()) } }
+        let archived = awtt_some(found, "the idea in the archive")?
+        assert archived.disposition == .Some("dropped") && archived.by == .Some("Demo Dev") && archived.card.lane == idea.lane
+        std.test.assert_msg(!awtt_send_card(root, exe, aw_restore_form(idea, "Demo Dev", ""))?.accepted, "a restore of an outdated revision was taken")
+        std.test.assert_msg(awtt_send_card(root, exe, aw_restore_form(archived.card, "Demo Dev", ""))?.accepted, "the idea was not brought back")
+        assert awtt_card(root, exe, "Backlog idea: Grüße 😀")?.lane == idea.lane
+    }
+}

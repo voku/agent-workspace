@@ -49,14 +49,19 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
   title, priority, claim owner and the workflow group Agent Loop put it in. Click a card for the detail
   panel: workflow status, the next action Agent Loop projects (shown, never run), the decision text when a
   human decision is needed, claim, sessions and the card fields. Lanes that do not fit are listed by name
-  with their counts. **New card** creates a card. The panel has **Start agent** and one **Move to** button for
-  each lane agent-kanban allows from the card's lane (below).
+  with their counts. **New card** creates a card. The panel has **Start agent**, **Edit card**, one **Move to** button
+  for each lane agent-kanban allows from the card's lane, and **Archive as** (below). A project with several boards has their names in the
+  header; a click shows that board (below).
 - **Workflow:** the tasks in the owner's groups, in the order Agent Loop declares them (needs you, agent can
   continue, blocked, completed, unknown), each with its card's title, lane, revision and next action. A group
   without a task is left out. A group the app does not know is listed after these under the owner's name.
-- **Evidence:** one task in depth: its Contract, the pipeline stages with their outcomes, validation results,
-  review findings, changed files, learning, recall and sessions. The files of the accepted change open in
-  the Changes panel. When the task waits for a decision, it is on top and can be answered there (below).
+- **Evidence:** one task in depth: its Contract, the pipeline, validation results, review findings, changed files,
+  learning, recall, sessions and history. The pipeline of the current Run is drawn as a graph: a solid line is a
+  route the Run took, with how often, and a dashed one is possible. In a narrow window the stages are listed
+  instead. The history lists what Agent Loop, the board and Agent Learning recorded about the task, the newest
+  first, over all Contract revisions; it says when a part could not be read or a time was not recorded. The files of the accepted change open in
+  the Changes panel. When the task waits for a decision, it is on top and can be answered there (below). A
+  task with an open Run has **Pause** and **Abandon** (below).
 - **Overview:** a toggleable left panel. It lists, from the same three JSON documents, tasks in
   `human_decision`, `blocked` and `runnable_or_repairable`, sessions nested on those tasks, and cards whose
   lane is `READY`. A click selects that card or task and opens its detail in the Board or Workflow, or in
@@ -72,6 +77,41 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
   are listed after the code. The panel is read again while it is open, and it writes nothing: no staging, no
   revert, not even Git's index.
 
+### Searching and filtering
+
+The Board and the Workflow have one search field and one set of quick filters, and switching between the two views
+keeps them. Press `/`, use Find (`Ctrl+Shift+F`) or click the field, then type. Every word has to occur in the
+id, title, summary, brief, assignee, external key or claim owner of a card, in any order and without regard to case. A
+task is found by the texts of its card. **Enter** opens the first match, **Esc** empties the field.
+
+| Quick filter | Shows |
+|---|---|
+| Needs you | what Agent Loop lists in `human_decision` |
+| Open session | tasks with a session. That is no proof of a running agent. |
+| Blocked | what Agent Loop lists in `blocked`, and cards in the `BLOCKED` lane |
+| Board ≠ workflow | tasks for which Agent Loop reports a disagreement |
+
+A quick filter shows how many cards or tasks it has and is left out when it has none. Without the workflow status
+none is offered, and none hides anything. While a filter is on, each lane and group shows how many of its cards or
+tasks match. In a window too narrow for all lanes, the lanes without a match give way to those with one.
+
+### Several boards
+
+When the project's `kanban.config.json` names several boards, agent-kanban lists them (from 0.6.2) and the Board has one
+button for each. The choice holds for every window and is remembered with persistent sessions; `--board <id>` chooses one
+at the start. Until the new board was read, the old one stays, and its buttons still act on it. In a header too narrow
+for all names, **Next board** goes through them. **New card** puts the card on the shown board. The Workflow always covers
+every board.
+
+### The archive
+
+A board with an `archiveDirectory` has an **Archive** button in its header. It shows the archived cards in place of the
+lanes: the highest card number first, each with its disposition, the lane it came from and who archived it. The search
+works there too. At most 200 cards are drawn; the list says so, and a search finds the others. Click a card for its text and
+**Restore card**. **Back to the board** or Esc leads back. The archive is read only while a window shows it.
+
+### What the views say about their data
+
 The Board, the Workflow and the Overview say where their data comes from, and they show failures instead of
 hiding them: a command that could not be started, timed out, printed something that is not JSON, or printed
 a schema version or shape the app does not know. The Board and Workflow also show how old the data is. The
@@ -81,11 +121,12 @@ unknown.
 
 ### Where the data comes from
 
-Three commands, run with the project root as the working directory, without a shell:
+These commands, run with the project root as the working directory, without a shell:
 
-    agent-loop board summary --format=json
-    agent-loop board render --format=json
+    agent-loop board summary --format=json [--board=<id>]
+    agent-loop board render --format=json [--board=<id>]
     agent-loop workflow status --all --format=json
+    agent-loop board render --archived --format=json [--board=<id>]   # only while the archive is shown
 
 The executable is `agent_loop_bin` from the config if set, else `<project>/vendor/bin/agent-loop` if that
 file exists and the project is trusted (below), else a bundled owner launcher beside the Linux executable
@@ -95,6 +136,7 @@ The Evidence view adds, for the selected task only:
 
     agent-loop workflow status <task> --details --format=json
     agent-loop workflow report <task> --format json
+    agent-loop workflow history <task> --format json
     git diff <base commit> <accepted tree>          # only when the report names an accepted state
     git config --get user.name                      # the name offered in a sheet; also read with the board
 
@@ -104,14 +146,45 @@ system monitor and fetching are off, so a repository's own configuration starts 
 with a filter, such as one in Git LFS, is named without its lines, and a submodule is listed only when its commit
 changed.
 
-### Creating and moving a card
+### Creating, editing and moving a card
 
     agent-loop board card create --generate-id --title=<title> [--brief=<what is to be done>]
+    agent-loop board card update <id> [--<field>=<new text>...] [--clear=<field,...>] --expected-revision=<the card's revision>
     agent-loop board card move <id> --to=<lane> --actor=<you> --expected-revision=<the card's revision>
 
-Both run only after you confirm their sheet. The lanes offered are the `transitions` of `board summary`. An
-agent-kanban that does not report them (before 0.6.0) gets no move buttons. agent-kanban checks the move and
-refuses it when the card has changed since it was shown.
+In a project with several boards each also names the shown one with `--board=<id>`.
+Each runs only after you confirm its sheet. **Edit card** offers title, what is to be done, summary, next step,
+validation and priority, and sends only what you changed; to empty a field, delete its text (from agent-kanban
+0.6.1). agent-kanban decides what a lane needs: a `READY` card must say what is to be done.
+
+The lanes offered are the `transitions` of `board summary`. An agent-kanban that does not report them (before
+0.6.0) gets no move buttons. agent-kanban checks each edit and move and refuses it when the card has changed since
+it was shown.
+
+### Archiving a card and bringing it back
+
+    agent-loop board card archive <id> --disposition=<completed|dropped> --by=<you> --expected-revision=<the card's revision>
+    agent-loop board card restore <id> --by=<you> --expected-revision=<the card's revision>
+
+**Archive as completed** or **dropped** takes a card off the board in your name. When its task has an open Run, that is
+your decision to end it: at its next command agent-loop retires the Run as done on your word, without validation, review
+or Learning, or as abandoned. Until then the Workflow lists the task as blocked and says why. **Restore card** brings the
+card back to the lane it was in; a Run that has ended stays ended.
+
+Both need agent-kanban 0.6.3, which says in `hasArchive` whether the board has an archive. Without it there are no buttons.
+
+### Pausing and abandoning a task
+
+    agent-loop board card move <id> --to=<lane> --actor=<you> --expected-revision=<the card's revision>
+    agent-loop workflow retire <task> --run <run> --status abandoned --reason <reason> --by <you>
+
+**Pause** moves the card out of work in your name; on the default board that is `BLOCKED`. agent-loop then
+continues nothing for the task until you choose **Continue the task** or **Give the task up**, which the Evidence
+view shows as its decision. **Abandon** ends the Run for good; the code and the card stay as they are. Neither stops
+a program: an agent at work stops at its next `agent-loop` command. To stop it at once, use its own tab.
+
+Both buttons come from `human_actions` of `workflow status`, which names the lane and the Run. An agent-loop that
+does not report it (before 0.26.0) gets no buttons.
 
 ### Starting a coding agent
 
@@ -126,13 +199,16 @@ stays on the project there when you change the directory.
 
 In the Evidence view, a choice that the app can send has a button. It opens a sheet with the question, the
 effect, what the answer is bound to, a field for the reason or answer when one is needed, and the name to
-record. Nothing is sent before you press the button of the sheet or `Ctrl+Enter`; Enter alone does nothing.
+record. Nothing is sent before you press the button of the sheet or `Ctrl+Enter`; Enter alone sends nothing. The
+arrow keys, `Home`, `End` and `Delete` work in every field, with `Ctrl` by word; there is no selection yet.
 
 | Decision | Choices with a button |
 |---|---|
-| Contract approval | Approve, Request changes, Reject |
+| Contract approval | Approve, Request changes, Reject, Abandon |
 | Contract question | Answer, Waive, Request changes, Reject |
-| Execution attention | Answer and resolve, Resolve, Authorize repair |
+| Rejected Contract | Retire the task |
+| Execution attention | Answer and resolve, Resolve, Authorize repair, End the Run |
+| Paused or unwanted task | Continue the task (when it is paused), Give the task up |
 | Review report | Acknowledge, with the findings of the report above it |
 
 Every other choice is shown with its text and taken in a terminal, as is any decision type the app does not
@@ -163,7 +239,8 @@ already running finishes.
 |---|---|
 | `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
-| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `workflow`, `evidence`, `overview` or `changes`. The last five read the project or its checkout once before drawing. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `overview` or `changes`. The last six read the project or its checkout once before drawing. |
+| `--board <id>` | The board to show first in a project with several. Default: the one shown last when sessions persist, else the project's default board. |
 | `--task <id>` | The task or card selected in the view of `--headless-mode`. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
 | `--demo` | A static terminal showcase instead of a shell. |
@@ -190,13 +267,15 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+R` | Refresh Agent Loop Data | `refresh_agent_loop` |
 | `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
-| `Esc` (in Board or Workflow) | Close the detail panel, then go back to the terminal | |
+| `/`, `Ctrl+Shift+F` (in Board or Workflow) | Search | `start_search` |
+| `Esc` (in Board or Workflow) | Close the detail panel, then drop the filter, then go back to the terminal | |
 | `Ctrl+Shift+P` | Command palette (has the View actions, including Toggle Overview) | `toggle_command_palette` |
 | `Ctrl+Shift+T`, `Ctrl+Shift+O`, `Ctrl+Shift+E` | New tab, split right, split down | |
 | `Ctrl+,` | Settings | |
 
 While another view than the terminal is shown, nothing you type or click reaches the terminal behind it.
-Shortcuts that act on a pane (copy, paste, find, close pane, focus, resize, clear) do nothing there;
+Shortcuts that act on a pane (copy, paste, close pane, focus, resize, clear) do nothing there, except that
+Paste works in a text field;
 shortcuts that act on tabs and splits switch back to the terminal first; window and app shortcuts work as
 usual. The palette lists every action with its current shortcut.
 
@@ -327,10 +406,14 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_model.blood` | The data the views show: snapshot, sources, failures |
 | `loop_decode.blood` | Strict decoding of the three JSON documents (schema version and shape) |
 | `loop_fetch.blood` | Project discovery, the three read commands, the snapshot JSON |
-| `loop_task.blood` | One task: its two reads, the diff, and the fixed commands for answers |
+| `loop_task.blood` | One task: its three reads, the diff, and the fixed commands for answers |
 | `loop_evidence.blood` | Drawing of the Evidence view and the answer sheet |
+| `loop_history.blood` | The history of a task: decoding, where the shapes of the graph stand, drawing |
 | `loop_trust.blood` | Which project roots may run their own `vendor/bin/agent-loop` |
 | `loop_view.blood` | Drawing of the Board and Workflow views |
+| `loop_filter.blood` | Search and quick filters of the Board and Workflow views |
+| `loop_boards.blood` | The configured boards and the switcher in the header of the Board view |
+| `loop_archive.blood` | The archive of the shown board: its list, archiving and restoring |
 | `loop_overview.blood` | The left overview: sections from the owner JSON, drawing, dock versus overlay |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
@@ -342,11 +425,9 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 
 ## Limits
 
-- The Board view shows the default board. `workflow status` covers every configured board, so with several
-  boards the Workflow view can list tasks whose cards the Board view does not have; its header then says how
-  many. Agent Loop's `board render` prints one board, and the app does not read `kanban.config.json`.
-- There is no way to edit or archive a card, record a learning decision or run a next action from the app; use
-  the terminal for that.
+- Only the cards of the shown board are read. `workflow status` covers every configured board, so in the Workflow a task
+  whose card is on another board has its id instead of a title. The app does not read `kanban.config.json`.
+- There is no way to record a learning decision or run a next action from the app; use the terminal for that.
 - The accepted change is shown only when the Git repository here still has the accepted state.
 - One project per app run, chosen at start. It does not follow the shell's working directory.
 - Tested on Linux x86_64 only. The macOS and Windows code paths of bterm are still there but are not built
@@ -358,8 +439,8 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 - Quitting ends an `agent-loop` command that is still running, together with its process group. An
   answer that is being recorded is not interrupted: the app waits for it.
 - `--ws` sessions and `--cmd` with `--screenshot` use bterm's single-pane runner and have no views.
-- Supported owner output: board summary and card list with `schemaVersion` 1, workflow status with
-  `schema_version` "1.0" and workflow report with `schema_version` "2.0". Anything else is shown as an unsupported-schema error.
+- Supported owner output: board summary and card list with `schemaVersion` 1, workflow status and
+  workflow history with `schema_version` "1.0" and workflow report with `schema_version` "2.0". Anything else is shown as an unsupported-schema error.
 
 ## Portable runtime proof (Linux x86_64)
 

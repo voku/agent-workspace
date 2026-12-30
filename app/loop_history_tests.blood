@@ -1,0 +1,680 @@
+namespace agent_workspace
+
+// The history of a task: reading it, where the shapes of its graph stand, and what the view shows. The documents
+// are real output of `agent-loop workflow history <task> --format json`, with fewer events.
+
+/// Three reviews asked for changes; the task waits for a human.
+priv fn awht_waiting() -> str {
+    r#"{
+ "schema_version": "1.0",
+ "command": "workflow history",
+ "task": "SUB-1",
+ "authority": "none",
+ "revisions": [],
+ "events": [
+  {
+   "at": "2026-12-30T13:32:55+00:00",
+   "owner": "agent-loop",
+   "kind": "attention_required",
+   "title": "Waits for a human at review",
+   "by": null,
+   "detail": "Review requested changes in 3 rounds; a human decides how to continue. Stage result: changes_required",
+   "revision": 1
+  },
+  {
+   "at": "2026-12-30T13:32:55+00:00",
+   "owner": "agent-loop",
+   "kind": "stage_changes_required",
+   "title": "review: changes_required",
+   "by": null,
+   "detail": "Stage result: changes_required",
+   "revision": 1
+  },
+  {
+   "at": "2026-12-30T13:32:55+00:00",
+   "owner": "agent-loop",
+   "kind": "stage_pass",
+   "title": "pre-review-validation: pass",
+   "by": null,
+   "detail": "[OK] php -l src/Foo.php",
+   "revision": 1
+  },
+  {
+   "at": "2026-12-30T13:32:55+00:00",
+   "owner": "agent-loop",
+   "kind": "stage_completed",
+   "title": "build: completed",
+   "by": null,
+   "detail": "Stage result: completed",
+   "revision": 1
+  },
+  {
+   "at": "2026-12-30T13:32:55+00:00",
+   "owner": "agent-loop",
+   "kind": "run_started",
+   "title": "Run started",
+   "by": null,
+   "detail": "run:SUB-1:d0331aaa4af7d3d9",
+   "revision": 1
+  },
+  {
+   "at": "2026-12-30T13:32:54+00:00",
+   "owner": "agent-loop",
+   "kind": "contract_approved",
+   "title": "Contract approved",
+   "by": "approver",
+   "detail": null,
+   "revision": 1
+  },
+  {
+   "at": "2026-12-30T13:32:54+00:00",
+   "owner": "agent-loop",
+   "kind": "contract_planned",
+   "title": "Contract planned",
+   "by": "planner",
+   "detail": "Change Foo.",
+   "revision": 1
+  }
+ ],
+ "flow": {
+  "run_id": "run:SUB-1:d0331aaa4af7d3d9",
+  "profile": "surgical",
+  "stages": [
+   {
+    "id": "investigate",
+    "kind": "agent",
+    "role": "investigator",
+    "review_round": false,
+    "status": "done",
+    "attempt": null
+   },
+   {
+    "id": "build",
+    "kind": "agent",
+    "role": "builder",
+    "review_round": false,
+    "status": "done",
+    "attempt": null
+   },
+   {
+    "id": "pre-review-validation",
+    "kind": "deterministic",
+    "role": null,
+    "review_round": false,
+    "status": "done",
+    "attempt": null
+   },
+   {
+    "id": "review",
+    "kind": "agent",
+    "role": "reviewer",
+    "review_round": false,
+    "status": "waiting",
+    "attempt": null
+   },
+   {
+    "id": "verify",
+    "kind": "deterministic",
+    "role": null,
+    "review_round": false,
+    "status": "pending",
+    "attempt": null
+   }
+  ],
+  "routes": [
+   {
+    "from": "investigate",
+    "to": "build",
+    "outcome": "completed",
+    "human_only": false
+   },
+   {
+    "from": "build",
+    "to": "pre-review-validation",
+    "outcome": "completed",
+    "human_only": false
+   },
+   {
+    "from": "pre-review-validation",
+    "to": "build",
+    "outcome": "failed",
+    "human_only": false
+   },
+   {
+    "from": "pre-review-validation",
+    "to": "review",
+    "outcome": "pass",
+    "human_only": false
+   },
+   {
+    "from": "review",
+    "to": "build",
+    "outcome": "changes_required",
+    "human_only": false
+   },
+   {
+    "from": "review",
+    "to": "verify",
+    "outcome": "pass",
+    "human_only": false
+   },
+   {
+    "from": "verify",
+    "to": null,
+    "outcome": "pass",
+    "human_only": false
+   }
+  ],
+  "transitions": [
+   {
+    "stage": "investigate",
+    "attempt": 1,
+    "outcome": "completed",
+    "at": "2026-12-30T13:32:55+00:00",
+    "routes": [
+     0
+    ]
+   },
+   {
+    "stage": "build",
+    "attempt": 1,
+    "outcome": "completed",
+    "at": "2026-12-30T13:32:55+00:00",
+    "routes": [
+     1
+    ]
+   },
+   {
+    "stage": "pre-review-validation",
+    "attempt": 1,
+    "outcome": "pass",
+    "at": "2026-12-30T13:32:55+00:00",
+    "routes": [
+     3
+    ]
+   },
+   {
+    "stage": "review",
+    "attempt": 1,
+    "outcome": "changes_required",
+    "at": "2026-12-30T13:32:55+00:00",
+    "routes": [
+     4
+    ]
+   },
+   {
+    "stage": "build",
+    "attempt": 2,
+    "outcome": "completed",
+    "at": "2026-12-30T13:32:55+00:00",
+    "routes": [
+     1
+    ]
+   },
+   {
+    "stage": "pre-review-validation",
+    "attempt": 2,
+    "outcome": "pass",
+    "at": "2026-12-30T13:32:55+00:00",
+    "routes": [
+     3
+    ]
+   },
+   {
+    "stage": "review",
+    "attempt": 2,
+    "outcome": "changes_required",
+    "at": "2026-12-30T13:32:55+00:00",
+    "routes": [
+     4
+    ]
+   },
+   {
+    "stage": "build",
+    "attempt": 3,
+    "outcome": "completed",
+    "at": "2026-12-30T13:32:55+00:00",
+    "routes": [
+     1
+    ]
+   },
+   {
+    "stage": "pre-review-validation",
+    "attempt": 3,
+    "outcome": "pass",
+    "at": "2026-12-30T13:32:55+00:00",
+    "routes": [
+     3
+    ]
+   },
+   {
+    "stage": "review",
+    "attempt": 3,
+    "outcome": "changes_required",
+    "at": "2026-12-30T13:32:55+00:00",
+    "routes": []
+   }
+  ],
+  "attention": "review_changes_required",
+  "complete": false
+ },
+ "unreadable": []
+}"#
+}
+
+/// The first stage of a plan with a round of two reviews. Its board could not be read.
+priv fn awht_round() -> str {
+    r#"{
+ "schema_version": "1.0",
+ "command": "workflow history",
+ "task": "DEMO-3",
+ "authority": "none",
+ "revisions": [
+  {
+   "revision": 1,
+   "goal": "Add bye.txt.",
+   "base_commit": "e1d9910fa08f2bcac2881c987c96f3e05311265d",
+   "status": "approved",
+   "outcome": "approved",
+   "carried_from": null,
+   "actor": "Demo Dev",
+   "recorded_by": null,
+   "at": "2026-12-29T00:13:47+00:00",
+   "reason": null,
+   "scope": [
+    "bye.txt"
+   ],
+   "validation": [
+    "test -f bye.txt"
+   ],
+   "acceptance": [
+    "bye.txt exists."
+   ],
+   "delta": null,
+   "association": "unverified",
+   "explanation_digest": null,
+   "explanation": null,
+   "human_read": "unknown",
+   "execution": {
+    "candidate": "e1d9910fa08f2bcac2881c987c96f3e05311265d",
+    "stages": [],
+    "changes_requested": 0,
+    "attention_resolutions": [],
+    "learning": null,
+    "future_effect": "unknown",
+    "run": "run:DEMO-3:46b49a3d747125ad",
+    "recorded_verdict": null,
+    "snapshot": null,
+    "review": null
+   }
+  }
+ ],
+ "events": [
+  {
+   "at": "2026-12-29T00:13:47+00:00",
+   "owner": "agent-loop",
+   "kind": "run_started",
+   "title": "Run started",
+   "by": null,
+   "detail": "run:DEMO-3:46b49a3d747125ad",
+   "revision": 1
+  },
+  {
+   "at": "2026-12-29T00:13:47+00:00",
+   "owner": "agent-loop",
+   "kind": "contract_approved",
+   "title": "Contract approved",
+   "by": "Demo Dev",
+   "detail": null,
+   "revision": 1
+  },
+  {
+   "at": "2026-12-29T00:13:46+00:00",
+   "owner": "agent-loop",
+   "kind": "contract_planned",
+   "title": "Contract planned",
+   "by": "Demo Dev",
+   "detail": "Add bye.txt.",
+   "revision": 1
+  }
+ ],
+ "flow": {
+  "run_id": "run:DEMO-3:46b49a3d747125ad",
+  "profile": "standard",
+  "stages": [
+   {
+    "id": "investigate",
+    "kind": "agent",
+    "role": "investigator",
+    "review_round": false,
+    "status": "current",
+    "attempt": 1
+   },
+   {
+    "id": "build",
+    "kind": "agent",
+    "role": "builder",
+    "review_round": false,
+    "status": "pending",
+    "attempt": null
+   },
+   {
+    "id": "pre-review-validation",
+    "kind": "deterministic",
+    "role": null,
+    "review_round": false,
+    "status": "pending",
+    "attempt": null
+   },
+   {
+    "id": "correctness-review",
+    "kind": "agent",
+    "role": "correctness-review",
+    "review_round": true,
+    "status": "pending",
+    "attempt": null
+   },
+   {
+    "id": "blindspot-review",
+    "kind": "agent",
+    "role": "blindspot-review",
+    "review_round": true,
+    "status": "pending",
+    "attempt": null
+   },
+   {
+    "id": "verify",
+    "kind": "deterministic",
+    "role": null,
+    "review_round": false,
+    "status": "pending",
+    "attempt": null
+   }
+  ],
+  "routes": [
+   {
+    "from": "investigate",
+    "to": "build",
+    "outcome": "completed",
+    "human_only": false
+   },
+   {
+    "from": "build",
+    "to": "pre-review-validation",
+    "outcome": "completed",
+    "human_only": false
+   },
+   {
+    "from": "pre-review-validation",
+    "to": "build",
+    "outcome": "failed",
+    "human_only": false
+   },
+   {
+    "from": "pre-review-validation",
+    "to": "correctness-review",
+    "outcome": "pass",
+    "human_only": false
+   },
+   {
+    "from": "pre-review-validation",
+    "to": "blindspot-review",
+    "outcome": "pass",
+    "human_only": false
+   },
+   {
+    "from": "correctness-review",
+    "to": "build",
+    "outcome": "changes_required",
+    "human_only": false
+   },
+   {
+    "from": "correctness-review",
+    "to": "verify",
+    "outcome": "pass",
+    "human_only": false
+   },
+   {
+    "from": "blindspot-review",
+    "to": "build",
+    "outcome": "changes_required",
+    "human_only": false
+   },
+   {
+    "from": "blindspot-review",
+    "to": "verify",
+    "outcome": "pass",
+    "human_only": false
+   },
+   {
+    "from": "verify",
+    "to": null,
+    "outcome": "pass",
+    "human_only": false
+   }
+  ],
+  "transitions": [],
+  "attention": null,
+  "complete": false
+ },
+ "unreadable": [
+  "card"
+ ]
+}"#
+}
+
+/// A card that was archived without a Contract. agent-kanban does not record when.
+priv fn awht_archived() -> str {
+    r#"{
+ "schema_version": "1.0",
+ "command": "workflow history",
+ "task": "DEMO-6",
+ "authority": "none",
+ "revisions": [],
+ "events": [
+  {
+   "at": "2026-12-30T12:09:46+00:00",
+   "owner": "agent-kanban",
+   "kind": "card_created",
+   "title": "Card created",
+   "by": null,
+   "detail": "Done and archived",
+   "revision": null
+  },
+  {
+   "at": null,
+   "owner": "agent-kanban",
+   "kind": "card_archived",
+   "title": "Card archived as completed",
+   "by": "Demo Dev",
+   "detail": null,
+   "revision": null
+  }
+ ],
+ "flow": null,
+ "unreadable": []
+}"#
+}
+
+priv fn awht_history(text: str, task_id: str) -> AwHistory fails { AwFailure } {
+    match aw_decode_history(text, task_id) {
+        .Ok(h) => h,
+        .Err(f) => fail f,
+    }
+}
+
+priv fn awht_flow(text: str, task_id: str) -> AwFlow fails { AwFailure } {
+    let h = awht_history(text, task_id)?
+    awtt_some(h.flow.clone(), "a flow")?
+}
+
+priv fn awht_failure(text: str) -> AwFailure {
+    match aw_decode_history(text, "SUB-1") {
+        .Ok(_) => aw_failure(.NotRun, "it was read"),
+        .Err(f) => f,
+    }
+}
+
+test "aw history: a route counts as taken as often as agent-loop lists it" {
+    let flow = awht_flow(awht_waiting(), "SUB-1")?
+    assert flow.stages.len() == 5u64 && flow.routes.len() == 7u64
+    let taken: Vec<u64> = []
+    for i in 0..flow.routes.len() { taken.push(flow.routes[i].taken) }
+    // The third review stopped the Run: its result took no route.
+    assert taken == [1u64, 3u64, 0u64, 3u64, 2u64, 0u64, 0u64]
+    assert flow.stages[3u64].status == "waiting" && flow.routes[6u64].to is .None && !flow.complete
+}
+
+test "aw history: an event without a recorded time says so, and a missing part is named" {
+    let h = awht_history(awht_archived(), "DEMO-6")?
+    assert h.flow is .None && h.events.len() == 2u64 && h.events[1u64].at is .None && h.events[1u64].by == "Demo Dev"
+    assert aw_event_time(h.events[1u64].at) == "time not recorded"
+    assert aw_event_time(.Some("2026-12-30T12:09:46+00:00")) == "2026-12-30 12:09:46 UTC"
+    assert aw_event_time(.Some("2026-12-30T12:09:46+02:00")) == "2026-12-30T12:09:46+02:00" && aw_event_time(.Some("yesterday")) == "yesterday"
+    assert awht_history(awht_round(), "DEMO-3")?.unreadable == ["card"]
+}
+
+test "aw history: another version, another task, a broken graph and an owner's error are errors, not data" {
+    let good = awht_waiting()
+    assert awht_failure(good.replace("\"schema_version\": \"1.0\"", "\"schema_version\": \"2.0\"")).kind == .UnsupportedSchema
+    assert awht_failure(awht_archived()).kind == .UnexpectedShape
+    assert awht_failure(good.replace("\"to\": \"verify\"", "\"to\": \"deploy\"")).message.contains("deploy")
+    assert awht_failure(good.replace("     4\n", "     7\n")).kind == .UnexpectedShape
+    assert awht_failure(good.replace("\"events\"", "\"event\"")).message.contains("events")
+    assert awht_failure(good.replace("\"unreadable\"", "\"unread\"")).message.contains("unreadable")
+    let said = awht_failure("{\"schema_version\": \"1.0\", \"command\": \"workflow history\", \"task\": \"SUB-1\", \"status\": \"error\", \"error\": \"No Contract.\"}")
+    assert said.kind == .OwnerError && said.message == "No Contract."
+    // What agent-loop 0.26.0 prints.
+    let old = awht_failure("{\"task\": \"SUB-1\", \"authority\": \"none\", \"revisions\": []}")
+    assert old.kind == .UnsupportedSchema && old.message.contains("too old")
+}
+
+/// Nothing overlaps, nothing leaves the picture, and every line ends at the box it leads to.
+priv fn awht_check(flow: AwFlow, width: f32) needs { std.test.Asserts } fails { AwFailure } {
+    let shape = awtt_some(aw_flow_layout(flow, width), "a picture ${width} wide")?
+    assert shape.w <= width && shape.lines.len() == flow.routes.len()
+    for i in 0..shape.boxes.len() {
+        let a = shape.boxes[i].at
+        assert a.x >= 0.0 && a.y >= 0.0 && a.right() <= shape.w && a.bottom() <= shape.h
+        for j in 0u64..i {
+            let b = shape.boxes[j].at
+            std.test.assert_msg(a.x >= b.right() || b.x >= a.right() || a.y >= b.bottom() || b.y >= a.bottom(), "box ${i} covers box ${j}")
+        }
+    }
+    let lanes: Vec<f32> = []
+    for i in 0..shape.lines.len() {
+        let line = shape.lines[i]
+        for p in 1u64..line.points.len() {
+            let a = line.points[p - 1u64]
+            let b = line.points[p]
+            assert a.0 == b.0 || a.1 == b.1
+            assert a.0 >= 0.0 && a.0 <= shape.w && a.1 >= 0.0 && a.1 <= shape.h
+        }
+        let tip = line.points[line.points.len() - 1u64]
+        let to: u64 = aw_flow_stage_at(flow, flow.routes[line.route].to.clone())
+        for k in 0..shape.boxes.len() {
+            if shape.boxes[k].stage == to {
+                let at = shape.boxes[k].at
+                assert if line.up { tip.1 == at.bottom() && tip.0 > at.x && tip.0 < at.right() } else { tip.0 == at.x && tip.1 > at.y && tip.1 < at.bottom() }
+            }
+        }
+        if line.up {
+            let lane: f32 = line.points[1u64].1
+            for k in 0..lanes.len() { std.test.assert_msg(lanes[k] != line.points[line.points.len() - 2u64].1, "two ways back share a lane") }
+            lanes.push(line.points[line.points.len() - 2u64].1)
+            assert lane <= shape.h
+        }
+    }
+}
+
+test "aw history: the graph keeps its shapes apart at every width it is drawn in" {
+    let round = awht_flow(awht_round(), "DEMO-3")?
+    let waiting = awht_flow(awht_waiting(), "SUB-1")?
+    for width in [680.0f32, 760.0f32, 900.0f32, 1400.0f32] {
+        awht_check(round, width)?
+        awht_check(waiting, width)?
+    }
+    assert aw_flow_layout(round, 400.0) is .None
+    // The two reviews of a round stand in one frame.
+    assert awtt_some(aw_flow_layout(round, 900.0), "a picture")?.frame is .Some(_)
+    assert awtt_some(aw_flow_layout(waiting, 900.0), "a picture")?.frame is .None
+}
+
+test "aw history: a retry, a route past a stage and a route only a human can take have their place" {
+    let flow = awht_flow(awht_round(), "DEMO-3")?
+    flow.routes.push(AwFlowRoute { from: "build", to: .Some("build"), outcome: "retry", human_only: true, taken: 2u64 })
+    flow.routes.push(AwFlowRoute { from: "investigate", to: .Some("verify"), outcome: "skipped", human_only: false, taken: 0u64 })
+    flow.routes.push(AwFlowRoute { from: "verify", to: .Some("correctness-review"), outcome: "failed", human_only: false, taken: 0u64 })
+    awht_check(flow, 900.0)?
+    assert aw_flow_label(flow.routes[flow.routes.len() - 3u64]) == "retry, human ×2"
+}
+
+test "aw evidence: the graph and the history are shown, and a screen reader hears the routes" {
+    let data = awtt_data(awtt_status()?)?
+    data.history = awtt_source<AwHistory>(.Ok(awht_history(awht_waiting(), "SUB-1")?))
+    let said = awv_spoken(awtt_model(data))
+    for want in ["review to build on changes_required: taken 2 times.", "verify to the end on pass: not taken.", "waiting", "Contract planned", "2026-12-", "Contract revision 1"] {
+        std.test.assert_msg(said.contains(want), "not shown: ${want}")
+    }
+    // Too narrow for the graph: the stages are listed instead, and the history stays.
+    let m = awtt_model(data)
+    m.win_w = 560.0
+    let narrow = awv_spoken(m)
+    assert !narrow.contains("Pipeline of the current Run") && narrow.contains("investigate") && narrow.contains("Contract planned")
+}
+
+test "aw evidence: a failed history does not hide the report, and a gap in it is said" {
+    let data = awtt_data(awtt_status()?)?
+    data.history = awtt_source<AwHistory>(.Err(aw_failure(.UnsupportedSchema, "This agent-loop is too old.")))
+    let said = awv_spoken(awtt_model(data))
+    assert said.contains("This agent-loop is too old.") && said.contains("blood check app") && said.contains("investigate")
+    data.history = awtt_source<AwHistory>(.Ok(awht_history(awht_round(), "DEMO-3")?))
+    assert awv_spoken(awtt_model(data)).contains("could not read a part of it: card")
+}
+
+test "aw evidence: a long history shows the newest events until all are asked for" {
+    let h = awht_history(awht_archived(), "DEMO-6")?
+    let one = h.events[0u64].clone()
+    for i in 0u64..20u64 {
+        one.title = "Event ${i}"
+        h.events.push(one.clone())
+    }
+    let data = awtt_data(awtt_status()?)?
+    data.history = awtt_source<AwHistory>(.Ok(h))
+    let m = awtt_model(data)
+    let said = awv_spoken(m)
+    assert said.contains("Event 9") && !said.contains("Event 10") && said.contains("Show every event of this task")
+    aw_apply_msg(mut m, .AwHistoryAll(true))
+    let all = awv_spoken(m)
+    assert all.contains("Event 19") && all.contains("Show only the newest events")
+}
+
+// --- against a real agent-loop -----------------------------------------------------------------------------------
+
+/// Reads DEMO-3 of the project in AW_OWNER_PROJECT and writes what was read to AW_OWNER_OUT, one event or route a
+/// line, for tests/acceptance/run.sh to compare with agent-loop's own JSON. Without the variables there is nothing to do.
+test "aw owner history: events, routes and stages are read as agent-loop prints them" {
+    provide { AwTaskLayers } {
+        let exe: str = std.sys.Env.var_non_empty("AW_OWNER_BIN") ?? ""
+        let root: str = std.sys.Env.var_non_empty("AW_OWNER_PROJECT") ?? ""
+        let out: str = std.sys.Env.var_non_empty("AW_OWNER_OUT") ?? ""
+        if exe.is_empty() || root.is_empty() || out.is_empty() { return () }
+        let h: AwHistory = match aw_fetch_task(root, exe, "DEMO-3", 60_000u64).history.result { .Ok(h) => h.clone(), .Err(f) => fail f }
+        let text: str = ""
+        for i in 0..h.events.len() {
+            let e = h.events[i]
+            text.push("event|${e.at ?? "-"}|${e.owner}|${e.kind}|${e.title}|${e.by}|${e.detail}|${match e.revision { .Some(r) => "${r}", .None => "-" }}\n")
+        }
+        let flow = awtt_some(h.flow.clone(), "a flow")?
+        for i in 0..flow.stages.len() { text.push("stage|${flow.stages[i].id}|${flow.stages[i].status}|${flow.stages[i].round}\n") }
+        for i in 0..flow.routes.len() {
+            let r = flow.routes[i]
+            text.push("route|${r.from}|${r.to ?? "-"}|${r.outcome}|${r.human_only}|${r.taken}\n")
+        }
+        std.sys.Fs.write(out, std.bytes.of_str(text))?
+        match aw_fetch_history(root, exe, "NOPE-1", 60_000u64).result {
+            .Err(f) => assert f.kind == .OwnerError && f.message.contains("NOPE-1"),
+            .Ok(_) => std.test.assert_msg(false, "a task nobody knows has a history"),
+        }
+    }
+}

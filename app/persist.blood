@@ -69,6 +69,8 @@ priv struct AwpState {
     tmux_socket: str,
     /// The number the next new session id ends in.
     next_session: u64,
+    /// The board that was shown, as `--board` names it. Empty: the default one, as in older files.
+    board: str = "",
     windows: Vec<AwpWindow>,
 }
 
@@ -190,6 +192,9 @@ priv fn awp_check(state: AwpState) -> Result<(), str> {
     }
     if !awp_valid_session(state.tmux_socket) {
         return .Err("its tmux socket name is not valid")
+    }
+    if state.board.contains("\0") {
+        return .Err("it names a board with a NUL byte")
     }
     let seen: Vec<str> = Vec.new<str>()
     let wi: u64 = 0u64

@@ -1,0 +1,215 @@
+namespace agent_workspace
+
+// Search and quick filters of the Board and Workflow views, over the same owner output as the view tests.
+
+priv fn awfl_type(mut m: BtWinModel, text: str) {
+    aw_apply_msg(mut m, .AwFilterClear)
+    aw_apply_msg(mut m, .AwFilterFocus)
+    aw_filter_type(mut m, text)
+}
+
+/// The ids of the cards that match, in the board's order.
+priv fn awfl_cards(m: BtWinModel) -> str {
+    let out: Vec<str> = []
+    let .Some(snap) = m.loop_snap else { return "no snapshot" }
+    let .Some(list) = aw_cards_data(snap) else { return "no cards" }
+    for i in 0..list.cards.len() { if aw_card_hit(m.loop_filter, i) { out.push(list.cards[i].id.clone()) } }
+    std.text.join(out, " ")
+}
+
+priv fn awfl_tasks(m: BtWinModel) -> str {
+    let out: Vec<str> = []
+    let .Some(snap) = m.loop_snap else { return "no snapshot" }
+    let .Some(wf) = aw_workflow_data(snap) else { return "no tasks" }
+    for g in 0..wf.groups.len() {
+        for t in 0..wf.groups[g].tasks.len() { if aw_task_hit(m.loop_filter, g, t) { out.push(wf.groups[g].tasks[t].task_id.clone()) } }
+    }
+    std.text.join(out, " ")
+}
+
+test "aw filter: every word has to occur in what a person reads in a card, without regard to case" {
+    let m = awv_demo_model()
+    assert awfl_cards(m) == "DEMO-1 DEMO-2 DEMO-3 DEMO-4 DEMO-5" && !aw_filter_on(m)
+    awfl_type(mut m, "ADD")
+    assert awfl_cards(m) == "DEMO-2 DEMO-3"
+    awfl_type(mut m, "  file bye ")
+    assert awfl_cards(m) == "DEMO-3"
+    // The id, the brief, the assignee and the actor of the claim.
+    awfl_type(mut m, "demo-4")
+    assert awfl_cards(m) == "DEMO-4"
+    awfl_type(mut m, "greeting")
+    assert awfl_cards(m) == "DEMO-2"
+    awfl_type(mut m, "demo dev")
+    assert awfl_cards(m) == "DEMO-3"
+    awfl_type(mut m, "codex")
+    assert awfl_cards(m) == "DEMO-3"
+    awfl_type(mut m, "add backlog")
+    assert awfl_cards(m) == ""
+    // Spaces alone filter nothing.
+    awfl_type(mut m, "   ")
+    assert awfl_cards(m) == "DEMO-1 DEMO-2 DEMO-3 DEMO-4 DEMO-5" && !aw_filter_on(m)
+
+    assert aw_fold("ÜBER Straße ÀÞ ×÷ ABC") == "über straße àþ ×÷ abc"
+    assert aw_fold("ŒUVRE Ÿ ŠŽ ő 😀") == "œuvre ÿ šž ő 😀" && aw_fold("œÿšž") == "œÿšž"
+    assert aw_has_words(aw_filter_text("Größe ÄNDERN", .None, .None), aw_filter_words("ändern GRÖSSE")) == false
+    assert aw_has_words(aw_filter_text("Größe ÄNDERN", .None, .None), aw_filter_words("ändern GRÖßE"))
+}
+
+test "aw filter: a quick filter follows the owner's groups, and a card and its task match together" {
+    let m = awv_demo_model()
+    aw_apply_msg(mut m, .AwFilterShow(.NeedsYou))
+    assert awfl_cards(m) == "DEMO-2 DEMO-4" && awfl_tasks(m) == "DEMO-2 DEMO-4"
+    aw_apply_msg(mut m, .AwFilterShow(.Blocked))
+    // agent-loop has DEMO-5 in another group than "blocked", but its lane says it is.
+    assert awfl_cards(m) == "DEMO-3 DEMO-5" && awfl_tasks(m) == "DEMO-5 DEMO-3"
+    aw_apply_msg(mut m, .AwFilterShow(.Disagreement))
+    assert awfl_cards(m).contains("DEMO-3") && !awfl_cards(m).contains("DEMO-1") && awfl_tasks(m).contains("DEMO-3")
+    // The one in effect, picked again, shows everything.
+    aw_apply_msg(mut m, .AwFilterShow(.Disagreement))
+    assert m.loop_filter.show == .All && !aw_filter_on(m)
+
+    // Text and quick filter both have to match; the text finds a task by the title of its card.
+    aw_apply_msg(mut m, .AwFilterShow(.NeedsYou))
+    aw_filter_type(mut m, "hello")
+    assert awfl_cards(m) == "DEMO-2" && awfl_tasks(m) == "DEMO-2"
+    // A refresh keeps the filter and applies it to the new data.
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards().replace("Add hello.txt", "Renamed"), awfx_approval_workflow())))
+    assert awfl_cards(m) == "" && awfl_tasks(m) == ""
+
+    let session: str = "\"sessions\": [{\"session_id\": \"s-1\", \"status\": \"active\", \"ephemeral\": false, \"claimed_by\": null, \"updated_at\": \"2026-07-27T00:00:00+00:00\"}],"
+    let busy = awv_model(876.0, 516.0)
+    aw_set_snapshot(mut busy, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_approval_workflow().replace("\"sessions\": [],", session))))
+    aw_apply_msg(mut busy, .AwFilterShow(.HasSession))
+    assert awfl_tasks(busy).contains("DEMO-1") && busy.loop_filter.task_counts[2] == 5u64
+    assert m.loop_filter.task_counts[2] == 0u64
+}
+
+test "aw filter: the board and the workflow show the matches, how many there are, and when there are none" {
+    let m = awv_demo_model()
+    let all = awv_board_spoken(m)
+    assert all.contains("Filter cards, press /") && all.contains("Needs you") && all.contains("Board ≠ workflow")
+    // A quick filter without a card is not offered.
+    assert !all.contains("Open session") && !all.contains(" of 5 cards")
+
+    awfl_type(mut m, "add")
+    let board = awv_board_spoken(m)
+    assert board.contains("2 of 5 cards") && board.contains("Add hello.txt") && !board.contains("Backlog idea")
+    assert board.contains("0 of 1") && board.contains("add▏")
+    let flow = awv_workflow_spoken(m)
+    assert flow.contains("2 of 5 tasks") && flow.contains("Add bye.txt") && !flow.contains("In verification")
+    // A group without a match is not drawn.
+    assert !flow.contains("Agent can continue")
+
+    awfl_type(mut m, "nothing has this")
+    assert awv_board_spoken(m).contains("No card matches.") && awv_workflow_spoken(m).contains("No task matches.")
+    aw_apply_msg(mut m, .AwFilterClear)
+    assert awv_board_spoken(m) == all
+}
+
+test "aw filter: in a narrow window the lanes without a match give way to those with one" {
+    let m = awv_demo_model()
+    assert aw_board_lanes(m, awv_demo(), 400.0).drawn == [0u64, 1u64]
+    awfl_type(mut m, "blocked work")
+    assert aw_board_lanes(m, awv_demo(), 400.0).drawn == [4u64]
+    assert aw_lanes_note([4u64], 5u64) == "lane 5 of 5" && aw_lanes_note([1u64, 4u64], 5u64) == "2 of 5 lanes"
+    assert aw_hidden_lanes_note(m, [4u64]).starts_with("Not shown, widen the window: BACKLOG 0 of 1, READY 0 of 1,")
+    // With room for all of them the board keeps its shape, and so it does when nothing matches.
+    assert aw_board_lanes(m, awv_demo(), 852.0).drawn.len() == 5u64
+    awfl_type(mut m, "nothing has this")
+    assert aw_board_lanes(m, awv_demo(), 400.0).drawn == [0u64, 1u64]
+}
+
+test "aw filter: without the workflow status no quick filter hides a card or is offered" {
+    let m = awv_demo_model()
+    aw_apply_msg(mut m, .AwFilterShow(.NeedsYou))
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), "not json")))
+    assert awfl_cards(m) == "DEMO-1 DEMO-2 DEMO-3 DEMO-4 DEMO-5" && !aw_filter_on(m)
+    assert !awv_board_spoken(m).contains("Needs you")
+    awfl_type(mut m, "hello")
+    assert awfl_cards(m) == "DEMO-2"
+    // It applies again once the status is back.
+    aw_apply_msg(mut m, .AwFilterClear)
+    m.loop_filter.show = .NeedsYou
+    aw_set_snapshot(mut m, .Some(awv_demo()))
+    assert awfl_cards(m) == "DEMO-2 DEMO-4"
+}
+
+test "aw filter: a long search text keeps its caret in the field" {
+    let m = awv_demo_model()
+    awfl_type(mut m, "a very long search text that is much wider than the field it is typed in, up to its last word")
+    let spoken = awv_board_spoken(m)
+    assert spoken.contains("last word▏") && !spoken.contains("a very long")
+}
+
+priv fn awfl_key(key: i32, mods: u32 = 0u32) -> ui.engine.HostEvent { dmtm_host_event(ui.engine.EV_KEY, mods, key, 0i32) }
+priv fn awfl_char(c: i32) -> ui.engine.HostEvent { dmtm_host_event(ui.engine.EV_TEXT, 0u32, 0i32, c) }
+
+test "aw filter: / starts a search, Enter opens the first match, and Esc goes back one step at a time" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.panes[0].exited_banner = true
+        aw_set_snapshot(mut app.wins[0].model, .Some(awv_demo()))
+        bt_exec_action(mut app, 1u64, BtAction.ShowBoard, mux, 1u64)
+
+        // Only `/` starts it, so a stray key does not.
+        assert bt_handle_host_event(mut app, 1u64, awfl_char('x'), "", mux, 2u64)
+        assert !app.wins[0].model.loop_filter.typing && !aw_filter_on(app.wins[0].model)
+        assert bt_handle_host_event(mut app, 1u64, awfl_char('/'), "", mux, 2u64)
+        assert app.wins[0].model.loop_filter.typing && app.wins[0].model.loop_filter.text.value.is_empty()
+        assert bt_handle_host_event(mut app, 1u64, awfl_char('b'), "", mux, 2u64)
+        assert bt_handle_host_event(mut app, 1u64, awfl_char('y'), "", mux, 2u64)
+        assert bt_handle_host_event(mut app, 1u64, awfl_key(ui.engine.HOST_KEY_SPACE), "", mux, 2u64)
+        assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_COMMIT, 0u32, 0i32, 0i32), "fü", mux, 2u64)
+        assert app.wins[0].model.loop_filter.text.value == "by fü"
+        assert bt_handle_host_event(mut app, 1u64, awfl_key(ui.engine.HOST_KEY_BACKSPACE), "", mux, 2u64)
+        assert awfl_cards(app.wins[0].model) == "DEMO-3"
+        // Enter in the field is not for the pane behind the view, which would close on it.
+        assert bt_handle_host_event(mut app, 1u64, awfl_key(ui.engine.HOST_KEY_ENTER), "", mux, 3u64)
+        assert app.wins[0].model.panes.len() == 2u64 && app.wins[0].model.loop_selected == .Some("DEMO-3")
+        assert !app.wins[0].model.loop_filter.typing && aw_filter_on(app.wins[0].model)
+
+        // Workflow has the same filter. There Find starts a search as `/` does.
+        bt_exec_action(mut app, 1u64, BtAction.ShowWorkflow, mux, 4u64)
+        assert awfl_tasks(app.wins[0].model) == "DEMO-3"
+        bt_exec_action(mut app, 1u64, BtAction.OpenFind, mux, 4u64)
+        assert app.wins[0].model.loop_filter.typing && app.wins[0].model.view == AwView.Workflow
+        // A click on a quick filter takes the caret out of the field.
+        bt_handle_msg(mut app, 1u64, BtMsg.AwFilterShow(.Blocked), mux, 4u64)
+        assert !app.wins[0].model.loop_filter.typing && awfl_tasks(app.wins[0].model) == "DEMO-3"
+
+        // Esc: the detail panel, the filter, the terminal.
+        assert bt_handle_host_event(mut app, 1u64, awfl_key(ui.engine.HOST_KEY_ESCAPE), "", mux, 5u64)
+        assert (app.wins[0].model.loop_selected is .None) && aw_filter_on(app.wins[0].model)
+        assert bt_handle_host_event(mut app, 1u64, awfl_key(ui.engine.HOST_KEY_ESCAPE), "", mux, 5u64)
+        assert !aw_filter_on(app.wins[0].model) && app.wins[0].model.view == AwView.Workflow
+        // In the field it empties the text and stays in the view.
+        assert bt_handle_host_event(mut app, 1u64, awfl_char('/'), "", mux, 6u64)
+        assert bt_handle_host_event(mut app, 1u64, awfl_char('b'), "", mux, 6u64)
+        assert bt_handle_host_event(mut app, 1u64, awfl_key(ui.engine.HOST_KEY_ESCAPE), "", mux, 6u64)
+        assert !aw_filter_on(app.wins[0].model) && !app.wins[0].model.loop_filter.typing && app.wins[0].model.view == AwView.Workflow
+        assert bt_handle_host_event(mut app, 1u64, awfl_key(ui.engine.HOST_KEY_ESCAPE), "", mux, 6u64)
+        assert app.wins[0].model.view == AwView.Terminal
+
+        // The Evidence view has no search field.
+        bt_exec_action(mut app, 1u64, BtAction.ShowEvidence, mux, 7u64)
+        bt_exec_action(mut app, 1u64, BtAction.OpenFind, mux, 7u64)
+        assert bt_handle_host_event(mut app, 1u64, awfl_char('/'), "", mux, 7u64)
+        assert !app.wins[0].model.loop_filter.typing
+    }
+}
+
+test "aw filter: a field that disappears with its source takes no more keys, and keeps its text for later" {
+    let m = awv_demo_model()
+    m.view = .Board
+    aw_apply_msg(mut m, .AwFilterFocus)
+    aw_filter_type(mut m, "greeting")
+    aw_set_snapshot(mut m, .Some(awv_demo()))
+    assert m.loop_filter.typing && aw_has_filter(m, .Board)
+    aw_set_snapshot(mut m, .Some(awt_snapshot("{", "{", "{")))
+    assert !m.loop_filter.typing && !aw_has_filter(m, .Board) && m.loop_filter.text.value == "greeting"
+    aw_set_snapshot(mut m, .Some(awv_demo()))
+    assert !m.loop_filter.typing && awfl_cards(m) == "DEMO-2"
+}

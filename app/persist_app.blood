@@ -250,6 +250,7 @@ priv fn awp_snapshot(app: BtApp) -> AwpState needs { ui.WindowHost } {
         is_project: app.aw.ps.is_project,
         tmux_socket: app.aw.ps.socket.clone(),
         next_session: app.aw.ps.next_session,
+        board: app.aw.board.clone(),
         windows,
     }
 }
@@ -424,6 +425,7 @@ priv fn awp_restore(
     if state.next_session > app.aw.ps.next_session {
         app.aw.ps.next_session = state.next_session
     }
+    if app.aw.board.is_empty() { app.aw.board = state.board.clone() }
     let opened: Vec<u64> = Vec.new<u64>()
     let total: u64 = 0u64
     let restarted: u64 = 0u64

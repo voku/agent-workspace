@@ -1,6 +1,6 @@
 namespace agent_workspace
 
-// Real output of the owner's two per-task commands, cut down to the members the app reads and fewer results.
+// Real output of the owner's status and report commands, cut down to the members the app reads and fewer results.
 
 /// `agent-loop workflow status DEMO-2 --details --format=json`: a Contract that waits for approval.
 priv fn awtf_status() -> str {

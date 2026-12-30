@@ -1,0 +1,136 @@
+namespace agent_workspace
+
+// The board switcher: what agent-kanban says about the configured boards, and that a command names the shown one.
+
+/// A summary with two boards, `shown` being the one it is about.
+priv fn awbd_summary(shown: str) -> str {
+    let one: str = r#"{"id": "shop", "title": "Web shop", "projectPrefix": "DEMO", "default": true, "selected": "#
+    let two: str = r#"{"id": "ops", "title": null, "projectPrefix": "OPS", "default": false, "selected": "#
+    awfx_lanes_summary().replace("\"totalCards\": 5,", "\"boards\": [${one}${shown == "shop"}}, ${two}${shown == "ops"}}], \"totalCards\": 5,")
+}
+
+priv fn awbd_snapshot(shown: str, asked: str) -> AwSnapshot {
+    let snap = awt_snapshot(awbd_summary(shown), awfx_lanes_cards(), awfx_lanes_workflow())
+    snap.board = asked.clone()
+    snap
+}
+
+test "aw boards: the owner's list is read as it is, and an older agent-kanban has none" {
+    let shop = awbd_snapshot("shop", "")
+    let boards = aw_board_choices(shop)
+    assert boards.len() == 2u64 && boards[0].id == "shop" && boards[0].title == .Some("Web shop") && boards[0].is_default && boards[0].selected
+    assert boards[1].id == "ops" && (boards[1].title is .None) && boards[1].prefix == "OPS" && !boards[1].is_default && !boards[1].selected
+    assert aw_board_name(boards[0]) == "Web shop" && aw_board_name(boards[1]) == "ops"
+    assert aw_snapshot_json(shop).contains("\"project_prefix\": \"OPS\"")
+    let old = awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_lanes_workflow())
+    assert aw_board_choices(old).is_empty() && aw_board_of(old).is_empty() && aw_shown_board_name(old).is_empty()
+    assert aw_decode_summary(awbd_summary("shop").replace("\"id\": \"ops\",", "")) is .Err(_)
+}
+
+test "aw boards: reads and card commands name the shown board" {
+    assert aw_summary_args() == ["board", "summary", "--format=json"] && aw_cards_args() == ["board", "render", "--format=json"]
+    assert aw_summary_args("ops") == ["board", "summary", "--format=json", "--board=ops"]
+    assert aw_cards_args("ops") == ["board", "render", "--format=json", "--board=ops"]
+    // The default board is named too: the default can change while a sheet is open.
+    assert aw_board_of(awbd_snapshot("shop", "")) == "shop" && aw_board_of(awbd_snapshot("ops", "ops")) == "ops"
+    // Also when it is the only one so far. It is no choice, but another one may be added.
+    let only = awt_snapshot(awfx_lanes_summary().replace("\"totalCards\": 5,", "\"boards\": [{\"id\": \"shop\", \"title\": null, \"projectPrefix\": \"DEMO\", \"default\": true, \"selected\": true}], \"totalCards\": 5,"), awfx_lanes_cards(), awfx_lanes_workflow())
+    assert aw_board_of(only) == "shop" && aw_board_choices(only).is_empty()
+    let card = awtt_card_of("DEMO-2")?
+    let edit = aw_edit_form(card, "ops")
+    edit.fields[0].value = "New"
+    assert awtt_some(aw_form_args(edit), "a command")? == ["board", "card", "update", "DEMO-2", "--title=New", "--expected-revision=${card.revision}", "--board=ops"]
+    let move_ = awtt_some(aw_form_args(aw_move_form(card, "DOING", "Ann", "ops")), "a command")?
+    assert move_[move_.len() - 1u64] == "--board=ops"
+    let form = aw_new_card_form("ops", "Operations")
+    aw_answer_type(mut form, "Rotate the keys")
+    assert awtt_some(aw_form_args(form), "a command")? == ["board", "card", "create", "--generate-id", "--title=Rotate the keys", "--board=ops"]
+    assert form.effect.contains("the board Operations")
+}
+
+test "aw boards: the board view offers each board, says which is being read, and one board is no choice" {
+    let m = awv_model(1200.0, 700.0)
+    aw_set_snapshot(mut m, .Some(awbd_snapshot("shop", "")))
+    let said = awv_board_spoken(m)
+    assert said.contains("Board Web shop") && said.contains("Board ops")
+    assert !awv_workflow_spoken(m).contains("Board Web shop")
+    m.loop_board = "ops"
+    assert awv_board_spoken(m).contains("Reading the board ops")
+    // Too narrow for every board: the shown one and a way to the next.
+    m.loop_board = ""
+    let narrow = awv_model(380.0, 700.0)
+    aw_set_snapshot(mut narrow, .Some(awbd_snapshot("shop", "")))
+    let tight = awv_board_spoken(narrow)
+    assert tight.contains("Board Web shop") && tight.contains("Show the board ops, 2 of 2") && !tight.contains("Board ops")
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_lanes_workflow())))
+    assert !awv_board_spoken(m).contains("Board DEMO") && m.loop_board_keys.is_empty()
+}
+
+test "aw boards: a click asks for the board, closes the card of the old one, and a board that is gone has a way back" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.project = .Some("/work/demo")
+        aw_apply_snapshot(mut app, awbd_snapshot("shop", ""), 1u64)
+        app.wins[0].model.view = AwView.Board
+        app.wins[0].model.loop_selected = .Some("DEMO-2")
+        let key = app.wins[0].model.loop_board_keys[1]
+        bt_handle_msg(mut app, 1u64, BtMsg.AwShowBoard(key), mux, 5u64)
+        assert app.aw.board == "ops" && app.aw.want_fetch && (app.wins[0].model.loop_selected is .None)
+        // Until the other board was read, a command is still about the one that is shown.
+        assert app.wins[0].model.loop_board == "ops" && aw_board_of(app.wins[0].model.loop_snap ?? aw_snapshot_not_run("", "")) == "shop"
+        aw_apply_snapshot(mut app, awbd_snapshot("ops", "ops"), 6u64)
+        assert awv_board_spoken(app.wins[0].model).contains("Board Web shop")
+
+        // The board was removed from the configuration: both reads fail, and no list says what else there is.
+        let gone: str = r#"{"schemaVersion": 1, "type": "error", "exception": "ConfigurationException", "message": "Board \"ops\" not found"}"#
+        let snap = awt_snapshot(gone, gone, awfx_lanes_workflow())
+        snap.board = "ops"
+        aw_apply_snapshot(mut app, move snap, 7u64)
+        assert awv_board_spoken(app.wins[0].model).contains("Show the project's default board")
+        // A key of a board that is no longer offered does nothing.
+        app.aw.want_fetch = false
+        bt_handle_msg(mut app, 1u64, BtMsg.AwShowBoard(key), mux, 8u64)
+        assert !app.aw.want_fetch
+        bt_handle_msg(mut app, 1u64, BtMsg.AwShowDefaultBoard, mux, 9u64)
+        assert app.aw.board.is_empty() && app.aw.want_fetch
+    }
+}
+
+test "aw boards: --board parses, and the shown board is remembered with the windows" {
+    assert dm_parse_args(["--board", "ops"]).board == .Some("ops")
+    assert dm_parse_args(["--board"]).error is .Some(_)
+    assert dm_parse_args(["--board", ""]).error is .Some(_)
+    let state = awpt_state()
+    state.board = "ops"
+    let text: str = awp_encode(state)
+    assert awp_decode(text) is .Ok(back) && back.board == "ops"
+    // A file from before the switcher shows the default board.
+    assert awp_decode(text.replace("\"board\":\"ops\",", "").replace("\"board\": \"ops\",", "")) is .Ok(older) && older.board.is_empty()
+}
+
+priv fn awbd_case_one_board(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let root: str = aw_absolute(dir)
+    awt_write(std.path.join(root, "summary.json"), awbd_summary("ops"))?
+    awt_write(std.path.join(root, "cards.json"), awfx_lanes_cards())?
+    awt_write(std.path.join(root, "workflow.json"), awfx_lanes_workflow())?
+    let fake: str = awt_fake_owner(root, r#"echo "$*" >> calls
+case "$1 $2" in
+  "board summary") cat summary.json ;;
+  "board render") cat cards.json ;;
+  *) cat workflow.json ;;
+esac
+"#)?
+    let snap = aw_fetch_snapshot(root, fake, .None, 10_000u64, "", true)
+    let calls: str = std.sys.Fs.read_text(std.path.join(root, "calls"))?
+    assert calls.contains("board summary --format=json\n") && calls.contains("board render --format=json --board=ops\n")
+    assert !calls.contains("board render --format=json\n") && aw_board_of(snap) == "ops"
+}
+
+test "aw boards: the cards are read from the board the summary is about, whatever the default becomes" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.sys.Clock.Live } {
+        std.test.with_temp_dir("aw-one-board") { dir => awbd_case_one_board(dir)? }?
+    }
+}

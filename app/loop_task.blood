@@ -1,7 +1,7 @@
 namespace agent_workspace
 
-// One task in depth: its evidence report and its pending decision, each from one owner read command, and the
-// answers a human can give to that decision from the app. The two card commands use the same sheet.
+// One task in depth: its evidence report, its history and its pending decision, each from one owner read command, and the
+// answers a human can give to that decision from the app. The card commands use the same sheet.
 //
 // An answer is one of the fixed owner commands in `aw_answer_args`. It is built from the owner's structured
 // fields, never from the command text the owner prints for a choice, and bound to the revision, digest, HEAD
@@ -16,6 +16,8 @@ priv const AW_SRC_REPORT: str = "workflow report"
 /// that is cut off leaves nobody knowing what it recorded.
 priv const AW_ANSWER_TIMEOUT_MS: u64 = 300_000u64
 priv const AW_FIELD_MAX_BYTES: u64 = 4_000u64
+/// A field of several lines holds more, but stays below what the system allows for one argument.
+priv const AW_TEXT_MAX_BYTES: u64 = 100_000u64
 
 priv struct AwCheck { command: str, status: str, exit_code: Option<i64>, executed_at: str, note: str }
 
@@ -75,12 +77,20 @@ priv struct AwTaskStatus {
     review_sha256: Option<str>,
     /// The findings of the report an acknowledgement is about.
     review_findings: Vec<AwReviewFinding>,
+    /// The open Run a person can give up.
+    run_id: Option<str>,
+    /// The revision a person can retire while no Run is open.
+    retire_revision: Option<i64>,
+    /// The board move that pauses the task, and the one that continues a paused task.
+    pause: Option<AwCardBound>,
+    resume: Option<AwCardBound>,
 }
 
 priv struct AwTaskData {
     task_id: str,
     status: AwSource<AwTaskStatus>,
     report: AwSource<AwTaskReport>,
+    history: AwSource<AwHistory>,
     /// The accepted change as `git diff` prints it, or why it cannot be shown. `.None` without an accepted state.
     diff: Option<Result<Vec<AwChgFile>, str>>,
     /// `git config user.name` of the project, offered as the name to record. Empty when git has none.
@@ -89,13 +99,31 @@ priv struct AwTaskData {
 
 /// The answers this app can send. Everything else a decision offers stays in the terminal.
 @derive(Copy, Eq, Show)
-priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge, MoveCard, NewCard }
+priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge, Pause, Continue, AbandonRun, AbandonContract, MoveCard, NewCard, EditCard, ArchiveCard, RestoreCard }
 
 /// One line of the sheet. The last field of a decision is the person's name.
-priv struct AwField { label: str, value: str, required: bool, is_name: bool }
+priv struct AwField {
+    label: str,
+    value: str,
+    required: bool,
+    is_name: bool,
+    /// Keeps its line breaks; Enter starts a new line in it.
+    many_lines: bool,
+    /// Where typing goes, as a byte offset into `value`.
+    caret: u64,
+    /// For a card that is edited: the option of `card update`, and the value the card has.
+    option: str,
+    was: str,
+}
 
-/// The card a move is about, as it was shown when the sheet opened.
-priv struct AwCardBound { from: str, to: str, revision: str }
+/// How far a caret key reaches.
+@derive(Copy, Eq, Show)
+priv enum AwCaretStep { Left, Right, WordLeft, WordRight, Up, Down, LineStart, LineEnd }
+
+/// The card a command is about, as it was shown when the sheet opened. `to` is the lane of a move or the disposition
+/// of an archive. `board` is empty
+/// for the board agent-kanban uses by itself.
+priv struct AwCardBound { id: str, to: str, revision: str, board: str }
 
 /// An answer being written. `bound` is the decision as it was shown when the sheet opened.
 priv struct AwAnswerForm {
@@ -135,6 +163,15 @@ priv fn aw_answer_for(kind: str, choice: str) -> Option<AwAnswer> {
             "approve" => .Some(.Approve),
             "request_changes" => .Some(.RequestChanges),
             "reject" => .Some(.Reject),
+            "abandon" => .Some(.AbandonContract),
+            _ => .None,
+        },
+        "contract_rejection" => if choice == "retire" { .Some(.AbandonContract) } else { .None },
+        "human_authority" => match choice {
+            // Sent only when the owner reported the move that continues a paused task.
+            "restore_card" => .Some(.Continue),
+            "retire_run" => .Some(.AbandonRun),
+            "retire" => .Some(.AbandonContract),
             _ => .None,
         },
         "contract_interview" => match choice {
@@ -148,6 +185,7 @@ priv fn aw_answer_for(kind: str, choice: str) -> Option<AwAnswer> {
             "answer_then_resolve" => .Some(.AnswerStage),
             "resolve" | "resolve_to_rework" | "fix_then_resolve" => .Some(.Resolve),
             "authorize_repair" => .Some(.Repair),
+            "retire_run" => .Some(.AbandonRun),
             _ => .None,
         },
         "review_acknowledgement" => if choice == "acknowledge" { .Some(.Acknowledge) } else { .None },
@@ -159,7 +197,7 @@ priv fn aw_answer_for(kind: str, choice: str) -> Option<AwAnswer> {
 priv fn aw_answer_text_label(answer: AwAnswer) -> str {
     match answer {
         .RequestChanges => "What must change",
-        .Reject | .WaiveQuestion => "Reason",
+        .Reject | .WaiveQuestion | .AbandonRun | .AbandonContract => "Reason",
         .AnswerQuestion | .AnswerStage => "Your answer",
         _ => "",
     }
@@ -170,6 +208,12 @@ priv fn aw_push_pair(mut out: Vec<str>, flag: str, value: str) {
     out.push(value.clone())
 }
 
+/// A move of a card. It takes its values with `=`, so that none of them can be read as an option.
+priv fn aw_move_args(card: AwCardBound, actor: str) -> Option<Vec<str>> {
+    if card.id.is_empty() || card.revision.is_empty() || card.to.is_empty() { return .None }
+    .Some(aw_board_args(["board", "card", "move", card.id.clone(), "--to=${card.to}", "--actor=${actor}", "--expected-revision=${card.revision}"], card.board))
+}
+
 /// The owner command of an answer. `.None` when the owner did not report what the answer must be bound to:
 /// then the app offers no button rather than an unbound answer.
 priv fn aw_answer_args(task_id: str, bound: AwTaskStatus, answer: AwAnswer, actor: str, text: str) -> Option<Vec<str>> {
@@ -177,8 +221,28 @@ priv fn aw_answer_args(task_id: str, bound: AwTaskStatus, answer: AwAnswer, acto
         let .Some(digest) = bound.review_sha256 else { return .None }
         return .Some(["finish", task_id.clone(), "--reviewed-report-sha256", digest.clone(), "--by", actor.clone()])
     }
+    let move_to: Option<AwCardBound> = match answer {
+        .Pause => bound.pause.clone(),
+        .Continue => bound.resume.clone(),
+        _ => .None,
+    }
+    if move_to is .Some(card) { return aw_move_args(card, actor) }
     let out: Vec<str> = ["workflow"]
     match answer {
+        .AbandonRun | .AbandonContract => {
+            out.push("retire")
+            out.push(task_id.clone())
+            if answer == .AbandonRun {
+                let .Some(run) = bound.run_id else { return .None }
+                aw_push_pair(mut out, "--run", run)
+            } else {
+                let .Some(revision) = bound.retire_revision else { return .None }
+                aw_push_pair(mut out, "--revision", "${revision}")
+            }
+            aw_push_pair(mut out, "--status", "abandoned")
+            aw_push_pair(mut out, "--reason", text)
+            aw_push_pair(mut out, "--by", actor)
+        },
         .Approve | .RequestChanges | .Reject => {
             let .Some(revision) = bound.revision else { return .None }
             out.push(match answer {
@@ -219,7 +283,7 @@ priv fn aw_answer_args(task_id: str, bound: AwTaskStatus, answer: AwAnswer, acto
             if answer == .AnswerStage { aw_push_pair(mut out, "--response", text) }
             if answer == .Repair { out.push("--repair") }
         },
-        .Acknowledge | .MoveCard | .NewCard => return .None,
+        .Acknowledge | .Pause | .Continue | .MoveCard | .NewCard | .EditCard | .ArchiveCard | .RestoreCard => return .None,
     }
     .Some(out)
 }
@@ -239,26 +303,54 @@ priv fn aw_form_text(form: AwAnswerForm) -> str {
     ""
 }
 
+/// The options of `card update` for what the person changed, and nothing else. A field that was emptied is named
+/// in `--clear`, because the owner takes an option without a value for a mistake.
+priv fn aw_edit_options(form: AwAnswerForm) -> Vec<str> {
+    let out: Vec<str> = []
+    let emptied: Vec<str> = []
+    for i in 0..form.fields.len() {
+        let f = form.fields[i]
+        let value: str = f.value.trim()
+        if value != f.was.trim() {
+            if value.is_empty() { emptied.push(f.option.clone()) } else { out.push("--${f.option}=${value}") }
+        }
+    }
+    if !emptied.is_empty() { out.push("--clear=${std.text.join(emptied, ",")}") }
+    out
+}
+
 /// The owner command of a filled-in sheet. A card command takes its values with `=`, so that a title that
 /// starts with a dash stays a title.
 priv fn aw_form_args(form: AwAnswerForm) -> Option<Vec<str>> {
     match form.answer {
         .MoveCard => {
             let .Some(card) = form.card else { return .None }
-            if card.revision.is_empty() || card.to.is_empty() { return .None }
-            .Some(["board", "card", "move", form.task_id.clone(), "--to=${card.to}", "--actor=${aw_form_name(form)}", "--expected-revision=${card.revision}"])
+            aw_move_args(card, aw_form_name(form))
+        },
+        .EditCard => {
+            let .Some(card) = form.card else { return .None }
+            if card.id.is_empty() || card.revision.is_empty() { return .None }
+            let out: Vec<str> = ["board", "card", "update", card.id.clone()]
+            let options: Vec<str> = aw_edit_options(form)
+            for i in 0..options.len() { out.push(options[i].clone()) }
+            out.push("--expected-revision=${card.revision}")
+            .Some(aw_board_args(out, card.board))
         },
         .NewCard => {
             let out: Vec<str> = ["board", "card", "create", "--generate-id", "--title=${aw_form_text(form)}"]
             let brief: str = form.fields[1].value.trim().clone()
             if !brief.is_empty() { out.push("--brief=${brief}") }
-            .Some(out)
+            .Some(aw_board_args(out, match form.card {
+                .Some(card) => card.board.clone(),
+                .None => "",
+            }))
         },
+        .ArchiveCard | .RestoreCard => aw_archive_command(form),
         _ => aw_answer_args(form.task_id, form.bound, form.answer, aw_form_name(form), aw_form_text(form)),
     }
 }
 
-/// What to say after a card command was accepted. The owner's line names a revision hash, which tells a person nothing.
+/// What to say after such a command was accepted. The owner's line names a revision hash, which tells a person nothing.
 priv fn aw_card_done(form: AwAnswerForm) -> Option<str> {
     match form.answer {
         .NewCard => .Some("Card created: ${aw_line(aw_form_text(form))}"),
@@ -266,6 +358,12 @@ priv fn aw_card_done(form: AwAnswerForm) -> Option<str> {
             .Some(card) => .Some("${aw_line(form.task_id)} moved to ${aw_line(card.to)}"),
             .None => .None,
         },
+        .EditCard => .Some("${aw_line(form.task_id)} changed"),
+        .ArchiveCard => .Some("${aw_line(form.task_id)} is in the archive"),
+        .RestoreCard => .Some("${aw_line(form.task_id)} is back on the board"),
+        .Pause => .Some("${aw_line(form.task_id)} is paused. An agent at work stops at its next agent-loop command."),
+        .Continue => .Some("${aw_line(form.task_id)} continues. Tell its agent, or start one."),
+        .AbandonRun | .AbandonContract => .Some("${aw_line(form.task_id)} is abandoned"),
         _ => .None,
     }
 }
@@ -273,7 +371,7 @@ priv fn aw_card_done(form: AwAnswerForm) -> Option<str> {
 priv fn aw_no_status() -> AwTaskStatus {
     AwTaskStatus {
         state: "", decision: .None, revision: .None, contract_sha256: .None, head: .None, question_id: .None,
-        attention_id: .None, review_sha256: .None, review_findings: [],
+        attention_id: .None, review_sha256: .None, review_findings: [], run_id: .None, retire_revision: .None, pause: .None, resume: .None,
     }
 }
 
@@ -290,23 +388,64 @@ priv fn aw_card_targets(snap: AwSnapshot, lane: str) -> Vec<str> {
     }
 }
 
-priv fn aw_move_form(card: AwCard, to: str, name: str) -> AwAnswerForm {
+/// A field of a card, by its option of `card create` and `card update`.
+priv fn aw_card_field(option: str, label: str, value: str) -> AwField {
+    AwField {
+        label: label.clone(), value: value.clone(), required: option == "title", is_name: false, many_lines: option == "brief",
+        caret: value.len(), option: option.clone(), was: value.clone(),
+    }
+}
+
+/// What a person has to write for an answer.
+priv fn aw_needed_field(label: str, value: str, is_name: bool) -> AwField {
+    AwField { label: label.clone(), value: value.clone(), required: true, is_name, many_lines: false, caret: value.len(), option: "", was: "" }
+}
+
+priv fn aw_card_bound(card: AwCard, to: str, board: str) -> AwCardBound {
+    AwCardBound { id: card.id.clone(), to: to.clone(), revision: card.revision.clone(), board: board.clone() }
+}
+
+/// The card as it is now, to change what is in it. The lane has its own buttons, and the claim belongs to the agent.
+priv fn aw_edit_form(card: AwCard, board: str) -> AwAnswerForm {
+    let priority: str = match card.priority {
+        .Some(p) => "${p}",
+        .None => "",
+    }
     AwAnswerForm {
-        task_id: card.id.clone(), answer: .MoveCard, label: "Move to ${to}", question: card.title.clone(),
-        effect: "The card leaves ${card.lane}. agent-kanban refuses the move when the card changed since it was shown.",
-        bound: aw_no_status(), card: .Some(AwCardBound { from: card.lane.clone(), to: to.clone(), revision: card.revision.clone() }),
-        fields: [AwField { label: "Moved by", value: name.clone(), required: true, is_name: true }],
+        task_id: card.id.clone(), answer: .EditCard, label: "Save card", question: "",
+        effect: "Only the fields you change are written. agent-kanban refuses them when the card changed since it was shown.",
+        bound: aw_no_status(), card: .Some(aw_card_bound(card, "", board)),
+        fields: [
+            aw_card_field("title", "Title", card.title),
+            aw_card_field("brief", "What is to be done", card.task_brief),
+            aw_card_field("summary", "Summary", card.summary),
+            aw_card_field("next", "Next step", card.next_action),
+            aw_card_field("validation", "Validation", card.validation),
+            aw_card_field("priority", "Priority", priority),
+        ],
         at: 0u64, sending: false, error: "",
     }
 }
 
-priv fn aw_new_card_form() -> AwAnswerForm {
+priv fn aw_move_form(card: AwCard, to: str, name: str, board: str) -> AwAnswerForm {
     AwAnswerForm {
-        task_id: "", answer: .NewCard, label: "Create card", question: "", effect: "agent-kanban chooses the id and puts the card in the board's first lane.",
-        bound: aw_no_status(), card: .None,
+        task_id: card.id.clone(), answer: .MoveCard, label: "Move to ${to}", question: card.title.clone(),
+        effect: "The card leaves ${card.lane}. agent-kanban refuses the move when the card changed since it was shown.",
+        bound: aw_no_status(), card: .Some(aw_card_bound(card, to, board)),
+        fields: [aw_needed_field("Moved by", name, true)],
+        at: 0u64, sending: false, error: "",
+    }
+}
+
+/// `board` is the id of the shown board and `name` what a person calls it; both are empty for a project with one board.
+priv fn aw_new_card_form(board: str, name: str) -> AwAnswerForm {
+    let where_: str = if name.is_empty() { "in the board's first lane" } else { "in the first lane of the board ${name}" }
+    AwAnswerForm {
+        task_id: "", answer: .NewCard, label: "Create card", question: "", effect: "agent-kanban chooses the id and puts the card ${where_}.",
+        bound: aw_no_status(), card: .Some(AwCardBound { id: "", to: "", revision: "", board: board.clone() }),
         fields: [
-            AwField { label: "Title", value: "", required: true, is_name: false },
-            AwField { label: "What is to be done", value: "", required: false, is_name: false },
+            aw_card_field("title", "Title", ""),
+            aw_card_field("brief", "What is to be done", ""),
         ],
         at: 0u64, sending: false, error: "",
     }
@@ -323,20 +462,43 @@ priv fn aw_answer_choice(status: AwTaskStatus, task_id: str, answer: AwAnswer) -
     .None
 }
 
+/// What a person can do without being asked, when the owner says that it is possible now.
+priv fn aw_own_action(status: AwTaskStatus, task_id: str, answer: AwAnswer) -> Option<AwChoice> {
+    if aw_answer_args(task_id, status, answer, "name", "text") is .None { return .None }
+    match answer {
+        .Pause => {
+            let to: str = match status.pause {
+                .Some(card) => card.to.clone(),
+                .None => return .None,
+            }
+            .Some(AwChoice {
+                id: "pause", label: "Pause task",
+                effect: "Moves the card to ${to} in your name. An agent at work stops at its next agent-loop command, not at once. The task keeps its Run, so it can continue where it stopped.",
+            })
+        },
+        .AbandonRun => .Some(AwChoice {
+            id: "abandon", label: "Abandon task",
+            effect: "Ends the Run for good. The code and the card stay as they are. An agent at work stops at its next agent-loop command, not at once.",
+        }),
+        _ => .None,
+    }
+}
+
 priv fn aw_answer_open(data: AwTaskData, answer: AwAnswer, actor: str) -> Option<AwAnswerForm> {
     let status: AwTaskStatus = match data.status.result {
         .Ok(s) => s.clone(),
         .Err(_) => return .None,
     }
-    let .Some(choice) = aw_answer_choice(status, data.task_id, answer) else { return .None }
-    let question: str = match status.decision {
-        .Some(d) => if d.lines.is_empty() { "" } else { d.lines[0u64].clone() },
-        .None => "",
+    let asked: Option<AwChoice> = aw_answer_choice(status, data.task_id, answer)
+    let question: str = ""
+    if (asked is .Some(_)) && (status.decision is .Some(d)) {
+        if !d.lines.is_empty() { question = d.lines[0u64].clone() }
     }
+    let .Some(choice) = (if asked is .Some(_) { asked } else { aw_own_action(status, data.task_id, answer) }) else { return .None }
     let fields: Vec<AwField> = []
     let label: str = aw_answer_text_label(answer)
-    if !label.is_empty() { fields.push(AwField { label, value: "", required: true, is_name: false }) }
-    fields.push(AwField { label: "Decided by", value: if actor.is_empty() { data.git_user.clone() } else { actor.clone() }, required: true, is_name: true })
+    if !label.is_empty() { fields.push(aw_needed_field(label, "", false)) }
+    fields.push(aw_needed_field("Decided by", if actor.is_empty() { data.git_user } else { actor }, true))
     .Some(AwAnswerForm {
         task_id: data.task_id.clone(),
         answer,
@@ -355,6 +517,7 @@ priv fn aw_answer_open(data: AwTaskData, answer: AwAnswer, actor: str) -> Option
 /// Whether the decision an answer was written for is still the open one. A newer revision of the same question
 /// counts as open: the person has to see that this answer does not fit it.
 priv fn aw_answer_still_open(form: AwAnswerForm, now: AwTaskStatus) -> bool {
+    if form.answer == .Pause || form.answer == .AbandonRun { return aw_own_action(now, form.task_id, form.answer) is .Some(_) }
     (aw_answer_choice(now, form.task_id, form.answer) is .Some(_)) && now.question_id == form.bound.question_id
         && now.attention_id == form.bound.attention_id
 }
@@ -365,25 +528,135 @@ priv fn aw_answer_missing(form: AwAnswerForm) -> str {
         let f = form.fields[i]
         if f.required && f.value.trim().is_empty() { return if f.is_name { "Say who decides first." } else { "Fill in “${f.label}” first." } }
     }
+    if form.answer == .EditCard && aw_edit_options(form).is_empty() { return "Nothing is changed yet." }
     ""
+}
+
+/// Puts typed or pasted text at the caret of a field. A field of one line takes a pasted text with all of its words,
+/// because the owner reports such a field on one line. Returns whether all of it fitted.
+priv fn aw_field_type(mut field: AwField, extra: str) -> bool {
+    let many: bool = field.many_lines
+    let text: str = extra.replace("\r\n", "\n").replace("\r", "\n").replace("\t", if many { "    " } else { " " })
+    let value: str = field.value.clone()
+    let most: u64 = if many { AW_TEXT_MAX_BYTES } else { AW_FIELD_MAX_BYTES }
+    let room: u64 = if value.len() < most { most - value.len() } else { 0u64 }
+    let clean: str = ""
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        if i > 0u64 && clean.len() < room { clean.push(if many { "\n" } else { " " }) }
+        clean.push(bt_sanitize_single_line(lines[i], room - clean.len()))
+    }
+    let caret: u64 = aw_caret(field)
+    field.value = "${value[0u64..caret]}${clean}${value[caret..value.len()]}"
+    field.caret = caret + clean.len()
+    text.len() <= room
 }
 
 priv fn aw_answer_type(mut form: AwAnswerForm, extra: str) {
     if form.sending { return }
-    // One line, because the terminal reports are; a pasted text keeps all of its words.
-    let line: str = extra.replace("\r\n", " ").replace("\n", " ")
-    let used: u64 = form.fields[form.at].value.len()
-    let room: u64 = if used < AW_FIELD_MAX_BYTES { AW_FIELD_MAX_BYTES - used } else { 0u64 }
-    let clean: str = bt_sanitize_single_line(line, room)
-    form.fields[form.at].value = std.text.concat(form.fields[form.at].value, clean)
-    form.error = if line.len() > room { "The text is too long; the rest was left out." } else { "" }
+    let fits: bool = aw_field_type(mut form.fields[form.at], extra)
+    form.error = if fits { "" } else { "The text is too long; the rest was left out." }
 }
 
-priv fn aw_answer_next(mut form: AwAnswerForm) { form.at = (form.at + 1u64) % form.fields.len() }
+/// The next field, or the one before with `back`.
+priv fn aw_answer_next(mut form: AwAnswerForm, back: bool = false) {
+    let n: u64 = form.fields.len()
+    form.at = (form.at + if back { n - 1u64 } else { 1u64 }) % n
+}
 
-priv fn aw_answer_backspace(mut form: AwAnswerForm) {
-    if form.sending { return }
-    form.fields[form.at].value = bt_pop_utf8_scalar(form.fields[form.at].value)
+/// The caret as an offset that never splits a character.
+priv fn aw_caret(field: AwField) -> u64 { ui.edit_snap(field.value, 0u64, field.value.len(), field.caret) }
+
+/// Start and end of the line that holds `at`.
+priv fn aw_line_span(text: str, at: u64) -> (u64, u64) {
+    let from: u64 = at
+    while from > 0u64 && text.byte(from - 1u64) != '\n' { from -= 1u64 }
+    let to: u64 = at
+    while to < text.len() && text.byte(to) != '\n' { to += 1u64 }
+    (from, to)
+}
+
+priv fn aw_line_number(text: str, at: u64) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..at { if text.byte(i) == '\n' { n += 1u64 } }
+    n
+}
+
+/// The place in the line `from..to` that has as many characters before it as `at` has in its own line.
+priv fn aw_same_column(text: str, at: u64, from: u64, to: u64) -> u64 {
+    let (start, _) = aw_line_span(text, at)
+    let walked: u64 = start
+    let out: u64 = from
+    while walked < at && out < to {
+        walked = ui.next_utf8_cluster(text, walked, at)
+        out = ui.next_utf8_cluster(text, out, to)
+    }
+    out
+}
+
+priv fn aw_caret_after(text: str, at: u64, step: AwCaretStep) -> u64 {
+    let n: u64 = text.len()
+    let (from, to) = aw_line_span(text, at)
+    match step {
+        .Left => ui.edit_step(text, 0u64, n, at, false, .Grapheme),
+        .Right => ui.edit_step(text, 0u64, n, at, true, .Grapheme),
+        .WordLeft => ui.edit_step(text, 0u64, n, at, false, .Word),
+        .WordRight => ui.edit_step(text, 0u64, n, at, true, .Word),
+        .LineStart => from,
+        .LineEnd => to,
+        .Up => {
+            if from == 0u64 { return 0u64 }
+            let (above, end) = aw_line_span(text, from - 1u64)
+            aw_same_column(text, at, above, end)
+        },
+        .Down => {
+            if to == n { return n }
+            let (below, end) = aw_line_span(text, to + 1u64)
+            aw_same_column(text, at, below, end)
+        },
+    }
+}
+
+/// Deletes from the caret to where `step` would take it.
+priv fn aw_field_delete(mut field: AwField, step: AwCaretStep) {
+    let value: str = field.value.clone()
+    let caret: u64 = aw_caret(field)
+    let other: u64 = aw_caret_after(value, caret, step)
+    let (from, to): (u64, u64) = if other < caret { (other, caret) } else { (caret, other) }
+    field.value = "${value[0u64..from]}${value[to..value.len()]}"
+    field.caret = from
+}
+
+/// Where a key takes the caret. `far` steps over words.
+priv fn aw_key_step(key: i32, far: bool) -> Option<AwCaretStep> {
+    if key == ui.engine.HOST_KEY_LEFT {
+        .Some(if far { .WordLeft } else { .Left })
+    } else if key == ui.engine.HOST_KEY_RIGHT {
+        .Some(if far { .WordRight } else { .Right })
+    } else if key == ui.engine.HOST_KEY_UP {
+        .Some(.Up)
+    } else if key == ui.engine.HOST_KEY_DOWN {
+        .Some(.Down)
+    } else if key == ui.engine.HOST_KEY_HOME {
+        .Some(.LineStart)
+    } else if key == ui.engine.HOST_KEY_END {
+        .Some(.LineEnd)
+    } else {
+        .None
+    }
+}
+
+/// A key that deletes in a field or moves its caret. Returns whether the text changed.
+priv fn aw_field_key(mut field: AwField, key: i32, far: bool) -> bool {
+    let before: u64 = field.value.len()
+    if key == ui.engine.HOST_KEY_BACKSPACE {
+        aw_field_delete(mut field, if far { .WordLeft } else { .Left })
+    } else if key == ui.engine.HOST_KEY_DELETE {
+        aw_field_delete(mut field, if far { .WordRight } else { .Right })
+    } else if aw_key_step(key, far) is .Some(step) {
+        field.caret = aw_caret_after(field.value, aw_caret(field), step)
+    }
+    field.value.len() != before
 }
 
 // --- decoding ----------------------------------------------------------------------------------------------------
@@ -551,6 +824,14 @@ priv fn awd_report_body(root: std.json.DocNode) -> AwTaskReport fails { AwShape 
     }
 }
 
+/// A move the owner offers: the lane, and the revision of the card it was read from.
+priv fn awd_card_move(n: std.json.DocNode, ctx: str, card_id: str) -> AwCardBound fails { AwShape } {
+    AwCardBound {
+        id: card_id.clone(), to: awd_req_str(n, ctx, "lane")?, revision: awd_req_str(n, ctx, "card_revision")?,
+        board: awd_opt_str(n, ctx, "board")? ?? "",
+    }
+}
+
 priv fn awd_task_status_body(root: std.json.DocNode) -> AwTaskStatus fails { AwShape } {
     let out: AwTaskStatus = AwTaskStatus {
         state: awd_req_str(root, "status", "state")?,
@@ -562,6 +843,22 @@ priv fn awd_task_status_body(root: std.json.DocNode) -> AwTaskStatus fails { AwS
         attention_id: .None,
         review_sha256: .None,
         review_findings: [],
+        run_id: .None,
+        retire_revision: .None,
+        pause: .None,
+        resume: .None,
+    }
+    if awd_has_object(root, "status", "human_actions")? {
+        if root.get("human_actions") is .Some(actions) {
+            if awd_has_object(actions, "status.human_actions", "abandon")? {
+                if actions.get("abandon") is .Some(a) { out.run_id = .Some(awd_req_str(a, "status.human_actions.abandon", "run_id")?) }
+            }
+            if awd_has_object(actions, "status.human_actions", "pause")? {
+                if actions.get("pause") is .Some(p) {
+                    out.pause = .Some(awd_card_move(p, "status.human_actions.pause", awd_req_str(p, "status.human_actions.pause", "card_id")?)?)
+                }
+            }
+        }
     }
     if awd_has_object(root, "status", "manifest")? {
         if root.get("manifest") is .Some(manifest) {
@@ -590,13 +887,28 @@ priv fn awd_task_status_body(root: std.json.DocNode) -> AwTaskStatus fails { AwS
             out.attention_id = awd_opt_str(s, "human_decision.subject", "attention_id")?
             out.review_sha256 = awd_opt_str(s, "human_decision.subject", "review_sha256")?
             if out.review_sha256 is .Some(_) { out.review_findings = awd_review_findings(s, "human_decision.subject")? }
+            let rejected: Option<i64> = awd_opt_i64(s, "human_decision.subject", "rejected_revision")?
+            out.retire_revision = if rejected is .Some(_) { rejected } else { out.revision }
+            let run: Option<str> = awd_opt_str(s, "human_decision.subject", "run_id")?
+            if awd_has_object(s, "human_decision.subject", "task_validity")? {
+                if s.get("task_validity") is .Some(t) {
+                    let ctx: str = "human_decision.subject.task_validity"
+                    out.retire_revision = awd_opt_i64(t, ctx, "contract_revision")?
+                    run = awd_opt_str(t, ctx, "governed_run_id")?
+                    if awd_has_object(t, ctx, "resume")? {
+                        if t.get("resume") is .Some(r) { out.resume = .Some(awd_card_move(r, "${ctx}.resume", awd_req_str(t, ctx, "card_id")?)?) }
+                    }
+                }
+            }
+            // A decision about another Run than the open one offers no way to give either up.
+            if run is .Some(_) && run != out.run_id { out.run_id = .None }
         }
     }
     out
 }
 
-/// Parses owner stdout and checks its `schema_version` and `task_id`.
-priv fn awd_task_doc(source: str, stdout: str, schema: str, task_id: str) -> Result<std.json.Doc, AwFailure> {
+/// Parses owner stdout and checks its `schema_version` and the task it is about.
+priv fn awd_task_doc(source: str, stdout: str, schema: str, task_id: str, named_in: str = "task_id") -> Result<std.json.Doc, AwFailure> {
     let doc: std.json.Doc = match awd_parse(source, stdout) {
         .Ok(d) => d,
         .Err(f) => return .Err(f),
@@ -612,7 +924,7 @@ priv fn awd_task_doc(source: str, stdout: str, schema: str, task_id: str) -> Res
     if version != schema {
         return .Err(aw_failure(.UnsupportedSchema, "${source} reports schema_version ${version}; this app reads schema_version \"${schema}\"."))
     }
-    let named: str = match root.get("task_id") {
+    let named: str = match root.get(named_in) {
         .Some(v) => v.as_str() ?? awd_raw(v),
         .None => "none",
     }
@@ -648,7 +960,7 @@ priv fn aw_said_on_stderr<T>(obs: AwRunObs, move result: Result<T, AwFailure>) -
     AwSource {
         exit: obs.exit,
         elapsed_ms: obs.elapsed_ms,
-        stderr: if failed { "" } else { awd_keep_stderr(obs.stderr) },
+        stderr: awd_keep_stderr(obs.stderr),
         result: if failed { .Err(aw_failure(.OwnerError, awd_keep_stderr(obs.stderr))) } else { move result },
     }
 }
@@ -670,7 +982,7 @@ priv fn aw_fetch_diff(project_root: str, base: str, tree: str, timeout_ms: u64) 
     }
 }
 
-/// Reads one task with the owner's two commands, its accepted change and git's `user.name` when there is something to answer.
+/// Reads one task with the owner's three commands, its accepted change and git's `user.name` when there is something to answer.
 priv fn aw_fetch_task(project_root: str, executable: str, task_id: str, timeout_ms: u64) -> AwTaskData needs { std.sys.Process } {
     let status: AwSource<AwTaskStatus> = match aw_run_read(executable, project_root, aw_task_args(task_id), timeout_ms) {
         .Ok(obs) => aw_said_on_stderr<AwTaskStatus>(obs, aw_decode_task_status(obs.stdout, task_id)),
@@ -681,7 +993,8 @@ priv fn aw_fetch_task(project_root: str, executable: str, task_id: str, timeout_
         .Err(f) => aw_failed_source<AwTaskReport>(f),
     }
     let asks: bool = match status.result {
-        .Ok(s) => s.decision is .Some(_),
+        // A pause or a give-up records a name too, and both need an open Run.
+        .Ok(s) => (s.decision is .Some(_)) || (s.run_id is .Some(_)),
         .Err(_) => false,
     }
     let git_user: str = if asks { aw_git_user(project_root, timeout_ms) } else { "" }
@@ -692,7 +1005,7 @@ priv fn aw_fetch_task(project_root: str, executable: str, task_id: str, timeout_
         },
         .Err(_) => .None,
     }
-    AwTaskData { task_id: task_id.clone(), status, report, diff, git_user }
+    AwTaskData { task_id: task_id.clone(), status, report, history: aw_fetch_history(project_root, executable, task_id, timeout_ms), diff, git_user }
 }
 
 priv fn aw_first_line(text: str) -> str {

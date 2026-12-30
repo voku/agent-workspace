@@ -457,6 +457,23 @@ priv fn awd_moves(root: std.json.DocNode) -> Vec<AwLaneMoves> fails { AwShape } 
     out
 }
 
+/// The configured boards. An agent-kanban before 0.6.2 does not name them.
+priv fn awd_boards(root: std.json.DocNode) -> Vec<AwBoardEntry> fails { AwShape } {
+    let out: Vec<AwBoardEntry> = []
+    if !awd_has_array(root, "board-summary", "boards")? { return out }
+    let .Some(list) = root.get("boards") else { return out }
+    let it = list.elems()
+    while it.next(list) is .Some(b) {
+        let ctx: str = "board-summary.boards[${out.len()}]"
+        if !b.is_object() { fail awd_bad("board-summary", "boards", "an array of objects", b) }
+        out.push(AwBoardEntry {
+            id: awd_req_str(b, ctx, "id")?, title: awd_opt_str(b, ctx, "title")?, prefix: awd_req_str(b, ctx, "projectPrefix")?,
+            is_default: awd_opt_bool(b, ctx, "default")? ?? false, selected: awd_opt_bool(b, ctx, "selected")? ?? false,
+        })
+    }
+    out
+}
+
 priv fn awd_summary_body(root: std.json.DocNode) -> AwBoardSummary fails { AwShape } {
     let ctx: str = "board-summary"
     let lanes: Vec<AwLaneCount> = []
@@ -478,7 +495,9 @@ priv fn awd_summary_body(root: std.json.DocNode) -> AwBoardSummary fails { AwSha
         lanes,
         total_cards: awd_opt_u64(root, ctx, "totalCards")?,
         done_count: awd_opt_u64(root, ctx, "doneCount")?,
+        has_archive: awd_opt_bool(root, ctx, "hasArchive")? ?? false,
         moves: awd_moves(root)?,
+        boards: awd_boards(root)?,
     }
 }
 

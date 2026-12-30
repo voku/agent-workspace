@@ -100,7 +100,7 @@
     },
     {
       "name": "voku/agent-kanban",
-      "version": "0.6.0",
+      "version": "0.6.3",
       "lock_licence": "MIT",
       "chosen_licence": "MIT"
     },
@@ -112,13 +112,13 @@
     },
     {
       "name": "voku/agent-loop",
-      "version": "0.25.0",
+      "version": "0.26.1",
       "lock_licence": "MIT",
       "chosen_licence": "MIT"
     },
     {
       "name": "voku/agent-map",
-      "version": "0.26.21",
+      "version": "0.26.22",
       "lock_licence": "MIT",
       "chosen_licence": "MIT"
     },

@@ -74,8 +74,8 @@ none_match() {
 # A config file that names the executable the app runs as "agent-loop".
 config_for() { printf 'agent_loop_bin = "%s"\n' "$2" > "$1"; }
 
-# snapshot <project> <config> <out.json>: one read of the project through the app.
-snapshot() { "$AW" --project "$1" --config "$2" --snapshot-json "$3"; }
+# snapshot <project> <config> <out.json> [board]: one read of the project through the app.
+snapshot() { "$AW" --project "$1" --config "$2" --snapshot-json "$3" ${4:+--board "$4"}; }
 
 # shot <project> <config> <board|workflow|evidence|overview|changes> <out.png> [task]
 shot() { "$AW" --demo --project "$1" --config "$2" --headless-mode "$3" --screenshot "$4" ${5:+--task "$5"}; }
@@ -91,17 +91,17 @@ error_pixels() { PS_FUZZ="6%" colour_pixels "$1" "rgb(76,50,56)"; }
 
 # The owner's own answers, straight from the CLI, for the comparison.
 owner_json() {
-  local dir="$1" prefix="$2"
-  (cd "$dir" && "$AL" board summary --format=json) > "$prefix-board-summary.json"
-  (cd "$dir" && "$AL" board render --format=json) > "$prefix-board-render.json"
+  local dir="$1" prefix="$2" board="${3:-}"
+  (cd "$dir" && "$AL" board summary --format=json ${board:+--board="$board"}) > "$prefix-board-summary.json"
+  (cd "$dir" && "$AL" board render --format=json ${board:+--board="$board"}) > "$prefix-board-render.json"
   (cd "$dir" && "$AL" workflow status --all --format=json) > "$prefix-workflow-status.json"
 }
 
 # snapshot + owner documents + comparison, all kept under json/<name>-*.
 compare_with_owner() {
-  local name="$1" dir="$2"
-  snapshot "$dir" "$WORK/real.toml" "$OUT/json/$name-snapshot.json"
-  owner_json "$dir" "$OUT/json/$name-owner"
+  local name="$1" dir="$2" board="${3:-}"
+  snapshot "$dir" "$WORK/real.toml" "$OUT/json/$name-snapshot.json" "$board"
+  owner_json "$dir" "$OUT/json/$name-owner" "$board"
   php "$HERE/compare.php" "$OUT/json/$name-snapshot.json" "$OUT/json/$name-owner-board-summary.json" \
     "$OUT/json/$name-owner-board-render.json" "$OUT/json/$name-owner-workflow-status.json"
 }
@@ -522,6 +522,20 @@ ac19_cards() {
   jq -e '[.. | objects | select(.title? == "--lane=DONE is only a title")] | length == 1 and .[0].lane == "READY"' "$OUT/json/ac19-owner-board.json"
 }
 
+# The test edits a card, then pauses, continues and abandons the task whose Run is opened here.
+ac21_work() {
+  local dir="$WORK/work"
+  cp -a "$P" "$dir"
+  (cd "$dir" && "$AL" enter DEMO-3 --format=json) | jq -e '.run_id != null' || return 1
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_PROJECT="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner work") 2>&1 \
+    | tee "$OUT/logs/blood-owner-work.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-work.txt" || return 1
+  (cd "$dir" && "$AL" board render --format=json) > "$OUT/json/ac21-owner-board.json" || return 1
+  jq -e '[.. | objects | select(.title? == "In verification, still")] | length == 1 and (.[0].taskBrief | endswith("- one\n- two"))' "$OUT/json/ac21-owner-board.json" || return 1
+  (cd "$dir" && "$AL" workflow status DEMO-3 --format=json) > "$OUT/json/ac21-owner-status.json" || return 1
+  jq -e '.state == "retired" and .human_actions == {"pause": null, "abandon": null}' "$OUT/json/ac21-owner-status.json"
+}
+
 # The Changes panel shows the checkout: a changed file must change the picture, and reading must not touch the index.
 ac20_changes() {
   local dir="$WORK/changes"
@@ -536,16 +550,84 @@ ac20_changes() {
   [ "$before" = "$(sha256sum < "$dir/.git/index")" ] || { echo "the second read changed the index"; return 1; }
   ! cmp -s "$OUT/screenshots/ac20-before.png" "$OUT/screenshots/ac20-changes.png"
 }
+
+# The test archives the task whose Run is opened here and an idea, and brings the idea back.
+ac23_archive() {
+  local dir="$WORK/archive"
+  cp -a "$P" "$dir"
+  (cd "$dir" && "$AL" enter DEMO-3 --format=json) | jq -e '.run_id != null' || return 1
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_PROJECT="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner archive") 2>&1 \
+    | tee "$OUT/logs/blood-owner-archive.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-archive.txt" || return 1
+  (cd "$dir" && "$AL" board render --archived --format=json) > "$OUT/json/ac23-owner-archive.json" || return 1
+  jq -e '[.cards[] | select(.id == "DEMO-3") | .archive] == [{"disposition": "completed", "by": "Demo Dev"}]' "$OUT/json/ac23-owner-archive.json" || return 1
+  snapshot "$dir" "$WORK/real.toml" "$OUT/json/ac23-snapshot.json" || return 1
+  jq -e --slurpfile owner "$OUT/json/ac23-owner-archive.json" \
+    '.board.archive == [$owner[0].cards[] | {id, title, lane, disposition: .archive.disposition, by: .archive.by, revision}]' "$OUT/json/ac23-snapshot.json" || return 1
+  shot "$dir" "$WORK/real.toml" archive "$OUT/screenshots/ac23-archive.png" && is_png "$OUT/screenshots/ac23-archive.png" || return 1
+  # agent-loop ends the Run on the person's word, at its next command.
+  (cd "$dir" && "$AL" finish DEMO-3 --format=json) > "$OUT/json/ac23-owner-finish.json"
+  (cd "$dir" && "$AL" workflow status DEMO-3 --format=json) > "$OUT/json/ac23-owner-status.json" || return 1
+  jq -e '.state == "retired"' "$OUT/json/ac23-owner-status.json"
+}
+
+# The history and the graph of a task with an open Run, as the app reads them, line by line against the owner's JSON.
+ac24_history() {
+  local dir="$WORK/history" read="$OUT/json/ac24-app.txt"
+  cp -a "$P" "$dir"
+  (cd "$dir" && "$AL" enter DEMO-3 --format=json) | jq -e '.run_id != null' || return 1
+  (cd "$dir" && "$AL" workflow history DEMO-3 --format json) > "$OUT/json/ac24-owner-history.json" || return 1
+  jq -e '.unreadable == [] and ([.events[].kind] | contains(["card_created", "contract_planned", "contract_approved", "run_started"]))' "$OUT/json/ac24-owner-history.json" || return 1
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_PROJECT="$dir" AW_OWNER_OUT="$read" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner history") 2>&1 \
+    | tee "$OUT/logs/blood-owner-history.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-history.txt" || return 1
+  jq -r '(.events[] | "event|\(.at // "-")|\(.owner)|\(.kind)|\(.title)|\(.by // "")|\(.detail // "")|\(.revision // "-")"),
+    (.flow.stages[] | "stage|\(.id)|\(.status)|\(.review_round)"),
+    (.flow as $f | range($f.routes | length) as $i | $f.routes[$i]
+      | "route|\(.from)|\(.to // "-")|\(.outcome)|\(.human_only)|\([$f.transitions[].routes[] | select(. == $i)] | length)")' \
+    "$OUT/json/ac24-owner-history.json" > "$OUT/json/ac24-owner.txt" || return 1
+  diff "$OUT/json/ac24-owner.txt" "$read" || return 1
+  shot "$dir" "$WORK/real.toml" evidence "$OUT/screenshots/ac24-evidence.png" DEMO-3 && is_png "$OUT/screenshots/ac24-evidence.png"
+}
+
+# A project with a second board: each is shown as the owner prints it, and a board that does not exist is an error.
+ac22_boards() {
+  local dir="$WORK/boards" config=.agent-loop/todo/kanban.config.json
+  cp -a "$P" "$dir"
+  mkdir -p "$dir/.agent-loop/todo/ops"
+  (cd "$dir" && jq '{defaultBoard: "shop", boards: [
+    (del(.statusToLane, .externalStatusToLane, .wipLimits) + {id: "shop", title: "Web shop"}),
+    (del(.statusToLane, .externalStatusToLane, .wipLimits) + {id: "ops", title: "Operations", projectPrefix: "OPS", cardDirectory: "todo/ops", archiveDirectory: "todo/ops-archive"})
+  ]}' "$config" > "$WORK/boards.json" && cp "$WORK/boards.json" "$config" \
+    && "$AL" board card create OPS-1 --board=ops --title="Rotate the keys" --lane=READY --brief="Rotate them.") || return 1
+  compare_with_owner ac22-default "$dir" && compare_with_owner ac22-ops "$dir" ops || return 1
+  jq -e '[.board.lanes[].cards[].id] | index("DEMO-1") != null and index("OPS-1") == null' "$OUT/json/ac22-default-snapshot.json" || return 1
+  jq -e '[.board.lanes[].cards[].id] == ["OPS-1"]' "$OUT/json/ac22-ops-snapshot.json" || return 1
+  "$AW" --demo --project "$dir" --config "$WORK/real.toml" --headless-mode board --board ops --screenshot "$OUT/screenshots/ac22-ops.png" \
+    && is_png "$OUT/screenshots/ac22-ops.png" || return 1
+  snapshot "$dir" "$WORK/real.toml" "$OUT/json/ac22-none.json" nope || return 1
+  jq -e '.sources.board_summary.failure.kind == "owner_error" and .sources.board_render.failure.kind == "owner_error" and .board.lanes == []' "$OUT/json/ac22-none.json"
+}
+check AC-22 "with two boards the default and a chosen one equal the owner's JSON, and an unknown one is the owner's error" ac22_boards
 check AC-20 "the Changes panel shows a change of the checkout and changes nothing in it" ac20_changes
 if command -v blood > /dev/null; then
   check AC-19 "a card created in the app is on the board, and only a move of its shown revision counts" ac19_cards
+  check AC-21 "a card edited in the app is changed on the board, and a task is paused, continued and abandoned" ac21_work
+  check AC-23 "a card archived in the app is in the archive and ends its Run, and only the shown revision can be archived or restored" ac23_archive
+  check AC-24 "the history and the graph of a task are read as the owner prints them" ac24_history
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"
   fail AC-19 "blood is not on PATH, so the card commands were not run"
+  fail AC-21 "blood is not on PATH, so the card and task commands were not run"
+  fail AC-23 "blood is not on PATH, so the archive commands were not run"
+  fail AC-24 "blood is not on PATH, so the history was not read"
 else
   skip AC-18 "blood is not on PATH"
   skip AC-19 "blood is not on PATH"
+  skip AC-21 "blood is not on PATH"
+  skip AC-23 "blood is not on PATH"
+  skip AC-24 "blood is not on PATH"
 fi
 
 # ---- AC-01 and AC-03: the build and the whole test suite, which run before this script -------------------------

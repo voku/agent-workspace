@@ -129,6 +129,18 @@ priv fn aw_ev_graph(mut v: ui.View<BtMsg>, pal: ChPalette, nodes: Vec<AwEvNode>,
     }
 }
 
+/// The Contract, the verification and the learning decision, which stand around the pipeline and not in it.
+priv fn aw_ev_around(mut v: ui.View<BtMsg>, pal: ChPalette, nodes: Vec<AwEvNode>) {
+    v.row("around", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        for i in 0..nodes.len() {
+            if i > 0u64 && i + 2u64 < nodes.len() { continue }
+            let state: str = if nodes[i].note.is_empty() { nodes[i].state.clone() } else { "${nodes[i].state}, ${nodes[i].note}" }
+            v.text("n${i}", nodes[i].name, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+            aw_pill(mut v, "s${i}", pal, ch_truncate_utf8(aw_line(state), 40u64), nodes[i].tone)
+        }
+    }
+}
+
 // --- sections ----------------------------------------------------------------------------------------------------
 
 priv fn aw_ev_contract(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
@@ -313,12 +325,25 @@ priv fn aw_ev_decision(mut v: ui.View<BtMsg>, pal: ChPalette, data: AwTaskData) 
     }
 }
 
+/// What a person can do to the task without being asked. agent-loop says whether it can be paused or given up now.
+priv fn aw_ev_actions(mut v: ui.View<BtMsg>, pal: ChPalette, data: AwTaskData) {
+    draw_small_button(mut v, pal, "Start agent", "Open a tab with a coding agent that works on this task", .AwStartAgent)
+    if data.status.result is .Ok(s) {
+        if aw_own_action(s, data.task_id, .Pause) is .Some(_) { draw_small_button(mut v, pal, "Pause…", "Pause this task, asks for confirmation", .AwAnswerOpen(.Pause)) }
+        // A pending decision that offers the same has the button already.
+        if (aw_own_action(s, data.task_id, .AbandonRun) is .Some(_)) && (aw_answer_choice(s, data.task_id, .AbandonRun) is .None) {
+            draw_small_button(mut v, pal, "Abandon…", "Abandon this task, asks for confirmation", .AwAnswerOpen(.AbandonRun))
+        }
+    }
+}
+
 priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v: ui.View<BtMsg>) {
     let .Some(data) = aw_loaded_task(m) else {
         aw_waiting_state(m, mut v, pal, "task ${aw_line(id)}")
         return
     }
     let inner: f32 = width - AW_PAD * 2.0
+    let narrow: bool = inner < 560.0
     v.scroll("content", ui.Box {
         w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_PAD },
     }) { mut v =>
@@ -328,9 +353,12 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
             if data.report.result is .Ok(r) {
                 v.text("pipeline", "pipeline ${aw_line(r.pipeline)}", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
             }
-            v.space()
-            draw_small_button(mut v, pal, "Start agent", "Open a tab with a coding agent that works on this task", .AwStartAgent)
+            if !narrow {
+                v.space()
+                aw_ev_actions(mut v, pal, data)
+            }
         }
+        if narrow { v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v => aw_ev_actions(mut v, pal, data) } }
         match data.report.result {
             .Err(f) => {
                 aw_ev_decision(mut v, pal, data)
@@ -338,7 +366,11 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
             },
             .Ok(r) => {
                 if !r.goal.is_empty() { v.text("goal", aw_line(r.goal), aw_para(mut v, ch_ink(pal), 14.0, ui.FACE_SEMIBOLD)) }
-                aw_ev_graph(mut v, pal, aw_ev_nodes(r), inner)
+                if aw_ev_flow(mut v, pal, data.history, inner) {
+                    aw_ev_around(mut v, pal, aw_ev_nodes(r))
+                } else {
+                    aw_ev_graph(mut v, pal, aw_ev_nodes(r), inner)
+                }
                 aw_ev_decision(mut v, pal, data)
                 if data.diff is .Some(diff) { aw_ev_diff(mut v, pal, diff, inner) }
                 if inner >= AW_EV_TWO_COLS_W {
@@ -365,6 +397,7 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
                 }
             },
         }
+        aw_ev_history(m, mut v, pal, data.history, inner)
     }
 }
 
@@ -446,11 +479,20 @@ priv fn aw_draw_evidence(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: u
 /// What the answer is bound to, as the person sees it before confirming.
 priv fn aw_answer_binding(form: AwAnswerForm) -> str {
     match form.answer {
-        .MoveCard => match form.card {
+        .MoveCard | .ArchiveCard | .RestoreCard => match form.card {
             .Some(card) => "Card revision ${aw_line(card.revision)}",
             .None => "",
         },
-        .NewCard => "",
+        .NewCard | .EditCard => "",
+        .Pause | .Continue => match (if form.answer == .Pause { form.bound.pause } else { form.bound.resume }) {
+            .Some(card) => "Card ${aw_line(card.id)}, revision ${aw_line(card.revision)}",
+            .None => "",
+        },
+        .AbandonRun => aw_line(form.bound.run_id ?? ""),
+        .AbandonContract => match form.bound.retire_revision {
+            .Some(rev) => "Contract revision ${rev}",
+            .None => "",
+        },
         .Approve | .RequestChanges | .Reject => {
             let out: str = match form.bound.revision {
                 .Some(rev) => "Contract revision ${rev}",
@@ -468,24 +510,52 @@ priv fn aw_answer_binding(form: AwAnswerForm) -> str {
     }
 }
 
-priv fn aw_answer_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, label: str, value: str, on: bool, msg: BtMsg) {
-    v.text("${key}_label", label, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_MEDIUM))
+/// The lines of a text that fit in its field: those around the caret, so that typing never goes out of sight.
+priv fn aw_field_window(lines: u64, caret_line: u64, most: u64) -> (u64, u64) {
+    if lines <= most { return (0u64, lines) }
+    let half: u64 = most / 2u64
+    let from: u64 = if caret_line > half { caret_line - half } else { 0u64 }
+    if from + most > lines { from = lines - most }
+    (from, from + most)
+}
+
+priv fn aw_answer_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, field: AwField, on: bool, most: u64, msg: BtMsg) {
+    v.text("${key}_label", field.label, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_MEDIUM))
     let st = v.style(ui.Style {
         bg: .Some(well_fill(pal, .Sheet)), corners: .Squircle, radius: 8.0, clip_children: true,
         border: .Some(if on { ch_accent(pal, 1.0) } else { rim_color(pal, 0.03, 0.14) }), border_w: if on { 1.5 } else { HAIRLINE_PT },
     })
-    v.col(key, ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 9.0), style: st }) { mut v =>
+    v.col(key, ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets.xy(10.0, 9.0), style: st }) { mut v =>
         v.on_click(msg)
-        v.describe_label(label)
-        v.text("value", "${value}${if on { "▏" } else { "" }}${if value.is_empty() && !on { " " } else { "" }}", aw_para(mut v, ch_ink(pal), 13.0, ui.FACE_REGULAR))
+        v.describe_label(field.label)
+        let ink = aw_para(mut v, ch_ink(pal), 13.0, ui.FACE_REGULAR)
+        let caret: u64 = aw_caret(field)
+        let text: str = field.value.clone()
+        let lines = text.split("\n")
+        let caret_line: u64 = aw_line_number(field.value, caret)
+        let (from, to) = aw_field_window(lines.len(), if on { caret_line } else { 0u64 }, most)
+        let quiet = aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)
+        if from > 0u64 { v.text("above", "… ${from} lines above", quiet) }
+        for i in from..to {
+            let line: str = dm_sanitize_line_bounded(lines[i], AW_TEXT_MAX_BYTES, false)
+            if on && i == caret_line {
+                let (start, _) = aw_line_span(field.value, caret)
+                line = "${dm_sanitize_line_bounded(field.value[start..caret], AW_TEXT_MAX_BYTES, false)}▏${dm_sanitize_line_bounded(lines[i][caret - start..lines[i].len()], AW_TEXT_MAX_BYTES, false)}"
+            }
+            v.text("l${i}", if line.is_empty() { " " } else { line }, ink)
+        }
+        if to < lines.len() { v.text("below", "… ${lines.len() - to} lines below", quiet) }
     }
 }
 
 priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let .Some(form) = m.loop_answer else { return }
-    let card_w: f32 = ch_clamp_dim(m.win_w, 480.0)
+    let editing: bool = form.answer == .EditCard
+    let card_w: f32 = ch_clamp_dim(m.win_w, if editing { 640.0 } else { 480.0 })
     let top_pad: f32 = ch_overlay_top_pad(m)
-    let body_h: f32 = std.f32.max(54.0, ch_clamp_dim(m.win_h - top_pad, 560.0) - 64.0 - 2.0 * SHEET_CONTOUR_PT)
+    let body_h: f32 = std.f32.max(54.0, ch_clamp_dim(m.win_h - top_pad, if editing { 800.0 } else { 560.0 }) - 64.0 - 2.0 * SHEET_CONTOUR_PT)
+    // The other five fields of a card stay in sight when what is to be done is long.
+    let text_lines: u64 = if editing { std.f32.min(14.0, std.f32.max(3.0, (body_h - 460.0) / 19.0)).to_u64() } else { 12u64 }
     v.stack("bt_cfm_overlay", ch_scrim_box(mut v, pal, FillStep { dark: 0.72, light: 0.32 })) { mut v =>
         // A click beside the sheet must not throw away what was written, so the backdrop does nothing.
         v.col("anchor", ui.Box {
@@ -498,13 +568,14 @@ priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                     v.scroll("body", ui.Box {
                         gap: 9.0, max_h: body_h, pad: ui.Insets { left: 20.0, top: 20.0, right: 20.0, bottom: 0.0 },
                     }) { mut v =>
-                        v.text("heading", if form.task_id.is_empty() { aw_line(form.label) } else { "${aw_line(form.label)} · ${aw_line(form.task_id)}" }, aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+                        let heading: str = if editing { "Edit card" } else { aw_line(form.label) }
+                        v.text("heading", if form.task_id.is_empty() { heading } else { "${heading} · ${aw_line(form.task_id)}" }, aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
                         if !form.question.is_empty() { aw_lines(mut v, "question", form.question, aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_REGULAR)) }
                         aw_lines(mut v, "effect", form.effect, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
                         let binding: str = aw_answer_binding(form)
                         if !binding.is_empty() { aw_lines(mut v, "binding", binding, aw_para(mut v, ch_muted(pal), 10.5, ui.FACE_MONO)) }
                         for i in 0..form.fields.len() {
-                            aw_answer_field(mut v, pal, "field${i}", form.fields[i].label, form.fields[i].value, form.at == i, .AwAnswerField(i))
+                            aw_answer_field(mut v, pal, "field${i}", form.fields[i], form.at == i, text_lines, .AwAnswerField(i))
                         }
                         if form.sending {
                             v.text("sending", "Waiting for agent-loop…", aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
@@ -512,12 +583,12 @@ priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                         } else if !form.error.is_empty() {
                             aw_lines(mut v, "error", form.error, aw_para(mut v, aw_tone_ink(pal, .Blocked), 12.0, ui.FACE_MEDIUM))
                         } else {
-                            v.text("keys", "Tab changes the field. Enter alone sends nothing: use the button or Ctrl+Enter.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                            v.text("keys", if form.fields[form.at].many_lines { "Tab changes the field, Enter starts a new line. Send with the button or Ctrl+Enter." } else { "Tab changes the field. Enter alone sends nothing: use the button or Ctrl+Enter." }, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
                         }
                     }
                     v.row("actions", ui.Box { h: .Fixed { pt: 64.0 }, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
                         v.button_box("cancel", "Cancel", .Fill, .Fill, ch_confirm_button(mut v, pal, .Cancel), .AwAnswerCancel)
-                        let role: ConfirmRole = if form.answer == .Reject { .Destroy } else { .Proceed }
+                        let role: ConfirmRole = if form.answer == .Reject || form.answer == .AbandonRun || form.answer == .AbandonContract { .Destroy } else { .Proceed }
                         v.button_box("accept", aw_line(form.label), .Fill, .Fill, ch_confirm_button(mut v, pal, role), .AwAnswerSend)
                     }
                 }

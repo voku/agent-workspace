@@ -9,7 +9,7 @@ namespace agent_workspace
 
 priv const AW_AGE_TICK_NS: u64 = 1_000_000_000u64
 /// Three project commands, three per task shown, and an answer that was sent just before.
-priv const AW_FETCH_GIVE_UP_NS: u64 = (6u64 * AW_FETCH_TIMEOUT_MS + AW_ANSWER_TIMEOUT_MS + 10_000u64) * 1_000_000u64
+priv const AW_FETCH_GIVE_UP_NS: u64 = (7u64 * AW_FETCH_TIMEOUT_MS + AW_ANSWER_TIMEOUT_MS + 10_000u64) * 1_000_000u64
 
 @derive(Copy, Eq, Show)
 priv enum AwWorker {
@@ -24,6 +24,8 @@ priv enum AwWorker {
 priv struct AwAppState {
     /// Project root, or `.None` when there is no Agent Loop project here.
     priv project: Option<str> = .None,
+    /// The board that is shown, as `--board` names it. Empty: the owner's default one.
+    priv board: str = "",
     /// Last snapshot, kept so that a window opened later starts with it.
     priv snap: Option<AwSnapshot> = .None,
     priv worker: AwWorker = .NotStarted,
@@ -50,6 +52,9 @@ priv struct AwFetchReq {
     executable: str,
     /// A vendored executable that exists but is not trusted, so `executable` is the installed bundle or PATH's instead.
     vendored_unused: Option<str>,
+    board: str,
+    /// Someone looks at the archive of the board.
+    archive: bool,
     /// Tasks shown in an Evidence view. They are read first, because someone is looking at them.
     tasks: Vec<str>,
     /// Windows to wake when the snapshot is ready.
@@ -198,16 +203,22 @@ priv fn aw_worker_main(
                     std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].tasks.push(move task) })
                     aw_wake_hosts(r.hosts)
                 }
-                let summary: AwSource<AwBoardSummary> = aw_fetch_summary(r.project_root, r.executable, timeout_ms)
+                let summary: AwSource<AwBoardSummary> = aw_fetch_summary(r.project_root, r.executable, r.board, timeout_ms)
+                let shown: str = aw_board_after(r.board, summary)
                 let cards: AwSource<AwCardList> = if aw_worker_stopping(shared) {
                     aw_not_run<AwCardList>()
                 } else {
-                    aw_fetch_cards(r.project_root, r.executable, timeout_ms)
+                    aw_fetch_cards(r.project_root, r.executable, shown, timeout_ms)
                 }
                 let workflow: AwSource<AwWorkflow> = if aw_worker_stopping(shared) {
                     aw_not_run<AwWorkflow>()
                 } else {
                     aw_fetch_workflow(r.project_root, r.executable, timeout_ms)
+                }
+                let archive: Option<AwSource<AwArchive>> = if r.archive && !aw_worker_stopping(shared) {
+                    .Some(aw_fetch_archive(r.project_root, r.executable, shown, timeout_ms))
+                } else {
+                    .None
                 }
                 if aw_worker_stopping(shared) { break }
                 let snap: AwSnapshot = AwSnapshot {
@@ -219,6 +230,8 @@ priv fn aw_worker_main(
                     workflow,
                     vendored_unused: r.vendored_unused.clone(),
                     git_user: aw_git_user(r.project_root, timeout_ms),
+                    board: r.board.clone(),
+                    archive,
                 }
                 std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
                     stb[0u64].results.push(move snap)
@@ -260,10 +273,11 @@ priv fn aw_init_window_model(app: BtApp, mut m: BtWinModel) {
     let snap: Option<AwSnapshot> = match app.aw.snap {
         .Some(s) => .Some(s.clone()),
         .None => match app.aw.project {
-            .Some(root) => .Some(aw_snapshot_not_run(root, "")),
+            .Some(root) => .Some(aw_snapshot_not_run(root, "", app.aw.board)),
             .None => .None,
         },
     }
+    m.loop_board = app.aw.board.clone()
     aw_set_snapshot(mut m, move snap)
     m.loop_refreshing = app.aw.in_flight
     m.loop_refresh_off = app.aw.worker is AwWorker.Unavailable
@@ -442,6 +456,8 @@ priv fn aw_apply_answer(mut app: BtApp, done: AwAnswerDone, now_ns: u64) {
                 let name: str = aw_form_name(f)
                 if !name.is_empty() { app.aw.actor = name }
                 said = aw_card_done(f) ?? said
+                // The card is now in the list that is not shown.
+                if f.answer == .ArchiveCard || f.answer == .RestoreCard { app.wins[wi].model.loop_selected = .None }
                 if open { app.wins[wi].model.overlay = BtOverlay.None }
             } else if open {
                 f.sending = false
@@ -483,7 +499,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
             }, now_ns)
         }
     }
-    // Three commands with a timeout each bound a fetch. A request that is still open long after that will
+    // A few commands with a timeout each bound a fetch. A request that is still open long after that will
     // never be answered, so stop showing it as in progress.
     if app.aw.in_flight && dm_elapsed_ns(app.aw.last_fetch_ns, now_ns) > AW_FETCH_GIVE_UP_NS {
         app.aw.in_flight = false
@@ -501,6 +517,8 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
                 project_root: root.clone(),
                 executable: aw_resolve_executable(app.cfg.agent_loop_bin, root, trusted),
                 vendored_unused: aw_unused_vendored(app.cfg.agent_loop_bin, root, trusted),
+                board: app.aw.board.clone(),
+                archive: aw_wants_archive(app),
                 tasks: aw_shown_tasks(app),
                 hosts: aw_host_handles(app),
             }
@@ -563,6 +581,7 @@ priv fn aw_show_view(
     if app.wins[wi].model.view == view { return }
     bt_clear_win_pointer_state(mut app.wins[wi])
     app.wins[wi].model.view = view
+    app.wins[wi].model.loop_filter.typing = false
     app.wins[wi].model.loop_now_ns = now_ns
     if (view is AwView.Evidence) && (app.wins[wi].model.loop_selected is .None) { aw_select_first_task(mut app.wins[wi].model) }
     app.wins[wi].ime_has_state = false
@@ -673,39 +692,38 @@ priv fn aw_exec_refresh(mut app: BtApp, win_id: u64, now_ns: u64) {
 
 priv const AW_ANSWER_OFF: str = "The background reader could not start in this run, so nothing was sent to agent-loop."
 
+priv fn aw_show_sheet(mut win: BtWin, move form: AwAnswerForm) needs { ui.WindowHost } {
+    bt_clear_win_pointer_state(mut win)
+    win.model.loop_answer = .Some(move form)
+    win.model.overlay = BtOverlay.Answer
+    win.model.dirty = true
+}
+
 /// Opens the answer sheet. It stays closed when the task no longer offers this answer.
 priv fn aw_open_answer(mut app: BtApp, win_id: u64, answer: AwAnswer) needs { ui.WindowHost } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(data) = aw_loaded_task(app.wins[wi].model) else { return }
-    let form: Option<AwAnswerForm> = aw_answer_open(data, answer, app.aw.actor)
-    if form is .None { return }
-    bt_clear_win_pointer_state(mut app.wins[wi])
-    app.wins[wi].model.loop_answer = move form
-    app.wins[wi].model.overlay = BtOverlay.Answer
-    app.wins[wi].model.dirty = true
+    if aw_answer_open(data, answer, app.aw.actor) is .Some(form) { aw_show_sheet(mut app.wins[wi], form) }
 }
 
-/// Opens the sheet for a card command: `to` is one of the lanes the board allows, none makes a new card.
-priv fn aw_open_card_sheet(mut app: BtApp, win_id: u64, to: Option<u64>) needs { ui.WindowHost } {
-    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let form: AwAnswerForm = match to {
-        .None => aw_new_card_form(),
-        .Some(ix) => {
-            let .Some(snap) = app.wins[wi].model.loop_snap else { return }
-            let .Some(ci) = aw_selected_card(app.wins[wi].model, snap) else { return }
-            let card: AwCard = match snap.cards.result {
-                .Ok(list) => list.cards[ci].clone(),
-                .Err(_) => return,
-            }
-            let lanes: Vec<str> = aw_card_targets(snap, card.lane)
-            if ix >= lanes.len() { return }
-            aw_move_form(card, lanes[ix], if app.aw.actor.is_empty() { snap.git_user.clone() } else { app.aw.actor.clone() })
-        },
+priv fn aw_shown_card(m: BtWinModel) -> Option<AwCard> {
+    let .Some(snap) = m.loop_snap else { return .None }
+    let .Some(ci) = aw_selected_card(m, snap) else { return .None }
+    match snap.cards.result {
+        .Ok(list) => .Some(list.cards[ci].clone()),
+        .Err(_) => .None,
     }
-    bt_clear_win_pointer_state(mut app.wins[wi])
-    app.wins[wi].model.loop_answer = .Some(move form)
-    app.wins[wi].model.overlay = BtOverlay.Answer
-    app.wins[wi].model.dirty = true
+}
+
+/// Opens the sheet that moves the selected card to one of the lanes the board allows.
+priv fn aw_open_move(mut app: BtApp, win_id: u64, ix: u64) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(snap) = app.wins[wi].model.loop_snap else { return }
+    let .Some(card) = aw_shown_card(app.wins[wi].model) else { return }
+    let lanes: Vec<str> = aw_card_targets(snap, card.lane)
+    if ix >= lanes.len() { return }
+    let form = aw_move_form(card, lanes[ix], if app.aw.actor.is_empty() { snap.git_user } else { app.aw.actor }, aw_board_of(snap))
+    aw_show_sheet(mut app.wins[wi], form)
 }
 
 // --- the coding agent --------------------------------------------------------------------------------------------
@@ -847,6 +865,17 @@ priv fn aw_answer_append(mut win: BtWin, extra: str) {
     win.model.dirty = true
 }
 
+/// A key that edits or leaves the field with the caret. `far` steps over words and `shift` turns Tab around.
+priv fn aw_answer_edit_key(mut form: AwAnswerForm, key: i32, far: bool, shift: bool) {
+    if key == ui.engine.HOST_KEY_ENTER && form.fields[form.at].many_lines {
+        aw_answer_type(mut form, "\n")
+    } else if key == ui.engine.HOST_KEY_TAB || key == ui.engine.HOST_KEY_ENTER {
+        aw_answer_next(mut form, shift)
+    } else if !form.sending {
+        if aw_field_key(mut form.fields[form.at], key, far) { form.error = "" }
+    }
+}
+
 /// Keys of the answer sheet. Enter alone never sends: a decision needs its button or Ctrl+Enter.
 priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) needs { std.sys.Fs } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
@@ -866,11 +895,7 @@ priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) need
     }
     let .Some(taken) = std.mem.replace(mut app.wins[wi].model.loop_answer, .None) else { return }
     let form: AwAnswerForm = move taken
-    if ev.a == ui.engine.HOST_KEY_BACKSPACE {
-        aw_answer_backspace(mut form)
-    } else if ev.a == ui.engine.HOST_KEY_TAB || ev.a == ui.engine.HOST_KEY_ENTER {
-        aw_answer_next(mut form)
-    }
+    aw_answer_edit_key(mut form, ev.a, mods.ctrl || mods.alt, mods.shift)
     app.wins[wi].model.loop_answer = .Some(move form)
     app.wins[wi].model.dirty = true
 }
@@ -902,11 +927,37 @@ priv fn aw_handle_view_msg(
             return
         },
         .AwCardMove(ix) => {
-            aw_open_card_sheet(mut app, win_id, .Some(ix))
+            aw_open_move(mut app, win_id, ix)
             return
         },
         .AwCardNew => {
-            aw_open_card_sheet(mut app, win_id, .None)
+            if app.wins[wi].model.loop_snap is .Some(snap) { aw_show_sheet(mut app.wins[wi], aw_new_card_form(aw_board_of(snap), aw_shown_board_name(snap))) }
+            return
+        },
+        .AwCardEdit => {
+            if (aw_shown_card(app.wins[wi].model) is .Some(card)) && (app.wins[wi].model.loop_snap is .Some(snap)) {
+                aw_show_sheet(mut app.wins[wi], aw_edit_form(card, aw_board_of(snap)))
+            }
+            return
+        },
+        .AwShowBoard(k) => {
+            if aw_board_id_for(app.wins[wi].model, k) is .Some(board) { aw_show_board(mut app, win_id, board, now_ns) }
+            return
+        },
+        .AwShowDefaultBoard => {
+            aw_show_board(mut app, win_id, "", now_ns)
+            return
+        },
+        .AwShowArchive(on) => {
+            aw_show_archive(mut app, win_id, on, now_ns)
+            return
+        },
+        .AwCardArchive(ix) => {
+            aw_open_archive_card(mut app, win_id, ix)
+            return
+        },
+        .AwCardRestore => {
+            aw_open_restore(mut app, win_id)
             return
         },
         .AwStartAgent => {
@@ -939,13 +990,33 @@ priv fn aw_handle_view_msg(
     }
 }
 
+/// What a pane action means over a view: Find goes to the search field, and Paste into it while it has the caret.
+priv fn aw_view_action(mut win: BtWin, action: BtAction) needs { ui.WindowHost } {
+    if !aw_has_filter(win.model, win.model.view) { return }
+    if action is .OpenFind {
+        aw_apply_msg(mut win.model, .AwFilterFocus)
+    } else if (action is .Paste) && win.model.loop_filter.typing {
+        if win.sh.clipboard_read() is .Some(clip) { aw_filter_type(mut win.model, clip) }
+    }
+}
+
+/// The character of a text event, or nothing for a chord or a control character.
+priv fn aw_typed(ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> str {
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, platform)
+    if mods.ctrl || mods.super_key || ev.b < 32i32 || ev.b == 127i32 || ev.b > 0x10FFFFi32 { return "" }
+    if (ev.b >= 0xD800i32 && ev.b <= 0xDFFFi32) || (ev.b >= 0xF700i32 && ev.b <= 0xF8FFi32) { return "" }
+    std.text.from_scalar(ev.b.to_u32())
+}
+
 /// Input while a view covers the terminal, after the keymap had its turn. Pointer and scroll go to the
-/// scene. Esc closes the detail panel, then returns to the terminal. Every other key ends here: the terminal
-/// pane behind the view must not receive what is typed over a board.
+/// scene. Esc closes the detail panel, then drops the filter, then leaves the archive, then returns to the terminal. `/` puts the caret in
+/// the search field. Every other key ends here: the terminal pane behind the view must not receive what is typed
+/// over a board.
 priv fn aw_handle_view_event(
     mut app: BtApp,
     win_id: u64,
     ev: ui.engine.HostEvent,
+    ime_text: str,
     mux: view BtMux,
     now_ns: u64,
 ) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
@@ -975,12 +1046,21 @@ priv fn aw_handle_view_event(
         }
         return true
     }
+    if ev.kind == ui.engine.EV_KEY && app.wins[wi].model.loop_filter.typing {
+        let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+        aw_filter_key(mut app.wins[wi].model, ev.a, mods.ctrl || mods.alt)
+        return true
+    }
     if ev.kind == ui.engine.EV_KEY {
         if ev.a == ui.engine.HOST_KEY_ESCAPE {
             if (ev.mods & ui.engine.MOD_REPEAT) != 0u32 { return true }
             // The Evidence view is about the selected task and has no panel to close.
             if (app.wins[wi].model.loop_selected is .Some(_)) && !(app.wins[wi].model.view is AwView.Evidence) {
                 aw_handle_view_msg(mut app, win_id, BtMsg.AwCloseDetail, mux, now_ns)
+            } else if aw_has_filter(app.wins[wi].model, app.wins[wi].model.view) && aw_filter_on(app.wins[wi].model) {
+                aw_filter_clear(mut app.wins[wi].model)
+            } else if aw_archive_open(app.wins[wi].model) {
+                aw_set_archive(mut app.wins[wi].model, false)
             } else {
                 aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns)
             }
@@ -995,12 +1075,18 @@ priv fn aw_handle_view_event(
         }
         return true
     }
+    let typed: str = if ev.kind == ui.engine.EV_TEXT { aw_typed(ev, app.platform) } else if ev.kind == ui.engine.EV_COMMIT { ime_text.clone() } else { "" }
+    if app.wins[wi].model.loop_filter.typing {
+        if !typed.is_empty() { aw_filter_type(mut app.wins[wi].model, typed) }
+    } else if typed == "/" && aw_has_filter(app.wins[wi].model, app.wins[wi].model.view) {
+        aw_apply_msg(mut app.wins[wi].model, .AwFilterFocus)
+    }
     ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
 }
 
 // --- one-shot runs -----------------------------------------------------------------------------------------------
 
-/// `--headless-mode board|workflow|evidence|overview`: one synchronous read, then the view is drawn with `task`
+/// `--headless-mode board|archive|workflow|evidence|overview`: one synchronous read, then the view is drawn with `task`
 /// selected. There is no event loop on this path, so nothing else can be kept waiting.
 priv fn aw_headless_show(
     mut app: BtApp,
@@ -1008,15 +1094,19 @@ priv fn aw_headless_show(
     view: AwView,
     task: Option<str>,
     now_ns: u64,
+    archive: bool = false,
 ) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if app.aw.project is .Some(root) {
         let trusted: bool = awtr_is_trusted(app.aw.trusted_roots.view_of(), root)
         let exe: str = aw_resolve_executable(app.cfg.agent_loop_bin, root, trusted)
         let unused: Option<str> = aw_unused_vendored(app.cfg.agent_loop_bin, root, trusted)
-        let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS)
+        let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS, app.aw.board, archive)
         let at: u64 = snap.fetched_at_ns
         aw_apply_snapshot(mut app, move snap, at)
-        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].model.loop_selected = task.clone() }
+        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+            app.wins[wi].model.loop_archive = archive
+            app.wins[wi].model.loop_selected = task.clone()
+        }
         if (view is AwView.Evidence) && (task is .Some(_)) {
             aw_apply_task(mut app, aw_fetch_task(root, exe, task ?? "", AW_FETCH_TIMEOUT_MS), now_ns)
         }
@@ -1082,7 +1172,7 @@ priv fn aw_run_snapshot_json(parsed: DmArgs, out_path: str) -> u8
     let trusted: bool = awtr_is_trusted(awtr_load(trust_path).view_of(), root)
     let exe: str = aw_resolve_executable(config_bin, root, trusted)
     let unused: Option<str> = aw_unused_vendored(config_bin, root, trusted)
-    let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS)
+    let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS, parsed.board ?? "", true)
     let json: str = aw_snapshot_json(snap)
     if out_path == "-" {
         return if dm_write_stdout(json) { 0u8 } else { 1u8 }

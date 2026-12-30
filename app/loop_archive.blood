@@ -1,0 +1,309 @@
+namespace agent_workspace
+
+// The archive of the shown board: a list in the Board view, and the two commands that take a card off the board and
+// bring it back. agent-kanban says whether a board has an archive and what is in it. The list is read only while a
+// window shows it, because an archive grows for as long as the project lives.
+
+priv const AW_SRC_ARCHIVE: str = "board render --archived"
+/// Why a card leaves the board, in the owner's words. agent-kanban knows these two.
+priv const AW_DISPOSITIONS: [str; 2] = ["completed", "dropped"]
+/// Rows that are drawn at once. The header of the list says when there are more.
+priv const AW_ARCHIVE_ROWS: u64 = 200u64
+
+/// An archived card. The disposition and the name are what the archive recorded; it may have recorded neither.
+priv struct AwArchived { card: AwCard, disposition: Option<str>, by: Option<str> }
+
+/// `board render --archived --format=json`, in the owner's order: by card number.
+priv struct AwArchive { generated_at: str, cards: Vec<AwArchived> }
+
+// --- reading -----------------------------------------------------------------------------------------------------
+
+priv fn aw_archive_args(board: str = "") -> Vec<str> { aw_board_args(["board", "render", "--archived", "--format=json"], board) }
+
+priv fn awd_archive_body(root: std.json.DocNode) -> AwArchive fails { AwShape } {
+    let ctx: str = "archived-card-list"
+    let .Some(list) = root.get("cards") else { fail awd_missing(ctx, "cards", "an array") }
+    if !list.is_array() { fail awd_bad(ctx, "cards", "an array", list) }
+    let cards: Vec<AwArchived> = []
+    let it = list.elems()
+    while it.next(list) is .Some(c) {
+        let at: str = "cards[${cards.len()}]"
+        let card: AwCard = awd_card(c, at)?
+        let note = awd_object(c, at, "archive")?
+        cards.push(AwArchived {
+            card, disposition: awd_opt_str(note, "${at}.archive", "disposition")?, by: awd_opt_str(note, "${at}.archive", "by")?,
+        })
+    }
+    AwArchive { generated_at: awd_str_or_empty(root, ctx, "generatedAt")?, cards }
+}
+
+priv fn aw_decode_archive(stdout: str) -> Result<AwArchive, AwFailure> {
+    let doc: std.json.Doc = match awd_parse(AW_SRC_ARCHIVE, stdout) {
+        .Ok(d) => d,
+        .Err(f) => return .Err(f),
+    }
+    let root = doc.root()
+    if awd_kanban_envelope(AW_SRC_ARCHIVE, root, "archived-card-list") is .Some(f) { return .Err(f) }
+    try { .Ok(awd_archive_body(root)?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "${AW_SRC_ARCHIVE} has an unexpected shape: ${message}.")),
+    }
+}
+
+priv fn aw_fetch_archive(project_root: str, executable: str, board: str, timeout_ms: u64) -> AwSource<AwArchive> needs { std.sys.Process } {
+    match aw_run_read(executable, project_root, aw_archive_args(board), timeout_ms) {
+        .Ok(obs) => aw_said_on_stderr<AwArchive>(obs, aw_decode_archive(obs.stdout)),
+        .Err(f) => aw_failed_source<AwArchive>(f),
+    }
+}
+
+/// Whether the shown board has an archive. False for an agent-kanban before 0.6.3, which does not say.
+priv fn aw_has_archive(snap: AwSnapshot) -> bool {
+    match snap.summary.result {
+        .Ok(s) => s.has_archive,
+        .Err(_) => false,
+    }
+}
+
+priv fn aw_archive_open(m: BtWinModel) -> bool { m.loop_archive && (m.view is AwView.Board) }
+
+/// Whether a window shows the archive, so that the next fetch has to read it.
+priv fn aw_wants_archive(app: BtApp) -> bool {
+    for wi in 0..app.wins.len() { if aw_archive_open(app.wins[wi].model) { return true } }
+    false
+}
+
+priv fn aw_archive_data(snap: AwSnapshot) -> Option<AwArchive> {
+    let .Some(source) = snap.archive else { return .None }
+    match source.result {
+        .Ok(list) => .Some(list.clone()),
+        .Err(_) => .None,
+    }
+}
+
+priv fn aw_archived_named(snap: AwSnapshot, id: str) -> Option<AwArchived> {
+    let .Some(list) = aw_archive_data(snap) else { return .None }
+    for i in 0..list.cards.len() { if list.cards[i].card.id == id { return .Some(list.cards[i].clone()) } }
+    .None
+}
+
+/// The selected card of the archive, while it is shown.
+priv fn aw_selected_archived(m: BtWinModel, snap: AwSnapshot) -> Option<AwArchived> {
+    let .Some(id) = m.loop_selected else { return .None }
+    if aw_archive_open(m) { aw_archived_named(snap, id) } else { .None }
+}
+
+/// Which archived cards have all words of the search.
+priv fn aw_archive_hits(snap: AwSnapshot, words: Vec<str>) -> Vec<bool> {
+    let out: Vec<bool> = []
+    let .Some(list) = aw_archive_data(snap) else { return out }
+    for i in 0..list.cards.len() {
+        let a = list.cards[i]
+        let text: str = "${aw_filter_text(a.card.id, .Some(a.card.clone()), .None)}\n${aw_fold(a.disposition ?? "")}\n${aw_fold(a.by ?? "")}"
+        out.push(words.is_empty() || aw_has_words(text, words))
+    }
+    out
+}
+
+/// The archived cards that match, as indexes into the list: the highest card number first, because what was archived
+/// lately is what a person looks for.
+priv fn aw_archive_rows(m: BtWinModel) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let n: u64 = m.loop_filter.archived.len()
+    for i in 0..n { if m.loop_filter.archived[n - 1u64 - i] { out.push(n - 1u64 - i) } }
+    out
+}
+
+// --- commands ----------------------------------------------------------------------------------------------------
+
+/// Archive or restore. As in every card command the values follow a `=`, so that none of them can be read as an option.
+priv fn aw_archive_command(form: AwAnswerForm) -> Option<Vec<str>> {
+    let .Some(card) = form.card else { return .None }
+    if card.id.is_empty() || card.revision.is_empty() { return .None }
+    let out: Vec<str> = ["board", "card", if form.answer == .RestoreCard { "restore" } else { "archive" }, card.id.clone()]
+    if form.answer == .ArchiveCard {
+        if card.to.is_empty() { return .None }
+        out.push("--disposition=${card.to}")
+    }
+    out.push("--by=${aw_form_name(form)}")
+    out.push("--expected-revision=${card.revision}")
+    .Some(aw_board_args(out, card.board))
+}
+
+priv fn aw_archive_form(card: AwCard, disposition: str, name: str, board: str) -> AwAnswerForm {
+    let run: str = if disposition == "completed" {
+        "An open Run of this task ends at its next agent-loop command, as done on your word: nothing is checked."
+    } else {
+        "An open Run of this task ends at its next agent-loop command, as abandoned."
+    }
+    AwAnswerForm {
+        task_id: card.id.clone(), answer: .ArchiveCard, label: "Archive as ${disposition}", question: card.title.clone(),
+        effect: "The card leaves the board for its archive, with your name on it. ${run}",
+        bound: aw_no_status(), card: .Some(aw_card_bound(card, disposition, board)),
+        fields: [aw_needed_field("Archived by", name, true)],
+        at: 0u64, sending: false, error: "",
+    }
+}
+
+priv fn aw_restore_form(card: AwCard, name: str, board: str) -> AwAnswerForm {
+    AwAnswerForm {
+        task_id: card.id.clone(), answer: .RestoreCard, label: "Restore card", question: card.title.clone(),
+        effect: "The card comes back to the lane ${card.lane}, with your name on it. A Run that has ended stays ended.",
+        bound: aw_no_status(), card: .Some(aw_card_bound(card, "", board)),
+        fields: [aw_needed_field("Restored by", name, true)],
+        at: 0u64, sending: false, error: "",
+    }
+}
+
+/// Opens the sheet that archives the selected card, for one of `AW_DISPOSITIONS`.
+priv fn aw_open_archive_card(mut app: BtApp, win_id: u64, ix: u64) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(snap) = app.wins[wi].model.loop_snap else { return }
+    let .Some(card) = aw_shown_card(app.wins[wi].model) else { return }
+    if ix >= AW_DISPOSITIONS.len() || !aw_has_archive(snap) { return }
+    let form = aw_archive_form(card, AW_DISPOSITIONS[ix], if app.aw.actor.is_empty() { snap.git_user } else { app.aw.actor }, aw_board_of(snap))
+    aw_show_sheet(mut app.wins[wi], form)
+}
+
+priv fn aw_open_restore(mut app: BtApp, win_id: u64) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(snap) = app.wins[wi].model.loop_snap else { return }
+    let .Some(archived) = aw_selected_archived(app.wins[wi].model, snap) else { return }
+    let form = aw_restore_form(archived.card, if app.aw.actor.is_empty() { snap.git_user } else { app.aw.actor }, aw_board_of(snap))
+    aw_show_sheet(mut app.wins[wi], form)
+}
+
+/// Shows the archive in place of the lanes, or the lanes again. Both start without a filter.
+priv fn aw_set_archive(mut m: BtWinModel, on: bool) {
+    m.loop_archive = on
+    m.loop_selected = .None
+    aw_filter_clear(mut m)
+}
+
+priv fn aw_show_archive(mut app: BtApp, win_id: u64, on: bool, now_ns: u64) {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    aw_set_archive(mut app.wins[wi].model, on)
+    if on { aw_exec_refresh(mut app, win_id, now_ns) }
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+priv fn aw_disposition_pill(mut v: ui.View<BtMsg>, pal: ChPalette, disposition: Option<str>) {
+    match disposition {
+        .Some(d) => aw_pill(mut v, "disposition", pal, aw_fit(mut v, d, 11.0, ui.FACE_MEDIUM, 160.0), aw_tone(d)),
+        .None => v.text("disposition", "no reason recorded", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)),
+    }
+}
+
+priv fn aw_archived_row(mut v: ui.View<BtMsg>, pal: ChPalette, index: u64, a: AwArchived, key: Option<AwItemKey>, selected: bool, row_w: f32) {
+    let text_w: f32 = std.f32.max(80.0, row_w - 24.0)
+    let base: ui.Color = card_fill(pal)
+    let st = v.style(ui.Style {
+        corners: .Squircle, radius: 8.0, clip_children: true,
+        bg: .Some(if selected { filled(pal, base, FILL_ON) } else { base }),
+        hover_bg: .Some(filled(pal, base, if selected { FILL_ON_HOVER } else { FILL_HOVER })),
+        pressed_bg: .Some(filled(pal, base, FILL_PRESS)),
+        border: .Some(if selected { ch_ink(pal).with_alpha(if pal.is_dark { 0.55 } else { 0.60 }) } else { rim_color(pal, 0.020, 0.14) }),
+        border_w: if selected { 1.0 } else { HAIRLINE_PT },
+    })
+    v.col_ix(index, ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(12.0, 9.0), style: st }) { mut v =>
+        if key is .Some(k) { v.on_click(.AwSelectArchived(k)) }
+        v.describe(ch_selection(selected), "")
+        v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.text("title", aw_fit(mut v, a.card.title, 12.5, ui.FACE_MEDIUM, text_w - 130.0), ch_text_style(mut v, ch_ink(pal), 12.5, ui.FACE_MEDIUM))
+            v.space()
+            aw_disposition_pill(mut v, pal, a.disposition)
+        }
+        let facts: str = "${aw_line(a.card.id)} · from ${aw_line(a.card.lane)}"
+        if a.by is .Some(by) { facts.push(" · archived by ${aw_line(by)}") }
+        v.text("facts", aw_fit(mut v, facts, 11.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+    }
+}
+
+priv fn aw_archive_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f32, mut v: ui.View<BtMsg>) {
+    v.col("main", ui.Box { w: .Fixed { pt: main_w }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let .Some(source) = snap.archive else {
+            aw_waiting_state(m, mut v, pal, "archive")
+            return
+        }
+        match source.result {
+            .Err(f) => {
+                v.scroll("state", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.xy(AW_PAD + 12.0, 12.0) }) { mut v =>
+                    v.text("title", "No archive to show", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+                    aw_failure_block(mut v, pal, "archive", AW_SRC_ARCHIVE, source.exit, source.stderr, f)
+                }
+            },
+            .Ok(list) => {
+                if list.cards.is_empty() {
+                    aw_state(mut v, pal, "state", "The archive is empty", "Open a card on the board to archive it as completed or dropped.")
+                    return
+                }
+                let rows: Vec<u64> = aw_archive_rows(m)
+                let drawn: u64 = std.num.min(rows.len(), AW_ARCHIVE_ROWS)
+                v.scroll("archived", ui.Box {
+                    w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_PAD },
+                }) { mut v =>
+                    aw_draw_no_match(m, pal, mut v, .Board)
+                    if drawn < rows.len() {
+                        v.text("more", "The first ${drawn} of ${rows.len()} cards. Use the filter to find an older one.", ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
+                    }
+                    for i in 0..drawn {
+                        let a = list.cards[rows[i]]
+                        aw_archived_row(mut v, pal, i, a, aw_key_at(m.loop_archive_keys, rows[i]), m.loop_selected == .Some(a.card.id.clone()), main_w - AW_PAD * 2.0)
+                    }
+                }
+            },
+        }
+    }
+}
+
+/// The part of the details that only an archived card has.
+priv fn aw_detail_archived(mut v: ui.View<BtMsg>, pal: ChPalette, a: AwArchived) {
+    v.row("archived", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        aw_disposition_pill(mut v, pal, a.disposition)
+        v.text("by", if a.by is .Some(by) { "Archived by ${aw_line(by)}" } else { "Archived without a name" }, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
+    }
+    v.row("restore", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        draw_small_button(mut v, pal, "Restore card", "Bring this card back to the board, asks for confirmation", .AwCardRestore)
+    }
+}
+
+/// The two ways a card leaves the board.
+priv fn aw_detail_archive(mut v: ui.View<BtMsg>, pal: ChPalette) {
+    v.row("archive", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        v.text("t", "Archive as", ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+        for i in 0..AW_DISPOSITIONS.len() {
+            draw_small_button(mut v, pal, AW_DISPOSITIONS[i], "Archive this card as ${AW_DISPOSITIONS[i]}, asks for confirmation", .AwCardArchive(i))
+        }
+    }
+}
+
+priv fn awj_archive(mut out: std.bytes.Bytes, snap: AwSnapshot) {
+    let .Some(list) = aw_archive_data(snap) else {
+        out.push_str("null")
+        return
+    }
+    out.push_str("[")
+    for i in 0..list.cards.len() {
+        if i > 0u64 { out.push_str(",") }
+        out.push_str("{")
+        awj_key(mut out, "id")
+        awj_str(mut out, list.cards[i].card.id)
+        out.push_str(",")
+        awj_key(mut out, "title")
+        awj_str(mut out, list.cards[i].card.title)
+        out.push_str(",")
+        awj_key(mut out, "lane")
+        awj_str(mut out, list.cards[i].card.lane)
+        out.push_str(",")
+        awj_key(mut out, "disposition")
+        awj_opt_str(mut out, list.cards[i].disposition)
+        out.push_str(",")
+        awj_key(mut out, "by")
+        awj_opt_str(mut out, list.cards[i].by)
+        out.push_str(",")
+        awj_key(mut out, "revision")
+        awj_str(mut out, list.cards[i].card.revision)
+        out.push_str("}")
+    }
+    out.push_str("]")
+}

@@ -32,7 +32,7 @@ priv fn awtt_report() -> AwTaskReport fails { AwFailure } {
 priv fn awtt_data(status: AwTaskStatus) -> AwTaskData fails { AwFailure } {
     AwTaskData {
         task_id: "DEMO-2", status: awtt_source<AwTaskStatus>(.Ok(status.clone())),
-        report: awtt_source<AwTaskReport>(.Ok(awtt_report()?)), diff: .None, git_user: "Demo Dev",
+        report: awtt_source<AwTaskReport>(.Ok(awtt_report()?)), history: aw_failed_source<AwHistory>(aw_failure(.NotRun, "not read")), diff: .None, git_user: "Demo Dev",
     }
 }
 
@@ -160,7 +160,7 @@ test "aw answer: a sheet needs a reason and a name, and pasted lines stay one te
     assert !aw_answer_missing(form).is_empty()
     aw_answer_type(mut form, "first\nsecond")
     assert aw_form_text(form) == "first second" && aw_answer_missing(form).is_empty()
-    aw_answer_backspace(mut form)
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_BACKSPACE, false, false)
     assert aw_form_text(form) == "first secon"
     aw_answer_next(mut form)
     assert form.at == 1u64
@@ -221,10 +221,10 @@ test "aw card: moves come from the board's own list, and a move is bound to the 
 
     let cards: AwCardList = match snap.cards.result { .Ok(list) => list.clone(), .Err(f) => fail f.clone() }
     let card: AwCard = cards.cards[awtt_some(aw_card_index(cards, "DEMO-2"), "the card")?].clone()
-    let form = aw_move_form(card, "DOING", "Ann")
+    let form = aw_move_form(card, "DOING", "Ann", "")
     assert awtt_some(aw_form_args(form), "a command")? == ["board", "card", "move", "DEMO-2", "--to=DOING", "--actor=Ann", "--expected-revision=${card.revision}"]
     card.revision = ""
-    assert aw_form_args(aw_move_form(card, "DOING", "Ann")) is .None
+    assert aw_form_args(aw_move_form(card, "DOING", "Ann", "")) is .None
 
     let m = awv_model(1200.0, 900.0)
     aw_set_snapshot(mut m, .Some(snap))
@@ -235,7 +235,7 @@ test "aw card: moves come from the board's own list, and a move is bound to the 
 }
 
 test "aw card: a new card needs a title, and what is typed stays a value" {
-    let form = aw_new_card_form()
+    let form = aw_new_card_form("", "")
     assert !aw_answer_missing(form).is_empty()
     aw_answer_type(mut form, "--lane=DONE")
     assert aw_answer_missing(form).is_empty()
@@ -248,6 +248,143 @@ test "aw card: a new card needs a title, and what is typed stays a value" {
     m.overlay = BtOverlay.Answer
     let said = awo_spoken(m)
     assert said.contains("Create card") && said.contains("Title") && !said.contains("Decided by")
+}
+
+priv fn awtt_card_of(id: str) -> AwCard fails { AwFailure } {
+    let list: AwCardList = match aw_decode_cards(awfx_lanes_cards()) { .Ok(l) => l, .Err(f) => fail f }
+    for i in 0..list.cards.len() { if list.cards[i].id == id { return list.cards[i].clone() } }
+    awtt_some<AwCard>(.None, "the card ${id}")?
+}
+
+test "aw card: an edit sends only what changed, and names an emptied field" {
+    let card = awtt_card_of("DEMO-2")?
+    card.title = "Old title"
+    card.task_brief = "One\n\n- two"
+    card.summary = "S"
+    card.next_action = "Go"
+    card.priority = .Some(3i64)
+    let form = aw_edit_form(card, "")
+    assert aw_answer_missing(form) == "Nothing is changed yet."
+    form.fields[1].caret = 3u64
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_ENTER, false, false)
+    assert form.at == 1u64 && form.fields[0].value == "Old title"
+    form.at = 1u64
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_ENTER, false, false)
+    aw_answer_type(mut form, "\tpasted\r\nlines")
+    assert form.fields[1].value == "One\n    pasted\nlines\n\n- two"
+    form.fields[3].value = "  "
+    form.fields[5].value = ""
+    assert awtt_some(aw_form_args(form), "a command")? == [
+        "board", "card", "update", "DEMO-2", "--brief=One\n    pasted\nlines\n\n- two", "--clear=next,priority", "--expected-revision=${card.revision}",
+    ]
+    form.fields[0].value = " "
+    assert aw_answer_missing(form).contains("Title")
+    form.fields[0].value = "--lane=DONE"
+    assert aw_answer_missing(form).is_empty() && awtt_some(aw_form_args(form), "a command")?[4] == "--title=--lane=DONE"
+    card.revision = ""
+    assert aw_form_args(aw_edit_form(card, "")) is .None
+}
+
+/// What the second field holds before its caret.
+priv fn awtt_before(form: AwAnswerForm) -> str { form.fields[1].value[0u64..form.fields[1].caret].clone() }
+
+test "aw sheet: the caret moves by character, word and line, and never splits a character" {
+    let form = aw_new_card_form("", "")
+    form.at = 1u64
+    aw_answer_type(mut form, "añ👩‍💻b two\nx\nlast one")
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_LEFT, true, false)
+    assert awtt_before(form).ends_with("last ")
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_UP, false, false)
+    assert awtt_before(form).ends_with("\nx")
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_UP, false, false)
+    assert awtt_before(form) == "a"
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_RIGHT, false, false)
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_RIGHT, false, false)
+    assert awtt_before(form) == "añ👩‍💻"
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_BACKSPACE, false, false)
+    assert awtt_before(form) == "añ" && form.fields[1].value.starts_with("añb two\n")
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_DELETE, false, false)
+    assert form.fields[1].value.starts_with("añ two\n")
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_END, false, false)
+    assert awtt_before(form) == "añ two"
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_BACKSPACE, true, false)
+    assert awtt_before(form) == "añ " && form.fields[1].value == "añ \nx\nlast one"
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_DOWN, false, false)
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_DOWN, false, false)
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_DOWN, false, false)
+    assert form.fields[1].caret == form.fields[1].value.len()
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_HOME, false, false)
+    aw_answer_type(mut form, "the ")
+    assert form.fields[1].value.ends_with("\nthe last one")
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_TAB, false, true)
+    assert form.at == 0u64
+    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_ENTER, false, false)
+    assert form.at == 1u64
+    // An offset inside a character, as a value set elsewhere could leave it.
+    form.fields[1].value = "ñ"
+    form.fields[1].caret = 1u64
+    aw_answer_type(mut form, "x")
+    assert form.fields[1].value == "xñ"
+}
+
+test "aw sheet: a long text keeps the line with the caret in sight" {
+    assert aw_field_window(5u64, 4u64, 12u64) == (0u64, 5u64)
+    assert aw_field_window(40u64, 0u64, 12u64) == (0u64, 12u64)
+    assert aw_field_window(40u64, 20u64, 12u64) == (14u64, 26u64)
+    assert aw_field_window(40u64, 39u64, 12u64) == (28u64, 40u64)
+    let form = aw_edit_form(awtt_card_of("DEMO-2")?, "")
+    form.at = 1u64
+    form.fields[1].value = "line 0"
+    for i in 1..40 { form.fields[1].value.push("\nline ${i}.") }
+    form.fields[1].caret = form.fields[1].value.len()
+    let m = awv_model(1200.0, 900.0)
+    m.loop_answer = .Some(form)
+    m.overlay = BtOverlay.Answer
+    let said = awo_spoken(m)
+    assert said.contains("line 39.▏") && said.contains("lines above") && !said.contains("line 5.") && said.contains("Save card")
+}
+
+priv fn awtt_with_actions(actions: str) -> str {
+    awtf_status().replace("\"schema_version\": \"1.0\",", "\"schema_version\": \"1.0\", \"human_actions\": ${actions},")
+}
+
+priv const AWT_ACTIONS: str = "{\"pause\": {\"card_id\": \"DEMO-2\", \"lane\": \"BLOCKED\", \"card_revision\": \"r1\", \"board\": null}, \"abandon\": {\"run_id\": \"run:1\"}}"
+
+test "aw task: pause and abandon are offered only as agent-loop reports them" {
+    let s: AwTaskStatus = match aw_decode_task_status(awtt_with_actions(AWT_ACTIONS), "DEMO-2") { .Ok(x) => x, .Err(f) => fail f }
+    assert awtt_line(.Pause, s) == "board|card|move|DEMO-2|--to=BLOCKED|--actor=Ann B|--expected-revision=r1"
+    assert awtt_line(.AbandonRun, s) == "workflow|retire|DEMO-2|--run|run:1|--status|abandoned|--reason|two words; $(x)|--by|Ann B"
+    let sheet = awtt_some(aw_answer_open(awtt_data(s)?, .AbandonRun, "Ann"), "a sheet")?
+    assert aw_answer_missing(sheet).contains("Reason") && sheet.question.is_empty() && aw_answer_still_open(sheet, s)
+    let gone = s.clone()
+    gone.run_id = .None
+    assert !aw_answer_still_open(sheet, gone) && (aw_answer_open(awtt_data(gone)?, .AbandonRun, "Ann") is .None)
+    let said = awv_spoken(awtt_model(awtt_data(s)?))
+    assert said.contains("Pause this task, asks for confirmation") && said.contains("Abandon this task, asks for confirmation")
+    assert !awv_spoken(awtt_model(awtt_data(gone)?)).contains("Abandon this task")
+    // An agent-loop that does not report them, and one where neither is possible.
+    let older = awtt_status()?
+    let none: AwTaskStatus = match aw_decode_task_status(awtt_with_actions("{\"pause\": null, \"abandon\": null}"), "DEMO-2") { .Ok(x) => x, .Err(f) => fail f }
+    for of in [older, none] {
+        assert awtt_line(.Pause, of) == "none" && awtt_line(.Continue, of) == "none" && awtt_line(.AbandonRun, of) == "none"
+    }
+    match aw_decode_task_status(awtt_with_actions("{\"pause\": {\"lane\": \"BLOCKED\"}, \"abandon\": null}"), "DEMO-2") {
+        .Err(f) => assert f.kind == .UnexpectedShape,
+        .Ok(_) => std.test.assert_msg(false, "a pause without a card was read"),
+    }
+}
+
+test "aw task: a paused task continues by the move agent-loop names, or is given up" {
+    let text: str = "{\"schema_version\": \"1.0\", \"task_id\": \"DEMO-3\", \"state\": \"blocked\", \"human_actions\": {\"pause\": null, \"abandon\": {\"run_id\": \"run:3\"}}, \"human_decision\": {\"type\": \"human_authority\", \"subject\": {\"task_validity\": {\"card_id\": \"DEMO-3\", \"contract_revision\": 1, \"governed_run_id\": \"run:3\", \"resume\": {\"lane\": \"DOING\", \"card_revision\": \"r2\", \"board\": \"side\"}}}}}"
+    let s: AwTaskStatus = match aw_decode_task_status(text, "DEMO-3") { .Ok(x) => x, .Err(f) => fail f }
+    assert awtt_line(.Continue, s) == "board|card|move|DEMO-3|--to=DOING|--actor=Ann B|--expected-revision=r2|--board=side"
+    assert awtt_line(.Pause, s) == "none" && awtt_line(.AbandonRun, s).contains("--run|run:3|")
+    assert aw_answer_for("human_authority", "restore_card") == .Some(.Continue) && aw_answer_for("human_authority", "supersede") is .None
+    // A decision about another Run than the open one.
+    match aw_decode_task_status(text.replace("\"governed_run_id\": \"run:3\"", "\"governed_run_id\": \"run:4\""), "DEMO-3") {
+        .Ok(other) => assert awtt_line(.AbandonRun, other) == "none",
+        .Err(f) => std.test.assert_msg(false, f.message),
+    }
 }
 
 test "aw agent: the prompt is one argument, and an id that is not plain is refused" {
@@ -356,7 +493,7 @@ priv fn awtt_send_card(root: str, exe: str, form: AwAnswerForm) -> AwAnswerDone 
 }
 
 priv fn awtt_card(root: str, exe: str, title: str) -> AwCard needs { std.sys.Process } fails { AwFailure } {
-    let list: AwCardList = match aw_fetch_cards(root, exe, 60_000u64).result { .Ok(l) => l.clone(), .Err(f) => fail f.clone() }
+    let list: AwCardList = match aw_fetch_cards(root, exe, "", 60_000u64).result { .Ok(l) => l.clone(), .Err(f) => fail f.clone() }
     for i in 0..list.cards.len() { if list.cards[i].title == title { return list.cards[i].clone() } }
     awtt_some<AwCard>(.None, "the card ${title}")?
 }
@@ -369,7 +506,7 @@ test "aw owner cards: a card is created and moved, and a move of a changed card 
         let root: str = std.sys.Env.var_non_empty("AW_OWNER_PROJECT") ?? ""
         if exe.is_empty() || root.is_empty() { return () }
         let title: str = "--lane=DONE is only a title"
-        let form = aw_new_card_form()
+        let form = aw_new_card_form("", "")
         aw_answer_type(mut form, title)
         aw_answer_next(mut form)
         aw_answer_type(mut form, "Greet people.")
@@ -380,11 +517,55 @@ test "aw owner cards: a card is created and moved, and a move of a changed card 
 
         let old = card.clone()
         old.revision = "0000000000000000000000000000000000000000000000000000000000000000"
-        let refused = awtt_send_card(root, exe, aw_move_form(old, "READY", "Acceptance Person"))?
+        let refused = awtt_send_card(root, exe, aw_move_form(old, "READY", "Acceptance Person", ""))?
         std.test.assert_msg(!refused.accepted, refused.message)
         assert awtt_card(root, exe, title)?.lane == "BACKLOG"
-        let done = awtt_send_card(root, exe, aw_move_form(card, "READY", "Acceptance Person"))?
+        let done = awtt_send_card(root, exe, aw_move_form(card, "READY", "Acceptance Person", ""))?
         std.test.assert_msg(done.accepted, done.message)
         assert awtt_card(root, exe, title)?.lane == "READY"
+    }
+}
+
+priv fn awtt_do(root: str, exe: str, answer: AwAnswer, text: str) -> AwTaskStatus needs { std.sys.Process } fails { AwFailure } {
+    let form = awtt_some(aw_answer_open(aw_fetch_task(root, exe, "DEMO-3", 60_000u64), answer, "Acceptance Person"), "${answer} offered")?
+    if !text.is_empty() { aw_answer_type(mut form, text) }
+    let done = awtt_send_card(root, exe, form)?
+    if !done.accepted { fail aw_failure(.NotRun, done.message) }
+    match aw_fetch_task(root, exe, "DEMO-3", 60_000u64).status.result { .Ok(s) => s.clone(), .Err(f) => fail f.clone() }
+}
+
+/// Run by tests/acceptance/run.sh in a project where DEMO-3 has an open Run; run.sh then asks agent-loop what it holds.
+@timeout(ms: 120000)
+test "aw owner work: a card is edited, and a task is paused, continued and abandoned" {
+    provide { AwTaskLayers } {
+        let exe: str = std.sys.Env.var_non_empty("AW_OWNER_BIN") ?? ""
+        let root: str = std.sys.Env.var_non_empty("AW_OWNER_PROJECT") ?? ""
+        if exe.is_empty() || root.is_empty() { return () }
+        let card = awtt_card(root, exe, "In verification")?
+        let edit = aw_edit_form(card, "")
+        aw_answer_type(mut edit, ", still")
+        edit.at = 1u64
+        aw_answer_type(mut edit, "\n\n- one\n- two")
+        edit.at = 5u64
+        aw_answer_type(mut edit, "7")
+        let saved = awtt_send_card(root, exe, edit)?
+        std.test.assert_msg(saved.accepted, saved.message)
+        std.test.assert_msg(!awtt_send_card(root, exe, edit)?.accepted, "an edit of an outdated revision was taken")
+        let now = awtt_card(root, exe, "In verification, still")?
+        assert now.task_brief == "${card.task_brief}\n\n- one\n- two" && now.priority == .Some(7i64) && now.lane == card.lane
+        let less = aw_edit_form(now, "")
+        less.fields[5].value = ""
+        std.test.assert_msg(awtt_send_card(root, exe, less)?.accepted, "the priority could not be emptied")
+        assert awtt_card(root, exe, "In verification, still")?.priority is .None
+
+        let offered = awtt_some(aw_answer_open(aw_fetch_task(root, exe, "DEMO-3", 60_000u64), .Pause, ""), "a pause offered")?
+        std.test.assert_msg(aw_form_name(offered) == "Demo Dev", "git's name is not offered: ${aw_form_name(offered)}")
+        let paused = awtt_do(root, exe, .Pause, "")?
+        assert (paused.pause is .None) && (paused.resume is .Some(_)) && (paused.run_id is .Some(_))
+        assert aw_answer_choice(paused, "DEMO-3", .Continue) is .Some(_)
+        let going = awtt_do(root, exe, .Continue, "")?
+        assert (going.pause is .Some(_)) && (going.resume is .None)
+        let ended = awtt_do(root, exe, .AbandonRun, "Not needed any more")?
+        assert (ended.pause is .None) && (ended.run_id is .None)
     }
 }

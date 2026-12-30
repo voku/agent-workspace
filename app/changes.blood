@@ -123,9 +123,29 @@ priv fn aw_git(dir: str, args: Vec<str>, timeout_ms: u64, one_is_ok: bool = fals
     }
 }
 
-/// Like `aw_git`, but stops git after `most` bytes; then the second value is true and the last line may be cut.
+/// Adds a piece of an output to `kept`, but of each line only its first `line_most` bytes. `line` is how long the last
+/// line is so far; returns that for the next piece.
+priv fn aw_keep_lines(mut kept: std.bytes.Bytes, piece: [u8], line: u64, line_most: u64) -> u64 {
+    let long: u64 = line
+    let from: u64 = 0u64
+    while from < piece.len {
+        let end: u64 = std.bytes.find_byte(piece, from, piece.len, 10u8)
+        let room: u64 = if long < line_most { line_most - long } else { 0u64 }
+        kept.push_bytes(piece[from..if end - from < room { end } else { from + room }])
+        long += end - from
+        if end < piece.len {
+            kept.push_bytes(piece[end..end + 1u64])
+            long = 0u64
+        }
+        from = end + 1u64
+    }
+    long
+}
+
+/// Like `aw_git`, but stops git after `most` bytes; then the second value is true and the last line may be cut. A line
+/// counts and is kept only up to `line_most` bytes, so that one huge line does not take the room of all others.
 /// Exit code 1 is git's word for "nothing found".
-priv fn aw_git_some(dir: str, args: Vec<str>, timeout_ms: u64, most: u64) -> Result<(str, bool), str> needs { std.sys.Process } {
+priv fn aw_git_some(dir: str, args: Vec<str>, timeout_ms: u64, most: u64, line_most: u64) -> Result<(str, bool), str> needs { std.sys.Process } {
     let cmd: std.sys.Command = std.sys.command("env")
     for word in ["GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1", "git"] { std.sys.arg(mut cmd, word) }
     for i in 0..args.len() { std.sys.arg(mut cmd, args[i]) }
@@ -137,11 +157,14 @@ priv fn aw_git_some(dir: str, args: Vec<str>, timeout_ms: u64, most: u64) -> Res
         .Err(e) => .Err("git could not be started: ${std.sys.IoKind.message(e.kind)}."),
         .Ok(child) => {
             let data: std.bytes.Bytes = std.bytes.Bytes.new()
+            let piece: std.bytes.Bytes = std.bytes.Bytes.new()
+            let line: u64 = 0u64
             let problem: Option<str> = .None
             while data.len() <= most {
-                let got: Result<u64, std.sys.IoError> = try { .Ok(child.read_stdout_some(mut data)?) } catch { e => .Err(e) }
+                piece.clear()
+                let got: Result<u64, std.sys.IoError> = try { .Ok(child.read_stdout_some(mut piece)?) } catch { e => .Err(e) }
                 match got {
-                    .Ok(n) => if n == 0u64 { break },
+                    .Ok(n) => if n == 0u64 { break } else { line = aw_keep_lines(mut data, piece.view_of(), line, line_most) },
                     .Err(e) => {
                         problem = .Some(if e.kind is .TimedOut { "git did not finish within ${timeout_ms} ms." } else { "git could not be read: ${std.sys.IoKind.message(e.kind)}." })
                         break

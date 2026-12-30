@@ -58,7 +58,11 @@ test "search: a text that is everywhere ends early, and what cannot be searched 
             assert awt_ok(awt_run("/bin/sh", ["-c", "git init -q . && yes 'many many lines' | head -n 400000 > a.txt && printf 'many\\n' > b.txt"], dir)?)
             let s = aw_read_search(dir, "many", 20_000u64)
             assert s.more && s.hits.len() == AW_SEARCH_LINES && s.files == ["a.txt"] && s.error.is_empty()
-            assert aw_git_some(dir, aw_search_args("many", false), 20_000u64, 1_000u64) is .Ok((_, true))
+            assert aw_git_some(dir, aw_search_args("many", false), 20_000u64, 1_000u64, 100u64) is .Ok((_, true))
+            // One huge line does not take the place of the files after it.
+            assert awt_ok(awt_run("/bin/sh", ["-c", "(printf 'user:'; head -c 5000000 /dev/zero | tr '\\0' a; printf '\\nuser\\n') > d.map && printf 'class user\\n' > z.php"], dir)?)
+            let after = aw_read_search(dir, "user", 20_000u64)
+            assert cst_lines(after).len() == 3u64 && after.files == ["d.map", "z.php"] && after.hits[1].line == 2u64 && !after.more
             assert awt_ok(awt_run("/bin/sh", ["-c", "rm -rf .git"], dir)?)
             assert !aw_read_search(dir, "many", 20_000u64).error.is_empty()
         } catch { _ => assert false }
@@ -95,9 +99,13 @@ test "search: keys choose a line, typing starts anew, and only an answer for the
     let _ = aw_code_field_key(mut m, ui.engine.HOST_KEY_DOWN, false, false)
     let .Some(at) = aw_search_chosen(m) else { assert false; return }
     assert aw_search_place(m, at) == .Some(AwPlace { root: "/work/shop", path: "src/Foo.php", line: 12u64 })
-    // The same search again keeps the line, and the list before is not taken for this one.
+    // The same search again keeps the line, though it may have moved, and the list before is not taken for this one.
+    aw_search_take(mut m, cst_found("/work/shop", "run", "A.md\u{0}1\u{0}run\n${CST_PRINTED.replace("\u{0}12\u{0}", "\u{0}14\u{0}")}"))
+    assert m.code.finder.at == 3u64 && (aw_search_place(m, at) is .None)
+    let .Some(moved) = aw_search_chosen(m) else { assert false; return }
+    assert aw_search_place(m, moved) == .Some(AwPlace { root: "/work/shop", path: "src/Foo.php", line: 14u64 })
     aw_search_take(mut m, cst_found("/work/shop", "run", CST_PRINTED))
-    assert m.code.finder.at == 2u64 && (aw_search_place(m, at) is .None)
+    assert m.code.finder.at == 2u64
     // Looking around in the tree does not close it.
     let _ = aw_code_apply(mut m, .CodeRail(.Tree, 10.0))
     let _ = aw_code_apply(mut m, .CodeSeek(10.0))
@@ -136,8 +144,51 @@ test "search: it starts with the name chosen in the code, and marks the text in 
     aw_code_take(mut m, move done)
     // The match of the line, and not the first of the file; scrolled to where it is.
     assert m.code.found.len() == 3u64 && m.code.found_at == 1u64 && m.code.left > 0.0
+    // The same when the file is already open.
+    m.code.left = 0.0
+    let _ = aw_code_goto(mut m, AwPlace { root: "/work/shop", path: "src/Foo.php", line: 3u64 })
+    aw_search_carry(mut m)
+    assert m.code.left > 0.0
     aw_code_step(mut m, 1i64)
     assert m.code.at.line == 4u64
+}
+
+test "search: pieces of an output are kept line by line, long lines cut" {
+    let kept: std.bytes.Bytes = std.bytes.Bytes.new()
+    let line: u64 = 0u64
+    for piece in ["ab", "cdef\ngh", "\n", "\nijk", "lmn", "o\np"] {
+        let bytes: Vec<u8> = std.bytes.of_str(piece)
+        line = aw_keep_lines(mut kept, bytes.view_of(), line, 4u64)
+    }
+    assert std.text.from_utf8_lossy(kept.view_of()) == "abcd\ngh\n\nijkl\np" && line == 1u64
+}
+
+test "search: a press on a line does not end as a click on the line of a newer list" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.view = .Code
+        app.wins[0].model.win_w = 1200.0
+        app.wins[0].model.win_h = 700.0
+        app.wins[0].model.code = cdt_model().code.clone()
+        for newer in [false, true] {
+            aw_code_focus(mut app.wins[0].model, .Project)
+            aw_code_type(mut app.wins[0].model, "run")
+            aw_search_take(mut app.wins[0].model, cst_found("/work/shop", "run", CST_PRINTED))
+            let list = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").child("aw_code").child("ask").child("search").child("list")
+            let .Some(r) = awa_rect_of(app.wins[0].model, list.child("${app.wins[0].model.code.finder.gen}").index(1u64)) else { assert false; return }
+            let _ = bt_win_step_host(mut app.wins[0])
+            let (x, y): (i32, i32) = (((r.x + r.w * 0.5) * 16.0).to_i32(), ((r.y + r.h * 0.5) * 16.0).to_i32())
+            let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_DOWN, 0u32, x, y), "", mux, 12u64)
+            if newer { aw_search_take(mut app.wins[0].model, cst_found("/work/shop", "run", "A.md\u{0}1\u{0}run\n${CST_PRINTED}")) }
+            let _ = bt_win_step_host(mut app.wins[0])
+            let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_UP, 0u32, x, y), "", mux, 13u64)
+            bt_drain_win_msgs(mut app, 1u64, mux, 13u64)
+            assert aw_searching(app.wins[0].model) == newer
+        }
+    }
 }
 
 test "search: its shortcut on both platforms, and a request of its own" {
@@ -145,7 +196,7 @@ test "search: its shortcut on both platforms, and a request of its own" {
     let mods: vt.KeyMods = vt.KeyMods { super_key: true, shift: true }
     m.platform = .MacOs
     assert aw_code_chord(m, AW_KEY_F, mods) is .Some(.Msg(.CodeFind(.Project)))
-    let read: AwCodeReq = AwCodeReq { win_id: 1u64, root: "/r", path: "a.php", executable: "", known: 0u64, links: true, books: [], hosts: [] }
+    let read: AwCodeReq = AwCodeReq { win_id: 1u64, root: "/r", path: "a.php", executable: "", known: 7u64, links: true, books: [], hosts: [] }
     let one: AwCodeReq = read.clone()
     one.find = "ab"
     let two: AwCodeReq = read.clone()
@@ -153,4 +204,10 @@ test "search: its shortcut on both platforms, and a request of its own" {
     let waiting = aw_code_join(aw_code_join(aw_code_join([], read), one), two)
     // Before the read, which can take long, and only the newest.
     assert waiting.len() == 2u64 && waiting[0].find == "abc" && waiting[1].find.is_empty() && waiting[1].links
+    // A file that was just chosen comes first: nothing of it is on screen yet.
+    let chosen: AwCodeReq = read.clone()
+    chosen.path = "b.php"
+    chosen.known = 0u64
+    let then = aw_code_join(waiting, chosen)
+    assert then.len() == 2u64 && then[0].path == "b.php" && then[0].links && then[1].find == "abc"
 }

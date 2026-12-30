@@ -67,16 +67,19 @@ priv fn aw_read_code(req: AwCodeReq, timeout_ms: u64, post: |AwCodeDone| -> ()) 
     post(done)
 }
 
-/// Answers the waiting reads of the Code view. Both workers call it, so a file that was clicked does not wait for a long
-/// answer of agent-loop.
+/// Answers the waiting reads of the Code view, one at a time. Both workers call it and both are woken, so what is asked
+/// next does not wait for a long answer of agent-loop.
 priv fn aw_serve_code(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, timeout_ms: u64) needs { std.sys.Process, std.sys.Fs, DmHostPostSys } {
-    let waiting: Vec<AwCodeReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwCodeReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwCodeReq> {
-        std.mem.replace(mut stb[0u64].code, Vec.new<AwCodeReq>())
-    })
-    for i in 0..waiting.len() {
-        if aw_worker_stopping(shared) { return }
-        let hosts: Vec<u64> = waiting[i].hosts.clone()
-        aw_read_code(waiting[i], timeout_ms, |done: AwCodeDone| {
+    while !aw_worker_stopping(shared) {
+        let next: Option<AwCodeReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Option<AwCodeReq>>(shared, |mut stb: Vec<AwShared>| -> Option<AwCodeReq> {
+            if stb[0u64].code.is_empty() { return .None }
+            let first: AwCodeReq = stb[0u64].code[0].clone()
+            stb[0u64].code = stb[0u64].code[1u64..stb[0u64].code.len()].to_vec()
+            .Some(move first)
+        })
+        let .Some(req) = next else { return }
+        let hosts: Vec<u64> = req.hosts.clone()
+        aw_read_code(req, timeout_ms, |done: AwCodeDone| {
             std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].coded.push(done.clone()) })
             aw_wake_hosts(hosts)
         })
@@ -85,19 +88,27 @@ priv fn aw_serve_code(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>
 
 // --- app state ---------------------------------------------------------------------------------------------------
 
-/// At most one read and one search per window wait: the newest of each, the read with the links when any wanted those.
-/// Searches come first, because a read can wait long for the links.
+/// What is asked for: a text in all files, or a file.
+priv fn aw_code_lane(req: AwCodeReq) -> u64 { if !req.find.is_empty() { 0u64 } else { 1u64 } }
+
+/// Who comes first: a file whose text is not on screen yet, then a search, then a file that is only read again.
+priv fn aw_code_turn_of(req: AwCodeReq) -> u64 {
+    if aw_code_lane(req) == 0u64 { 1u64 } else if req.known == 0u64 && !req.path.is_empty() { 0u64 } else { 2u64 }
+}
+
+/// At most one request of each lane waits per window: the newest, a read with the links when any wanted those.
 priv fn aw_code_join(waiting: Vec<AwCodeReq>, req: AwCodeReq) -> Vec<AwCodeReq> {
-    let kept: Vec<AwCodeReq> = []
     let next: AwCodeReq = req.clone()
-    if !req.find.is_empty() { kept.push(next.clone()) }
+    let rest: Vec<AwCodeReq> = []
     for i in 0..waiting.len() {
-        if waiting[i].win_id == req.win_id && waiting[i].find.is_empty() != req.find.is_empty() {
-            kept.push(waiting[i].clone())
-        } else if waiting[i].win_id == req.win_id { next.links = next.links || waiting[i].links } else { kept.push(waiting[i].clone()) }
+        if waiting[i].win_id == req.win_id && aw_code_lane(waiting[i]) == aw_code_lane(req) { next.links = next.links || waiting[i].links } else { rest.push(waiting[i].clone()) }
     }
-    if req.find.is_empty() { kept.push(next) }
-    kept
+    let mine: u64 = aw_code_turn_of(next)
+    let out: Vec<AwCodeReq> = []
+    for i in 0..rest.len() { if aw_code_turn_of(rest[i]) <= mine { out.push(rest[i].clone()) } }
+    out.push(move next)
+    for i in 0..rest.len() { if aw_code_turn_of(rest[i]) > mine { out.push(rest[i].clone()) } }
+    out
 }
 
 /// Asks for a read of the shown file and of the lists of files the window needs.
@@ -173,7 +184,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
     if app.aw.code.is_empty() { return }
     let asked: Vec<AwCodeReq> = std.mem.replace(mut app.aw.code, Vec.new<AwCodeReq>())
     match link {
-        .Active { shared, chg_wake, .. } => {
+        .Active { shared, wake, chg_wake } => {
             for i in 0..asked.len() {
                 let root: str = asked[i].root.clone()
                 asked[i].executable = aw_resolve_executable(app.cfg.agent_loop_bin, root, awtr_is_trusted(app.aw.trusted_roots.view_of(), root))
@@ -183,6 +194,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
                 for i in 0..asked.len() { stb[0u64].code = aw_code_join(stb[0u64].code, asked[i]) }
             })
             let _ = std.sync.Sink.send(chg_wake, 1u64)
+            let _ = std.sync.Sink.send(wake, 1u64)
         },
         .None => {
             for wi in 0..app.wins.len() { app.wins[wi].model.code.loading = false }

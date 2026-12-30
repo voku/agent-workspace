@@ -6,6 +6,8 @@ namespace agent_workspace
 /// Lines kept of an answer, and bytes read of it: a short text can be on a million lines.
 priv const AW_SEARCH_LINES: u64 = 1_000u64
 priv const AW_SEARCH_BYTES: u64 = 4_000_000u64
+/// Bytes kept of one line. A built file can be a single line of many megabytes.
+priv const AW_SEARCH_LINE: u64 = 20_000u64
 /// Shorter texts are on nearly every line.
 priv const AW_SEARCH_LEAST: u64 = 2u64
 /// How far into a line a match may begin before the start of the line is cut.
@@ -129,7 +131,7 @@ priv fn aw_read_search(root: str, query: str, timeout_ms: u64) -> AwSearch needs
     let found: AwSearch = AwSearch { root: root.clone(), query: query.clone(), files: [], hits: [], rows: [], more: false, error: "", gen: 0u64 }
     for records in [false, true] {
         if found.more { break }
-        match aw_git_some(root, aw_search_args(query, records), timeout_ms, AW_SEARCH_BYTES) {
+        match aw_git_some(root, aw_search_args(query, records), timeout_ms, AW_SEARCH_BYTES, AW_SEARCH_LINE) {
             .Ok((printed, cut)) => {
                 aw_search_add(mut found, printed)
                 if cut { found.more = true }
@@ -168,18 +170,33 @@ priv fn aw_search_rows(m: BtWinModel) -> u64 {
 
 priv fn aw_search_h(m: BtWinModel) -> f32 { std.f32.max(0.0, aw_chg_height(m) - AW_CODE_HEAD_H - AW_CODE_BAR_H - AW_SIDE_HEAD_H) }
 
-/// Takes an answer, if the text is still the one in the field. The same search again keeps the chosen line.
+/// The line of a list that has the same text in the same file, best at the same place.
+priv fn aw_search_same(found: AwSearch, path: str, line: u64, text: str) -> Option<u64> {
+    let at: Option<u64> = .None
+    for i in 0..found.hits.len() {
+        if found.files[found.hits[i].file] != path || found.hits[i].row.text != text { continue }
+        if found.hits[i].line == line { return .Some(i) }
+        if at is .None { at = .Some(i) }
+    }
+    at
+}
+
+/// Takes an answer, if the text is still the one in the field. The same search again keeps the chosen line, though the
+/// files may have changed around it.
 priv fn aw_search_take(mut m: BtWinModel, move found: AwSearch) {
     if found.query != m.code.finder.field.value || found.root != aw_code_root(m) { return }
-    let again: bool = match m.code.finder.got {
-        .Some(s) => s.query == found.query && s.root == found.root,
-        .None => false,
+    let again: Option<u64> = match m.code.finder.got {
+        .Some(s) => if s.query == found.query && s.root == found.root && m.code.finder.at < s.hits.len() {
+            let was = s.hits[m.code.finder.at]
+            aw_search_same(found, s.files[was.file], was.line, was.row.text)
+        } else { .None },
+        .None => .None,
     }
-    let n: u64 = found.hits.len()
     m.code.finder.gen += 1u64
     found.gen = m.code.finder.gen
     m.code.finder.got = .Some(move found)
-    if again && m.code.finder.at < n {
+    if again is .Some(at) {
+        m.code.finder.at = at
         m.code.finder.rail = aw_rail_clamp(m.code.finder.rail, aw_search_rows(m), AW_SIDE_ROW_H, aw_search_h(m))
     } else {
         m.code.finder.at = 0u64
@@ -240,6 +257,7 @@ priv fn aw_search_carry(mut m: BtWinModel) {
     m.code.text.value = m.code.finder.field.value.clone()
     m.code.text.caret = m.code.text.value.len()
     aw_code_search(mut m)
+    aw_code_reveal_found(mut m)
 }
 
 /// What stands above the list.
@@ -277,17 +295,19 @@ priv fn aw_draw_search(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View
         v.col("list", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             v.describe_label("Lines that have the text")
             let (first, end): (u64, u64) = aw_rail_range(m.code.finder.rail, s.rows.len(), AW_SIDE_ROW_H, h)
+            // Rows of another list are other rows: a press on one of the last list does not end as a click on this one.
+            let list: str = "${s.gen}"
             for i in first..end {
                 let r: AwHitRow = s.rows[i]
                 let .Some(ix) = r.hit else {
-                    v.row_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: AW_SIDE_ROW_H }, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                    v.row_at(list, i, ui.Box { w: .Fill, h: .Fixed { pt: AW_SIDE_ROW_H }, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
                         aw_draw_path(mut v, pal, s.files[r.file], width - 60.0, ui.FACE_SEMIBOLD)
                     }
                     continue
                 }
                 let hit = s.hits[ix]
                 let on: bool = ix == m.code.finder.at
-                v.row_ix(i, ui.Box {
+                v.row_at(list, i, ui.Box {
                     w: .Fill, h: .Fixed { pt: AW_SIDE_ROW_H },
                     style: v.style(ui.Style { corners: .Squircle, radius: 5.0, clip_children: true, ..press_fills(pal, ch_bg(pal, 1.0), if on { .Selected } else { .Idle }) }),
                 }) { mut v =>

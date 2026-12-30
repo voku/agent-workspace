@@ -38,6 +38,11 @@ git add src && git commit -qm src
 "$AL" map build > "$OUT/map-build.txt" 2>&1
 "$AL" map file-links src/Caller.php --format=json > "$OUT/owner-file-links.json"
 jq -e '.type == "file_links" and .schema_version == "1.0" and ([.links[] | select(.text == "Callee") | .targets[].file] | unique) == ["src/Callee.php"]' "$OUT/owner-file-links.json"
+# It finds a declaration by a part of its name in the same map, and writes nothing for that.
+before="$(find .agent-loop -type f -exec sha256sum {} + | sort)"
+"$AL" map symbols Calle --format=json > "$OUT/owner-symbols.json"
+jq -e '.type == "symbol_matches" and .schema_version == "1.0" and [.symbols[] | [.name, .file, .line]] == [["Callee", "src/Callee.php", 3], ["Caller", "src/Caller.php", 3]]' "$OUT/owner-symbols.json"
+[ "$before" = "$(find .agent-loop -type f -exec sha256sum {} + | sort)" ]
 # An empty explicit configuration still uses the installed bundle by default.
 : > "$OUT/empty.toml"
 "$AL" board summary --format=json > "$OUT/owner-board-summary.json"

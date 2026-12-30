@@ -58,7 +58,9 @@ test "search: a text that is everywhere ends early, and what cannot be searched 
             assert awt_ok(awt_run("/bin/sh", ["-c", "git init -q . && yes 'many many lines' | head -n 400000 > a.txt && printf 'many\\n' > b.txt"], dir)?)
             let s = aw_read_search(dir, "many", 20_000u64)
             assert s.more && s.hits.len() == AW_SEARCH_LINES && s.files == ["a.txt"] && s.error.is_empty()
-            assert aw_git_some(dir, aw_search_args("many", false), 20_000u64, 1_000u64, 100u64) is .Ok((_, true))
+            // A file git may not read: it says so, and ends as if nothing were wrong.
+            assert aw_git_some(dir, ["-c", "alias.zz=!echo no access >&2; exit 1", "zz"], 20_000u64, 1_000u64, 100u64) == .Ok(("", false, "no access"))
+            assert aw_git_some(dir, aw_search_args("many", false), 20_000u64, 1_000u64, 100u64) is .Ok((_, true, _))
             // One huge line does not take the place of the files after it.
             assert awt_ok(awt_run("/bin/sh", ["-c", "(printf 'user:'; head -c 5000000 /dev/zero | tr '\\0' a; printf '\\nuser\\n') > d.map && printf 'class user\\n' > z.php"], dir)?)
             let after = aw_read_search(dir, "user", 20_000u64)
@@ -79,7 +81,32 @@ test "search: an answer becomes a list by file, and a match far to the right is 
     // A line cut by the limit, and one that is no answer.
     assert (aw_search_line("src/Foo.p") is .None) && (aw_search_line("src/Foo.php\u{0}12") is .None) && (aw_search_line("") is .None)
     // Older versions of git end the number with a colon.
+    let odd = cst_found("/w", "needle", "a\nb.txt\u{0}1\u{0}needle\nc.txt\u{0}2\u{0}needle\nd.txt\u{0}3")
+    assert odd.files == ["a\nb.txt", "c.txt"] && odd.hits.len() == 2u64
     assert aw_search_line("a.php\u{0}12:x: y") == .Some(("a.php", 12u64, "x: y"))
+}
+
+test "search: a late answer does not replace a newer one, and an old list leads nowhere" {
+    let m = cdt_model()
+    aw_code_focus(mut m, .Project)
+    aw_code_type(mut m, "run")
+    // The answer to an earlier request for the same text comes last.
+    let newer = cst_found("/work/shop", "run", "A.md\u{0}1\u{0}run\n")
+    newer.turn = 3u64
+    aw_search_take(mut m, newer.clone())
+    let older = cst_found("/work/shop", "run", CST_PRINTED)
+    older.turn = 2u64
+    aw_search_take(mut m, move older)
+    let .Some(first) = aw_search_chosen(m) else { assert false; return }
+    assert aw_search_place(m, first) == .Some(AwPlace { root: "/work/shop", path: "A.md", line: 1u64 })
+    // A list that waits for the answer to another text leads nowhere.
+    m.code.finder.field.value = "stop"
+    assert aw_search_place(m, first) is .None
+    // Two characters are two characters, but blanks alone are no text.
+    m.code.finder.field.value = "= "
+    assert aw_search_ready(m)
+    m.code.finder.field.value = "   "
+    assert !aw_search_ready(m)
 }
 
 test "search: keys choose a line, typing starts anew, and only an answer for the typed text counts" {

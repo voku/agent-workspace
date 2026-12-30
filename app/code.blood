@@ -99,6 +99,8 @@ priv struct AwCodeReq {
     books: Vec<(str, u64)>,
     /// A text to look for in all files of `root`. Such a request asks for nothing else.
     find: str = "",
+    /// Counts what the window asks for, so that an answer can be told from a later one to the same text.
+    turn: u64 = 0u64,
     hosts: Vec<u64>,
 }
 

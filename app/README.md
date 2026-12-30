@@ -165,7 +165,7 @@ or `F1` lists them in the view. They count only while the Code view is shown:
 | `Ctrl+Shift+C` | Copy the path with the line |
 | `Esc` | Close the list or the shortcuts, back to the code, then to the view before |
 
-`Alt+1` and `Alt+7` choose a tab in every other view. On macOS it is `Cmd` in place of `Ctrl`, and `Cmd+1` and `Cmd+7`. Outside the Code view `Ctrl+Shift+F` finds in the terminal.
+`Alt+1` and `Alt+7` choose a tab in every other view. On macOS it is `Cmd` in place of `Ctrl`, and `Cmd+1` and `Cmd+7`. In the Terminal view `Ctrl+Shift+F` finds in the terminal.
 
 The line at the bottom says when something is missing: no project map yet, a file the map does not have, or one that
 changed since. **Copy path** copies `path:line`, for example for your agent. While the Changes panel is open, changed lines are

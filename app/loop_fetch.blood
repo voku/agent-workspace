@@ -1,7 +1,7 @@
 namespace agent_workspace
 
-// Finds the Agent Loop project and runs the owner's three read commands. These are the only commands this app
-// ever runs against owner state: fixed argv arrays, no shell, cwd = project root.
+// Finds the Agent Loop project and runs the owner's three project-wide read commands: fixed argv arrays, no
+// shell, cwd = project root. The commands about one task are in `loop_task.blood`.
 
 priv const AW_FETCH_TIMEOUT_MS: u64 = 20_000u64
 /// For a run without a timeout: a day.

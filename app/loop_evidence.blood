@@ -1,0 +1,520 @@
+namespace agent_workspace
+
+// The Evidence view: one task's Contract, its way through the pipeline, checks, reviews, files and learning, as
+// `workflow report` states them, with the pending decision on top. And the sheet in which a person writes an
+// answer to that decision. Drawing only: the commands are in `loop_task.blood`.
+
+priv const AW_EV_LIST_W: f32 = 216.0
+priv const AW_EV_NODE_W: f32 = 132.0
+priv const AW_EV_NODE_GAP: f32 = 16.0
+/// From this content width on, the sections stand in two columns.
+priv const AW_EV_TWO_COLS_W: f32 = 700.0
+
+priv const AW_ANSWER_NOTE: str = "The buttons run one agent-loop command each, after you confirm it. The other choices are taken in a terminal."
+
+/// The loaded task, when it is the one this window has selected.
+priv fn aw_loaded_task(m: BtWinModel) -> Option<AwTaskData> {
+    let .Some(id) = m.loop_selected else { return .None }
+    match m.loop_task {
+        .Some(data) => if data.task_id == id { .Some(data.clone()) } else { .None },
+        .None => .None,
+    }
+}
+
+priv fn aw_ev_card(mut v: ui.View<BtMsg>, pal: ChPalette) -> ui.Box {
+    ui.Box {
+        w: .Fill, gap: 8.0, pad: ui.Insets { left: 12.0, top: 4.0, right: 12.0, bottom: 12.0 },
+        style: v.style(ui.Style {
+            bg: .Some(card_fill(pal)), corners: .Squircle, radius: 10.0, clip_children: true,
+            border: .Some(rim_color(pal, 0.020, 0.14)), border_w: HAIRLINE_PT,
+        }),
+    }
+}
+
+/// A list of owner strings, or what it means that there are none.
+priv fn aw_ev_list(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, label: str, items: Vec<str>, none: str, face: u8 = ui.FACE_REGULAR) {
+    aw_kv(mut v, pal, key, label, if items.is_empty() { none.clone() } else { std.text.join(items, "\n") }, if items.is_empty() { ui.FACE_REGULAR } else { face })
+}
+
+// --- the way through the pipeline --------------------------------------------------------------------------------
+
+priv struct AwEvNode { name: str, state: str, tone: AwTone, note: str }
+
+/// The owner's latest result of a stage. The report lists results in the order they were recorded.
+priv fn aw_stage_result(report: AwTaskReport, stage_id: str) -> Option<AwStageResult> {
+    let out: Option<AwStageResult> = .None
+    for i in 0..report.results.len() {
+        if report.results[i].stage_id == stage_id { out = .Some(report.results[i].clone()) }
+    }
+    out
+}
+
+priv fn aw_ev_nodes(report: AwTaskReport) -> Vec<AwEvNode> {
+    let out: Vec<AwEvNode> = []
+    out.push(AwEvNode {
+        name: "Contract",
+        state: report.contract_status.clone(),
+        tone: aw_tone(report.contract_status),
+        note: match report.contract_revision {
+            .Some(rev) => "revision ${rev}",
+            .None => "",
+        },
+    })
+    for i in 0..report.stages.len() {
+        let id: str = report.stages[i].stage_id.clone()
+        if report.current_stage == .Some(id.clone()) {
+            out.push(AwEvNode { name: id, state: "current", tone: .Attention, note: "" })
+        } else {
+            match aw_stage_result(report, id) {
+                .Some(r) => out.push(AwEvNode {
+                    name: id,
+                    state: r.outcome.clone(),
+                    tone: aw_tone(r.outcome),
+                    note: match r.attempt {
+                        .Some(n) => if n > 1u64 { "attempt ${n}" } else { "" },
+                        .None => "",
+                    },
+                }),
+                .None => out.push(AwEvNode { name: id, state: "no result", tone: .Neutral, note: "" }),
+            }
+        }
+    }
+    out.push(AwEvNode { name: "Verification", state: report.verification.clone(), tone: aw_tone(report.verification), note: "" })
+    out.push(match report.learning_decision {
+        .Some(d) => AwEvNode { name: "Learning", state: d.clone(), tone: aw_tone(d), note: "" },
+        .None => AwEvNode { name: "Learning", state: "no decision", tone: .Neutral, note: "" },
+    })
+    out
+}
+
+priv fn aw_ev_per_row(width: f32) -> u64 {
+    let n: u64 = std.f32.floor((std.f32.max(0.0, width) + AW_EV_NODE_GAP) / (AW_EV_NODE_W + AW_EV_NODE_GAP)).to_u64()
+    if n < 1u64 { 1u64 } else { n }
+}
+
+priv fn aw_ev_graph(mut v: ui.View<BtMsg>, pal: ChPalette, nodes: Vec<AwEvNode>, width: f32) {
+    let per_row: u64 = aw_ev_per_row(width)
+    let rows: u64 = (nodes.len() + per_row - 1u64) / per_row
+    v.col("graph", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        for r in 0..rows {
+            v.row("r${r}", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                for c in 0..per_row {
+                    let i: u64 = r * per_row + c
+                    if i < nodes.len() {
+                        let node = nodes[i]
+                        if i > 0u64 && c > 0u64 {
+                            v.rect("line${i}", ui.Box {
+                                w: .Fixed { pt: AW_EV_NODE_GAP }, h: .Fixed { pt: 1.5 },
+                                style: v.style(ui.Style { bg: .Some(ch_quiet(pal).with_alpha(0.55)) }),
+                            })
+                            v.decorative()
+                        }
+                        let st = v.style(ui.Style {
+                            bg: .Some(if node.tone == .Neutral { card_fill(pal) } else { aw_tone_wash(pal, node.tone) }),
+                            corners: .Squircle, radius: 8.0, clip_children: true,
+                            border: .Some(if node.tone == .Neutral { rim_color(pal, 0.10, 0.22) } else { aw_tone_ink(pal, node.tone).with_alpha(0.45) }),
+                            border_w: 1.0,
+                        })
+                        v.col("n${i}", ui.Box {
+                            w: .Fixed { pt: AW_EV_NODE_W }, h: .Fixed { pt: 54.0 }, gap: 6.0, justify: .Center, pad: ui.Insets.xy(9.0, 6.0), style: st,
+                        }) { mut v =>
+                            v.text("name", aw_fit(mut v, node.name, 11.0, ui.FACE_MEDIUM, AW_EV_NODE_W - 20.0), ch_text_style(mut v, ch_ink(pal), 11.0, ui.FACE_MEDIUM))
+                            let state: str = if node.note.is_empty() { node.state.clone() } else { "${node.state} · ${node.note}" }
+                            v.text("state", aw_fit(mut v, state, 10.5, ui.FACE_REGULAR, AW_EV_NODE_W - 20.0), ch_text_style(mut v, aw_tone_ink(pal, node.tone), 10.5, ui.FACE_REGULAR))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- sections ----------------------------------------------------------------------------------------------------
+
+priv fn aw_ev_contract(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
+    v.col("contract", aw_ev_card(mut v, pal)) { mut v =>
+        aw_section(mut v, pal, "head", "Contract", "agent-loop")
+        aw_ev_list(mut v, pal, "acceptance", "Acceptance", r.acceptance, "none stated")
+        aw_ev_list(mut v, pal, "scope", "May change", r.scope, "nothing stated", ui.FACE_MONO)
+        aw_ev_list(mut v, pal, "non_goals", "Out of scope", r.non_goals, "none stated")
+        aw_kv(mut v, pal, "approval", "Approval", match r.approved_by {
+            .Some(by) => "${by}\n${r.approved_at}",
+            .None => "not approved",
+        })
+        if r.accepted_risk { aw_kv(mut v, pal, "risk", "Risk", "an accepted risk is on record") }
+    }
+}
+
+priv fn aw_ev_checks(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport, width: f32) {
+    v.col("checks", aw_ev_card(mut v, pal)) { mut v =>
+        aw_section(mut v, pal, "head", "Validation", "agent-loop")
+        if r.checks.is_empty() {
+            v.text("none", "The Contract names no validation command.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+        }
+        for i in 0..r.checks.len() {
+            let c = r.checks[i]
+            v.col("c${i}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                    aw_pill(mut v, "state", pal, ch_truncate_utf8(aw_line(c.status), 24u64), aw_tone(c.status))
+                    v.text("command", aw_fit(mut v, c.command, 11.0, ui.FACE_MONO, width - 130.0), ch_text_style(mut v, ch_ink(pal), 11.0, ui.FACE_MONO))
+                }
+                let facts: str = ""
+                if c.exit_code is .Some(code) { facts.push("exit code ${code}") }
+                if !c.executed_at.is_empty() { facts.push("${if facts.is_empty() { "" } else { " · " }}${aw_line(c.executed_at)}") }
+                if !c.note.is_empty() { facts.push("${if facts.is_empty() { "" } else { " · " }}${aw_line(c.note)}") }
+                if !facts.is_empty() { v.text("facts", facts, aw_para(mut v, ch_muted(pal), 10.5, ui.FACE_REGULAR)) }
+            }
+        }
+    }
+}
+
+priv fn aw_ev_findings(mut v: ui.View<BtMsg>, pal: ChPalette, findings: Vec<AwReviewFinding>) {
+    for f in 0..findings.len() {
+        let found = findings[f]
+        let ink: ui.Color = aw_tone_ink(pal, if aw_tone(found.severity) == .Blocked { .Blocked } else { .Attention })
+        aw_lines(mut v, "f${f}", "${found.severity} · ${found.id}${if found.id.is_empty() { "" } else { ": " }}${found.message}", aw_para(mut v, ink, 11.5, ui.FACE_REGULAR))
+    }
+}
+
+priv fn aw_ev_is_review(r: AwTaskReport, stage_id: str) -> bool {
+    for i in 0..r.stages.len() {
+        if r.stages[i].stage_id == stage_id { return r.stages[i].kind == "review" }
+    }
+    false
+}
+
+/// The review stages' results with every finding. Newest first, because the last round is the one that counts.
+priv fn aw_ev_reviews(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
+    v.col("reviews", aw_ev_card(mut v, pal)) { mut v =>
+        aw_section(mut v, pal, "head", "Reviews", "agent-loop")
+        if r.review_status is .Some(state) {
+            aw_kv(mut v, pal, "report", "Report", match r.acknowledged_by {
+                .Some(by) => "${state}, acknowledged by ${by}",
+                .None => "${state}, not acknowledged",
+            })
+        }
+        let shown: u64 = 0u64
+        for back in 0..r.results.len() {
+            let i: u64 = r.results.len() - 1u64 - back
+            let res = r.results[i]
+            if aw_ev_is_review(r, res.stage_id) || !res.findings.is_empty() {
+                shown += 1u64
+                v.col("r${i}", ui.Box { w: .Fill, gap: 5.0, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+                    v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        aw_pill(mut v, "state", pal, ch_truncate_utf8(aw_line(res.outcome), 24u64), aw_tone(res.outcome))
+                        v.text("stage", aw_line(res.stage_id), ch_text_style(mut v, ch_ink(pal), 11.5, ui.FACE_MEDIUM))
+                        let when: str = match res.attempt {
+                            .Some(n) => "attempt ${n}${if res.current_round { "" } else { ", earlier round" }}",
+                            .None => if res.current_round { "" } else { "earlier round" },
+                        }
+                        if !when.is_empty() { v.text("when", when, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
+                    }
+                    if !res.summary.is_empty() { aw_lines(mut v, "summary", res.summary, aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR)) }
+                    aw_ev_findings(mut v, pal, res.findings)
+                    for o in 0..res.observations.len() {
+                        aw_lines(mut v, "o${o}", "Observation: ${res.observations[o]}", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                    }
+                }
+            }
+        }
+        if shown == 0u64 { v.text("none", "No review result is recorded.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)) }
+    }
+}
+
+priv fn aw_ev_files(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
+    v.col("files", aw_ev_card(mut v, pal)) { mut v =>
+        aw_section(mut v, pal, "head", "Changed files", "agent-loop")
+        if r.files.is_empty() {
+            v.text("none", "The pipeline has recorded no changed file.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+        } else {
+            aw_lines(mut v, "list", std.text.join(r.files, "\n"), aw_para(mut v, ch_ink(pal), 11.0, ui.FACE_MONO))
+        }
+        if !r.outside_scope.is_empty() {
+            v.text("outside", "Outside the approved scope", aw_para(mut v, aw_tone_ink(pal, .Blocked), 11.5, ui.FACE_SEMIBOLD))
+            aw_lines(mut v, "outside_list", std.text.join(r.outside_scope, "\n"), aw_para(mut v, aw_tone_ink(pal, .Blocked), 11.0, ui.FACE_MONO))
+        }
+    }
+}
+
+priv fn aw_ev_learning(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
+    v.col("learning", aw_ev_card(mut v, pal)) { mut v =>
+        aw_section(mut v, pal, "head", "Learning and recall", "agent-loop")
+        aw_kv(mut v, pal, "decision", "Learning", match r.learning_decision {
+            .Some(d) => d.clone(),
+            .None => "no decision recorded",
+        })
+        if r.learning_findings is .Some(n) { aw_kv(mut v, pal, "findings", "Findings", "${n}") }
+        aw_kv(mut v, pal, "recall", "Recall", if r.recall_files.is_empty() { r.recall_status.clone() } else { "${r.recall_status}\n${std.text.join(r.recall_files, "\n")}" })
+        aw_kv_opt(mut v, pal, "run", "Run", r.run_id)
+    }
+}
+
+/// How much of a diff is drawn; git shows the rest.
+priv const AW_DIFF_MAX_LINES: u64 = 400u64
+
+priv fn aw_ev_diff(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport, diff: Result<str, str>, width: f32) {
+    v.col("diff", aw_ev_card(mut v, pal)) { mut v =>
+        aw_section(mut v, pal, "head", "Accepted change", "git diff")
+        match diff {
+            .Err(why) => aw_lines(mut v, "failed", why, aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)),
+            .Ok(text) => {
+                let lines = text.split("\n")
+                let total: u64 = if lines.len() > 0u64 && lines[lines.len() - 1u64].is_empty() { lines.len() - 1u64 } else { lines.len() }
+                let shown: u64 = if total > AW_DIFF_MAX_LINES { AW_DIFF_MAX_LINES } else { total }
+                let columns: u64 = std.f32.max(20.0, (width - 30.0) / 6.7).to_u64()
+                if total == 0u64 { v.text("none", "The accepted state equals its base commit.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)) }
+                v.col("lines", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                    for i in 0..shown {
+                        let line: str = lines[i].replace("\t", "    ")
+                        let ink: ui.Color = if line.starts_with("diff --git ") {
+                            ch_ink(pal)
+                        } else if line.starts_with("+") {
+                            aw_tone_ink(pal, .Ok)
+                        } else if line.starts_with("-") {
+                            aw_tone_ink(pal, .Blocked)
+                        } else if line.starts_with("@@") {
+                            aw_tone_ink(pal, .Attention)
+                        } else {
+                            ch_quiet(pal)
+                        }
+                        v.text("l${i}", if line.is_empty() { " " } else { ch_truncate_utf8(aw_line(line), columns) }, ch_text_style(mut v, ink, 11.0, ui.FACE_MONO))
+                    }
+                }
+                if total > shown {
+                    if r.accepted is .Some((base, tree)) {
+                        aw_lines(mut v, "more", "${total - shown} more lines: git diff ${base[0u64..12u64]} ${tree[0u64..12u64]}", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                    }
+                }
+            },
+        }
+    }
+}
+
+/// Claim and sessions from `workflow status --all`, which this view does not read twice.
+priv fn aw_ev_sessions(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette) {
+    let .Some(snap) = m.loop_snap else { return }
+    let .Some(at) = aw_selected_task(m, snap) else { return }
+    if snap.workflow.result is .Ok(wf) {
+        let task = wf.groups[at.group].tasks[at.index]
+        if (task.claim is .None) && task.sessions.is_empty() { return }
+        v.col("sessions", aw_ev_card(mut v, pal)) { mut v =>
+            aw_section(mut v, pal, "head", "Sessions", "agent-loop")
+            if task.claim is .Some(claim) { aw_kv(mut v, pal, "claim", "Claim", aw_claim_text(claim)) }
+            for i in 0..task.sessions.len() {
+                aw_kv(mut v, pal, "s${i}", if i == 0u64 { "Sessions" } else { "" }, aw_session_text(task.sessions[i]))
+            }
+        }
+    }
+}
+
+priv fn aw_ev_decision(mut v: ui.View<BtMsg>, pal: ChPalette, data: AwTaskData) {
+    match data.status.result {
+        .Err(f) => aw_failure_block(mut v, pal, "status_failed", AW_SRC_TASK, data.status.exit, data.status.stderr, f),
+        .Ok(status) => if status.decision is .Some(decision) {
+            v.col("decision", aw_banner_box(mut v, pal, .Attention)) { mut v =>
+                aw_ev_findings(mut v, pal, status.review_findings)
+                aw_detail_decision(mut v, pal, decision, .Some((status.clone(), data.task_id.clone())))
+            }
+        },
+    }
+}
+
+priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v: ui.View<BtMsg>) {
+    let .Some(data) = aw_loaded_task(m) else {
+        aw_waiting_state(m, mut v, pal, "task ${aw_line(id)}")
+        return
+    }
+    let inner: f32 = width - AW_PAD * 2.0
+    v.scroll("content", ui.Box {
+        w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_PAD },
+    }) { mut v =>
+        v.row("title", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.text("id", aw_fit(mut v, id, 12.5, ui.FACE_MONO, inner * 0.6), ch_text_style(mut v, ch_ink(pal), 12.5, ui.FACE_MONO))
+            if data.status.result is .Ok(s) { aw_pill(mut v, "state", pal, ch_truncate_utf8(aw_line(s.state), 30u64), aw_tone(s.state)) }
+            if data.report.result is .Ok(r) {
+                v.text("pipeline", "pipeline ${aw_line(r.pipeline)}", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+            }
+        }
+        match data.report.result {
+            .Err(f) => {
+                aw_ev_decision(mut v, pal, data)
+                aw_failure_block(mut v, pal, "report_failed", AW_SRC_REPORT, data.report.exit, data.report.stderr, f)
+            },
+            .Ok(r) => {
+                if !r.goal.is_empty() { v.text("goal", aw_line(r.goal), aw_para(mut v, ch_ink(pal), 14.0, ui.FACE_SEMIBOLD)) }
+                aw_ev_graph(mut v, pal, aw_ev_nodes(r), inner)
+                aw_ev_decision(mut v, pal, data)
+                if inner >= AW_EV_TWO_COLS_W {
+                    let col_w: f32 = (inner - 12.0) / 2.0
+                    v.row("cols", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+                        v.col("left", ui.Box { w: .Fixed { pt: col_w }, gap: 12.0 }) { mut v =>
+                            aw_ev_checks(mut v, pal, r, col_w)
+                            aw_ev_contract(mut v, pal, r)
+                            aw_ev_learning(mut v, pal, r)
+                            aw_ev_sessions(m, mut v, pal)
+                        }
+                        v.col("right", ui.Box { w: .Fixed { pt: col_w }, gap: 12.0 }) { mut v =>
+                            aw_ev_reviews(mut v, pal, r)
+                            aw_ev_files(mut v, pal, r)
+                        }
+                    }
+                } else {
+                    aw_ev_checks(mut v, pal, r, inner)
+                    aw_ev_contract(mut v, pal, r)
+                    aw_ev_reviews(mut v, pal, r)
+                    aw_ev_files(mut v, pal, r)
+                    aw_ev_learning(mut v, pal, r)
+                    aw_ev_sessions(m, mut v, pal)
+                }
+                if data.diff is .Some(diff) { aw_ev_diff(mut v, pal, r, diff, inner) }
+            },
+        }
+    }
+}
+
+/// Every task agent-loop reported, in the owner's groups, to pick one from.
+priv fn aw_ev_task_list(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    v.scroll("tasks", ui.Box {
+        w: .Fixed { pt: AW_EV_LIST_W }, h: .Fill, gap: 4.0, pad: ui.Insets { left: AW_PAD, top: 0.0, right: 4.0, bottom: AW_PAD },
+    }) { mut v =>
+        match snap.workflow.result {
+            .Err(f) => v.text("none", if aw_is_not_run(f) { "Not read yet" } else { "The task list is not available." }, aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)),
+            .Ok(wf) => {
+                if aw_task_count(wf) == 0u64 { v.text("none", "agent-loop reported no tasks.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)) }
+                for g in 0..wf.groups.len() {
+                    if !wf.groups[g].tasks.is_empty() {
+                        v.text("g${g}", aw_fit(mut v, aw_group_label(wf.groups[g].key), 11.0, ui.FACE_SEMIBOLD, AW_EV_LIST_W - 30.0), v.style(ui.Style {
+                            font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(ch_quiet(pal)), pad: ui.Insets { left: 6.0, top: 6.0, right: 0.0, bottom: 2.0 },
+                        }))
+                        for t in 0..wf.groups[g].tasks.len() {
+                            let id: str = wf.groups[g].tasks[t].task_id.clone()
+                            let on: bool = m.loop_selected == .Some(id.clone())
+                            let base: ui.Color = ch_bg(pal, 1.0)
+                            v.row("t${g}_${t}", ui.Box {
+                                w: .Fill, h: .Fixed { pt: 28.0 }, gap: 7.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0),
+                                style: v.style(ui.Style {
+                                    corners: .Squircle, radius: 7.0, clip_children: true,
+                                    bg: .Some(if on { filled(pal, base, FILL_ON) } else { base }),
+                                    hover_bg: .Some(filled(pal, base, if on { FILL_ON_HOVER } else { FILL_HOVER })),
+                                }),
+                            }) { mut v =>
+                                if g < m.loop_task_keys.len() {
+                                    if aw_key_at(m.loop_task_keys[g], t) is .Some(k) { v.on_click(.AwSelectTask(k)) }
+                                }
+                                v.describe(ch_selection(on), "")
+                                ch_dot(mut v, "dot", 7.0, aw_tone_ink(pal, aw_group_tone(wf.groups[g].key)))
+                                v.decorative()
+                                v.text("id", aw_fit(mut v, id, 11.5, ui.FACE_MONO, AW_EV_LIST_W - 56.0), ch_text_style(mut v, ch_ink(pal), 11.5, ui.FACE_MONO))
+                            }
+                        }
+                    }
+                }
+            },
+        }
+    }
+}
+
+priv fn aw_draw_evidence(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let width: f32 = if std.f32.is_finite(w) && w > 0.0 { w } else { 0.0 }
+    v.col("aw_evidence", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
+        aw_draw_header(m, pal, mut v, .Evidence, "")
+        match m.loop_snap {
+            .None => aw_state(mut v, pal, "state", "No Agent Loop project here",
+                "No .agent-loop directory was found in the start directory or above it. Start the app inside a project, or pass --project <dir>. The terminal works as usual."),
+            .Some(snap) => {
+                aw_draw_banner(snap, pal, width, mut v, .Evidence)
+                // The left overview lists the tasks too; one list is enough.
+                let list_w: f32 = if aw_overview_docked(m) || width < AW_EV_LIST_W * 2.5 { 0.0 } else { AW_EV_LIST_W }
+                v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    if list_w > 0.0 { aw_ev_task_list(m, snap, pal, mut v) }
+                    v.col("main", ui.Box { w: .Fixed { pt: width - list_w }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                        match m.loop_selected {
+                            .Some(id) => aw_ev_content(m, pal, id, width - list_w, mut v),
+                            .None => aw_state(mut v, pal, "state", "No task selected", "Pick a task here, on the Board, in Workflow or in the Overview."),
+                        }
+                    }
+                }
+            },
+        }
+        aw_draw_footer(m, pal, width, mut v, .Evidence)
+    }
+}
+
+// --- the answer sheet --------------------------------------------------------------------------------------------
+
+/// What the answer is bound to, as the person sees it before confirming.
+priv fn aw_answer_binding(form: AwAnswerForm) -> str {
+    match form.answer {
+        .Approve | .RequestChanges | .Reject => {
+            let out: str = match form.bound.revision {
+                .Some(rev) => "Contract revision ${rev}",
+                .None => "",
+            }
+            if form.answer == .Approve {
+                if form.bound.contract_sha256 is .Some(sha) { out.push("\n${aw_line(sha)}") }
+            }
+            if form.bound.head is .Some(head) { out.push("\nHEAD ${aw_line(head)}") }
+            out
+        },
+        .AnswerQuestion | .WaiveQuestion => "Question ${aw_line(form.bound.question_id ?? "")}",
+        .Acknowledge => "Review report ${aw_line(form.bound.review_sha256 ?? "")}",
+        .AnswerStage | .Resolve | .Repair => "Attention ${aw_line(form.bound.attention_id ?? "")}",
+    }
+}
+
+priv fn aw_answer_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, label: str, value: str, on: bool, msg: BtMsg) {
+    v.text("${key}_label", label, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_MEDIUM))
+    let st = v.style(ui.Style {
+        bg: .Some(well_fill(pal, .Sheet)), corners: .Squircle, radius: 8.0, clip_children: true,
+        border: .Some(if on { ch_accent(pal, 1.0) } else { rim_color(pal, 0.03, 0.14) }), border_w: if on { 1.5 } else { HAIRLINE_PT },
+    })
+    v.col(key, ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 9.0), style: st }) { mut v =>
+        v.on_click(msg)
+        v.describe_label(label)
+        v.text("value", "${value}${if on { "▏" } else { "" }}${if value.is_empty() && !on { " " } else { "" }}", aw_para(mut v, ch_ink(pal), 13.0, ui.FACE_REGULAR))
+    }
+}
+
+priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let .Some(form) = m.loop_answer else { return }
+    let card_w: f32 = ch_clamp_dim(m.win_w, 480.0)
+    let top_pad: f32 = ch_overlay_top_pad(m)
+    let body_h: f32 = std.f32.max(54.0, ch_clamp_dim(m.win_h - top_pad, 560.0) - 64.0 - 2.0 * SHEET_CONTOUR_PT)
+    v.stack("bt_cfm_overlay", ch_scrim_box(mut v, pal, FillStep { dark: 0.72, light: 0.32 })) { mut v =>
+        // A click beside the sheet must not throw away what was written, so the backdrop does nothing.
+        v.col("anchor", ui.Box {
+            h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: top_pad, right: 0.0, bottom: 0.0 },
+        }) { mut v =>
+            v.col("shadow", ch_shadow_box(mut v, pal, card_w, .Hug)) { mut v =>
+                v.col("card", ui.Box { style: ch_sheet_style(mut v, pal) }) { mut v =>
+                    v.describe_dialog()
+                    v.describe_label(form.label)
+                    v.scroll("body", ui.Box {
+                        gap: 9.0, max_h: body_h, pad: ui.Insets { left: 20.0, top: 20.0, right: 20.0, bottom: 0.0 },
+                    }) { mut v =>
+                        v.text("heading", "${aw_line(form.label)} · ${aw_line(form.task_id)}", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+                        aw_lines(mut v, "question", form.question, aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_REGULAR))
+                        aw_lines(mut v, "effect", form.effect, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+                        aw_lines(mut v, "binding", aw_answer_binding(form), aw_para(mut v, ch_muted(pal), 10.5, ui.FACE_MONO))
+                        let label: str = aw_answer_text_label(form.answer)
+                        if !label.is_empty() { aw_answer_field(mut v, pal, "text", label, form.text, !form.on_actor, .AwAnswerField(false)) }
+                        aw_answer_field(mut v, pal, "actor", "Decided by", form.actor, form.on_actor, .AwAnswerField(true))
+                        if form.sending {
+                            v.text("sending", "Waiting for agent-loop…", aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+                            v.describe_live_polite()
+                        } else if !form.error.is_empty() {
+                            aw_lines(mut v, "error", form.error, aw_para(mut v, aw_tone_ink(pal, .Blocked), 12.0, ui.FACE_MEDIUM))
+                        } else {
+                            v.text("keys", "Tab changes the field. Enter alone sends nothing: use the button or Ctrl+Enter.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                        }
+                    }
+                    v.row("actions", ui.Box { h: .Fixed { pt: 64.0 }, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
+                        v.button_box("cancel", "Cancel", .Fill, .Fill, ch_confirm_button(mut v, pal, .Cancel), .AwAnswerCancel)
+                        let role: ConfirmRole = if form.answer == .Reject { .Destroy } else { .Proceed }
+                        v.button_box("accept", aw_line(form.label), .Fill, .Fill, ch_confirm_button(mut v, pal, role), .AwAnswerSend)
+                    }
+                }
+            }
+        }
+    }
+}

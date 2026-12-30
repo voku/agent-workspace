@@ -1,0 +1,324 @@
+namespace agent_workspace
+
+// Real output of the owner's two per-task commands, cut down to the members the app reads and fewer results.
+
+/// `agent-loop workflow status DEMO-2 --details --format=json`: a Contract that waits for approval.
+priv fn awtf_status() -> str {
+    r#"{
+ "schema_version": "1.0",
+ "task_id": "DEMO-2",
+ "state": "incomplete",
+ "manifest": {
+  "references": {
+   "contract": {
+    "content_sha256": "sha256:4abc33b832efdd62956f6b1acef072f7dba3a51dd7fbc6b010845dfab7fdeffb",
+    "revision": 1
+   }
+  }
+ },
+ "human_decision": {
+  "schema_version": "1.0",
+  "type": "contract_approval",
+  "action": "agent-loop workflow approve DEMO-2 --revision 1 --by <named-actor> --contract-sha256 sha256:4abc33b832efdd62956f6b1acef072f7dba3a51dd7fbc6b010845dfab7fdeffb",
+  "subject": {
+   "contract_revision": 1,
+   "head_commit": "253083a4614c2f324fa9b40de0828bb3d8194dd1",
+   "base_commit": "d51e44184fe14fbf2ceeef2e3ca5b91b4bd64f27"
+  },
+  "brief": {
+   "lines": [
+    "Decision: Approve Contract DEMO-2 revision 1?",
+    "Goal: Add hello.txt with a greeting.",
+    "",
+    "May change: hello.txt",
+    "Out of scope: none stated",
+    "",
+    "Acceptance criteria: hello.txt exists and contains Hello.",
+    "Validation: test -f hello.txt",
+    "Base commit: d51e44184fe1 (HEAD is 253083a4614c; exported validation starts from the base",
+    "  commit)",
+    "",
+    "What approval authorizes: work only within the Contract scope. It does not approve the",
+    "  implementation, validation results, or Learning.",
+    "",
+    "Choices: Approve · Approve and continue autonomously · Request changes · Pause · Reject ·",
+    "  Abandon",
+    "Approve and continue autonomously: Approve, then continue without further questions through",
+    "  build, review, verification and in-scope repair. Interview, attention, repair",
+    "  authorization, accepted risk and scope changes still ask you. Later Contracts still need a",
+    "  human approval (committed policy: human).",
+    "Full card: agent-loop enter DEMO-2 --details"
+   ],
+   "choices": [
+    {
+     "command": "agent-loop workflow approve DEMO-2 --revision 1 --by <named-actor> --contract-sha256 sha256:4abc33b832efdd62956f6b1acef072f7dba3a51dd7fbc6b010845dfab7fdeffb",
+     "effect": "Work may begin within the described scope. The review profile is standard (independent correctness and blindspot reviews; surgical has one fresh review) unless another is selected with `agent-loop workflow execution-profile` before the first enter.",
+     "id": "approve",
+     "label": "Approve"
+    },
+    {
+     "command": "agent-loop workflow approve DEMO-2 --revision 1 --by <named-actor> --contract-sha256 sha256:4abc33b832efdd62956f6b1acef072f7dba3a51dd7fbc6b010845dfab7fdeffb --continue-autonomously 3b323c71-ffcf-577e-8fc8-7915d6a2ee7d",
+     "effect": "Approve, then continue without further questions through build, review, verification and in-scope repair. Interview, attention, repair authorization, accepted risk and scope changes still ask you. Later Contracts still need a human approval (committed policy: human).",
+     "id": "approve_and_continue",
+     "label": "Approve and continue autonomously"
+    },
+    {
+     "command": "agent-loop workflow request-changes DEMO-2 --revision 1 --by <actor> --reason <reason>",
+     "effect": "Describe what must change. The Contract remains unapproved until a revised version is presented and explicitly approved.",
+     "id": "request_changes",
+     "label": "Request changes"
+    },
+    {
+     "command": null,
+     "effect": "Leave it open; nothing is recorded. agent-loop enter DEMO-2 shows it again later.",
+     "id": "pause",
+     "label": "Pause"
+    },
+    {
+     "command": "agent-loop workflow reject DEMO-2 --revision 1 --by <actor> --reason <reason>",
+     "effect": "Record a rejection and reason. The task stays blocked; only a human may decide to re-plan it.",
+     "id": "reject",
+     "label": "Reject"
+    },
+    {
+     "command": "agent-loop workflow retire DEMO-2 --revision 1 --status abandoned --reason <reason> --by <named-human>",
+     "effect": "Reject and retire revision 1; the task ends. Code, Git, records and board stay.",
+     "id": "abandon",
+     "label": "Abandon"
+    }
+   ]
+  }
+ }
+}"#
+}
+
+/// `agent-loop workflow report AW-6025280392601335061 --format json`: a finished task of this repository.
+priv fn awtf_report() -> str {
+    r#"{
+ "schema_version": "2.0",
+ "task_id": "AW-6025280392601335061",
+ "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+ "contract": {
+  "status": "approved",
+  "revision": 4,
+  "goal": "Add a toggleable left overview panel to the native Blood app that lists, from the existing owner JSON only, tasks and sessions that need human feedback, work the agent can continue, blocked items, and next tasks, with click-through to the existing Board or Workflow detail.",
+  "acceptance_criteria": [
+   "blood test app ends with failed=0 and refused=0, including tests that the overview lists human_decision, blocked and runnable_or_repairable tasks from a decoded workflow snapshot and READY cards from board render.",
+   "A click on an overview item selects that card or task id and opens the existing Board or Workflow detail; the panel does not execute the owner's next_action text."
+  ],
+  "behavior_anchors": [],
+  "scope": [
+   "app/loop_overview.blood",
+   "app/loop_overview_tests.blood",
+   "app/loop_view.blood"
+  ],
+  "non_goals": [
+   "Do not parse card files or kanban.config.json.",
+   "Do not run next actions or infer which decision a human must take.",
+   "Do not add a fourth owner command unless a published --format=json read already exists and the three current reads cannot supply the panel."
+  ],
+  "path": ".agent-loop/contracts/AW-6025280392601335061/contract.json",
+  "approval": {
+   "revision": 4,
+   "by": "Lars Moelleken",
+   "at": "2026-12-29T11:54:32+00:00",
+   "approval_carried_from_revision": null,
+   "approval_carry_kind": null
+  }
+ },
+ "scope": {
+  "changed_files_supplied": false,
+  "changed_files": [],
+  "outside_approved_scope": []
+ },
+ "validation": [
+  {
+   "command": "blood check app",
+   "contract_revision": 4,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": null,
+   "executed_at": "2026-12-29T12:02:29+00:00",
+   "source": "verification_receipt",
+   "reused": true,
+   "note": null
+  },
+  {
+   "command": "blood test app",
+   "contract_revision": 4,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": null,
+   "executed_at": "2026-12-29T12:02:29+00:00",
+   "source": "verification_receipt",
+   "reused": true,
+   "note": null
+  },
+  {
+   "command": "blood build --dev agent_workspace.main -o build/agent-workspace",
+   "contract_revision": 4,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": null,
+   "executed_at": "2026-12-29T12:02:29+00:00",
+   "source": "verification_receipt",
+   "reused": true,
+   "note": null
+  },
+  {
+   "command": "bash tests/acceptance/run.sh",
+   "contract_revision": 4,
+   "status": "passed",
+   "exit_code": 0,
+   "duration_ms": null,
+   "executed_at": "2026-12-29T12:02:29+00:00",
+   "source": "verification_receipt",
+   "reused": true,
+   "note": null
+  }
+ ],
+ "verification": {
+  "status": "satisfied",
+  "path": ".agent-loop/runs/AW-6025280392601335061/verification.json",
+  "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+  "contract_revision": 4,
+  "belongs_to_run": true
+ },
+ "pipeline": {
+  "retired_as": null,
+  "status": "complete",
+  "current_stage": null,
+  "current_attempt": null,
+  "attention": null,
+  "stages": [
+   {
+    "stage_id": "investigate",
+    "kind": "other"
+   },
+   {
+    "stage_id": "build",
+    "kind": "change"
+   },
+   {
+    "stage_id": "pre-review-validation",
+    "kind": "check"
+   },
+   {
+    "stage_id": "correctness-review",
+    "kind": "review"
+   },
+   {
+    "stage_id": "blindspot-review",
+    "kind": "review"
+   },
+   {
+    "stage_id": "verify",
+    "kind": "check"
+   }
+  ],
+  "accepted_state": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+  "files": [
+   ".github/workflows/native.yml",
+   "AGENTS.md"
+  ],
+  "excluded_files": [],
+  "results": [
+   {
+    "stage_id": "build",
+    "attempt": 1,
+    "outcome": "completed",
+    "current_round": false,
+    "summary": "Build rev4: overview panel already implemented. Added keymap",
+    "observations": [],
+    "findings": []
+   },
+   {
+    "stage_id": "correctness-review",
+    "attempt": 1,
+    "outcome": "changes_required",
+    "current_round": false,
+    "summary": "Overview stays within the three owner reads. README refresh ",
+    "observations": [],
+    "findings": [
+     {
+      "id": "readme-refresh",
+      "severity": "FAIL",
+      "message": "README still says periodic refresh runs only while a Board or Workflow view is open. The overview also keeps refresh alive. Update the sentence to include the overview.",
+      "evidence": [
+       "app/README.md:77"
+      ]
+     },
+     {
+      "id": "readme-both-views",
+      "severity": "FAIL",
+      "message": "README still says Both views for provenance and failures. The overview also shows source failures. Update the wording.",
+      "evidence": [
+       "app/README.md:49"
+      ]
+     },
+     {
+      "id": "ac16-jq",
+      "severity": "WARN",
+      "message": "AC-16 jq clause length >= 0 always passes. Drop it and keep the DEMO-2 human_decision check.",
+      "evidence": [
+       "tests/acceptance/run.sh:182"
+      ]
+     }
+    ]
+   },
+   {
+    "stage_id": "build",
+    "attempt": 2,
+    "outcome": "completed",
+    "current_round": true,
+    "summary": "Repaired README provenance and refresh wording so the overvi",
+    "observations": [],
+    "findings": []
+   },
+   {
+    "stage_id": "correctness-review",
+    "attempt": 2,
+    "outcome": "pass",
+    "current_round": true,
+    "summary": "Earlier findings are resolved: README refresh and provenance",
+    "observations": [
+     "app/README.md:49 says the Overview says where its data comes from. The panel shows source failures and the read-only note; Board and Workflow still own the age line. Contract does not require overview provenance.",
+     "Click tests in app/loop_overview_tests.blood select the id through aw_apply_msg. Opening Board or Workflow is in app/loop_app.blood aw_handle_view_msg and has no dedicated app-level click test."
+    ],
+    "findings": []
+   }
+  ]
+ },
+ "recall": {
+  "status": "missing",
+  "meta_path": ".agent-loop/recall/AW-6025280392601335061/meta.json",
+  "task_files": [],
+  "outcome_draft": false,
+  "logged_outcomes": 0
+ },
+ "review": {
+  "exists": false,
+  "status": null,
+  "report_status": null,
+  "invalid": false,
+  "contract_revision": null,
+  "implementation_snapshot": null,
+  "sha256": null,
+  "acknowledged_by": null,
+  "path": ".agent-loop/recall/AW-6025280392601335061/reviews/AW-6025280392601335061.blindspots.json"
+ },
+ "learning": {
+  "status": "valid",
+  "root": ".agent-loop/learning",
+  "findings": 1,
+  "proposals": 0,
+  "outcomes": 0,
+  "decision": "findings_recorded",
+  "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b"
+ },
+ "accepted_risk": {
+  "recorded": false,
+  "path": ".agent-loop/risks/AW-6025280392601335061.accepted-risk.md"
+ }
+}"#
+}

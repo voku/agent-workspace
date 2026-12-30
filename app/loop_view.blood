@@ -9,7 +9,7 @@ namespace agent_workspace
 // leaves out.
 
 @derive(Copy, Eq, Show)
-priv enum AwView { Terminal, Board, Workflow }
+priv enum AwView { Terminal, Board, Workflow, Evidence }
 
 /// agent-ui's four presentation tones.
 @derive(Copy, Eq, Show)
@@ -35,7 +35,7 @@ priv const AW_KEY_W: f32 = 84.0
 /// Lines of one multi-line owner text that are drawn; the rest is counted, not silently dropped.
 priv const AW_MAX_LINES: u64 = 240u64
 
-priv const AW_READ_ONLY_NOTE: str = "Decisions are taken with the agent-loop CLI in a terminal. This view is read-only and runs nothing."
+priv const AW_READ_ONLY_NOTE: str = "This view is read-only and runs nothing. A decision is answered in the Evidence view or in a terminal."
 priv const AW_REFRESH_OFF_NOTE: str = "This run has no background worker thread, and the app never runs agent-loop on the window's own thread. Nothing was read. Use agent-loop in a terminal."
 priv const AW_CLAIM_NOTE: str = "A live claim or an open session is not proof of a running agent."
 
@@ -130,6 +130,13 @@ priv fn aw_apply_msg(mut m: BtWinModel, msg: BtMsg) {
         .AwCloseDetail => m.loop_selected = .None,
         .AwRefresh => m.loop_refresh_requested = true,
         .AwTrustVendored => m.loop_trust_requested = true,
+        .AwAnswerField(on_actor) => {
+            let form: Option<AwAnswerForm> = std.mem.replace(mut m.loop_answer, .None)
+            if move form is .Some(f) {
+                f.on_actor = on_actor
+                m.loop_answer = .Some(move f)
+            }
+        },
         _ => return,
     }
     m.dirty = true
@@ -545,7 +552,11 @@ priv fn aw_workflow_subtitle(snap: AwSnapshot) -> str {
 }
 
 priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, view: AwView, note: str) {
-    let title: str = if view == .Board { "Board" } else { "Workflow" }
+    let title: str = match view {
+        .Board => "Board",
+        .Evidence => "Evidence",
+        _ => "Workflow",
+    }
     let sub: str = match m.loop_snap {
         .Some(snap) => if view == .Board { aw_board_subtitle(snap) } else { aw_workflow_subtitle(snap) },
         .None => "",
@@ -1074,7 +1085,8 @@ priv fn aw_detail_findings(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, titl
     }
 }
 
-priv fn aw_detail_decision(mut v: ui.View<BtMsg>, pal: ChPalette, decision: AwDecision) {
+/// `answer_to` is the read task when the choices this app can send get a button, as in the Evidence view.
+priv fn aw_detail_decision(mut v: ui.View<BtMsg>, pal: ChPalette, decision: AwDecision, answer_to: Option<(AwTaskStatus, str)> = .None) {
     aw_section(mut v, pal, "decision", "Decision needed", if decision.kind.is_empty() { "agent-loop" } else { "agent-loop · ${aw_line(decision.kind)}" })
     if decision.unreadable is .Some(reason) {
         v.col("decision_unreadable", aw_banner_box(mut v, pal, .Attention)) { mut v =>
@@ -1114,11 +1126,23 @@ priv fn aw_detail_decision(mut v: ui.View<BtMsg>, pal: ChPalette, decision: AwDe
                     if !choice.effect.is_empty() {
                         aw_lines(mut v, "effect", choice.effect, aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
                     }
+                    if answer_to is .Some((status, task_id)) {
+                        if aw_answer_for(decision.kind, choice.id) is .Some(answer) {
+                            if aw_answer_choice(status, task_id, answer) is .Some(_) {
+                                draw_small_button(mut v, pal, "${aw_line(choice.label)}…", "${aw_line(choice.label)}, asks for confirmation", .AwAnswerOpen(answer))
+                            }
+                        }
+                    }
                 }
             }
         }
     }
-    v.text("read_only", AW_READ_ONLY_NOTE, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+    if answer_to is .Some(_) {
+        v.text("answer_note", AW_ANSWER_NOTE, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+    } else {
+        draw_small_button(mut v, pal, "Answer in Evidence", "Open this task in the Evidence view", .SetView(.Evidence))
+        v.text("read_only", AW_READ_ONLY_NOTE, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+    }
 }
 
 priv fn aw_detail_task(mut v: ui.View<BtMsg>, pal: ChPalette, group_key: str, task: AwTask) {
@@ -1189,9 +1213,10 @@ priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str,
                 w: .Fill, h: .Fixed { pt: 44.0 }, gap: 8.0, align: .Center,
                 pad: ui.Insets { left: AW_DETAIL_PAD, top: 0.0, right: 10.0, bottom: 0.0 },
             }) { mut v =>
-                v.text("id", aw_fit(mut v, id, 12.5, ui.FACE_MONO, detail_w - 120.0), ch_text_style(mut v, ch_ink(pal), 12.5, ui.FACE_MONO))
+                v.text("id", aw_fit(mut v, id, 12.5, ui.FACE_MONO, detail_w - 190.0), ch_text_style(mut v, ch_ink(pal), 12.5, ui.FACE_MONO))
                 v.describe_heading()
                 v.space()
+                if task_at is .Some(_) { draw_small_button(mut v, pal, "Evidence", "Open the evidence of this task", .SetView(.Evidence)) }
                 draw_small_button(mut v, pal, "Close", "Close details", .AwCloseDetail)
             }
             ch_hairline_h(mut v, "head_line", pal, 0.9)

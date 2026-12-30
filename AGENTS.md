@@ -40,7 +40,7 @@ To try a version that is not tagged yet, set `"version"` for that package in `re
 
 ## Native app
 
-`app/` is a terminal workspace written in Blood, adapted from Blood's `apps/bterm`. It also shows a project's Agent Loop board, workflow status, and a left overview of tasks and sessions that need attention. `pkg/` holds Blood's own packages, copied by `bin/blood-setup` and ignored here. `workspace.blood` joins the two. Read `app/README.md` before you change the app.
+`app/` is a terminal workspace written in Blood, adapted from Blood's `apps/bterm`. It also shows a project's Agent Loop board, workflow status, the evidence of a task with its pending decision, and a left overview of tasks and sessions that need attention. `pkg/` holds Blood's own packages, copied by `bin/blood-setup` and ignored here. `workspace.blood` joins the two. Read `app/README.md` before you change the app.
 
 ### Commands
 
@@ -54,7 +54,9 @@ To try a version that is not tagged yet, set `"version"` for that package in `re
 ### Who owns what
 
 - Agent Loop owns the workflow. The app only displays what the `agent-loop` CLI prints as JSON.
-- The app runs three read commands and nothing else: `board summary`, `board render` and `workflow status --all`, each with `--format=json`. The overview panel uses those same documents.
+- The app reads with `board summary`, `board render` and `workflow status --all`, and for the task in the Evidence view with `workflow status <id> --details` and `workflow report <id>`. The overview panel uses the first three.
+- The app writes only through the fixed commands in `aw_answer_args` (`app/loop_task.blood`), after a person confirmed the answer in its sheet. Build them from the owner's structured fields, bound to the revision, digest or id that was shown, never from a command text the owner displays. A decision type or choice that is not in that table gets no button.
+- The name of the person, the reason and the answer are typed by the person. Never fill in a decision, and never send one on Enter alone.
 - Never rebuild workflow state from terminal output. Never parse card files or `kanban.config.json` in the app.
 - Never infer which decision a human must take or which lane move is legal. Never run a suggested next action.
 - An exit code of 0 is not a passed check. A source is good only when its JSON has the expected schema version and shape.

@@ -1,0 +1,289 @@
+namespace agent_workspace
+
+// The per-task reads, the answers built from them, and the sheet that sends them.
+
+priv const AWT_TASK: str = "AW-6025280392601335061"
+
+priv fn awtt_source<T>(move result: Result<T, AwFailure>) -> AwSource<T> {
+    AwSource { exit: .Code(0u8), elapsed_ms: 1u64, stderr: "", result: move result }
+}
+
+priv fn awtt_some<T>(move value: Option<T>, what: str) -> T fails { AwFailure } {
+    match move value {
+        .Some(v) => v,
+        .None => fail aw_failure(.NotRun, "expected ${what}"),
+    }
+}
+
+priv fn awtt_status() -> AwTaskStatus fails { AwFailure } {
+    match aw_decode_task_status(awtf_status(), "DEMO-2") {
+        .Ok(s) => s,
+        .Err(f) => fail f,
+    }
+}
+
+priv fn awtt_report() -> AwTaskReport fails { AwFailure } {
+    match aw_decode_report(awtf_report(), AWT_TASK) {
+        .Ok(r) => r,
+        .Err(f) => fail f,
+    }
+}
+
+priv fn awtt_data(status: AwTaskStatus) -> AwTaskData fails { AwFailure } {
+    AwTaskData {
+        task_id: "DEMO-2", status: awtt_source<AwTaskStatus>(.Ok(status.clone())),
+        report: awtt_source<AwTaskReport>(.Ok(awtt_report()?)), diff: .None, git_user: "Demo Dev",
+    }
+}
+
+priv fn awtt_with_decision(kind: str, ids: Vec<str>) -> AwTaskStatus fails { AwFailure } {
+    let s: AwTaskStatus = awtt_status()?
+    let d: AwDecision = awtt_some(s.decision, "a decision")?
+    d.kind = kind.clone()
+    d.choices = []
+    for i in 0..ids.len() { d.choices.push(AwChoice { id: ids[i].clone(), label: ids[i].clone(), effect: "" }) }
+    s.decision = .Some(d)
+    s
+}
+
+test "aw task: the decision carries the revision, digest and commit an answer is bound to" {
+    let s = awtt_status()?
+    assert s.revision == .Some(1i64)
+    assert s.contract_sha256 == .Some("sha256:4abc33b832efdd62956f6b1acef072f7dba3a51dd7fbc6b010845dfab7fdeffb")
+    assert s.head is .Some(_)
+    let d: AwDecision = awtt_some(s.decision, "a decision")?
+    assert d.kind == "contract_approval" && d.choices.len() == 6u64
+}
+
+test "aw task: a brief for another revision than the digest's offers no answer" {
+    let text: str = awtf_status().replace("\"contract_revision\": 1", "\"contract_revision\": 2")
+    match aw_decode_task_status(text, "DEMO-2") {
+        .Ok(s) => {
+            assert s.revision is .None
+            assert aw_answer_choice(s, "DEMO-2", .Approve) is .None
+        },
+        .Err(f) => std.test.assert_msg(false, f.message),
+    }
+}
+
+test "aw task: another schema version or another task is an error, not data" {
+    match aw_decode_report(awtf_report().replace("\"schema_version\": \"2.0\"", "\"schema_version\": \"3.0\""), AWT_TASK) {
+        .Err(f) => assert f.kind == .UnsupportedSchema,
+        .Ok(_) => std.test.assert_msg(false, "schema 3.0 was read"),
+    }
+    match aw_decode_report(awtf_report(), "DEMO-9") {
+        .Err(f) => assert f.kind == .UnexpectedShape && f.message.contains("DEMO-9"),
+        .Ok(_) => std.test.assert_msg(false, "the report of another task was taken"),
+    }
+    match aw_decode_task_status("{\"schema_version\": \"1.0\", \"task_id\": \"DEMO-2\"}", "DEMO-2") {
+        .Err(f) => assert f.kind == .UnexpectedShape,
+        .Ok(_) => std.test.assert_msg(false, "a status without a state was read"),
+    }
+}
+
+test "aw task: the report keeps outcomes, findings and rounds as agent-loop states them" {
+    let r = awtt_report()?
+    assert r.contract_status == "approved" && r.contract_revision == .Some(4i64)
+    assert r.checks.len() == 4u64 && r.checks[0u64].status == "passed" && r.checks[0u64].exit_code == .Some(0i64)
+    assert r.stages.len() == 6u64
+    let last = awtt_some(aw_stage_result(r, "correctness-review"), "a review result")?
+    assert last.outcome == "pass" && last.attempt == .Some(2u64)
+    let nodes = aw_ev_nodes(r)
+    assert nodes.len() == 9u64 && nodes[0u64].state == "approved"
+    // This stage was cut from the fixture: a stage without a result says so and is not taken as passed.
+    assert nodes[1u64].name == "investigate" && nodes[1u64].state == "no result" && nodes[1u64].tone == .Neutral
+}
+
+test "aw task: only a complete accepted state names a diff" {
+    let a: str = "393c340527b3a921e9d5e10955ac6a20dd846975"
+    assert aw_accepted_trees("git-tree-v1:${a}:${a}") == .Some((a.clone(), a.clone()))
+    assert aw_accepted_trees(a) is .None
+    assert aw_accepted_trees("git-tree-v2:${a}:${a}") is .None
+    assert aw_accepted_trees("git-tree-v1:${a}:--output=/tmp/x") is .None
+}
+
+priv fn awtt_line(answer: AwAnswer, of: AwTaskStatus) -> str {
+    match aw_answer_args("DEMO-2", of, answer, "Ann B", "two words; $(x)") {
+        .Some(args) => std.text.join(args, "|"),
+        .None => "none",
+    }
+}
+
+test "aw answer: every command is built from the reported fields" {
+    let s = awtt_status()?
+    let head: str = s.head ?? ""
+    let digest: str = s.contract_sha256 ?? ""
+    assert awtt_line(.Approve, s) == "workflow|approve|DEMO-2|--revision|1|--by|Ann B|--contract-sha256|${digest}|--head|${head}"
+    assert awtt_line(.Reject, s) == "workflow|reject|DEMO-2|--revision|1|--by|Ann B|--reason|two words; $(x)|--head|${head}"
+    assert awtt_line(.RequestChanges, s) == "workflow|request-changes|DEMO-2|--revision|1|--by|Ann B|--reason|two words; $(x)|--head|${head}"
+    assert awtt_line(.AnswerQuestion, s) == "none" && awtt_line(.Resolve, s) == "none"
+    s.question_id = .Some("q1")
+    s.attention_id = .Some("a1")
+    assert awtt_line(.AnswerQuestion, s) == "workflow|interview|DEMO-2|--answer|q1|--text|two words; $(x)|--by|Ann B"
+    assert awtt_line(.WaiveQuestion, s) == "workflow|interview|DEMO-2|--waive|q1|--reason|two words; $(x)|--by|Ann B"
+    assert awtt_line(.AnswerStage, s) == "workflow|attention|DEMO-2|--resolve|a1|--by|Ann B|--response|two words; $(x)"
+    assert awtt_line(.Resolve, s) == "workflow|attention|DEMO-2|--resolve|a1|--by|Ann B"
+    assert awtt_line(.Repair, s) == "workflow|attention|DEMO-2|--resolve|a1|--by|Ann B|--repair"
+    assert awtt_line(.Acknowledge, s) == "none"
+    s.review_sha256 = .Some("sha256:ab")
+    assert awtt_line(.Acknowledge, s) == "finish|DEMO-2|--reviewed-report-sha256|sha256:ab|--by|Ann B"
+    s.contract_sha256 = .None
+    assert awtt_line(.Approve, s) == "none"
+}
+
+test "aw answer: a choice counts only for the decision type that offers it" {
+    let attention = awtt_with_decision("execution_attention", ["approve", "resolve", "retire_run"])?
+    attention.attention_id = .Some("a1")
+    assert aw_answer_choice(attention, "DEMO-2", .Approve) is .None
+    assert aw_answer_choice(attention, "DEMO-2", .Resolve) is .Some(_)
+    assert aw_answer_choice(attention, "DEMO-2", .Repair) is .None
+    let unknown = awtt_with_decision("something_new", ["approve", "reject"])?
+    assert aw_answer_choice(unknown, "DEMO-2", .Approve) is .None && aw_answer_choice(unknown, "DEMO-2", .Reject) is .None
+    assert aw_answer_for("contract_approval", "approve_and_continue") is .None
+}
+
+test "aw answer: a written answer belongs to one open decision" {
+    let form = awtt_some(aw_answer_open(awtt_data(awtt_status()?)?, .Approve, "Ann"), "a sheet")?
+    let newer = awtt_status()?
+    newer.revision = .Some(2i64)
+    assert aw_answer_still_open(form, newer)
+    newer.decision = .None
+    assert !aw_answer_still_open(form, newer)
+    let question = awtt_status()?
+    question.question_id = .Some("q2")
+    assert !aw_answer_still_open(form, question)
+}
+
+test "aw answer: a sheet needs a reason and a name, and pasted lines stay one text" {
+    let form = awtt_some(aw_answer_open(awtt_data(awtt_status()?)?, .Reject, ""), "a sheet")?
+    assert form.actor == "Demo Dev" && !form.on_actor
+    assert !aw_answer_missing(form).is_empty()
+    aw_answer_type(mut form, "first\nsecond")
+    assert form.text == "first second" && aw_answer_missing(form).is_empty()
+    aw_answer_backspace(mut form)
+    assert form.text == "first secon"
+    form.on_actor = true
+    form.actor = "  "
+    assert !aw_answer_missing(form).is_empty()
+    form.sending = true
+    aw_answer_type(mut form, "x")
+    assert form.actor == "  "
+    let approve = awtt_some(aw_answer_open(awtt_data(awtt_status()?)?, .Approve, "Ann"), "a sheet")?
+    assert approve.on_actor && approve.actor == "Ann" && aw_answer_missing(approve).is_empty()
+}
+
+// --- drawn -------------------------------------------------------------------------------------------------------
+
+priv fn awtt_model(data: AwTaskData) -> BtWinModel {
+    let m = awv_model(1200.0, 3000.0)
+    aw_set_snapshot(mut m, .Some(awv_demo()))
+    m.view = .Evidence
+    m.loop_selected = .Some(data.task_id.clone())
+    m.loop_task = .Some(data.clone())
+    m
+}
+
+test "aw evidence: the view shows checks, findings, scope and buttons for the choices it can send" {
+    let said = awv_spoken(awtt_model(awtt_data(awtt_status()?)?))
+    for want in ["blood check app", "passed", "readme-refresh", "changes_required", "findings_recorded", "Approve, asks for confirmation", "Reject, asks for confirmation", "Pause"] {
+        std.test.assert_msg(said.contains(want), "not shown: ${want}")
+    }
+    assert !said.contains("Pause, asks for confirmation") && !said.contains("Approve and continue autonomously, asks")
+}
+
+test "aw evidence: without a loaded task it says so instead of showing another one" {
+    let m = awtt_model(awtt_data(awtt_status()?)?)
+    m.loop_selected = .Some("DEMO-4")
+    let said = awv_spoken(m)
+    assert !said.contains("readme-refresh") && !said.contains("asks for confirmation") && said.contains("DEMO-4")
+    m.loop_selected = .None
+    assert awv_spoken(m).contains("No task selected")
+}
+
+test "aw evidence: a diff is drawn to its limit and says what is left out" {
+    let data = awtt_data(awtt_status()?)?
+    let text: str = "diff --git a/x b/x\n"
+    for i in 0u64..(AW_DIFF_MAX_LINES + 9u64) { text.push("+line ${i}\n") }
+    data.diff = .Some(.Ok(text))
+    let said = awv_spoken(awtt_model(data))
+    assert said.contains("+line 7") && !said.contains("+line ${AW_DIFF_MAX_LINES}") && said.contains("10 more lines")
+    data.diff = .Some(.Err("git cannot compare the accepted state here: bad object"))
+    assert awv_spoken(awtt_model(data)).contains("bad object")
+}
+
+// --- commands ----------------------------------------------------------------------------------------------------
+
+priv layer AwTaskLayers = {
+    std.sys.SystemFs,
+    std.sys.SystemEnv,
+    std.sys.SystemProcess,
+    std.sys.Clock.Live,
+}
+
+test "aw answer: the owner command gets each argument whole, and its refusal is passed on" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { AwTaskLayers } {
+        std.test.with_temp_dir_in("/tmp", "aw-answer") { dir =>
+            let root: str = aw_absolute(dir)
+            let exe: str = std.path.join(root, "agent-loop")
+            std.sys.write_text(exe, "#!/bin/sh\nprintf '%s\\n' \"$$@\" > args\nif [ \"$$2\" = reject ]; then echo '[FAIL] revision changed' >&2; exit 1; fi\necho; echo '[OK] recorded'\n")?
+            assert awt_ok(awt_run("chmod", ["+x", exe.clone()], root)?)
+            let args: Vec<str> = ["workflow", "approve", "DEMO-2", "--by", "Ann $(touch x) 'B'"]
+            let done = aw_run_answer(AwAnswerReq { win_id: 1u64, task_id: "DEMO-2", project_root: root.clone(), executable: exe.clone(), args: args.clone(), hosts: [] }, 20_000u64)
+            assert done.accepted && done.message == "[OK] recorded"
+            assert std.sys.Fs.read_text(std.path.join(root, "args"))? == "workflow\napprove\nDEMO-2\n--by\nAnn $(touch x) 'B'\n"
+            assert !aw_is_file(std.path.join(root, "x"))
+            args[1u64] = "reject"
+            let refused = aw_run_answer(AwAnswerReq { win_id: 1u64, task_id: "DEMO-2", project_root: root, executable: exe, args: args, hosts: [] }, 20_000u64)
+            assert !refused.accepted && refused.message == "[FAIL] revision changed"
+        }?
+    }
+}
+
+test "aw diff: compares the accepted objects without running a configured program" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { AwTaskLayers } {
+        std.test.with_temp_dir_in("/tmp", "aw-diff") { dir =>
+            let root: str = aw_absolute(dir)
+            let script: str = "git init -q . && git config user.name t && git config user.email t@example.invalid && echo a > f && git add f && git commit -qm a && echo b > f && git add f && git write-tree > tree && git rev-parse HEAD > base && git config diff.external 'touch ran;' && git config core.fsmonitor 'touch ran;' && echo c > f && rm -f ran"
+            assert awt_ok(awt_run("sh", ["-c", script], root)?)
+            let base: str = std.sys.Fs.read_text(std.path.join(root, "base"))?.trim().clone()
+            let tree: str = std.sys.Fs.read_text(std.path.join(root, "tree"))?.trim().clone()
+            match aw_fetch_diff(root, base, tree, 20_000u64) {
+                .Ok(text) => assert text.contains("-a\n+b\n") && !text.contains("+c"),
+                .Err(why) => std.test.assert_msg(false, why),
+            }
+            assert !aw_is_file(std.path.join(root, "ran"))
+            assert aw_fetch_diff(root, base, "393c340527b3a921e9d5e10955ac6a20dd846975", 20_000u64) is .Err(_)
+        }?
+    }
+}
+
+priv fn awtt_send(root: str, exe: str, form: AwAnswerForm, bound: AwTaskStatus) -> AwAnswerDone needs { std.sys.Process } fails { AwFailure } {
+    let args = awtt_some(aw_answer_args("DEMO-2", bound, .Approve, form.actor, ""), "a command")?
+    aw_run_answer(AwAnswerReq { win_id: 1u64, task_id: "DEMO-2", project_root: root.clone(), executable: exe.clone(), args, hosts: [] }, 60_000u64)
+}
+
+/// Run by tests/acceptance/run.sh with a real agent-loop and a demo project; run.sh then asks agent-loop itself
+/// whether the approval was recorded, so an early return here cannot pass for a success.
+@timeout(ms: 120000)
+test "aw owner acceptance: a stale approval is refused and a current one is recorded" {
+    provide { AwTaskLayers } {
+        let exe: str = std.sys.Env.var_non_empty("AW_OWNER_BIN") ?? ""
+        let root: str = std.sys.Env.var_non_empty("AW_OWNER_PROJECT") ?? ""
+        if exe.is_empty() || root.is_empty() { return () }
+        let data = aw_fetch_task(root, exe, "DEMO-2", 60_000u64)
+        let form = awtt_some(aw_answer_open(data, .Approve, "Acceptance Person"), "a approval offered")?
+        let stale: AwTaskStatus = form.bound.clone()
+        stale.contract_sha256 = .Some("sha256:0000000000000000000000000000000000000000000000000000000000000000")
+        let refused = awtt_send(root, exe, form, stale)?
+        std.test.assert_msg(!refused.accepted, refused.message)
+        let done = awtt_send(root, exe, form, form.bound)?
+        std.test.assert_msg(done.accepted, done.message)
+        let after = aw_fetch_task(root, exe, "DEMO-2", 60_000u64)
+        match after.report.result {
+            .Ok(r) => assert r.contract_status == "approved" && r.approved_by == .Some("Acceptance Person"),
+            .Err(f) => std.test.assert_msg(false, f.message),
+        }
+    }
+}

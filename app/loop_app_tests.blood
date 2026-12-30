@@ -85,6 +85,9 @@ test "aw app: --project, --snapshot-json and the board and workflow headless mod
     assert b.error is .None && b.mode == DmMode.Demo
     assert b.headless_mode == DmHeadlessMode.Board && b.project == .Some("p") && b.screenshot == .Some("b.png")
     assert dm_parse_args(["--headless-mode", "workflow"]).headless_mode == DmHeadlessMode.Workflow
+    let e: DmArgs = dm_parse_args(["--headless-mode", "evidence", "--task", "DEMO-2"])
+    assert e.headless_mode == DmHeadlessMode.Evidence && e.task == .Some("DEMO-2") && e.error is .None
+    assert dm_parse_args(["--task"]).error == .Some("missing value for --task")
     assert dm_parse_args(["--headless-mode", "overview"]).headless_mode == DmHeadlessMode.Overview
     assert dm_parse_headless_mode("board") == .Some(DmHeadlessMode.Board)
     assert dm_parse_headless_mode("overview") == .Some(DmHeadlessMode.Overview)
@@ -99,7 +102,7 @@ test "aw app: --project, --snapshot-json and the board and workflow headless mod
 
     let help: str = dm_help_text()
     assert help.contains("--project <path>") && help.contains("--snapshot-json <path>")
-    assert help.contains("board, workflow, or overview")
+    assert help.contains("board, workflow, evidence, or overview")
     assert help.contains("Without --project") && help.contains("above --dir")
 }
 
@@ -163,6 +166,7 @@ test "aw app: the view actions have names, default chords on both platforms and 
     assert km_parse_action("show_board", mut texts) == .Some(BtAction.ShowBoard)
     assert km_parse_action("show_workflow", mut texts) == .Some(BtAction.ShowWorkflow)
     assert km_parse_action("refresh_agent_loop", mut texts) == .Some(BtAction.RefreshLoopData)
+    assert km_parse_action("show_evidence", mut texts) == .Some(BtAction.ShowEvidence)
     assert km_parse_action("toggle_overview", mut texts) == .Some(BtAction.ToggleOverview)
     assert bt_action_name(.ShowBoard) == .Some("show_board")
     assert bt_action_name(.RefreshLoopData) == .Some("refresh_agent_loop")
@@ -217,7 +221,7 @@ test "aw app: the view actions have names, default chords on both platforms and 
 test "aw app: over a view, pane actions are ignored and tab actions bring the terminal back" {
     assert aw_action_scope(.ShowBoard) == .Global && aw_action_scope(.OpenPalette) == .Global
     assert aw_action_scope(.QuitApp) == .Global && aw_action_scope(.RefreshLoopData) == .Global
-    assert aw_action_scope(.ToggleOverview) == .Global
+    assert aw_action_scope(.ToggleOverview) == .Global && aw_action_scope(.ShowEvidence) == .Global
     assert aw_action_scope(.NewTab) == .ShowsTerminal && aw_action_scope(.SelectTab(2u64)) == .ShowsTerminal
     assert aw_action_scope(.SplitRight) == .ShowsTerminal
     assert aw_action_scope(.Paste) == .PaneOnly && aw_action_scope(.SendText(0u64)) == .PaneOnly
@@ -544,7 +548,7 @@ priv fn awa_case_stop_hung(dir: str) -> bool
         threaded = !aw_worker_is_inline(shared)
         if threaded {
             let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake) }
-            assert aw_send_request(link, AwFetchReq { project_root: dir.clone(), executable: exe.clone(), vendored_unused: .None, hosts: [] })
+            assert aw_send_request(link, AwFetchReq { project_root: dir.clone(), executable: exe.clone(), vendored_unused: .None, tasks: [], hosts: [] })
             let tries: u64 = 0u64
             while tries < 400u64 && !aw_is_file(started) {
                 std.sys.Clock.sleep(std.time.millis(25i64))
@@ -711,7 +715,7 @@ priv fn awa_case_headless(dir: str)
     defer bt_consume_app(move app)
     app.aw.project = .Some(root.clone())
     app.cfg.agent_loop_bin = fake.clone()
-    aw_headless_show(mut app, 1u64, AwView.Workflow, 0u64)
+    aw_headless_show(mut app, 1u64, AwView.Workflow, .None, 0u64)
     assert app.wins[0].model.view == AwView.Workflow && app.wins[0].model.dirty
     assert awa_fetched(app.wins[0].model) && awa_card_count(app.wins[0].model) == 5u64
     assert awv_spoken(app.wins[0].model).contains("Needs you")
@@ -719,7 +723,7 @@ priv fn awa_case_headless(dir: str)
     // Without a project the view is shown in its "no project" state, with nothing run.
     app.aw.project = .None
     aw_set_snapshot(mut app.wins[0].model, .None)
-    aw_headless_show(mut app, 1u64, AwView.Board, 0u64)
+    aw_headless_show(mut app, 1u64, AwView.Board, .None, 0u64)
     assert app.wins[0].model.view == AwView.Board && (app.wins[0].model.loop_snap is .None)
     assert awv_spoken(app.wins[0].model).contains("No Agent Loop project here")
 

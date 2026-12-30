@@ -77,8 +77,8 @@ config_for() { printf 'agent_loop_bin = "%s"\n' "$2" > "$1"; }
 # snapshot <project> <config> <out.json>: one read of the project through the app.
 snapshot() { "$AW" --project "$1" --config "$2" --snapshot-json "$3"; }
 
-# shot <project> <config> <board|workflow|overview> <out.png>
-shot() { "$AW" --demo --project "$1" --config "$2" --headless-mode "$3" --screenshot "$4"; }
+# shot <project> <config> <board|workflow|evidence|overview> <out.png> [task]
+shot() { "$AW" --demo --project "$1" --config "$2" --headless-mode "$3" --screenshot "$4" ${5:+--task "$5"}; }
 
 is_png() {
   [ -f "$1" ] || { echo "$1 is missing"; return 1; }
@@ -220,6 +220,23 @@ ac16_attention() {
     "$OUT/json/ac16-snapshot.json"
 }
 check AC-16 "the snapshot the overview reads still lists the Contract waiting for approval" ac16_attention
+
+# ---- AC-17: the Evidence view of a task, drawn from the owner's two per-task reads ------------------------
+
+ac17_evidence() {
+  local task pixels
+  for task in DEMO-2 DEMO-3; do
+    shot "$P" "$WORK/real.toml" evidence "$OUT/screenshots/ac17-evidence-$task.png" "$task" && is_png "$OUT/screenshots/ac17-evidence-$task.png" || return 1
+    # Neither task has a finding or a failed check, so the red of an error text can only be a failed read.
+    pixels="$(PS_FUZZ="4%" colour_pixels "$OUT/screenshots/ac17-evidence-$task.png" "rgb(255,164,172)")" || return 1
+    [ "$pixels" -eq 0 ] || { echo "$task: an owner read failed ($pixels pixels of an error text)"; return 1; }
+  done
+}
+if command -v convert > /dev/null; then
+  check AC-17 "the evidence of a waiting and of an approved task renders without a failed read (screenshots/ac17-evidence-*.png)" ac17_evidence
+else
+  skip AC-17 "not installed: convert"
+fi
 
 # ---- AC-10 (first half): everything read so far left the project untouched --------------------------------
 
@@ -478,6 +495,27 @@ elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-04 "blood is not on PATH, so app/pty_acceptance_tests.blood was not run"
 else
   skip AC-04 "AC-04, AC-05, AC-06: blood is not on PATH; run: blood test app -k 'pty acceptance'"
+fi
+
+# ---- AC-18: a decision from the app is recorded by agent-loop, and a stale one is not ----------------------
+
+# The Blood test sends the app's own commands. What counts here is what agent-loop reports afterwards.
+ac18_decision() {
+  local dir="$WORK/decision"
+  cp -a "$P" "$dir"
+  (cd "$dir" && "$AL" workflow report DEMO-2 --format json) | jq -e '.contract.status != "approved"' || return 1
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_PROJECT="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner acceptance") 2>&1 \
+    | tee "$OUT/logs/blood-owner-acceptance.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-acceptance.txt" || return 1
+  (cd "$dir" && "$AL" workflow report DEMO-2 --format json) > "$OUT/json/ac18-owner-report.json" || return 1
+  jq -e '.contract.status == "approved" and .contract.approval.by == "Acceptance Person"' "$OUT/json/ac18-owner-report.json"
+}
+if command -v blood > /dev/null; then
+  check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
+elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
+  fail AC-18 "blood is not on PATH, so the decision commands were not run"
+else
+  skip AC-18 "blood is not on PATH"
 fi
 
 # ---- AC-01 and AC-03: the build and the whole test suite, which run before this script -------------------------

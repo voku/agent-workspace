@@ -782,6 +782,7 @@ priv fn awpx_view_action(view: AwView) -> BtAction {
     match view {
         .Board => BtAction.ShowBoard,
         .Workflow => BtAction.ShowWorkflow,
+        .Evidence => BtAction.ShowEvidence,
         .Terminal => BtAction.ShowTerminal,
     }
 }

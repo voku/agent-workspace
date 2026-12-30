@@ -600,6 +600,8 @@ test "OSC 9;4 progress and OSC 22 pointer shape helpers and tab progress renderi
     assert ly_select_tab(mut ws, 0)
     let m = cht_model()
     m.ws = move ws
+    // The fourth view of the switcher takes 42 pt of the bar.
+    m.win_w = 902.0
     m.top_inset = 38.0
     let e0 = cht_pane(p0)
     e0.progress = .Some(PaneProgress { state: .Normal, progress: .Some(60) })
@@ -1593,7 +1595,7 @@ test "Windows unified titlebar clears caption buttons, exposes HTCLIENT cutouts,
     let m = cht_model()
     m.platform = .Other
     m.caption_right_inset = BT_WIN_CAPTION_W_PT
-    m.win_w = 800.0
+    m.win_w = 842.0
     m.win_h = 560.0
     assert bt_chrome_bar_height(m) == BT_WIN_TABBAR_H_PT
 
@@ -1628,12 +1630,12 @@ test "Windows unified titlebar clears caption buttons, exposes HTCLIENT cutouts,
     let .Some(actions_narrow) = scene.rect_of(bar_id.child("bt_bar_actions")) else { assert false; return }
     assert actions_narrow.right() <= 460.0 - BT_WIN_CAPTION_W_PT
 
-    // Multi-tab: 3 tabs at 800 pt exceed the unconstrained strip width so BT_WIN_DRAG_GAP_PT binds.
-    m.win_w = 800.0
+    // Multi-tab: 3 tabs at 842 pt exceed the unconstrained strip width so BT_WIN_DRAG_GAP_PT binds.
+    m.win_w = 842.0
     assert ly_new_tab(mut m.ws) is .Some(_)
     assert ly_new_tab(mut m.ws) is .Some(_)
     assert bt_chrome_bar_height(m) == BT_WIN_TABBAR_H_PT
-    scene.input_with(mut m, .Resize { width: 800.0, height: 560.0 }, bt_draw_window, bt_on_msg)
+    scene.input_with(mut m, .Resize { width: 842.0, height: 560.0 }, bt_draw_window, bt_on_msg)
     scene.invalidate()
     let _ = scene.step_with(m, mut shell, text, bt_draw_window)
     let .Some(tabs) = scene.rect_of(bar_id.child("bt_tabs")) else { assert false; return }
@@ -1643,7 +1645,7 @@ test "Windows unified titlebar clears caption buttons, exposes HTCLIENT cutouts,
     let .Some(views2) = scene.rect_of(bar_id.child("aw_views")) else { assert false; return }
     assert (views2.x - tabs.right() - BT_WIN_DRAG_GAP_PT).abs() < 0.01
     assert (actions2.x - views2.right() - BAR_GAP_PT).abs() < 0.01
-    assert actions2.right() <= 800.0 - BT_WIN_CAPTION_W_PT - BT_WIN_CAPTION_GAP_PT + 0.01
+    assert actions2.right() <= 842.0 - BT_WIN_CAPTION_W_PT - BT_WIN_CAPTION_GAP_PT + 0.01
     let active_row = bar_id.child("bt_tabs").index(m.ws.active).child("tab_row")
     let .Some(lbl) = scene.rect_of(active_row.child("tab_lbl")) else { assert false; return }
     let .Some(cls) = scene.rect_of(active_row.child("tab_close")) else { assert false; return }
@@ -1669,7 +1671,7 @@ test "Windows unified titlebar clears caption buttons, exposes HTCLIENT cutouts,
     // Short window where win_h * 0.13 (26 pt) falls below BT_WIN_CAPTION_H_PT (32 pt).
     m.win_h = 200.0
     m.overlay = .Palette { query: "", selected: 0u64 }
-    scene.input_with(mut m, .Resize { width: 800.0, height: 200.0 }, bt_draw_window, bt_on_msg)
+    scene.input_with(mut m, .Resize { width: 842.0, height: 200.0 }, bt_draw_window, bt_on_msg)
     scene.invalidate()
     let _ = scene.step_with(m, mut shell, text, bt_draw_window)
     let pal_card_id = ui.key("bt_root").child("bt_pal_overlay").child("anchor").child("shadow").child("card")

@@ -124,6 +124,7 @@ priv fn awp_view_name(view: AwView) -> str {
         .Terminal => "terminal",
         .Board => "board",
         .Workflow => "workflow",
+        .Evidence => "evidence",
     }
 }
 
@@ -133,6 +134,8 @@ priv fn awp_view_parse(name: str) -> AwView {
         AwView.Board
     } else if name == "workflow" {
         AwView.Workflow
+    } else if name == "evidence" {
+        AwView.Evidence
     } else {
         AwView.Terminal
     }

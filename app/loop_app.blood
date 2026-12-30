@@ -93,11 +93,17 @@ priv fn aw_worker_is_inline(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwSh
     std.sync.Shared.with_mutex<Vec<AwShared>, bool>(shared, |mut stb: Vec<AwShared>| -> bool { stb[0u64].inline_fallback })
 }
 
-/// Tells the worker to stop. A command that is running finishes or times out first; the ones after it are
-/// skipped.
-priv fn aw_signal_shutdown(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, wake: std.sync.Channel<u64>) {
+/// Stops the worker when the app quits. Cancelling its scope ends an owner command that is still running (they
+/// only read), so a slow or hung agent-loop keeps neither the process nor its layout lock alive. The scope
+/// that forked the worker waits for it.
+priv fn aw_stop_worker(
+    shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>,
+    wake: std.sync.Channel<u64>,
+    move worker: std.tasks.Task<(), std.tasks.NoError>,
+) needs { std.tasks.Tasks } {
     std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].shutdown = true })
     std.sync.Channel.close(wake)
+    std.tasks.Task.cancel(move worker)
 }
 
 priv fn aw_take_results(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>) -> Vec<AwSnapshot> {

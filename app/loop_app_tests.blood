@@ -469,8 +469,7 @@ priv fn awa_case_worker(root: str, exe: str, want_cards: u64) -> bool
             }
             aw_release_link(move link)
         }
-        aw_signal_shutdown(shared, wake)
-        std.tasks.Task.join_ok(move worker)
+        aw_stop_worker(shared, wake, move worker)
     }
     aw_release_shared(move shared)
     std.sync.Channel.release(move wake)
@@ -487,6 +486,59 @@ priv fn awa_case_worker(root: str, exe: str, want_cards: u64) -> bool
     }
     assert snap_ok
     true
+}
+
+/// Stops the worker while its owner command hangs. Returns false when there is no worker thread here.
+priv fn awa_case_stop_hung(dir: str) -> bool
+    needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, DmHostPostSys, std.test.Asserts }
+    fails { std.sys.IoError }
+{
+    let exe: str = std.path.join(dir, "agent-loop")
+    let started: str = std.path.join(dir, "started")
+    std.sys.write_text(exe, "#!/bin/sh\necho x >> ${awp_sh_quote(started)}\nexec sleep 25\n")?
+    assert awt_ok(awt_run("chmod", ["+x", exe.clone()], dir)?)
+    let shared: std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> = aw_new_shared()
+    let wake: std.sync.Channel<u64> = std.sync.Channel.new(0u64)
+    let parent_tid: u64 = std.perf.thread_id()
+    let threaded: bool = false
+    let stop_at: u64 = 0u64
+    scope {
+        let worker = fork {
+            aw_worker_main(parent_tid, shared.share(), wake, 30_000u64)
+        }
+        threaded = !aw_worker_is_inline(shared)
+        if threaded {
+            let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake) }
+            assert aw_send_request(link, AwFetchReq { project_root: dir.clone(), executable: exe.clone(), vendored_unused: .None, hosts: [] })
+            let tries: u64 = 0u64
+            while tries < 400u64 && !aw_is_file(started) {
+                std.sys.Clock.sleep(std.time.millis(25i64))
+                tries += 1u64
+            }
+            aw_release_link(move link)
+        }
+        stop_at = std.sys.Clock.now()
+        aw_stop_worker(shared, wake, move worker)
+    }
+    let took: u64 = std.sys.Clock.now() - stop_at
+    aw_release_shared(move shared)
+    std.sync.Channel.release(move wake)
+    if !threaded { return false }
+    // Far less than the command would still run, and none of the two reads after it was started.
+    std.test.assert_msg(took < 5_000_000_000u64, "stopping took ${took / 1_000_000u64} ms")
+    assert std.sys.Fs.read(started)?.len() == 2u64
+    true
+}
+
+@timeout(ms: 60000)
+test "aw app: quitting while an owner command hangs ends the command and does not wait for it" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { MultiPaneLayers } {
+        provide { AwWorkerLayers, std.tasks.Tasks = std.tasks.PoolTasks } {
+            let ran: bool = std.test.with_temp_dir_in("/tmp", "aw-hung") { dir => awa_case_stop_hung(aw_absolute(dir))? }?
+            if !ran { std.test.skip("fork ran on the calling thread here, so there is no worker thread to test") }
+        }
+    }
 }
 
 priv layer AwWorkerLayers = {

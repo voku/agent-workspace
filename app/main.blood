@@ -6836,8 +6836,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
                 rc = bt_run_app_muxed(mut app, parsed, link)
                 aw_release_link(move link)
             }
-            aw_signal_shutdown(shared, wake)
-            std.tasks.Task.join_ok(move worker)
+            aw_stop_worker(shared, wake, move worker)
         }
         aw_release_shared(move shared)
         std.sync.Channel.release(move wake)

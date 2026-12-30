@@ -253,7 +253,8 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
   drop-down quick terminal. The shortcuts and the palette still work.
 - If the platform gives the app no second thread, the views say "Refresh is unavailable" instead of
   blocking the window; `--snapshot-json` still works there.
-- Quitting while an `agent-loop` command hangs waits for that one command, at most 20 seconds.
+- Quitting ends an `agent-loop` command that is still running, together with its process group. All three are
+  reads, so nothing is left half done.
 - `--ws` sessions and `--cmd` with `--screenshot` use bterm's single-pane runner and have no views.
 - Supported owner output: board summary and card list with `schemaVersion` 1, workflow status with
   `schema_version` "1.0". Anything else is shown as an unsupported-schema error.

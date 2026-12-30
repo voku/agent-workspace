@@ -4,6 +4,8 @@ namespace agent_workspace
 // ever runs against owner state: fixed argv arrays, no shell, cwd = project root.
 
 priv const AW_FETCH_TIMEOUT_MS: u64 = 20_000u64
+/// For a run without a timeout: a day.
+priv const AW_NO_LIMIT_NS: u64 = 86_400_000_000_000u64
 priv const AW_PROJECT_MARKER: str = ".agent-loop"
 priv const AW_DEFAULT_BIN: str = "agent-loop"
 
@@ -122,7 +124,8 @@ priv fn aw_exit_of(status: std.sys.Exit) -> AwExit {
 }
 
 /// Runs one owner read command to completion. Fails with `LaunchFailed` or `TimedOut`; any exit code is an
-/// observation, not a failure.
+/// observation, not a failure. In a cancelled task scope the command is ended at once (it only reads) and
+/// reported as not run.
 priv fn aw_run_read(
     executable: str,
     project_root: str,
@@ -141,7 +144,41 @@ priv fn aw_run_read(
     }
     std.sys.in_dir(mut cmd, project_root)
     if timeout_ms > 0u64 { std.sys.timeout(mut cmd, timeout_ms * 1_000_000u64) }
-    let ran = try std.sys.Process.run_status(cmd)
+    let options: std.sys.SpawnOptions = std.sys.SpawnOptions {
+        stdin: .Null,
+        stdout: .Capture,
+        stderr: .Capture,
+        own_group: true,
+        reset_sigpipe: true,
+    }
+    let spawned: Result<std.sys.IoChild, std.sys.IoError> = try { .Ok(std.sys.spawn_io(cmd, options)?) } catch { e => .Err(e) }
+    let ran: Result<std.sys.Output, std.sys.IoError> = match move spawned {
+        .Err(e) => .Err(e),
+        .Ok(child) => {
+            // Unlike `run_status` this wait ends when the task scope is cancelled. Both answer `None`.
+            let limit_ns: u64 = if timeout_ms > 0u64 { (timeout_ms + 1_000u64) * 1_000_000u64 } else { AW_NO_LIMIT_NS }
+            let waited: Result<bool, std.sys.IoError> = try { .Ok(child.wait_within(limit_ns)? is .Some(_)) } catch { e => .Err(e) }
+            match waited {
+                .Ok(exited) => {
+                    if exited {
+                        try { .Ok(child.close()?) } catch { e => .Err(e) }
+                    } else {
+                        match move child.abort_if_cancelled() {
+                            .None => return .Err(aw_failure(.NotRun, "`${shown}` was stopped because the app is closing.")),
+                            .Some(slow) => {
+                                slow.abort()
+                                .Err(std.sys.io(.TimedOut, executable))
+                            },
+                        }
+                    }
+                },
+                .Err(e) => {
+                    child.abort()
+                    .Err(e)
+                },
+            }
+        },
+    }
     match ran {
         .Ok(o) => {
             if o.timed_out {

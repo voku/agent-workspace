@@ -4619,6 +4619,10 @@ priv fn bt_exec_action(
                 .ShowsTerminal => aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns),
                 // The palette's own paste still has to work while it is open over a view.
                 .PaneOnly => if app.wins[vwi].model.overlay is BtOverlay.None {
+                    if (action is .Copy) && (app.wins[vwi].model.view is AwView.Code) {
+                        aw_handle_code_msg(mut app, win_id, BtMsg.CodeCopy, mux, now_ns)
+                        return
+                    }
                     aw_view_action(mut app.wins[vwi], action)
                     return
                 },
@@ -4876,7 +4880,7 @@ priv fn bt_handle_msg(
             aw_handle_changes_msg(mut app, win_id, msg, mux, now_ns)
         }
         .CodeOpen(_) | .CodePick(_) | .CodeLink(_) | .CodeUses(_) | .CodeTo(_) | .CodeGo(_) | .CodeLine(_) | .CodeTurn(_) | .CodeScroll(_, _) | .CodeFind(_) | .CodeStep(_)
-        | .CodeClose | .CodeCopy | .CodeEdit => {
+        | .CodeClose | .CodeTree(_) | .CodeRail(_, _) | .CodePane(_) | .CodeKeys | .CodeCopy | .CodeEdit => {
             aw_handle_code_msg(mut app, win_id, msg, mux, now_ns)
         }
         .SelectTab(idx) => bt_exec_action(mut app, win_id, BtAction.SelectTab(idx), mux, now_ns),
@@ -5748,6 +5752,10 @@ priv fn bt_handle_host_event(
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
         match km_match_event_full(app.keymap, ev, app.platform) {
             .Matched(action) => {
+                if aw_code_takes(app.wins[wi].model, action) is .Some(pane) {
+                    if (ev.mods & ui.engine.MOD_REPEAT) == 0u32 { aw_code_show_pane(mut app.wins[wi].model, pane) }
+                    return true
+                }
                 bt_exec_action(mut app, win_id, action, mux, now_ns)
                 return true
             }

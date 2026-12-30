@@ -1,0 +1,195 @@
+namespace agent_workspace
+
+// The tree of the Code view, its lists, and using the view without a mouse.
+
+priv fn ctt_rows(m: BtWinModel) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..m.code.tree.rows.len() {
+        let r = m.code.tree.rows[i]
+        out.push("${r.depth}${if !r.dir { " " } else if r.open { "-" } else { "+" }}${r.path}")
+    }
+    out
+}
+
+priv fn ctt_app() -> Option<BtApp> needs { std.sys.Fs, std.sys.Env, std.sys.Clock, ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log } {
+    let app = dmtm_bt_app() ?? return .None
+    app.wins[0].model = cdt_model()
+    app.wins[0].model.platform = .Other
+    .Some(move app)
+}
+
+test "tree: directories come first, whatever the case, and only what is unfolded is listed" {
+    let rows: Vec<AwTreeRow> = []
+    let paths: Vec<str> = ["Makefile", "Zoo/a.txt", "app.php", "src-old/x.php", "src/B.php", "src/a.php", "src/deep/c.php"]
+    aw_tree_push(mut rows, paths, 0u64, paths.len(), 0u64, 0u64, ["src"])
+    let seen: Vec<str> = []
+    for i in 0..rows.len() { seen.push(rows[i].path.clone()) }
+    assert seen == ["src", "src/deep", "src/a.php", "src/B.php", "src-old", "Zoo", "app.php", "Makefile"]
+    assert rows[1].depth == 1u64 && rows[1].dir && !rows[1].open && rows[0].open
+}
+
+test "tree: it unfolds to the shown file, folds again, and keeps the marked row when the files change" {
+    let m = cdt_model()
+    assert ctt_rows(m) == ["0-src", "1+src/deep", "1 src/Foo.php", "1 src/FooFactory.php", "1 src/P.php", "0+tests", "0 a b.txt", "0 README.md"]
+    assert m.code.tree.rail.at == 4u64
+    let _ = aw_code_goto(mut m, AwPlace { root: "/work/shop", path: "src/deep/Foo.php", line: 0u64 })
+    assert m.code.tree.rows[m.code.tree.rail.at].path == "src/deep/Foo.php" && m.code.tree.rows[1].open
+    let book = cdt_book()
+    book.paths = ["0/new.php", "src/A.php", "src/deep/Foo.php"]
+    book.digest = 2u64
+    aw_code_take_book(mut m, move book)
+    assert ctt_rows(m) == ["0+0", "0-src", "1-src/deep", "2 src/deep/Foo.php", "1 src/A.php"] && m.code.tree.rail.at == 3u64
+    aw_tree_toggle(mut m, 1u64)
+    assert ctt_rows(m) == ["0+0", "0+src"] && m.code.tree.rail.at == 1u64
+}
+
+test "tree: arrows move, unfold and fold, and Enter opens a file" {
+    let m = cdt_model()
+    m.code.pane = .Tree
+    assert (aw_tree_key(mut m, ui.engine.HOST_KEY_LEFT) is .None) && m.code.tree.rail.at == 0u64
+    assert (aw_tree_key(mut m, ui.engine.HOST_KEY_LEFT) is .None) && !m.code.tree.rows[0].open
+    assert (aw_tree_key(mut m, ui.engine.HOST_KEY_RIGHT) is .None) && m.code.tree.rows[0].open && m.code.tree.rail.at == 0u64
+    assert (aw_tree_key(mut m, ui.engine.HOST_KEY_RIGHT) is .None) && m.code.tree.rail.at == 1u64
+    assert (aw_tree_key(mut m, ui.engine.HOST_KEY_ENTER) is .None) && m.code.tree.rows[2].path == "src/deep/Foo.php"
+    let _ = aw_tree_key(mut m, ui.engine.HOST_KEY_DOWN)
+    assert aw_tree_key(mut m, ui.engine.HOST_KEY_ENTER) == .Some("src/deep/Foo.php")
+    let _ = aw_tree_key(mut m, ui.engine.HOST_KEY_END)
+    assert aw_tree_key(mut m, ui.engine.HOST_KEY_ENTER) == .Some("README.md")
+}
+
+test "tree: a list scrolls to its marked row, and its last row is whole" {
+    let r = aw_rail_to(AwRail {}, 99u64, 100u64, 22.0, 215.0)
+    assert r.at == 99u64 && aw_rail_range(r, 100u64, 22.0, 215.0) == (91u64, 100u64)
+    let back = aw_rail_to(r, 50u64, 100u64, 22.0, 215.0)
+    let (first, _) = aw_rail_range(back, 100u64, 22.0, 215.0)
+    assert first == 50u64
+    assert aw_rail_clamp(r, 3u64, 22.0, 215.0) == AwRail { at: 2u64, top: 0.0 } && aw_rail_clamp(r, 0u64, 22.0, 215.0) == AwRail {}
+    assert aw_rail_range(AwRail {}, 0u64, 22.0, 215.0) == (0u64, 0u64) && (aw_rail_key(AwRail {}, ui.engine.HOST_KEY_DOWN, 0u64, 22.0, 215.0) is .None)
+}
+
+test "tree: a click opens what stands there, and one on an outdated row does nothing" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = ctt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let gen: u64 = app.wins[0].model.code.tree.gen
+        bt_handle_msg(mut app, 1u64, .CodeTree(AwTreeAt { gen, row: 5u64 }), mux, 5u64)
+        assert app.wins[0].model.code.tree.rows[6].path == "tests/FooTest.php" && aw_code_pane(app.wins[0].model) == .Tree
+        bt_handle_msg(mut app, 1u64, .CodeTree(AwTreeAt { gen, row: 2u64 }), mux, 6u64)
+        assert app.wins[0].model.code.at.path == "src/P.php"
+        bt_handle_msg(mut app, 1u64, .CodeTree(AwTreeAt { gen: app.wins[0].model.code.tree.gen, row: 2u64 }), mux, 7u64)
+        assert app.wins[0].model.code.at.path == "src/Foo.php" && app.aw.code.len() == 1u64
+    }
+}
+
+test "tree: a click in the drawn column reaches the row under the pointer" {
+    let m = cdt_model()
+    let scene = ui.Scene.open<BtMsg>(2048u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+    let side = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").child("aw_code").child("body").child("side")
+    let .Some(row) = scene.rect_of(side.child("tree").index(5u64)) else { assert false; return }
+    cdt_click(mut scene, mut m, row)
+    assert m.pending_msgs == [BtMsg.CodeTree(AwTreeAt { gen: m.code.tree.gen, row: 5u64 })]
+    // A narrow window has room for the code only.
+    m.win_w = 600.0
+    assert aw_code_side_w(m) == 0.0 && !aw_tree_on(m)
+}
+
+test "code keys: a name is chosen on the line and through the file, and Enter follows it" {
+    let m = cdt_model()
+    assert m.code.at.line == 4u64
+    aw_name_step(mut m, true, true)
+    assert m.code.name == .Some((3u64, 20u64))
+    aw_name_step(mut m, true, true)
+    let .Some(place) = aw_name_press(mut m) else { assert false; return }
+    assert place.path == "src/Foo.php" && place.line == 3u64
+    aw_name_step(mut m, true, true)
+    let last = m.code.name
+    // The line has no other name, and neither has the file.
+    aw_name_step(mut m, true, true)
+    aw_name_step(mut m, true, false)
+    assert m.code.name == last && (last is .Some(_))
+    assert aw_name_press(mut m) is .None
+    assert aw_code_pane(m) == .Places && aw_places_len(m) == 1u64
+    let _ = aw_code_apply(mut m, .CodeClose)
+    m.code.name = .None
+    aw_name_step(mut m, false, true)
+    assert m.code.name == last
+    m.code.at.line = 1u64
+    m.code.name = .None
+    aw_name_step(mut m, true, true)
+    assert m.code.name is .None
+    aw_name_step(mut m, true, false)
+    assert m.code.at.line == 2u64 && (m.code.name is .Some(_))
+    // Another line is another place.
+    aw_code_to_line(mut m, 5u64)
+    assert (m.code.name is .None) && (aw_name_press(mut m) is .None)
+}
+
+test "code keys: the declarations are stepped through, and the line keys stay in the file" {
+    let m = cdt_model()
+    assert aw_decl_here(m) == .Some(1u64)
+    aw_decl_step(mut m, true)
+    assert m.code.at.line == 4u64
+    aw_decl_step(mut m, false)
+    assert m.code.at.line == 2u64 && aw_decl_here(m) == .Some(0u64)
+    assert aw_code_line_key(mut m, ui.engine.HOST_KEY_END) && m.code.at.line == 5u64
+    assert aw_code_line_key(mut m, ui.engine.HOST_KEY_DOWN) && m.code.at.line == 5u64
+    assert aw_code_line_key(mut m, ui.engine.HOST_KEY_PAGE_UP) && m.code.at.line == 1u64
+    assert !aw_code_line_key(mut m, 120i32)
+}
+
+test "code keys: each shortcut does what the sheet says, and Esc leaves step by step" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = ctt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let ctrl = vt.KeyMods { ctrl: true }
+        let alt = vt.KeyMods { alt: true }
+        let none = vt.KeyMods {}
+        // Ctrl with a letter arrives as the letter or as its control character.
+        assert aw_code_key(mut app, 1u64, 110i32, ctrl, mux, 1u64) && app.wins[0].model.code.typing && (app.wins[0].model.code.mode is .Files)
+        assert aw_code_key(mut app, 1u64, 6i32, ctrl, mux, 1u64) && app.wins[0].model.code.typing && (app.wins[0].model.code.mode is .Text)
+        assert aw_code_key(mut app, 1u64, 103i32, ctrl, mux, 1u64) && app.wins[0].model.code.files.value == ":"
+        aw_code_type(mut app.wins[0].model, "2")
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ENTER, none, mux, 1u64) && app.wins[0].model.code.at.line == 2u64 && !app.wins[0].model.code.typing
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_F7, alt, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Places
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, none, mux, 1u64) && (app.wins[0].model.code.places is .None) && aw_code_pane(app.wins[0].model) == .Code
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_F1, alt, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Tree
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_F12, ctrl, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Outline
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_DOWN, none, mux, 1u64) && app.wins[0].model.code.at.line == 4u64
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_F1, none, mux, 1u64) && app.wins[0].model.code.help
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, none, mux, 1u64) && !app.wins[0].model.code.help
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, none, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Code && (app.wins[0].model.view is AwView.Code)
+        // A list of uses is walked and followed with the keys.
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_UP, alt, mux, 1u64) && app.wins[0].model.code.at.line == 2u64
+        assert aw_code_key(mut app, 1u64, 98i32, ctrl, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Places
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ENTER, none, mux, 1u64) && app.wins[0].model.code.at.path == "src/Q.php"
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_LEFT, alt, mux, 1u64) && app.wins[0].model.code.at.path == "src/P.php"
+        // A chord nobody has is left alone.
+        assert !aw_code_key(mut app, 1u64, 120i32, ctrl, mux, 1u64)
+    }
+}
+
+test "code keys: Alt+1 and Alt+7 belong to the view only while it is shown" {
+    let m = cdt_model()
+    assert aw_code_takes(m, .SelectTab(0u64)) == .Some(.Tree) && aw_code_takes(m, .SelectTab(6u64)) == .Some(.Outline)
+    assert (aw_code_takes(m, .SelectTab(1u64)) is .None) && (aw_code_takes(m, .ShowBoard) is .None)
+    aw_code_show_pane(mut m, .Tree)
+    assert aw_code_pane(m) == .Tree
+    aw_code_show_pane(mut m, .Tree)
+    assert !aw_tree_on(m) && aw_code_pane(m) == .Code && aw_code_side_w(m) > 0.0
+    aw_code_show_pane(mut m, .Tree)
+    assert aw_tree_on(m) && aw_code_pane(m) == .Tree
+    m.win_w = 600.0
+    assert aw_code_pane(m) == .Code
+    aw_code_show_pane(mut m, .Tree)
+    assert m.code.typing
+    m.view = .Board
+    assert aw_code_takes(m, .SelectTab(0u64)) is .None
+}

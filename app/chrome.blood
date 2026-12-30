@@ -290,6 +290,14 @@ priv enum BtMsg {
     /// Next (true) or previous match.
     CodeStep(bool),
     CodeClose,
+    /// Unfold or fold this directory of the tree, or show this file.
+    CodeTree(AwTreeAt),
+    /// Scroll one of the lists of the view.
+    CodeRail(AwCodePane, f32),
+    /// Give the tree or the declarations the keys.
+    CodePane(AwCodePane),
+    /// Show or hide the shortcuts of the view.
+    CodeKeys,
     CodeCopy,
     CodeEdit,
 }
@@ -1056,6 +1064,7 @@ priv fn ch_symbol(
             "macwindow.badge.plus" => "⊞",
             "trash" => "⌫",
             "sidebar.right" => "±",
+            "sidebar.left" => "≡",
             "chevron.left" => "‹",
             "chevron.right" => "›",
             _ => "◇",

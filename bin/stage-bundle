@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ "$#" -eq 2 ] || { echo "usage: $0 <native-binary> <new-install-dir>" >&2; exit 2; }
 APP="$(realpath "$1")"
 DEST="$(realpath -m "$2")"
-[ -x "$APP" ] || { echo "no executable at $1" >&2; exit 2; }
+[ -f "$APP" ] && [ -x "$APP" ] || { echo "no executable at $1" >&2; exit 2; }
 [ ! -e "$DEST" ] || { echo "$DEST exists already" >&2; exit 2; }
 [ "$(uname -s):$(uname -m)" = Linux:x86_64 ] || { echo "Linux x86_64 only" >&2; exit 2; }
 for tool in curl tar sha256sum realpath python3; do
@@ -16,7 +16,9 @@ done
 . "$ROOT/blood-pins.env"
 
 python3 "$ROOT/bin/check-licences"
-TMP="$(mktemp -d)"
+# Beside the destination, so that the finished directory appears there in one step or not at all.
+mkdir -p "$(dirname "$DEST")"
+TMP="$(mktemp -d "$(dirname "$DEST")/.stage-bundle.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 archive="agent-loop-$AGENT_LOOP_BUNDLE_VERSION-linux-x86_64.tar.gz"
 curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 -o "$TMP/$archive" \
@@ -32,9 +34,10 @@ done
 got="$("$TMP/bundle/agent-loop" --version)"
 [ "$got" = "agent-loop $AGENT_LOOP_BUNDLE_VERSION" ] || { echo "the bundled launcher says '$got'" >&2; exit 1; }
 
-mkdir -p "$DEST"
-mv "$TMP/bundle" "$DEST/agent-workspace-runtime"
-install -m 0755 "$APP" "$DEST/agent-workspace"
-cp -a "$ROOT/licenses" "$DEST/licenses"
-cp "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$DEST/licenses/"
+mkdir "$TMP/new"
+mv "$TMP/bundle" "$TMP/new/agent-workspace-runtime"
+install -m 0755 "$APP" "$TMP/new/agent-workspace"
+cp -a "$ROOT/licenses" "$TMP/new/licenses"
+cp "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$TMP/new/licenses/"
+mv -T "$TMP/new" "$DEST"
 du -sh "$DEST/agent-workspace" "$DEST/agent-workspace-runtime"

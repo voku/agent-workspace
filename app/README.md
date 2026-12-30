@@ -568,6 +568,8 @@ without PHP and Composer:
 | `agent-workspace-runtime/` | the [standalone archive](https://github.com/voku/agent-loop/blob/main/docs/standalone.md) of agent-loop as it was released: launcher, `agent-loop.phar`, its own PHP and its notices |
 | `licenses/` | the licences of the app |
 
+It still needs the system libraries of the app, and `libwgpu_native.so`, which `bin/blood-setup --system-deps` installs.
+
 The release and its checksum are pinned in `blood-pins.env`, and another archive is refused. The app runs the launcher by
 its absolute path, unless `agent_loop_bin` or the project's own trusted `vendor/bin/agent-loop` comes first. The bundled PHP
 is used for nothing else: it is not on the PATH of the shell in the app.
@@ -578,5 +580,5 @@ One thing depends on it: names of methods and properties in the Code view are li
 `vendor/`, because agent-map builds that part of the map with it. Names of classes work without.
 
 CI stages the bundle and uses it in a project with no PHP, Composer or Agent Loop on PATH and no network: it compares the
-Board and the Workflow with the bundled owner's own answers, follows a name between two files, renders the views, and checks
-that no program of the project was run. No binary is uploaded.
+Board and the Workflow with the bundled owner's own answers, lets the bundled owner follow a name between two files, renders
+the views, and checks that no program of the project was run. No binary is uploaded.

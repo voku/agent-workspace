@@ -97,6 +97,7 @@ with a new release. PHPStan and other checks of a project are not bundled, they 
 bundled PHP or Agent Loop on the project shell's PATH. `licenses/` covers the native binary only. A public binary release
 still needs a source and security-update policy.
 
+<!-- agent-loop:project-instructions:begin -->
 ## agent-loop workflow router
 
 Use `voku/agent-loop` for governed work; detailed procedures live in installed skills and CLI help. When setup is uncertain, run `vendor/bin/agent-loop setup host-status --agent=<host> --format=json` (omit `--agent` only when your host is unknown) and obey `next_action_kind` / `next_action`; `runtime_boundary` grants no mutation authority. Troubleshoot with `vendor/bin/agent-loop setup status` or `setup install-assets --agent=<host> --dry-run`.

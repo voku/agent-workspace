@@ -30,7 +30,7 @@ printf '<?php file_put_contents("%s", "read");\n' "$OUT/caller-ini-read" > ../in
 printf 'auto_prepend_file=%s\n' "$PWD/../ini/prepend.php" > ../ini/php.ini
 env PATH="$PROJECT/vendor/bin:$PATH" PHPRC="$PWD/../ini" PHP_INI_SCAN_DIR="$PWD/../ini" "$AL" board summary --format=json | jq -e '.type == "board-summary"' > /dev/null
 [ ! -e "$OUT/untrusted-php-executed" ] && [ ! -e "$OUT/caller-ini-read" ]
-# The Code view can follow a name, which needs the project map and the command that reads it.
+# The bundled owner can follow a name, which needs the project map and the command that reads it.
 mkdir -p src
 printf '<?php\nnamespace Demo;\nfinal class Callee\n{\n}\n' > src/Callee.php
 printf '<?php\nnamespace Demo;\nfinal class Caller\n{\n    public function make(): Callee { return new Callee(); }\n}\n' > src/Caller.php

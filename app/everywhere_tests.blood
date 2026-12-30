@@ -432,7 +432,7 @@ test "everywhere: outside the Code view it searches the project, not the checkou
     assert aw_any_root(m) == "/work/shop"
 }
 
-/// Run by tests/acceptance/run.sh with a built map. An owner from before `map symbols` is named, not guessed around.
+/// Run by tests/acceptance/run.sh with a built map.
 @timeout(ms: 120000)
 test "aw owner names: a part of a name finds its declaration" {
     provide { AwTaskLayers } {
@@ -442,10 +442,7 @@ test "aw owner names: a part of a name finds its declaration" {
         let got = aw_code_answers(AwCodeReq { win_id: 1u64, root, path: "", executable: exe, known: 0u64, links: false, books: [], names: "Calle", hosts: [] })
         assert got.len() == 1u64
         let .Some(names) = got[0].names else { assert false; return }
-        if names.list.is_empty() {
-            std.test.assert_msg(names.note.contains("too old"), names.note)
-        } else {
-            assert names.list[0].name == "Callee" && names.list[0].path == "src/Callee.php" && names.list[0].line == 3u64
-        }
+        std.test.assert_msg(!names.list.is_empty(), names.note)
+        assert names.list[0].name == "Callee" && names.list[0].path == "src/Callee.php" && names.list[0].line == 3u64
     }
 }

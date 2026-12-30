@@ -308,6 +308,16 @@ priv fn aw_mark_refreshing(mut app: BtApp, on: bool) {
     }
 }
 
+/// A worker that was given up as stuck and answers after all was only slow.
+priv fn aw_mark_worker_back(mut app: BtApp) {
+    if !(app.aw.worker is AwWorker.Unavailable) { return }
+    app.aw.worker = .Running
+    for wi in 0..app.wins.len() {
+        app.wins[wi].model.loop_refresh_off = false
+        app.wins[wi].model.dirty = true
+    }
+}
+
 priv fn aw_mark_refresh_off(mut app: BtApp) {
     app.aw.worker = .Unavailable
     let wi: u64 = 0u64
@@ -386,6 +396,7 @@ priv fn aw_drain_results(mut app: BtApp, link: view AwLink, now_ns: u64) -> bool
     match move last {
         .Some(snap) => {
             aw_apply_snapshot(mut app, move snap, now_ns)
+            aw_mark_worker_back(mut app)
             true
         }
         .None => false,

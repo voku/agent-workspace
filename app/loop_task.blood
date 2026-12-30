@@ -520,6 +520,8 @@ priv fn aw_answer_open(data: AwTaskData, answer: AwAnswer, actor: str) -> Option
 /// Whether the decision an answer was written for is still the open one. A newer revision of the same question
 /// counts as open: the person has to see that this answer does not fit it.
 priv fn aw_answer_still_open(form: AwAnswerForm, now: AwTaskStatus) -> bool {
+    // A Contract sheet answers no decision. Its text stays until the person closes it.
+    if form.answer == .WriteContract || form.answer == .PlanAgain { return true }
     if form.answer == .Pause || form.answer == .AbandonRun { return aw_own_action(now, form.task_id, form.answer) is .Some(_) }
     (aw_answer_choice(now, form.task_id, form.answer) is .Some(_)) && now.question_id == form.bound.question_id
         && now.attention_id == form.bound.attention_id

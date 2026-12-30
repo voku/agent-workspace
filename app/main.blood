@@ -2024,6 +2024,7 @@ priv struct BtWin {
     bound_font_features: str = "",
     bound_font_features_raw: str = "",
     tracker: ui.terminal.InputTracker,
+    priv taps: AwTaps = AwTaps {},
     last_ime: DmCursorIme,
     ime_has_state: bool = false,
     priv last_cursor: ui.PointerCursor = .Default,
@@ -4637,6 +4638,7 @@ priv fn bt_exec_action(
         .ShowEvidence => aw_show_view(mut app, win_id, AwView.Evidence, mux, now_ns),
         .ShowLearning => aw_show_view(mut app, win_id, AwView.Learning, mux, now_ns),
         .ShowCode => aw_show_code(mut app, win_id, mux, now_ns),
+        .SearchEverywhere => aw_toggle_everywhere(mut app, win_id, now_ns),
         .RefreshLoopData => aw_exec_refresh(mut app, win_id, now_ns),
         .ToggleOverview => aw_toggle_overview(mut app, win_id, mux, now_ns),
         .ToggleChanges => aw_toggle_changes(mut app, win_id, mux, now_ns),
@@ -4823,6 +4825,8 @@ priv fn bt_exec_action(
                         bt_palette_append(mut app.wins[wi], clip)
                     } else if app.wins[wi].model.overlay is BtOverlay.Answer {
                         aw_answer_append(mut app.wins[wi], clip)
+                    } else if app.wins[wi].model.overlay is BtOverlay.Everywhere {
+                        aw_any_type(mut app.wins[wi].model, clip)
                     } else if app.wins[wi].model.overlay is BtOverlay.None {
                         bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.Paste(clip), mux, now_ns)
                     }
@@ -4883,6 +4887,7 @@ priv fn bt_handle_msg(
         | .CodeClose | .CodeTree(_) | .CodeRail(_, _) | .CodePane(_) | .CodeKeys | .CodeCopy | .CodeEdit => {
             aw_handle_code_msg(mut app, win_id, msg, mux, now_ns)
         }
+        .AnyPick(_) | .AnyTab(_) => aw_handle_any_msg(mut app, win_id, msg, mux, now_ns),
         .SelectTab(idx) => bt_exec_action(mut app, win_id, BtAction.SelectTab(idx), mux, now_ns),
         .CloseTab(idx) => bt_request_close_tab(mut app, win_id, idx, mux, now_ns),
         .NewTab => bt_exec_action(mut app, win_id, BtAction.NewTab, mux, now_ns),
@@ -5433,7 +5438,7 @@ priv fn bt_handle_overlay_event(
             .Matched(action) => {
                 let answering: bool = app.wins[wi].model.overlay is BtOverlay.Answer
                 match action {
-                    .OpenSettings | .OpenPalette => {
+                    .OpenSettings | .OpenPalette | .SearchEverywhere => {
                         // They would replace the sheet and lose what is written in it.
                         if !answering { bt_exec_action(mut app, win_id, action, mux, now_ns) }
                         return
@@ -5443,7 +5448,7 @@ priv fn bt_handle_overlay_event(
                         return
                     }
                     .Paste => {
-                        if answering || (app.wins[wi].model.overlay is BtOverlay.Palette { .. }) {
+                        if answering || (app.wins[wi].model.overlay is BtOverlay.Palette { .. }) || (app.wins[wi].model.overlay is BtOverlay.Everywhere) {
                             bt_exec_action(mut app, win_id, BtAction.Paste, mux, now_ns)
                             return
                         }
@@ -5548,7 +5553,14 @@ priv fn bt_handle_overlay_event(
             }
         } else if app.wins[wi].model.overlay is BtOverlay.Answer {
             aw_answer_key(mut app, win_id, ev)
+        } else if app.wins[wi].model.overlay is BtOverlay.Everywhere {
+            aw_any_key(mut app, win_id, ev, mux, now_ns)
         }
+        return
+    }
+    if app.wins[wi].model.overlay is BtOverlay.Everywhere {
+        let typed: str = if ev.kind == ui.engine.EV_TEXT { aw_typed(ev, app.platform) } else if ev.kind == ui.engine.EV_COMMIT { ime_text.clone() } else { "" }
+        if !typed.is_empty() { aw_any_type(mut app.wins[wi].model, typed) }
         return
     }
     let answering: bool = app.wins[wi].model.overlay is BtOverlay.Answer
@@ -5630,6 +5642,11 @@ priv fn bt_handle_host_event(
         return true
     }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
+    if aw_shift_twice(mut app.wins[wi].taps, ev, app.platform) {
+        bt_sync_tracker_mods(mut app.wins[wi].tracker, ev, app.platform)
+        aw_toggle_everywhere(mut app, win_id, now_ns)
+        return true
+    }
     if ev.kind == ui.EV_HIDDEN {
         app.wins[wi].pending_show = false
         app.wins[wi].visible = false
@@ -6604,6 +6621,7 @@ priv fn bt_run_headless_demo(
         .Learning => aw_headless_learning(mut app, win_id, parsed.task, now0),
         .Code => aw_headless_code(mut app, win_id, parsed.task, now0),
         .Search => aw_headless_search(mut app, win_id, parsed.task ?? "", now0),
+        .Everywhere => aw_headless_everywhere(mut app, win_id, parsed.task ?? "", now0),
         .Overview => aw_headless_overview(mut app, win_id, now0),
         .Changes => aw_headless_changes(mut app, win_id, parsed.cwd ?? "", now0),
         .Splits => {

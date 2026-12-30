@@ -101,6 +101,8 @@ priv struct AwCodeReq {
     find: str = "",
     /// Counts what the window asks for, so that an answer can be told from a later one to the same text.
     turn: u64 = 0u64,
+    /// A name to look for in the map of `root`. Such a request asks for nothing else.
+    names: str = "",
     hosts: Vec<u64>,
 }
 
@@ -113,6 +115,7 @@ priv struct AwCodeDone {
     links: Option<(u64, AwSource<AwCodeLinks>)>,
     book: Option<AwBook>,
     search: Option<AwSearch> = .None,
+    names: Option<AwNames> = .None,
     /// No more of this read follows.
     last: bool,
 }

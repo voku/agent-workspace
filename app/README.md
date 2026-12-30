@@ -35,6 +35,7 @@ A task from start to end:
     build/agent-workspace --demo --project ~/code/shop --headless-mode evidence --task SHOP-12 --screenshot evidence.png
     build/agent-workspace --demo --project ~/code/shop --headless-mode overview --screenshot overview.png
     build/agent-workspace --demo --dir ~/code/shop --headless-mode changes --screenshot changes.png
+    build/agent-workspace --demo --project ~/code/shop --headless-mode everywhere --task UserSer --screenshot everywhere.png
 
 The toolchain setup is in the [repository README](../README.md).
 
@@ -99,6 +100,28 @@ A quick filter shows how many cards or tasks it has and is left out when it has 
 none is offered, and none hides anything. While a filter is on, each lane and group shows how many of its cards or
 tasks match. In a window too narrow for all lanes, the lanes without a match give way to those with one.
 
+### Search everywhere
+
+Press **Shift twice**, as in PhpStorm, in any view and also while the terminal has the keyboard. Then type:
+
+- a class, method, property, constant or function: a part of its name, its capitals (`US` finds `UserService`), or a class
+  with its member (`UserService::find`);
+- a file, with `:12` after it for a line;
+- a task or card, by its title or id;
+- an action of the app, such as `show board`, or a theme.
+
+`Up` and `Down` choose a line, `Enter` or a click goes there, `Tab` and `Shift+Tab` keep only one kind, `Esc` closes. The last
+line searches the text in all files. While names are still looked up, `Enter` waits for them and then goes to the first line;
+a line you chose yourself opens at once. Before you type, the list has the files you opened last and the tasks that need you.
+
+Class and method names are what `agent-loop map symbols` prints, so they are PHP names of the project's map. In the Code view
+the search is for the checkout of the shown file, everywhere else for the project. The line at the
+bottom says when there is no map, when names may be missing, or when the installed Agent Loop does not know this command yet;
+everything else is found without it. The app only offers what is there: choosing a task shows it and changes nothing.
+
+Both presses have to be short and without another key between them, so capital letters do not open it. `Ctrl+Shift+P` with
+"Search Everywhere" opens it too, and a shortcut of your own can be set with `search_everywhere` in `[keys]`.
+
 ### Several boards
 
 When the project's `kanban.config.json` names several boards, agent-kanban lists them (from 0.6.2) and the Board has one
@@ -150,6 +173,7 @@ or `F1` lists them in the view. They count only while the Code view is shown:
 | `Alt+1` | Go to the tree; pressed again there, hide it. Arrows move and unfold, `Enter` opens, typing looks for a file |
 | `Alt+7`, `Ctrl+F12` | Go to the declarations; arrows show each one |
 | `Alt+F1` | Show the current file in the tree |
+| `Shift`, `Shift` | Search everywhere, see above |
 | `Ctrl+N`, `Ctrl+Shift+S` | Go to file |
 | `Ctrl+E` | The files opened before |
 | `Ctrl+G` | Go to line |
@@ -217,6 +241,7 @@ The Code view reads the file itself, and adds:
     git ls-files -z --cached --others --exclude-standard
     git grep --untracked -I -i -F -n -z -e <text>                 # only for a search in all files
     agent-loop map file-links <file> --format=json                # only for a PHP file, when its text changed
+    agent-loop map symbols <name> --limit=60 --format=json        # only while a name is typed in Search everywhere
 
 The links need agent-map 0.26.26 or newer; with an older one the view says so and shows the file without them.
 
@@ -351,9 +376,9 @@ already running finishes.
 |---|---|
 | `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
-| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `code`, `overview` or `changes`. The last eight read the project or its checkout once before drawing. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `code`, `search`, `everywhere`, `overview` or `changes`. The last ten read the project or its checkout once before drawing. |
 | `--board <id>` | The board to show first in a project with several. Default: the one shown last when sessions persist, else the project's default board. |
-| `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. For `code` it is a file, such as `src/Foo.php:12`. |
+| `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. For `code` it is a file, such as `src/Foo.php:12`, for `search` and `everywhere` the text. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
 | `--demo` | A static terminal showcase instead of a shell. |
 | `--dir <path>` | Start the shell in this directory. Without `--project`, the views also look for a project at or above this directory. |
@@ -381,6 +406,7 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+R` | Refresh Agent Loop Data | `refresh_agent_loop` |
 | `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
+| `Shift`, `Shift` | Search everywhere | `search_everywhere` |
 | `/`, `Ctrl+Shift+F` (in Board, Workflow, Learning or Code) | Search; in Code, `Enter` and `Shift+Enter` go to the next and previous match | `start_search` |
 | `Alt+Left`, `Alt+Right` (in Code) | Back and forward | |
 | `Up`, `Down`, `PageUp`, `PageDown`, `Home`, `End` (in Code) | Scroll | |
@@ -538,6 +564,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `code_view.blood` | Drawing of the Code view, and the links in the other views |
 | `code_tree.blood` | The left column of the view, its lists, and moving in the view with the keyboard |
 | `code_search.blood` | The search in all files: asking Git, its list, drawing |
+| `everywhere.blood` | Search everywhere: the two presses of Shift, asking for names, the list, going there |
 | `code_app.blood` | The view's reads in the background, going to a place, its keys |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
 | `changes_view.blood` | Drawing of the Changes panel |

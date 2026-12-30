@@ -102,7 +102,7 @@ test "aw app: --project, --snapshot-json and the board and workflow headless mod
 
     let help: str = dm_help_text()
     assert help.contains("--project <path>") && help.contains("--snapshot-json <path>")
-    assert help.contains("board, archive, workflow, evidence, learning, code, search, overview, or changes")
+    assert help.contains("board, archive, workflow, evidence, learning, code, search, everywhere, overview,")
     assert help.contains("Without --project") && help.contains("above --dir")
 }
 

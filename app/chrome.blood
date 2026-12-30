@@ -166,6 +166,8 @@ priv enum BtOverlay {
     Confirm { kind: BtConfirmKind, running_count: u64, title: str },
     /// The answer sheet; what is written so far is in `BtWinModel.loop_answer`.
     Answer,
+    /// Search everywhere (`everywhere.blood`); its text and list are in `BtWinModel.any`.
+    Everywhere,
 }
 
 @derive(Copy, Eq, Show)
@@ -202,6 +204,9 @@ priv enum BtMsg {
     RevealConfig,
     ReloadConfig,
     PalettePick(u64),
+    /// Go to this line of the search everywhere, or show this one of its tabs.
+    AnyPick(AwHitAt),
+    AnyTab(AwAnyTab),
     ConfirmAccept,
     ConfirmCancel,
     SetView(AwView),
@@ -347,6 +352,8 @@ priv struct BtWinModel {
     overlay: BtOverlay,
     palette_entries: Vec<BtPaletteEntry>,
     palette_filtered: Vec<u64>,
+    /// The search everywhere, while it is open.
+    priv any: AwAny = AwAny {},
     config_error: str,
     config_warn_count: u64,
     config_path: str,
@@ -487,10 +494,11 @@ priv fn bt_win_titlebar_hit_rects(m: BtWinModel, scene: ui.Scene<BtMsg>) -> (f32
             }
             (bar_h, move rects)
         }
-        .Palette { .. } | .Settings { .. } | .Confirm { .. } | .Answer => {
+        .Palette { .. } | .Settings { .. } | .Confirm { .. } | .Answer | .Everywhere => {
             let drag_h = BT_WIN_CAPTION_H_PT
             let ov_key: str = match m.overlay {
                 .Palette { .. } => "bt_pal_overlay",
+                .Everywhere => "aw_any_overlay",
                 .Settings { .. } => "bt_set_overlay",
                 .Confirm { .. } | .Answer => "bt_cfm_overlay",
                 .None => "",
@@ -1034,13 +1042,14 @@ priv fn ch_symbol(
         v.icon_styled("ic", symbol, ui.Size { w: box_pt, h: box_pt }, ui.IconSpec {
             kind: .Symbol, weight: 1u8, pt_size, tint: .StyleInk, overlay,
         }, v.style(ui.Style { color: .Some(ink), hover_color: hover, inherit_hover: true }))
+    } else if symbol == "magnifyingglass" {
+        ch_magnifier(mut v, box_pt, pt_size, ink)
     } else {
         // Keep icon-only actions legible on hosts without a symbols atlas.
         let glyph: str = match symbol {
             "plus" | "plus.square.on.square" | "plus.rectangle.on.rectangle" => "+",
             "gearshape" => "⚙",
             "xmark" | "xmark.square" | "xmark.rectangle" => "×",
-            "magnifyingglass" => "⌕",
             "arrow.clockwise" => "↻",
             "checkmark.circle.fill" | "checkmark" => "✓",
             "exclamationmark.triangle.fill" => "!",
@@ -1049,7 +1058,7 @@ priv fn ch_symbol(
             "command" | "keyboard" => "⌘",
             "textformat" | "textformat.size" | "textformat.size.larger" | "textformat.size.smaller" => "A",
             "terminal" => ">",
-            "doc.on.clipboard" => "▤",
+            "doc.on.clipboard" | "doc" | "doc.text" => "▤",
             "power" => "⏻",
             "circle.lefthalf.filled" => "◐",
             "slider.horizontal.3" => "≡",
@@ -1081,6 +1090,21 @@ priv fn ch_symbol(
         }))
     }
     v.decorative()
+}
+
+/// A magnifying glass from shapes: few fonts have a character for it.
+priv fn ch_magnifier(mut v: ui.View<BtMsg>, box_pt: f32, pt_size: f32, ink: ui.Color) {
+    v.row("ic", ui.Box { w: .Fixed { pt: box_pt }, h: .Fixed { pt: box_pt } }) { mut v =>
+        let size: f32 = pt_size * 0.86
+        let from: f32 = (box_pt - size) / 2.0
+        let lens: f32 = size * 0.72
+        let line: f32 = std.f32.max(1.4, size * 0.12)
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(from, from, lens, lens), fill: ui.Color.clear(), radius: lens / 2.0, border_w: line, border_color: ink })
+        for i in 0..5u64 {
+            let at: f32 = from + lens * 0.86 + (size - lens * 0.86 - line) * i.to_f32() / 4.0
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at, at, line, line), fill: ink, radius: line / 2.0 })
+        }
+    }
 }
 
 /// Full-window dimmer behind a sheet. It takes every click that misses the sheet.
@@ -2027,6 +2051,7 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .ShowEvidence => "doc.text",
         .ShowLearning => "lightbulb",
         .ShowCode => "chevron.left.forwardslash.chevron.right",
+        .SearchEverywhere => "magnifyingglass",
         .RefreshLoopData => "arrow.clockwise",
         .ToggleOverview => "sidebar.left",
         .ToggleChanges => "sidebar.right",
@@ -3766,6 +3791,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             .Palette { query, selected } => bt_draw_palette(m, pal, query, selected, mut v),
             .Settings { tab, .. } => bt_draw_settings(m, pal, tab, mut v),
             .Answer => aw_draw_answer(m, pal, mut v),
+            .Everywhere => aw_draw_everywhere(m, pal, mut v),
             .Confirm { kind, running_count, title } => {
                 bt_draw_confirm(m, pal, kind, running_count, title, mut v)
             }

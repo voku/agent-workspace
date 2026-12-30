@@ -638,6 +638,10 @@ ac27_code() {
   (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_CODE="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner code") 2>&1 \
     | tee "$OUT/logs/blood-owner-code.txt"
   grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-code.txt" || return 1
+  shot "$dir" "$WORK/real.toml" everywhere "$OUT/screenshots/ac27-everywhere.png" Calle && is_png "$OUT/screenshots/ac27-everywhere.png" || return 1
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_CODE="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner names") 2>&1 \
+    | tee "$OUT/logs/blood-owner-names.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-names.txt" || return 1
   [ "$before" = "$(cd "$dir" && find . -type f -print0 | sort -z | xargs -0 sha256sum)" ] || { echo "reading changed the project"; return 1; }
 }
 

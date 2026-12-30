@@ -105,6 +105,7 @@ priv fn aw_set_snapshot(mut m: BtWinModel, move snap: Option<AwSnapshot>) {
     aw_filter_apply(mut m)
     // A field that is no longer drawn takes no keys. What was typed stays for when the source is back.
     if !aw_has_filter(m, m.view) { m.loop_filter.typing = false }
+    aw_any_refresh(mut m)
     m.dirty = true
 }
 

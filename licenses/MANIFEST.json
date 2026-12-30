@@ -427,17 +427,17 @@
     },
     {
       "path": "composer/voku/agent-kanban/LICENSE",
-      "source": "https://api.github.com/repos/voku/agent-kanban/zipball/5535db57e3211bc407c38974f2a24b6ee3d21754#voku-agent-kanban-5535db5/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-kanban/zipball/43f6420eed721a8bee1eaedd32abdee1db02edcd#voku-agent-kanban-43f6420/LICENSE",
       "sha256": "0976c110d52ce586d4f90feaf24eb9a24f1cfdb70ecf5e377771553a63e1e959"
     },
     {
       "path": "composer/voku/agent-learning/LICENSE",
-      "source": "https://api.github.com/repos/voku/agent-learning/zipball/258a427e0bff0e6ff957937edc9188a63cd42ece#voku-agent-learning-258a427/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-learning/zipball/dff7b17414a8b50fee0bc60085f5d85eac55ddfb#voku-agent-learning-dff7b17/LICENSE",
       "sha256": "0976c110d52ce586d4f90feaf24eb9a24f1cfdb70ecf5e377771553a63e1e959"
     },
     {
       "path": "composer/voku/agent-loop/LICENSE",
-      "source": "https://api.github.com/repos/voku/agent-loop/zipball/f39e104bd883283deb0d335d6af41f88f4665217#voku-agent-loop-f39e104/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-loop/zipball/94acbc2faff8338f3cfacdb7ca87cc85cca099ba#voku-agent-loop-94acbc2/LICENSE",
       "sha256": "0976c110d52ce586d4f90feaf24eb9a24f1cfdb70ecf5e377771553a63e1e959"
     },
     {
@@ -447,12 +447,12 @@
     },
     {
       "path": "composer/voku/agent-recall-compiler/LICENSE",
-      "source": "https://api.github.com/repos/voku/agent-recall-compiler/zipball/8b598e1b50989175999eab382238afe8026fa5d6#voku-agent-recall-compiler-8b598e1/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-recall-compiler/zipball/7268720b176975d4d6f3007d64cdb93af17a34b3#voku-agent-recall-compiler-7268720/LICENSE",
       "sha256": "0976c110d52ce586d4f90feaf24eb9a24f1cfdb70ecf5e377771553a63e1e959"
     },
     {
       "path": "composer/voku/agent-session/LICENSE",
-      "source": "https://api.github.com/repos/voku/agent-session/zipball/30ddbd77b59c63e74969cf596d8bbd5523fd87e8#voku-agent-session-30ddbd7/LICENSE",
+      "source": "https://api.github.com/repos/voku/agent-session/zipball/352e95ac3e1ce68285094c335c72b994a79e9f3e#voku-agent-session-352e95a/LICENSE",
       "sha256": "0976c110d52ce586d4f90feaf24eb9a24f1cfdb70ecf5e377771553a63e1e959"
     },
     {

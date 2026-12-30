@@ -113,7 +113,7 @@ StaticPHP 3.0.2.
 - PHP 8.4.29 is under the [PHP License, version 3.01](https://www.php.net/license/3_01.txt).
 - StaticPHP itself ([crazywhalecc/static-php-cli](https://github.com/crazywhalecc/static-php-cli))
   is under the MIT License.
-- The locked owner CLI is `voku/agent-loop` 0.24.14 (MIT) and the packages in
+- The locked owner CLI is `voku/agent-loop` 0.25.0 (MIT) and the packages in
   `runtime/composer.lock`. The chosen licence of every locked package is recorded in
   `runtime/lock-licences.json`. Most of those packages are MIT; `nikic/php-parser` is BSD-3-Clause;
   `voku/simple-php-code-parser` is Apache-2.0.

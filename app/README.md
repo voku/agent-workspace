@@ -182,7 +182,7 @@ The Code view reads the file itself, and adds:
     git ls-files -z --cached --others --exclude-standard
     agent-loop map file-links <file> --format=json                # only for a PHP file, when its text changed
 
-The links need the release of agent-map that has `map file-links`; with an older one the view says so and shows the file without them.
+The links need agent-map 0.26.26 or newer; with an older one the view says so and shows the file without them.
 
 The Changes panel needs no project. It runs `git rev-parse`, `symbolic-ref`, `merge-base`, `config`, `diff`,
 `ls-files` and `check-attr` in the checkout. External diff programs, text conversion, filters, hooks, the file

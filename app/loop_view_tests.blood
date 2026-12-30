@@ -338,6 +338,24 @@ test "aw view: each kind of failed source shows its kind, its exit and the owner
     assert failed.contains("board summary · Timed out · no exit observed")
 }
 
+test "aw view: a dividing line takes a whole point, so the text below it starts on a whole pixel" {
+    let m = awv_demo_model()
+    let scene = ui.Scene.open<BtMsg>(64u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}) { m, mut v =>
+        v.col("root", ui.Box { w: .Fill }) { mut v =>
+            aw_rule(mut v, "rule", awv_pal(m))
+            v.text("below", "gypqj_", ui.StyleId.none())
+        }
+    }
+    let .Some(line) = scene.rect_of(ui.key("root").child("rule").child("line")) else { assert false; return }
+    let .Some(below) = scene.rect_of(ui.key("root").child("below")) else { assert false; return }
+    // The line lies in the second half of its pixel, where it is drawn at normal density.
+    assert line.y == 0.5 && line.h == 0.5 && below.y == 1.0
+}
+
 test "aw view: the detail panel of a human decision shows the brief and the choices, and no command" {
     let m = awv_demo_model()
     m.loop_selected = .Some("DEMO-2")

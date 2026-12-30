@@ -407,6 +407,13 @@ priv fn aw_kv_some(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, label: str, 
     if !value.is_empty() { aw_kv(mut v, pal, key, label, value) }
 }
 
+/// A dividing line in a whole point of height. The line itself is half a point high, and at normal density Blood cuts the
+/// lower edge of a text that starts on half a pixel (anomalyco/blood#12244, fixed after v0.0.28) and draws a line of half
+/// a point only when it lies in the second half of its pixel (anomalyco/blood#6909).
+priv fn aw_rule(mut v: ui.View<BtMsg>, key: str, pal: ChPalette) {
+    v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, justify: .End }) { mut v => ch_hairline_h(mut v, "line", pal, 0.9) }
+}
+
 priv fn aw_section(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, title: str, owner: str) {
     v.row(key, ui.Box { w: .Fill, gap: 6.0, align: .Center, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.text("t", title, ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_SEMIBOLD))
@@ -414,7 +421,7 @@ priv fn aw_section(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, title: str, 
             v.text("o", owner, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
         }
     }
-    ch_hairline_h(mut v, "${key}_line", pal, 0.9)
+    aw_rule(mut v, "${key}_line", pal)
 }
 
 /// The title of the card with this id, or empty when the board lists none.
@@ -743,7 +750,7 @@ priv fn aw_owner_time(snap: AwSnapshot, view: AwView) -> str {
 /// Status strip: where the data comes from, the owner's own timestamp, and how old this app's copy is.
 priv fn aw_draw_footer(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>, view: AwView) {
     let quiet = ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)
-    ch_hairline_h(mut v, "footer_line", pal, 0.9)
+    aw_rule(mut v, "footer_line", pal)
     v.row("footer", ui.Box {
         w: .Fill, h: .Fixed { pt: AW_FOOTER_H }, gap: 14.0, align: .Center, pad: ui.Insets.xy(AW_PAD + 2.0, 0.0),
     }) { mut v =>
@@ -1379,8 +1386,11 @@ priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str,
     let task_at: Option<AwTaskRef> = aw_selected_task(m, snap)
     let st = v.style(ui.Style { bg: .Some(ch_panel(pal)), clip_children: true })
     v.row("detail", ui.Box { w: .Fixed { pt: detail_w }, h: .Fill, style: st }) { mut v =>
-        v.rect("edge", ui.Box { w: .Fixed { pt: HAIRLINE_PT }, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_line(pal, 0.9)) }) })
-        v.decorative()
+        // In the second half of its pixel, as in `aw_rule`.
+        v.row("edge", ui.Box { w: .Fixed { pt: 1.0 }, h: .Fill, justify: .End }) { mut v =>
+            v.rect("line", ui.Box { w: .Fixed { pt: HAIRLINE_PT }, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_line(pal, 0.9)) }) })
+            v.decorative()
+        }
         v.col("panel", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.row("head", ui.Box {
                 w: .Fill, h: .Fixed { pt: 44.0 }, gap: 8.0, align: .Center,
@@ -1392,7 +1402,7 @@ priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str,
                 if task_at is .Some(_) { draw_small_button(mut v, pal, "Evidence", "Open the evidence of this task", .SetView(.Evidence)) }
                 draw_small_button(mut v, pal, "Close", "Close details", .AwCloseDetail)
             }
-            ch_hairline_h(mut v, "head_line", pal, 0.9)
+            aw_rule(mut v, "head_line", pal)
             v.scroll("body", ui.Box {
                 w: .Fill, h: .Fill, gap: 9.0,
                 pad: ui.Insets { left: AW_DETAIL_PAD, top: 12.0, right: AW_DETAIL_PAD, bottom: 16.0 },

@@ -221,10 +221,10 @@ test "aw card: moves come from the board's own list, and a move is bound to the 
 
     let cards: AwCardList = match snap.cards.result { .Ok(list) => list.clone(), .Err(f) => fail f.clone() }
     let card: AwCard = cards.cards[awtt_some(aw_card_index(cards, "DEMO-2"), "the card")?].clone()
-    let form = aw_move_form(card, "DOING", "Ann")
+    let form = aw_move_form(card, "DOING", "Ann", "")
     assert awtt_some(aw_form_args(form), "a command")? == ["board", "card", "move", "DEMO-2", "--to=DOING", "--actor=Ann", "--expected-revision=${card.revision}"]
     card.revision = ""
-    assert aw_form_args(aw_move_form(card, "DOING", "Ann")) is .None
+    assert aw_form_args(aw_move_form(card, "DOING", "Ann", "")) is .None
 
     let m = awv_model(1200.0, 900.0)
     aw_set_snapshot(mut m, .Some(snap))
@@ -235,7 +235,7 @@ test "aw card: moves come from the board's own list, and a move is bound to the 
 }
 
 test "aw card: a new card needs a title, and what is typed stays a value" {
-    let form = aw_new_card_form()
+    let form = aw_new_card_form("", "")
     assert !aw_answer_missing(form).is_empty()
     aw_answer_type(mut form, "--lane=DONE")
     assert aw_answer_missing(form).is_empty()
@@ -263,7 +263,7 @@ test "aw card: an edit sends only what changed, and names an emptied field" {
     card.summary = "S"
     card.next_action = "Go"
     card.priority = .Some(3i64)
-    let form = aw_edit_form(card)
+    let form = aw_edit_form(card, "")
     assert aw_answer_missing(form) == "Nothing is changed yet."
     form.fields[1].caret = 3u64
     aw_answer_edit_key(mut form, ui.engine.HOST_KEY_ENTER, false, false)
@@ -282,14 +282,14 @@ test "aw card: an edit sends only what changed, and names an emptied field" {
     form.fields[0].value = "--lane=DONE"
     assert aw_answer_missing(form).is_empty() && awtt_some(aw_form_args(form), "a command")?[4] == "--title=--lane=DONE"
     card.revision = ""
-    assert aw_form_args(aw_edit_form(card)) is .None
+    assert aw_form_args(aw_edit_form(card, "")) is .None
 }
 
 /// What the second field holds before its caret.
 priv fn awtt_before(form: AwAnswerForm) -> str { form.fields[1].value[0u64..form.fields[1].caret].clone() }
 
 test "aw sheet: the caret moves by character, word and line, and never splits a character" {
-    let form = aw_new_card_form()
+    let form = aw_new_card_form("", "")
     form.at = 1u64
     aw_answer_type(mut form, "añ👩‍💻b two\nx\nlast one")
     aw_answer_edit_key(mut form, ui.engine.HOST_KEY_LEFT, true, false)
@@ -332,7 +332,7 @@ test "aw sheet: a long text keeps the line with the caret in sight" {
     assert aw_field_window(40u64, 0u64, 12u64) == (0u64, 12u64)
     assert aw_field_window(40u64, 20u64, 12u64) == (14u64, 26u64)
     assert aw_field_window(40u64, 39u64, 12u64) == (28u64, 40u64)
-    let form = aw_edit_form(awtt_card_of("DEMO-2")?)
+    let form = aw_edit_form(awtt_card_of("DEMO-2")?, "")
     form.at = 1u64
     form.fields[1].value = "line 0"
     for i in 1..40 { form.fields[1].value.push("\nline ${i}.") }
@@ -493,7 +493,7 @@ priv fn awtt_send_card(root: str, exe: str, form: AwAnswerForm) -> AwAnswerDone 
 }
 
 priv fn awtt_card(root: str, exe: str, title: str) -> AwCard needs { std.sys.Process } fails { AwFailure } {
-    let list: AwCardList = match aw_fetch_cards(root, exe, 60_000u64).result { .Ok(l) => l.clone(), .Err(f) => fail f.clone() }
+    let list: AwCardList = match aw_fetch_cards(root, exe, "", 60_000u64).result { .Ok(l) => l.clone(), .Err(f) => fail f.clone() }
     for i in 0..list.cards.len() { if list.cards[i].title == title { return list.cards[i].clone() } }
     awtt_some<AwCard>(.None, "the card ${title}")?
 }
@@ -506,7 +506,7 @@ test "aw owner cards: a card is created and moved, and a move of a changed card 
         let root: str = std.sys.Env.var_non_empty("AW_OWNER_PROJECT") ?? ""
         if exe.is_empty() || root.is_empty() { return () }
         let title: str = "--lane=DONE is only a title"
-        let form = aw_new_card_form()
+        let form = aw_new_card_form("", "")
         aw_answer_type(mut form, title)
         aw_answer_next(mut form)
         aw_answer_type(mut form, "Greet people.")
@@ -517,10 +517,10 @@ test "aw owner cards: a card is created and moved, and a move of a changed card 
 
         let old = card.clone()
         old.revision = "0000000000000000000000000000000000000000000000000000000000000000"
-        let refused = awtt_send_card(root, exe, aw_move_form(old, "READY", "Acceptance Person"))?
+        let refused = awtt_send_card(root, exe, aw_move_form(old, "READY", "Acceptance Person", ""))?
         std.test.assert_msg(!refused.accepted, refused.message)
         assert awtt_card(root, exe, title)?.lane == "BACKLOG"
-        let done = awtt_send_card(root, exe, aw_move_form(card, "READY", "Acceptance Person"))?
+        let done = awtt_send_card(root, exe, aw_move_form(card, "READY", "Acceptance Person", ""))?
         std.test.assert_msg(done.accepted, done.message)
         assert awtt_card(root, exe, title)?.lane == "READY"
     }
@@ -542,7 +542,7 @@ test "aw owner work: a card is edited, and a task is paused, continued and aband
         let root: str = std.sys.Env.var_non_empty("AW_OWNER_PROJECT") ?? ""
         if exe.is_empty() || root.is_empty() { return () }
         let card = awtt_card(root, exe, "In verification")?
-        let edit = aw_edit_form(card)
+        let edit = aw_edit_form(card, "")
         aw_answer_type(mut edit, ", still")
         edit.at = 1u64
         aw_answer_type(mut edit, "\n\n- one\n- two")
@@ -553,7 +553,7 @@ test "aw owner work: a card is edited, and a task is paused, continued and aband
         std.test.assert_msg(!awtt_send_card(root, exe, edit)?.accepted, "an edit of an outdated revision was taken")
         let now = awtt_card(root, exe, "In verification, still")?
         assert now.task_brief == "${card.task_brief}\n\n- one\n- two" && now.priority == .Some(7i64) && now.lane == card.lane
-        let less = aw_edit_form(now)
+        let less = aw_edit_form(now, "")
         less.fields[5].value = ""
         std.test.assert_msg(awtt_send_card(root, exe, less)?.accepted, "the priority could not be emptied")
         assert awtt_card(root, exe, "In verification, still")?.priority is .None

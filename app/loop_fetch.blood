@@ -9,9 +9,9 @@ priv const AW_NO_LIMIT_NS: u64 = 86_400_000_000_000u64
 priv const AW_PROJECT_MARKER: str = ".agent-loop"
 priv const AW_DEFAULT_BIN: str = "agent-loop"
 
-priv fn aw_summary_args() -> Vec<str> { ["board", "summary", "--format=json"] }
+priv fn aw_summary_args(board: str = "") -> Vec<str> { aw_board_args(["board", "summary", "--format=json"], board) }
 
-priv fn aw_cards_args() -> Vec<str> { ["board", "render", "--format=json"] }
+priv fn aw_cards_args(board: str = "") -> Vec<str> { aw_board_args(["board", "render", "--format=json"], board) }
 
 priv fn aw_workflow_args() -> Vec<str> { ["workflow", "status", "--all", "--format=json"] }
 
@@ -203,15 +203,15 @@ priv fn aw_run_read(
     }
 }
 
-priv fn aw_fetch_summary(project_root: str, executable: str, timeout_ms: u64) -> AwSource<AwBoardSummary> needs { std.sys.Process } {
-    match aw_run_read(executable, project_root, aw_summary_args(), timeout_ms) {
+priv fn aw_fetch_summary(project_root: str, executable: str, board: str, timeout_ms: u64) -> AwSource<AwBoardSummary> needs { std.sys.Process } {
+    match aw_run_read(executable, project_root, aw_summary_args(board), timeout_ms) {
         .Ok(obs) => aw_summary_source(obs),
         .Err(f) => aw_failed_source<AwBoardSummary>(f),
     }
 }
 
-priv fn aw_fetch_cards(project_root: str, executable: str, timeout_ms: u64) -> AwSource<AwCardList> needs { std.sys.Process } {
-    match aw_run_read(executable, project_root, aw_cards_args(), timeout_ms) {
+priv fn aw_fetch_cards(project_root: str, executable: str, board: str, timeout_ms: u64) -> AwSource<AwCardList> needs { std.sys.Process } {
+    match aw_run_read(executable, project_root, aw_cards_args(board), timeout_ms) {
         .Ok(obs) => aw_cards_source(obs),
         .Err(f) => aw_failed_source<AwCardList>(f),
     }
@@ -231,9 +231,10 @@ priv fn aw_fetch_snapshot(
     executable: str,
     vendored_unused: Option<str>,
     timeout_ms: u64,
+    board: str = "",
 ) -> AwSnapshot needs { std.sys.Process, std.sys.Clock } {
-    let summary: AwSource<AwBoardSummary> = aw_fetch_summary(project_root, executable, timeout_ms)
-    let cards: AwSource<AwCardList> = aw_fetch_cards(project_root, executable, timeout_ms)
+    let summary: AwSource<AwBoardSummary> = aw_fetch_summary(project_root, executable, board, timeout_ms)
+    let cards: AwSource<AwCardList> = aw_fetch_cards(project_root, executable, board, timeout_ms)
     let workflow: AwSource<AwWorkflow> = aw_fetch_workflow(project_root, executable, timeout_ms)
     AwSnapshot {
         project_root: project_root.clone(),
@@ -244,6 +245,7 @@ priv fn aw_fetch_snapshot(
         workflow,
         vendored_unused: vendored_unused.clone(),
         git_user: aw_git_user(project_root, timeout_ms),
+        board: board.clone(),
     }
 }
 

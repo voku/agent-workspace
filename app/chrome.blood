@@ -213,6 +213,9 @@ priv enum BtMsg {
     AwFilterShow(AwShow),
     AwFilterClear,
     AwRefresh,
+    /// Show this one of the configured boards.
+    AwShowBoard(AwItemKey),
+    AwShowDefaultBoard,
     /// Trust this project and use its `vendor/bin/agent-loop` from now on.
     AwTrustVendored,
     /// Open the sheet for one answer to the pending decision of the task in the Evidence view.
@@ -311,6 +314,10 @@ priv struct BtWinModel {
     priv loop_card_keys: Vec<AwItemKey> = [],
     /// `AwItemKey` of each task of `loop_snap`, by group, then task index.
     priv loop_task_keys: Vec<Vec<AwItemKey>> = [],
+    /// `AwItemKey` of each board to choose from.
+    priv loop_board_keys: Vec<AwItemKey> = [],
+    /// The board that was asked for last. It differs from `loop_snap.board` until that board was read.
+    priv loop_board: str = "",
     /// Id of the card or task in the detail panel. Kept as an id so that it survives a refresh.
     priv loop_selected: Option<str> = .None,
     /// Search and quick filter of the Board and Workflow views; change it with the functions of `loop_filter.blood`.

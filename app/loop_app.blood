@@ -24,6 +24,8 @@ priv enum AwWorker {
 priv struct AwAppState {
     /// Project root, or `.None` when there is no Agent Loop project here.
     priv project: Option<str> = .None,
+    /// The board that is shown, as `--board` names it. Empty: the owner's default one.
+    priv board: str = "",
     /// Last snapshot, kept so that a window opened later starts with it.
     priv snap: Option<AwSnapshot> = .None,
     priv worker: AwWorker = .NotStarted,
@@ -50,6 +52,7 @@ priv struct AwFetchReq {
     executable: str,
     /// A vendored executable that exists but is not trusted, so `executable` is the installed bundle or PATH's instead.
     vendored_unused: Option<str>,
+    board: str,
     /// Tasks shown in an Evidence view. They are read first, because someone is looking at them.
     tasks: Vec<str>,
     /// Windows to wake when the snapshot is ready.
@@ -198,11 +201,11 @@ priv fn aw_worker_main(
                     std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].tasks.push(move task) })
                     aw_wake_hosts(r.hosts)
                 }
-                let summary: AwSource<AwBoardSummary> = aw_fetch_summary(r.project_root, r.executable, timeout_ms)
+                let summary: AwSource<AwBoardSummary> = aw_fetch_summary(r.project_root, r.executable, r.board, timeout_ms)
                 let cards: AwSource<AwCardList> = if aw_worker_stopping(shared) {
                     aw_not_run<AwCardList>()
                 } else {
-                    aw_fetch_cards(r.project_root, r.executable, timeout_ms)
+                    aw_fetch_cards(r.project_root, r.executable, r.board, timeout_ms)
                 }
                 let workflow: AwSource<AwWorkflow> = if aw_worker_stopping(shared) {
                     aw_not_run<AwWorkflow>()
@@ -219,6 +222,7 @@ priv fn aw_worker_main(
                     workflow,
                     vendored_unused: r.vendored_unused.clone(),
                     git_user: aw_git_user(r.project_root, timeout_ms),
+                    board: r.board.clone(),
                 }
                 std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
                     stb[0u64].results.push(move snap)
@@ -260,10 +264,11 @@ priv fn aw_init_window_model(app: BtApp, mut m: BtWinModel) {
     let snap: Option<AwSnapshot> = match app.aw.snap {
         .Some(s) => .Some(s.clone()),
         .None => match app.aw.project {
-            .Some(root) => .Some(aw_snapshot_not_run(root, "")),
+            .Some(root) => .Some(aw_snapshot_not_run(root, "", app.aw.board)),
             .None => .None,
         },
     }
+    m.loop_board = app.aw.board.clone()
     aw_set_snapshot(mut m, move snap)
     m.loop_refreshing = app.aw.in_flight
     m.loop_refresh_off = app.aw.worker is AwWorker.Unavailable
@@ -501,6 +506,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
                 project_root: root.clone(),
                 executable: aw_resolve_executable(app.cfg.agent_loop_bin, root, trusted),
                 vendored_unused: aw_unused_vendored(app.cfg.agent_loop_bin, root, trusted),
+                board: app.aw.board.clone(),
                 tasks: aw_shown_tasks(app),
                 hosts: aw_host_handles(app),
             }
@@ -704,7 +710,7 @@ priv fn aw_open_move(mut app: BtApp, win_id: u64, ix: u64) needs { ui.WindowHost
     let .Some(card) = aw_shown_card(app.wins[wi].model) else { return }
     let lanes: Vec<str> = aw_card_targets(snap, card.lane)
     if ix >= lanes.len() { return }
-    let form = aw_move_form(card, lanes[ix], if app.aw.actor.is_empty() { snap.git_user } else { app.aw.actor })
+    let form = aw_move_form(card, lanes[ix], if app.aw.actor.is_empty() { snap.git_user } else { app.aw.actor }, aw_board_of(snap))
     aw_show_sheet(mut app.wins[wi], form)
 }
 
@@ -913,11 +919,21 @@ priv fn aw_handle_view_msg(
             return
         },
         .AwCardNew => {
-            aw_show_sheet(mut app.wins[wi], aw_new_card_form())
+            if app.wins[wi].model.loop_snap is .Some(snap) { aw_show_sheet(mut app.wins[wi], aw_new_card_form(aw_board_of(snap), aw_shown_board_name(snap))) }
             return
         },
         .AwCardEdit => {
-            if aw_shown_card(app.wins[wi].model) is .Some(card) { aw_show_sheet(mut app.wins[wi], aw_edit_form(card)) }
+            if (aw_shown_card(app.wins[wi].model) is .Some(card)) && (app.wins[wi].model.loop_snap is .Some(snap)) {
+                aw_show_sheet(mut app.wins[wi], aw_edit_form(card, aw_board_of(snap)))
+            }
+            return
+        },
+        .AwShowBoard(k) => {
+            if aw_board_id_for(app.wins[wi].model, k) is .Some(board) { aw_show_board(mut app, win_id, board, now_ns) }
+            return
+        },
+        .AwShowDefaultBoard => {
+            aw_show_board(mut app, win_id, "", now_ns)
             return
         },
         .AwStartAgent => {
@@ -1067,7 +1083,7 @@ priv fn aw_headless_show(
         let trusted: bool = awtr_is_trusted(app.aw.trusted_roots.view_of(), root)
         let exe: str = aw_resolve_executable(app.cfg.agent_loop_bin, root, trusted)
         let unused: Option<str> = aw_unused_vendored(app.cfg.agent_loop_bin, root, trusted)
-        let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS)
+        let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS, app.aw.board)
         let at: u64 = snap.fetched_at_ns
         aw_apply_snapshot(mut app, move snap, at)
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].model.loop_selected = task.clone() }
@@ -1136,7 +1152,7 @@ priv fn aw_run_snapshot_json(parsed: DmArgs, out_path: str) -> u8
     let trusted: bool = awtr_is_trusted(awtr_load(trust_path).view_of(), root)
     let exe: str = aw_resolve_executable(config_bin, root, trusted)
     let unused: Option<str> = aw_unused_vendored(config_bin, root, trusted)
-    let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS)
+    let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS, parsed.board ?? "")
     let json: str = aw_snapshot_json(snap)
     if out_path == "-" {
         return if dm_write_stdout(json) { 0u8 } else { 1u8 }

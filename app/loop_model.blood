@@ -42,6 +42,8 @@ priv struct AwBoardSummary {
     done_count: Option<u64>,
     /// The moves the board allows, per lane. Empty when the owner did not report them.
     moves: Vec<AwLaneMoves>,
+    /// Every configured board, in the order of the configuration. Empty when the owner did not report them.
+    boards: Vec<AwBoardEntry>,
 }
 
 priv struct AwLaneMoves { lane: str, to: Vec<str> }
@@ -164,6 +166,8 @@ priv struct AwSnapshot {
     vendored_unused: Option<str> = .None,
     /// git's `user.name`: what the sheet of a card command offers as the name.
     git_user: str = "",
+    /// The board the summary and the cards were asked for with `--board`. Empty: the owner chose its default one.
+    board: str = "",
 }
 
 /// A board column. `cards` are indexes into the card list. `in_summary` is false for a lane the summary did
@@ -192,7 +196,7 @@ priv fn aw_not_run<T>() -> AwSource<T> {
 }
 
 /// The snapshot before any fetch: all three sources are `NotRun`.
-priv fn aw_snapshot_not_run(project_root: str, executable: str) -> AwSnapshot {
+priv fn aw_snapshot_not_run(project_root: str, executable: str, board: str = "") -> AwSnapshot {
     AwSnapshot {
         project_root: project_root.clone(),
         executable: executable.clone(),
@@ -201,6 +205,7 @@ priv fn aw_snapshot_not_run(project_root: str, executable: str) -> AwSnapshot {
         cards: aw_not_run<AwCardList>(),
         workflow: aw_not_run<AwWorkflow>(),
         vendored_unused: .None,
+        board: board.clone(),
     }
 }
 
@@ -380,7 +385,7 @@ priv fn aw_board_columns(summary: Option<AwBoardSummary>, cards: Option<AwCardLi
 }
 
 /// How many workflow tasks have a card that the board did not list. `workflow status` covers every configured
-/// board and `board render` only the default one. 0 while either source failed: then nothing is known.
+/// board and `board render` only the shown one. 0 while either source failed: then nothing is known.
 priv fn aw_cards_elsewhere(snap: AwSnapshot) -> u64 {
     let .Some(list) = aw_cards_data(snap) else { return 0u64 }
     let .Some(wf) = aw_workflow_data(snap) else { return 0u64 }
@@ -460,6 +465,30 @@ priv fn awj_str(mut out: std.bytes.Bytes, s: str) {
 priv fn awj_key(mut out: std.bytes.Bytes, key: str) {
     std.json.push_str(mut out, key)
     out.push_str(":")
+}
+
+priv fn awj_boards(mut out: std.bytes.Bytes, boards: Vec<AwBoardEntry>) {
+    out.push_str("[")
+    for i in 0..boards.len() {
+        if i > 0u64 { out.push_str(",") }
+        out.push_str("{")
+        awj_key(mut out, "id")
+        awj_str(mut out, boards[i].id)
+        out.push_str(",")
+        awj_key(mut out, "title")
+        awj_opt_str(mut out, boards[i].title)
+        out.push_str(",")
+        awj_key(mut out, "project_prefix")
+        awj_str(mut out, boards[i].prefix)
+        out.push_str(",")
+        awj_key(mut out, "default")
+        awj_bool(mut out, boards[i].is_default)
+        out.push_str(",")
+        awj_key(mut out, "selected")
+        awj_bool(mut out, boards[i].selected)
+        out.push_str("}")
+    }
+    out.push_str("]")
 }
 
 priv fn awj_opt_str(mut out: std.bytes.Bytes, s: Option<str>) {
@@ -729,6 +758,7 @@ priv fn awj_task(mut out: std.bytes.Bytes, task: AwTask) {
 ///   "board": {
 ///     "generated_at": str | null,      // from board summary; null when that source failed
 ///     "project_prefix": str | null,
+///     "boards": [ { "id": str, "title": str | null, "project_prefix": str, "default": bool, "selected": bool } ],
 ///     "total_cards": int | null, "done_count": int | null,
 ///     "lanes": [                       // owner lane order, then lanes only cards name
 ///       { "lane": str, "in_summary": bool, "count": int | null,   // count = owner's laneCounts value
@@ -797,6 +827,9 @@ priv fn aw_snapshot_json(snap: AwSnapshot) -> str {
             awj_key(mut out, "project_prefix")
             awj_str(mut out, s.project_prefix)
             out.push_str(",")
+            awj_key(mut out, "boards")
+            awj_boards(mut out, s.boards)
+            out.push_str(",")
             awj_key(mut out, "total_cards")
             awj_opt_u64(mut out, s.total_cards)
             out.push_str(",")
@@ -807,6 +840,8 @@ priv fn aw_snapshot_json(snap: AwSnapshot) -> str {
             out.push_str("null,")
             awj_key(mut out, "project_prefix")
             out.push_str("null,")
+            awj_key(mut out, "boards")
+            out.push_str("[],")
             awj_key(mut out, "total_cards")
             out.push_str("null,")
             awj_key(mut out, "done_count")

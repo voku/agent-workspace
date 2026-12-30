@@ -50,7 +50,8 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
   panel: workflow status, the next action Agent Loop projects (shown, never run), the decision text when a
   human decision is needed, claim, sessions and the card fields. Lanes that do not fit are listed by name
   with their counts. **New card** creates a card. The panel has **Start agent**, **Edit card** and one **Move to** button
-  for each lane agent-kanban allows from the card's lane (below).
+  for each lane agent-kanban allows from the card's lane (below). A project with several boards has their names in the
+  header; a click shows that board (below).
 - **Workflow:** the tasks in the owner's groups, in the order Agent Loop declares them (needs you, agent can
   continue, blocked, completed, unknown), each with its card's title, lane, revision and next action. A group
   without a task is left out. A group the app does not know is listed after these under the owner's name.
@@ -91,6 +92,14 @@ A quick filter shows how many cards or tasks it has and is left out when it has 
 none is offered, and none hides anything. While a filter is on, each lane and group shows how many of its cards or
 tasks match. In a window too narrow for all lanes, the lanes without a match give way to those with one.
 
+### Several boards
+
+When the project's `kanban.config.json` names several boards, agent-kanban lists them (from 0.6.2) and the Board has one
+button for each. The choice holds for every window and is remembered with persistent sessions; `--board <id>` chooses one
+at the start. Until the new board was read, the old one stays, and its buttons still act on it. In a header too narrow
+for all names, **Next board** goes through them. **New card** puts the card on the shown board. The Workflow always covers
+every board.
+
 ### What the views say about their data
 
 The Board, the Workflow and the Overview say where their data comes from, and they show failures instead of
@@ -104,8 +113,8 @@ unknown.
 
 Three commands, run with the project root as the working directory, without a shell:
 
-    agent-loop board summary --format=json
-    agent-loop board render --format=json
+    agent-loop board summary --format=json [--board=<id>]
+    agent-loop board render --format=json [--board=<id>]
     agent-loop workflow status --all --format=json
 
 The executable is `agent_loop_bin` from the config if set, else `<project>/vendor/bin/agent-loop` if that
@@ -131,6 +140,7 @@ changed.
     agent-loop board card update <id> [--<field>=<new text>...] [--clear=<field,...>] --expected-revision=<the card's revision>
     agent-loop board card move <id> --to=<lane> --actor=<you> --expected-revision=<the card's revision>
 
+In a project with several boards each also names the shown one with `--board=<id>`.
 Each runs only after you confirm its sheet. **Edit card** offers title, what is to be done, summary, next step,
 validation and priority, and sends only what you changed; to empty a field, delete its text (from agent-kanban
 0.6.1). agent-kanban decides what a lane needs: a `READY` card must say what is to be done.
@@ -206,6 +216,7 @@ already running finishes.
 | `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
 | `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `workflow`, `evidence`, `overview` or `changes`. The last five read the project or its checkout once before drawing. |
+| `--board <id>` | The board to show first in a project with several. Default: the one shown last when sessions persist, else the project's default board. |
 | `--task <id>` | The task or card selected in the view of `--headless-mode`. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
 | `--demo` | A static terminal showcase instead of a shell. |
@@ -376,6 +387,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_trust.blood` | Which project roots may run their own `vendor/bin/agent-loop` |
 | `loop_view.blood` | Drawing of the Board and Workflow views |
 | `loop_filter.blood` | Search and quick filters of the Board and Workflow views |
+| `loop_boards.blood` | The configured boards and the switcher in the header of the Board view |
 | `loop_overview.blood` | The left overview: sections from the owner JSON, drawing, dock versus overlay |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
@@ -387,9 +399,8 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 
 ## Limits
 
-- The Board view shows the default board. `workflow status` covers every configured board, so with several
-  boards the Workflow view can list tasks whose cards the Board view does not have; its header then says how
-  many. Agent Loop's `board render` prints one board, and the app does not read `kanban.config.json`.
+- Only the cards of the shown board are read. `workflow status` covers every configured board, so in the Workflow a task
+  whose card is on another board has its id instead of a title. The app does not read `kanban.config.json`.
 - There is no way to archive a card, record a learning decision or run a next action from the app; use
   the terminal for that.
 - The accepted change is shown only when the Git repository here still has the accepted state.

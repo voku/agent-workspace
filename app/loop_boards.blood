@@ -1,0 +1,119 @@
+namespace agent_workspace
+
+// The board switcher. agent-kanban names the configured boards in `board summary`, with the id `--board` takes; the
+// app asks for one of them and shows what comes back. It never reads the board configuration itself.
+
+/// A configured board. `selected` marks the one the summary it came with is about.
+priv struct AwBoardEntry { id: str, title: Option<str>, prefix: str, is_default: bool, selected: bool }
+
+priv fn aw_board_args(words: Vec<str>, board: str) -> Vec<str> {
+    let out: Vec<str> = words.clone()
+    if !board.is_empty() { out.push("--board=${board}") }
+    out
+}
+
+/// The boards to choose from. Empty for a project with one board, or when the owner does not name them.
+priv fn aw_board_choices(snap: AwSnapshot) -> Vec<AwBoardEntry> {
+    match snap.summary.result {
+        .Ok(s) => if s.boards.len() > 1u64 { s.boards.clone() } else { [] },
+        .Err(_) => [],
+    }
+}
+
+/// The board the cards of this snapshot are on, for a command about one of them: what was asked for, else the one the
+/// owner chose by itself. Empty when there is no other board it could be confused with.
+priv fn aw_board_of(snap: AwSnapshot) -> str {
+    if !snap.board.is_empty() { return snap.board.clone() }
+    let boards: Vec<AwBoardEntry> = aw_board_choices(snap)
+    for i in 0..boards.len() { if boards[i].selected { return boards[i].id.clone() } }
+    ""
+}
+
+/// What a person calls a board: its title, else its id.
+priv fn aw_board_name(b: AwBoardEntry) -> str { aw_line(b.title ?? b.id) }
+
+/// The name of the shown board, or empty when there is only one.
+priv fn aw_shown_board_name(snap: AwSnapshot) -> str {
+    let boards: Vec<AwBoardEntry> = aw_board_choices(snap)
+    for i in 0..boards.len() { if boards[i].selected { return aw_board_name(boards[i]) } }
+    ""
+}
+
+/// Shows another board in every window. The old one stays, with its own commands, until the new one was read.
+priv fn aw_show_board(mut app: BtApp, win_id: u64, board: str, now_ns: u64) {
+    app.aw.board = board.clone()
+    for wi in 0..app.wins.len() {
+        app.wins[wi].model.loop_board = board.clone()
+        // The details are of a card on the board that is left.
+        if app.wins[wi].model.view is AwView.Board { app.wins[wi].model.loop_selected = .None }
+        app.wins[wi].model.dirty = true
+    }
+    awp_mark_dirty(mut app.aw.ps, now_ns)
+    aw_exec_refresh(mut app, win_id, now_ns)
+}
+
+/// The board a click names, if the owner still lists it.
+priv fn aw_board_id_for(m: BtWinModel, k: AwItemKey) -> Option<str> {
+    let .Some(snap) = m.loop_snap else { return .None }
+    let boards: Vec<AwBoardEntry> = aw_board_choices(snap)
+    for i in 0..boards.len() {
+        if i < m.loop_board_keys.len() && m.loop_board_keys[i].key == k.key { return .Some(boards[i].id.clone()) }
+    }
+    .None
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+priv const AW_BOARD_NAME_W: f32 = 150.0
+
+priv fn aw_board_chip_w(mut v: ui.View<BtMsg>, name: str) -> f32 { v.measure_text(name, ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 20.0 }
+
+priv fn aw_board_chip(mut v: ui.View<BtMsg>, pal: ChPalette, index: u64, name: str, key: AwItemKey, on: bool, coming: bool) {
+    let base: ui.Color = ch_bg(pal, 1.0)
+    v.row_ix(index, ui.Box {
+        w: .Hug, h: .Fixed { pt: 24.0 }, align: .Center, pad: ui.Insets.xy(10.0, 0.0),
+        style: v.style(ui.Style {
+            corners: .Squircle, radius: 7.0, bg: .Some(if on { filled(pal, base, FILL_ON) } else { base }),
+            hover_bg: .Some(filled(pal, base, if on { FILL_ON_HOVER } else { FILL_HOVER })),
+        }),
+    }) { mut v =>
+        if !on && !coming { v.on_click(.AwShowBoard(key)) }
+        v.describe(ch_selection(on), "")
+        v.describe_label(if coming { "Reading the board ${name}" } else { "Board ${name}" })
+        v.text("name", if coming { "${name}…" } else { name }, ch_text_style(mut v, if on { ch_ink(pal) } else { ch_quiet(pal) }, 12.0, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+        v.decorative()
+    }
+}
+
+priv fn aw_board_coming(m: BtWinModel, b: AwBoardEntry, waiting: bool) -> bool { waiting && !b.selected && b.id == m.loop_board }
+
+/// One chip per board. When they do not fit, the shown board and a button that goes to the next one, so that every
+/// board stays within reach. Returns the width it took.
+priv fn aw_draw_boards(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, room: f32, mut v: ui.View<BtMsg>) -> f32 {
+    let boards: Vec<AwBoardEntry> = aw_board_choices(snap)
+    if boards.is_empty() || m.loop_board_keys.len() != boards.len() { return 0.0 }
+    let waiting: bool = m.loop_board != snap.board
+    let names: Vec<str> = []
+    let need: f32 = 0.0
+    let shown: u64 = 0u64
+    for i in 0..boards.len() {
+        names.push(aw_fit(mut v, aw_board_name(boards[i]), 12.0, ui.FACE_MEDIUM, AW_BOARD_NAME_W))
+        need = need + aw_board_chip_w(mut v, if aw_board_coming(m, boards[i], waiting) { "${names[i]}…" } else { names[i] }) + 2.0
+        if boards[i].selected { shown = i }
+    }
+    let every: bool = need <= room
+    let button: str = if waiting { "Next board…" } else { "Next board" }
+    let width: f32 = if every { need } else { aw_board_chip_w(mut v, names[shown]) + 8.0 + v.measure_text(button, ui.Font.sized(12.0, ui.FACE_MEDIUM)) + 26.0 }
+    v.row("boards", ui.Box { w: .Fixed { pt: width }, h: .Hug, gap: if every { 2.0 } else { 8.0 }, align: .Center }) { mut v =>
+        if every {
+            for i in 0..boards.len() {
+                aw_board_chip(mut v, pal, i, names[i], m.loop_board_keys[i], boards[i].selected, aw_board_coming(m, boards[i], waiting))
+            }
+        } else {
+            aw_board_chip(mut v, pal, shown, names[shown], m.loop_board_keys[shown], true, false)
+            let next: u64 = (shown + 1u64) % boards.len()
+            draw_small_button(mut v, pal, button, "Show the board ${names[next]}, ${next + 1u64} of ${boards.len()}", .AwShowBoard(m.loop_board_keys[next]))
+        }
+    }
+    width
+}

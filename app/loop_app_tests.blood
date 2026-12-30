@@ -548,7 +548,7 @@ priv fn awa_case_stop_hung(dir: str) -> bool
         threaded = !aw_worker_is_inline(shared)
         if threaded {
             let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake), chg_wake: std.sync.Channel.sink(wake) }
-            assert aw_send_request(link, AwFetchReq { project_root: dir.clone(), executable: exe.clone(), vendored_unused: .None, tasks: [], hosts: [] })
+            assert aw_send_request(link, AwFetchReq { project_root: dir.clone(), executable: exe.clone(), vendored_unused: .None, board: "", tasks: [], hosts: [] })
             let tries: u64 = 0u64
             while tries < 400u64 && !aw_is_file(started) {
                 std.sys.Clock.sleep(std.time.millis(25i64))

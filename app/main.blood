@@ -4860,7 +4860,7 @@ priv fn bt_handle_msg(
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     match msg {
         .SetView(_) | .AwSelectCard(_) | .AwSelectTask(_) | .AwCloseDetail | .AwRefresh | .AwTrustVendored
-        | .AwFilterFocus | .AwFilterShow(_) | .AwFilterClear
+        | .AwFilterFocus | .AwFilterShow(_) | .AwFilterClear | .AwShowBoard(_) | .AwShowDefaultBoard
         | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerSend | .AwAnswerCancel | .AwCardMove(_) | .AwCardNew | .AwCardEdit | .AwStartAgent => {
             aw_handle_view_msg(mut app, win_id, msg, mux, now_ns)
         }
@@ -6858,6 +6858,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
         rx_buf: std.bytes.Bytes.with_capacity(dm_LOCAL_RX_CAP),
     }
     app.aw.project = move project
+    app.aw.board = (parsed.board ?? "").clone()
     aw_trust_init(mut app)
     awp_start(mut app, parsed)
     // Refuse a concurrent persistent launch before restoring or attaching any sessions.

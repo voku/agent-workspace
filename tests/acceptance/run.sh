@@ -74,8 +74,8 @@ none_match() {
 # A config file that names the executable the app runs as "agent-loop".
 config_for() { printf 'agent_loop_bin = "%s"\n' "$2" > "$1"; }
 
-# snapshot <project> <config> <out.json>: one read of the project through the app.
-snapshot() { "$AW" --project "$1" --config "$2" --snapshot-json "$3"; }
+# snapshot <project> <config> <out.json> [board]: one read of the project through the app.
+snapshot() { "$AW" --project "$1" --config "$2" --snapshot-json "$3" ${4:+--board "$4"}; }
 
 # shot <project> <config> <board|workflow|evidence|overview|changes> <out.png> [task]
 shot() { "$AW" --demo --project "$1" --config "$2" --headless-mode "$3" --screenshot "$4" ${5:+--task "$5"}; }
@@ -91,17 +91,17 @@ error_pixels() { PS_FUZZ="6%" colour_pixels "$1" "rgb(76,50,56)"; }
 
 # The owner's own answers, straight from the CLI, for the comparison.
 owner_json() {
-  local dir="$1" prefix="$2"
-  (cd "$dir" && "$AL" board summary --format=json) > "$prefix-board-summary.json"
-  (cd "$dir" && "$AL" board render --format=json) > "$prefix-board-render.json"
+  local dir="$1" prefix="$2" board="${3:-}"
+  (cd "$dir" && "$AL" board summary --format=json ${board:+--board="$board"}) > "$prefix-board-summary.json"
+  (cd "$dir" && "$AL" board render --format=json ${board:+--board="$board"}) > "$prefix-board-render.json"
   (cd "$dir" && "$AL" workflow status --all --format=json) > "$prefix-workflow-status.json"
 }
 
 # snapshot + owner documents + comparison, all kept under json/<name>-*.
 compare_with_owner() {
-  local name="$1" dir="$2"
-  snapshot "$dir" "$WORK/real.toml" "$OUT/json/$name-snapshot.json"
-  owner_json "$dir" "$OUT/json/$name-owner"
+  local name="$1" dir="$2" board="${3:-}"
+  snapshot "$dir" "$WORK/real.toml" "$OUT/json/$name-snapshot.json" "$board"
+  owner_json "$dir" "$OUT/json/$name-owner" "$board"
   php "$HERE/compare.php" "$OUT/json/$name-snapshot.json" "$OUT/json/$name-owner-board-summary.json" \
     "$OUT/json/$name-owner-board-render.json" "$OUT/json/$name-owner-workflow-status.json"
 }
@@ -550,6 +550,25 @@ ac20_changes() {
   [ "$before" = "$(sha256sum < "$dir/.git/index")" ] || { echo "the second read changed the index"; return 1; }
   ! cmp -s "$OUT/screenshots/ac20-before.png" "$OUT/screenshots/ac20-changes.png"
 }
+# A project with a second board: each is shown as the owner prints it, and a board that does not exist is an error.
+ac22_boards() {
+  local dir="$WORK/boards" config=.agent-loop/todo/kanban.config.json
+  cp -a "$P" "$dir"
+  mkdir -p "$dir/.agent-loop/todo/ops"
+  (cd "$dir" && jq '{defaultBoard: "shop", boards: [
+    (del(.statusToLane, .externalStatusToLane, .wipLimits) + {id: "shop", title: "Web shop"}),
+    (del(.statusToLane, .externalStatusToLane, .wipLimits) + {id: "ops", title: "Operations", projectPrefix: "OPS", cardDirectory: "todo/ops", archiveDirectory: "todo/ops-archive"})
+  ]}' "$config" > "$WORK/boards.json" && cp "$WORK/boards.json" "$config" \
+    && "$AL" board card create OPS-1 --board=ops --title="Rotate the keys" --lane=READY --brief="Rotate them.") || return 1
+  compare_with_owner ac22-default "$dir" && compare_with_owner ac22-ops "$dir" ops || return 1
+  jq -e '[.board.lanes[].cards[].id] | index("DEMO-1") != null and index("OPS-1") == null' "$OUT/json/ac22-default-snapshot.json" || return 1
+  jq -e '[.board.lanes[].cards[].id] == ["OPS-1"]' "$OUT/json/ac22-ops-snapshot.json" || return 1
+  "$AW" --demo --project "$dir" --config "$WORK/real.toml" --headless-mode board --board ops --screenshot "$OUT/screenshots/ac22-ops.png" \
+    && is_png "$OUT/screenshots/ac22-ops.png" || return 1
+  snapshot "$dir" "$WORK/real.toml" "$OUT/json/ac22-none.json" nope || return 1
+  jq -e '.sources.board_summary.failure.kind == "owner_error" and .sources.board_render.failure.kind == "owner_error" and .board.lanes == []' "$OUT/json/ac22-none.json"
+}
+check AC-22 "with two boards the default and a chosen one equal the owner's JSON, and an unknown one is the owner's error" ac22_boards
 check AC-20 "the Changes panel shows a change of the checkout and changes nothing in it" ac20_changes
 if command -v blood > /dev/null; then
   check AC-19 "a card created in the app is on the board, and only a move of its shown revision counts" ac19_cards

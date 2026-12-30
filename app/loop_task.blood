@@ -209,9 +209,7 @@ priv fn aw_push_pair(mut out: Vec<str>, flag: str, value: str) {
 /// A move of a card. It takes its values with `=`, so that none of them can be read as an option.
 priv fn aw_move_args(card: AwCardBound, actor: str) -> Option<Vec<str>> {
     if card.id.is_empty() || card.revision.is_empty() || card.to.is_empty() { return .None }
-    let out: Vec<str> = ["board", "card", "move", card.id.clone(), "--to=${card.to}", "--actor=${actor}", "--expected-revision=${card.revision}"]
-    if !card.board.is_empty() { out.push("--board=${card.board}") }
-    .Some(out)
+    .Some(aw_board_args(["board", "card", "move", card.id.clone(), "--to=${card.to}", "--actor=${actor}", "--expected-revision=${card.revision}"], card.board))
 }
 
 /// The owner command of an answer. `.None` when the owner did not report what the answer must be bound to:
@@ -334,13 +332,16 @@ priv fn aw_form_args(form: AwAnswerForm) -> Option<Vec<str>> {
             let options: Vec<str> = aw_edit_options(form)
             for i in 0..options.len() { out.push(options[i].clone()) }
             out.push("--expected-revision=${card.revision}")
-            .Some(out)
+            .Some(aw_board_args(out, card.board))
         },
         .NewCard => {
             let out: Vec<str> = ["board", "card", "create", "--generate-id", "--title=${aw_form_text(form)}"]
             let brief: str = form.fields[1].value.trim().clone()
             if !brief.is_empty() { out.push("--brief=${brief}") }
-            .Some(out)
+            .Some(aw_board_args(out, match form.card {
+                .Some(card) => card.board.clone(),
+                .None => "",
+            }))
         },
         _ => aw_answer_args(form.task_id, form.bound, form.answer, aw_form_name(form), aw_form_text(form)),
     }
@@ -395,12 +396,12 @@ priv fn aw_needed_field(label: str, value: str, is_name: bool) -> AwField {
     AwField { label: label.clone(), value: value.clone(), required: true, is_name, many_lines: false, caret: value.len(), option: "", was: "" }
 }
 
-priv fn aw_card_bound(card: AwCard, to: str) -> AwCardBound {
-    AwCardBound { id: card.id.clone(), to: to.clone(), revision: card.revision.clone(), board: "" }
+priv fn aw_card_bound(card: AwCard, to: str, board: str) -> AwCardBound {
+    AwCardBound { id: card.id.clone(), to: to.clone(), revision: card.revision.clone(), board: board.clone() }
 }
 
 /// The card as it is now, to change what is in it. The lane has its own buttons, and the claim belongs to the agent.
-priv fn aw_edit_form(card: AwCard) -> AwAnswerForm {
+priv fn aw_edit_form(card: AwCard, board: str) -> AwAnswerForm {
     let priority: str = match card.priority {
         .Some(p) => "${p}",
         .None => "",
@@ -408,7 +409,7 @@ priv fn aw_edit_form(card: AwCard) -> AwAnswerForm {
     AwAnswerForm {
         task_id: card.id.clone(), answer: .EditCard, label: "Save card", question: "",
         effect: "Only the fields you change are written. agent-kanban refuses them when the card changed since it was shown.",
-        bound: aw_no_status(), card: .Some(aw_card_bound(card, "")),
+        bound: aw_no_status(), card: .Some(aw_card_bound(card, "", board)),
         fields: [
             aw_card_field("title", "Title", card.title),
             aw_card_field("brief", "What is to be done", card.task_brief),
@@ -421,20 +422,22 @@ priv fn aw_edit_form(card: AwCard) -> AwAnswerForm {
     }
 }
 
-priv fn aw_move_form(card: AwCard, to: str, name: str) -> AwAnswerForm {
+priv fn aw_move_form(card: AwCard, to: str, name: str, board: str) -> AwAnswerForm {
     AwAnswerForm {
         task_id: card.id.clone(), answer: .MoveCard, label: "Move to ${to}", question: card.title.clone(),
         effect: "The card leaves ${card.lane}. agent-kanban refuses the move when the card changed since it was shown.",
-        bound: aw_no_status(), card: .Some(aw_card_bound(card, to)),
+        bound: aw_no_status(), card: .Some(aw_card_bound(card, to, board)),
         fields: [aw_needed_field("Moved by", name, true)],
         at: 0u64, sending: false, error: "",
     }
 }
 
-priv fn aw_new_card_form() -> AwAnswerForm {
+/// `board` is the id of the shown board and `name` what a person calls it; both are empty for a project with one board.
+priv fn aw_new_card_form(board: str, name: str) -> AwAnswerForm {
+    let where_: str = if name.is_empty() { "in the board's first lane" } else { "in the first lane of the board ${name}" }
     AwAnswerForm {
-        task_id: "", answer: .NewCard, label: "Create card", question: "", effect: "agent-kanban chooses the id and puts the card in the board's first lane.",
-        bound: aw_no_status(), card: .None,
+        task_id: "", answer: .NewCard, label: "Create card", question: "", effect: "agent-kanban chooses the id and puts the card ${where_}.",
+        bound: aw_no_status(), card: .Some(AwCardBound { id: "", to: "", revision: "", board: board.clone() }),
         fields: [
             aw_card_field("title", "Title", ""),
             aw_card_field("brief", "What is to be done", ""),

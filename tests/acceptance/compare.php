@@ -48,6 +48,11 @@ foreach ($render['cards'] as $card) {
 $board = $snap['board'] ?? [];
 $same('lane order', $lanes, array_column($board['lanes'] ?? [], 'lane'));
 $same('project prefix', $summary['projectPrefix'], $board['project_prefix'] ?? null);
+// An agent-kanban before 0.6.2 does not list the boards.
+$same('boards', array_map(
+    fn (array $b): array => ['id' => $b['id'], 'title' => $b['title'], 'project_prefix' => $b['projectPrefix'], 'default' => $b['default'], 'selected' => $b['selected']],
+    $summary['boards'] ?? [],
+), $board['boards'] ?? null);
 $same('total cards', $summary['totalCards'], $board['total_cards'] ?? null);
 $same('done count', $summary['doneCount'], $board['done_count'] ?? null);
 $same('board generated at an owner time', true, is_string($board['generated_at'] ?? null));

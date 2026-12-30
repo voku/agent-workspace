@@ -83,6 +83,12 @@ priv fn aw_set_snapshot(mut m: BtWinModel, move snap: Option<AwSnapshot>) {
             }
         }
     }
+    let board_keys: Vec<AwItemKey> = []
+    if snap is .Some(s) {
+        let boards: Vec<AwBoardEntry> = aw_board_choices(s)
+        for i in 0..boards.len() { board_keys.push(aw_intern_id(mut m.loop_ids, boards[i].id)) }
+    }
+    m.loop_board_keys = move board_keys
     m.loop_cols = move cols
     m.loop_card_keys = move card_keys
     m.loop_task_keys = move task_keys
@@ -595,7 +601,10 @@ priv fn aw_workflow_subtitle(snap: AwSnapshot) -> str {
     }
 }
 
-priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, view: AwView, note: str) {
+/// What the title, the two buttons, the gaps and the edges of the header take.
+priv const AW_HEADER_FIXED_W: f32 = 290.0
+
+priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, view: AwView, note: str, w: f32 = 0.0) {
     let title: str = match view {
         .Board => "Board",
         .Evidence => "Evidence",
@@ -610,12 +619,22 @@ priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, vie
     }) { mut v =>
         v.text("title", title, ch_text_style(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
         v.describe_heading()
-        if !sub.is_empty() {
-            v.text("sub", sub, ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+        // The boards come first, then the totals; the note gets what is left.
+        let sub_room: f32 = 10_000.0
+        let note_room: f32 = 10_000.0
+        if (view == .Board) && (m.loop_snap is .Some(snap)) {
+            let boards_w: f32 = aw_draw_boards(m, snap, pal, w - AW_HEADER_FIXED_W, mut v)
+            if boards_w > 0.0 {
+                sub_room = w - AW_HEADER_FIXED_W - boards_w
+                note_room = sub_room - v.measure_text(sub, ui.Font.sized(12.0, ui.FACE_REGULAR)) - 20.0
+            }
+        }
+        if !sub.is_empty() && sub_room > 60.0 {
+            v.text("sub", aw_fit(mut v, sub, 12.0, ui.FACE_REGULAR, sub_room), ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
         }
         v.space()
-        if !note.is_empty() {
-            v.text("note", note, ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+        if !note.is_empty() && note_room > 60.0 {
+            v.text("note", aw_fit(mut v, note, 11.5, ui.FACE_REGULAR, note_room), ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
         }
         if m.loop_snap is .Some(snap) {
             if view == .Board && (snap.cards.result is .Ok(_)) { draw_small_button(mut v, pal, "New card", "Create a card on this board", .AwCardNew) }
@@ -868,6 +887,8 @@ priv fn aw_board_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f
             } else {
                 v.scroll("state", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.xy(AW_PAD + 12.0, 12.0) }) { mut v =>
                     v.text("title", "No board to show", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+                    // The board that was asked for can be gone, and without its summary there is no list to choose from.
+                    if !snap.board.is_empty() { draw_small_button(mut v, pal, "Show the default board", "Show the project's default board", .AwShowDefaultBoard) }
                     if snap.summary.result is .Err(f) {
                         aw_failure_block(mut v, pal, "summary", AW_SRC_SUMMARY, snap.summary.exit, snap.summary.stderr, f)
                     }
@@ -1359,11 +1380,15 @@ priv fn aw_draw_view(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
                 if view == .Board {
                     let elsewhere: u64 = aw_cards_elsewhere(snap)
                     if elsewhere > 0u64 {
-                        notes.push("${elsewhere} ${if elsewhere == 1u64 { "task has a card" } else { "tasks have cards" }} this board does not list")
+                        notes.push(if m.loop_board_keys.is_empty() {
+                            "${elsewhere} ${if elsewhere == 1u64 { "task has a card" } else { "tasks have cards" }} this board does not list"
+                        } else {
+                            "${elsewhere} ${if elsewhere == 1u64 { "task" } else { "tasks" }} on other boards"
+                        })
                     }
                 }
                 let note: str = std.text.join(notes, " · ")
-                aw_draw_header(m, pal, mut v, view, note)
+                aw_draw_header(m, pal, mut v, view, note, width)
                 aw_draw_banner(snap, pal, width, mut v, view)
                 aw_draw_filter(m, pal, width, mut v, view)
                 v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>

@@ -83,6 +83,13 @@ priv fn aw_set_snapshot(mut m: BtWinModel, move snap: Option<AwSnapshot>) {
             }
         }
     }
+    let archive_keys: Vec<AwItemKey> = []
+    if snap is .Some(s) {
+        if aw_archive_data(s) is .Some(list) {
+            for i in 0..list.cards.len() { archive_keys.push(aw_intern_id(mut m.loop_ids, list.cards[i].card.id)) }
+        }
+    }
+    m.loop_archive_keys = move archive_keys
     let board_keys: Vec<AwItemKey> = []
     if snap is .Some(s) {
         let boards: Vec<AwBoardEntry> = aw_board_choices(s)
@@ -134,11 +141,22 @@ priv fn aw_apply_msg(mut m: BtWinModel, msg: BtMsg) {
         .SetView(view) => m.view = view,
         .AwSelectCard(k) => {
             let id = aw_card_id_for(m, k)
-            if id is .Some(_) { m.loop_selected = move id }
+            if id is .Some(_) {
+                // Picked in the overview while the archive is shown: the card is on the board.
+                if m.loop_archive { aw_set_archive(mut m, false) }
+                m.loop_selected = move id
+            }
         },
         .AwSelectTask(k) => {
             let id = aw_task_id_for(m, k)
             if id is .Some(_) { m.loop_selected = move id }
+        },
+        .AwSelectArchived(k) => {
+            let found: Option<AwArchived> = match m.loop_snap {
+                .Some(snap) => if k.key < m.loop_ids.len() { aw_archived_named(snap, m.loop_ids[k.key]) } else { .None },
+                .None => .None,
+            }
+            if found is .Some(a) { m.loop_selected = .Some(a.card.id) }
         },
         .AwCloseDetail => m.loop_selected = .None,
         .AwRefresh => m.loop_refresh_requested = true,
@@ -591,6 +609,13 @@ priv fn aw_board_subtitle(snap: AwSnapshot) -> str {
     out
 }
 
+priv fn aw_archive_subtitle(snap: AwSnapshot) -> str {
+    let name: str = aw_shown_board_name(snap)
+    let out: str = if name.is_empty() { aw_line(match snap.summary.result { .Ok(s) => s.project_prefix.clone(), .Err(_) => "" }) } else { name }
+    if aw_archive_data(snap) is .Some(list) { out.push(" · ${list.cards.len()} ${if list.cards.len() == 1u64 { "card" } else { "cards" }}") }
+    out
+}
+
 priv fn aw_workflow_subtitle(snap: AwSnapshot) -> str {
     match snap.workflow.result {
         .Ok(wf) => {
@@ -601,19 +626,26 @@ priv fn aw_workflow_subtitle(snap: AwSnapshot) -> str {
     }
 }
 
-/// What the title, the two buttons, the gaps and the edges of the header take.
-priv const AW_HEADER_FIXED_W: f32 = 290.0
+/// What the title, the three buttons, the gaps and the edges of the header take.
+priv const AW_HEADER_FIXED_W: f32 = 365.0
 
 priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, view: AwView, note: str, w: f32 = 0.0) {
     let title: str = match view {
-        .Board => "Board",
+        .Board => if m.loop_archive { "Archive" } else { "Board" },
         .Evidence => "Evidence",
         _ => "Workflow",
     }
     let sub: str = match m.loop_snap {
-        .Some(snap) => if view == .Board { aw_board_subtitle(snap) } else { aw_workflow_subtitle(snap) },
+        .Some(snap) => if view == .Board && m.loop_archive {
+            aw_archive_subtitle(snap)
+        } else if view == .Board {
+            aw_board_subtitle(snap)
+        } else {
+            aw_workflow_subtitle(snap)
+        },
         .None => "",
     }
+    let archive: bool = view == .Board && m.loop_archive
     v.row("header", ui.Box {
         w: .Fill, h: .Fixed { pt: AW_HEADER_H }, gap: 10.0, align: .Center, pad: ui.Insets.xy(AW_PAD + 2.0, 0.0),
     }) { mut v =>
@@ -622,7 +654,7 @@ priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, vie
         // The boards come first, then the totals; the note gets what is left.
         let sub_room: f32 = 10_000.0
         let note_room: f32 = 10_000.0
-        if (view == .Board) && (m.loop_snap is .Some(snap)) {
+        if (view == .Board) && !archive && (m.loop_snap is .Some(snap)) {
             let boards_w: f32 = aw_draw_boards(m, snap, pal, w - AW_HEADER_FIXED_W, mut v)
             if boards_w > 0.0 {
                 sub_room = w - AW_HEADER_FIXED_W - boards_w
@@ -637,7 +669,9 @@ priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, vie
             v.text("note", aw_fit(mut v, note, 11.5, ui.FACE_REGULAR, note_room), ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
         }
         if m.loop_snap is .Some(snap) {
-            if view == .Board && (snap.cards.result is .Ok(_)) { draw_small_button(mut v, pal, "New card", "Create a card on this board", .AwCardNew) }
+            if archive { draw_small_button(mut v, pal, "Back to the board", "Show the lanes of the board", .AwShowArchive(false)) }
+            if view == .Board && !archive && aw_has_archive(snap) { draw_small_button(mut v, pal, "Archive", "Show the archived cards of this board", .AwShowArchive(true)) }
+            if view == .Board && !archive && (snap.cards.result is .Ok(_)) { draw_small_button(mut v, pal, "New card", "Create a card on this board", .AwCardNew) }
             draw_small_button(mut v, pal, "Refresh", "Refresh Agent Loop data", .AwRefresh)
         }
     }
@@ -861,6 +895,7 @@ priv fn aw_column(
 
 priv fn aw_selected_card(m: BtWinModel, snap: AwSnapshot) -> Option<u64> {
     let .Some(id) = m.loop_selected else { return .None }
+    if aw_archive_open(m) { return .None }
     match snap.cards.result {
         .Ok(list) => aw_card_index(list, id),
         .Err(_) => .None,
@@ -1293,6 +1328,7 @@ priv fn aw_detail_moves(mut v: ui.View<BtMsg>, pal: ChPalette, lanes: Vec<str>) 
 /// its own owner. Joining them by id is for display only.
 priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str, detail_w: f32, mut v: ui.View<BtMsg>) {
     let card_ix: Option<u64> = aw_selected_card(m, snap)
+    let archived: Option<AwArchived> = aw_selected_archived(m, snap)
     let task_at: Option<AwTaskRef> = aw_selected_task(m, snap)
     let st = v.style(ui.Style { bg: .Some(ch_panel(pal)), clip_children: true })
     v.row("detail", ui.Box { w: .Fixed { pt: detail_w }, h: .Fill, style: st }) { mut v =>
@@ -1314,7 +1350,12 @@ priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str,
                 w: .Fill, h: .Fill, gap: 9.0,
                 pad: ui.Insets { left: AW_DETAIL_PAD, top: 12.0, right: AW_DETAIL_PAD, bottom: 16.0 },
             }) { mut v =>
-                if card_ix is .None && task_at is .None {
+                if archived is .Some(a) {
+                    v.text("title", aw_line(a.card.title), aw_para(mut v, ch_ink(pal), 14.0, ui.FACE_SEMIBOLD))
+                    if !a.card.summary.is_empty() { aw_lines(mut v, "summary", a.card.summary, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR)) }
+                    if !a.card.task_brief.is_empty() { aw_lines(mut v, "brief", a.card.task_brief, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR)) }
+                    aw_detail_archived(mut v, pal, a)
+                } else if card_ix is .None && task_at is .None {
                     v.text("gone", "${aw_line(id)} is not in what agent-loop reported last.", aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
                 }
                 if card_ix is .Some(ci) {
@@ -1324,12 +1365,15 @@ priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str,
                         if !list.cards[ci].task_brief.is_empty() { aw_lines(mut v, "brief", list.cards[ci].task_brief, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR)) }
                     }
                 }
-                v.row("start", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                    draw_small_button(mut v, pal, "Start agent", "Open a tab with a coding agent that works on this task", .AwStartAgent)
-                    if card_ix is .Some(_) { draw_small_button(mut v, pal, "Edit card", "Change what this card says", .AwCardEdit) }
+                if archived is .None {
+                    v.row("start", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        draw_small_button(mut v, pal, "Start agent", "Open a tab with a coding agent that works on this task", .AwStartAgent)
+                        if card_ix is .Some(_) { draw_small_button(mut v, pal, "Edit card", "Change what this card says", .AwCardEdit) }
+                    }
                 }
                 if card_ix is .Some(ci) {
                     if snap.cards.result is .Ok(list) { aw_detail_moves(mut v, pal, aw_card_targets(snap, list.cards[ci].lane)) }
+                    if aw_has_archive(snap) { aw_detail_archive(mut v, pal) }
                 }
                 // A pending decision comes first: it is what the human opened the panel for.
                 match snap.workflow.result {
@@ -1348,6 +1392,7 @@ priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str,
                 if card_ix is .Some(ci) {
                     if snap.cards.result is .Ok(list) { aw_detail_card(mut v, pal, list.cards[ci]) }
                 }
+                if archived is .Some(a) { aw_detail_card(mut v, pal, a.card) }
             }
         }
     }
@@ -1373,11 +1418,12 @@ priv fn aw_draw_view(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
                 }
                 let main_w: f32 = std.f32.max(0.0, width - detail_w)
                 let notes: Vec<str> = Vec.new<str>()
-                if view == .Board && !m.loop_cols.is_empty() {
+                let archive: bool = view == .Board && m.loop_archive
+                if view == .Board && !archive && !m.loop_cols.is_empty() {
                     let lanes: str = aw_lanes_note(aw_board_lanes(m, snap, main_w).drawn, m.loop_cols.len())
                     if !lanes.is_empty() { notes.push(lanes) }
                 }
-                if view == .Board {
+                if view == .Board && !archive {
                     let elsewhere: u64 = aw_cards_elsewhere(snap)
                     if elsewhere > 0u64 {
                         notes.push(if m.loop_board_keys.is_empty() {
@@ -1392,7 +1438,9 @@ priv fn aw_draw_view(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
                 aw_draw_banner(snap, pal, width, mut v, view)
                 aw_draw_filter(m, pal, width, mut v, view)
                 v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    if view == .Board {
+                    if archive {
+                        aw_archive_body(m, snap, pal, main_w, mut v)
+                    } else if view == .Board {
                         aw_board_body(m, snap, pal, main_w, mut v)
                     } else {
                         aw_workflow_body(m, snap, pal, main_w, mut v)

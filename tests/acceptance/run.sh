@@ -550,6 +550,27 @@ ac20_changes() {
   [ "$before" = "$(sha256sum < "$dir/.git/index")" ] || { echo "the second read changed the index"; return 1; }
   ! cmp -s "$OUT/screenshots/ac20-before.png" "$OUT/screenshots/ac20-changes.png"
 }
+
+# The test archives the task whose Run is opened here and an idea, and brings the idea back.
+ac23_archive() {
+  local dir="$WORK/archive"
+  cp -a "$P" "$dir"
+  (cd "$dir" && "$AL" enter DEMO-3 --format=json) | jq -e '.run_id != null' || return 1
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_PROJECT="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner archive") 2>&1 \
+    | tee "$OUT/logs/blood-owner-archive.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-archive.txt" || return 1
+  (cd "$dir" && "$AL" board render --archived --format=json) > "$OUT/json/ac23-owner-archive.json" || return 1
+  jq -e '[.cards[] | select(.id == "DEMO-3") | .archive] == [{"disposition": "completed", "by": "Demo Dev"}]' "$OUT/json/ac23-owner-archive.json" || return 1
+  snapshot "$dir" "$WORK/real.toml" "$OUT/json/ac23-snapshot.json" || return 1
+  jq -e --slurpfile owner "$OUT/json/ac23-owner-archive.json" \
+    '.board.archive == [$owner[0].cards[] | {id, title, lane, disposition: .archive.disposition, by: .archive.by, revision}]' "$OUT/json/ac23-snapshot.json" || return 1
+  shot "$dir" "$WORK/real.toml" archive "$OUT/screenshots/ac23-archive.png" && is_png "$OUT/screenshots/ac23-archive.png" || return 1
+  # agent-loop ends the Run on the person's word, at its next command.
+  (cd "$dir" && "$AL" finish DEMO-3 --format=json) > "$OUT/json/ac23-owner-finish.json"
+  (cd "$dir" && "$AL" workflow status DEMO-3 --format=json) > "$OUT/json/ac23-owner-status.json" || return 1
+  jq -e '.state == "retired"' "$OUT/json/ac23-owner-status.json"
+}
+
 # A project with a second board: each is shown as the owner prints it, and a board that does not exist is an error.
 ac22_boards() {
   local dir="$WORK/boards" config=.agent-loop/todo/kanban.config.json
@@ -573,15 +594,23 @@ check AC-20 "the Changes panel shows a change of the checkout and changes nothin
 if command -v blood > /dev/null; then
   check AC-19 "a card created in the app is on the board, and only a move of its shown revision counts" ac19_cards
   check AC-21 "a card edited in the app is changed on the board, and a task is paused, continued and abandoned" ac21_work
+  # Before 0.6.3 agent-kanban names neither the archive of a board nor the cards in it, and the app offers nothing.
+  if (cd "$P" && "$AL" board summary --format=json) | jq -e '.hasArchive == true' > /dev/null; then
+    check AC-23 "a card archived in the app is in the archive and ends its Run, and only the shown revision can be archived or restored" ac23_archive
+  else
+    skip AC-23 "the installed agent-kanban does not say whether a board has an archive"
+  fi
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"
   fail AC-19 "blood is not on PATH, so the card commands were not run"
   fail AC-21 "blood is not on PATH, so the card and task commands were not run"
+  fail AC-23 "blood is not on PATH, so the archive commands were not run"
 else
   skip AC-18 "blood is not on PATH"
   skip AC-19 "blood is not on PATH"
   skip AC-21 "blood is not on PATH"
+  skip AC-23 "blood is not on PATH"
 fi
 
 # ---- AC-01 and AC-03: the build and the whole test suite, which run before this script -------------------------

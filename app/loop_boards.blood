@@ -44,6 +44,7 @@ priv fn aw_show_board(mut app: BtApp, win_id: u64, board: str, now_ns: u64) {
     app.aw.board = board.clone()
     for wi in 0..app.wins.len() {
         app.wins[wi].model.loop_board = board.clone()
+        if app.wins[wi].model.loop_archive { aw_set_archive(mut app.wins[wi].model, false) }
         // The details are of a card on the board that is left.
         if app.wins[wi].model.view is AwView.Board { app.wins[wi].model.loop_selected = .None }
         app.wins[wi].model.dirty = true

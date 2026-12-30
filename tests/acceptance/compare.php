@@ -55,6 +55,8 @@ $same('boards', array_map(
 ), $board['boards'] ?? null);
 $same('total cards', $summary['totalCards'], $board['total_cards'] ?? null);
 $same('done count', $summary['doneCount'], $board['done_count'] ?? null);
+// An agent-kanban before 0.6.3 does not say whether there is an archive.
+$same('has archive', $summary['hasArchive'] ?? false, $board['has_archive'] ?? null);
 $same('board generated at an owner time', true, is_string($board['generated_at'] ?? null));
 
 // The group a card is shown with is the group of the owner's task with the same id, or none.

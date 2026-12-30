@@ -49,8 +49,8 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
   title, priority, claim owner and the workflow group Agent Loop put it in. Click a card for the detail
   panel: workflow status, the next action Agent Loop projects (shown, never run), the decision text when a
   human decision is needed, claim, sessions and the card fields. Lanes that do not fit are listed by name
-  with their counts. **New card** creates a card. The panel has **Start agent**, **Edit card** and one **Move to** button
-  for each lane agent-kanban allows from the card's lane (below). A project with several boards has their names in the
+  with their counts. **New card** creates a card. The panel has **Start agent**, **Edit card**, one **Move to** button
+  for each lane agent-kanban allows from the card's lane, and **Archive as** (below). A project with several boards has their names in the
   header; a click shows that board (below).
 - **Workflow:** the tasks in the owner's groups, in the order Agent Loop declares them (needs you, agent can
   continue, blocked, completed, unknown), each with its card's title, lane, revision and next action. A group
@@ -100,6 +100,13 @@ at the start. Until the new board was read, the old one stays, and its buttons s
 for all names, **Next board** goes through them. **New card** puts the card on the shown board. The Workflow always covers
 every board.
 
+### The archive
+
+A board with an `archiveDirectory` has an **Archive** button in its header. It shows the archived cards in place of the
+lanes: the highest card number first, each with its disposition, the lane it came from and who archived it. The search
+works there too. At most 200 cards are drawn; the list says so, and a search finds the others. Click a card for its text and
+**Restore card**. **Back to the board** or Esc leads back. The archive is read only while a window shows it.
+
 ### What the views say about their data
 
 The Board, the Workflow and the Overview say where their data comes from, and they show failures instead of
@@ -111,11 +118,12 @@ unknown.
 
 ### Where the data comes from
 
-Three commands, run with the project root as the working directory, without a shell:
+These commands, run with the project root as the working directory, without a shell:
 
     agent-loop board summary --format=json [--board=<id>]
     agent-loop board render --format=json [--board=<id>]
     agent-loop workflow status --all --format=json
+    agent-loop board render --archived --format=json [--board=<id>]   # only while the archive is shown
 
 The executable is `agent_loop_bin` from the config if set, else `<project>/vendor/bin/agent-loop` if that
 file exists and the project is trusted (below), else a bundled owner launcher beside the Linux executable
@@ -148,6 +156,18 @@ validation and priority, and sends only what you changed; to empty a field, dele
 The lanes offered are the `transitions` of `board summary`. An agent-kanban that does not report them (before
 0.6.0) gets no move buttons. agent-kanban checks each edit and move and refuses it when the card has changed since
 it was shown.
+
+### Archiving a card and bringing it back
+
+    agent-loop board card archive <id> --disposition=<completed|dropped> --by=<you> --expected-revision=<the card's revision>
+    agent-loop board card restore <id> --by=<you> --expected-revision=<the card's revision>
+
+**Archive as completed** or **dropped** takes a card off the board in your name. When its task has an open Run, that is
+your decision to end it: at its next command agent-loop retires the Run as done on your word, without validation, review
+or Learning, or as abandoned. Until then the Workflow lists the task as blocked and says why. **Restore card** brings the
+card back to the lane it was in; a Run that has ended stays ended.
+
+Both need agent-kanban 0.6.3, which says in `hasArchive` whether the board has an archive. Without it there are no buttons.
 
 ### Pausing and abandoning a task
 
@@ -215,7 +235,7 @@ already running finishes.
 |---|---|
 | `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
-| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `workflow`, `evidence`, `overview` or `changes`. The last five read the project or its checkout once before drawing. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `overview` or `changes`. The last six read the project or its checkout once before drawing. |
 | `--board <id>` | The board to show first in a project with several. Default: the one shown last when sessions persist, else the project's default board. |
 | `--task <id>` | The task or card selected in the view of `--headless-mode`. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
@@ -388,6 +408,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_view.blood` | Drawing of the Board and Workflow views |
 | `loop_filter.blood` | Search and quick filters of the Board and Workflow views |
 | `loop_boards.blood` | The configured boards and the switcher in the header of the Board view |
+| `loop_archive.blood` | The archive of the shown board: its list, archiving and restoring |
 | `loop_overview.blood` | The left overview: sections from the owner JSON, drawing, dock versus overlay |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
@@ -401,8 +422,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 
 - Only the cards of the shown board are read. `workflow status` covers every configured board, so in the Workflow a task
   whose card is on another board has its id instead of a title. The app does not read `kanban.config.json`.
-- There is no way to archive a card, record a learning decision or run a next action from the app; use
-  the terminal for that.
+- There is no way to record a learning decision or run a next action from the app; use the terminal for that.
 - The accepted change is shown only when the Git repository here still has the accepted state.
 - One project per app run, chosen at start. It does not follow the shell's working directory.
 - Tested on Linux x86_64 only. The macOS and Windows code paths of bterm are still there but are not built

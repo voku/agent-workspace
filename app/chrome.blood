@@ -216,6 +216,9 @@ priv enum BtMsg {
     /// Show this one of the configured boards.
     AwShowBoard(AwItemKey),
     AwShowDefaultBoard,
+    /// Show the archive of the board, or its lanes again.
+    AwShowArchive(bool),
+    AwSelectArchived(AwItemKey),
     /// Trust this project and use its `vendor/bin/agent-loop` from now on.
     AwTrustVendored,
     /// Open the sheet for one answer to the pending decision of the task in the Evidence view.
@@ -227,6 +230,10 @@ priv enum BtMsg {
     AwCardNew,
     /// Open the sheet that changes the selected card.
     AwCardEdit,
+    /// Open the sheet that archives the selected card with this one of `AW_DISPOSITIONS`.
+    AwCardArchive(u64),
+    /// Open the sheet that brings the selected archived card back.
+    AwCardRestore,
     /// Open a tab with the coding agent, asked to work on the selected task.
     AwStartAgent,
     AwAnswerSend,
@@ -318,6 +325,10 @@ priv struct BtWinModel {
     priv loop_board_keys: Vec<AwItemKey> = [],
     /// The board that was asked for last. It differs from `loop_snap.board` until that board was read.
     priv loop_board: str = "",
+    /// The Board view shows the archive instead of the lanes; change it with `aw_set_archive`.
+    priv loop_archive: bool = false,
+    /// `AwItemKey` of each archived card of `loop_snap`, by index.
+    priv loop_archive_keys: Vec<AwItemKey> = [],
     /// Id of the card or task in the detail panel. Kept as an id so that it survives a refresh.
     priv loop_selected: Option<str> = .None,
     /// Search and quick filter of the Board and Workflow views; change it with the functions of `loop_filter.blood`.

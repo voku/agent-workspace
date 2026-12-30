@@ -495,6 +495,7 @@ priv fn awd_summary_body(root: std.json.DocNode) -> AwBoardSummary fails { AwSha
         lanes,
         total_cards: awd_opt_u64(root, ctx, "totalCards")?,
         done_count: awd_opt_u64(root, ctx, "doneCount")?,
+        has_archive: awd_opt_bool(root, ctx, "hasArchive")? ?? false,
         moves: awd_moves(root)?,
         boards: awd_boards(root)?,
     }

@@ -4860,7 +4860,7 @@ priv fn bt_handle_msg(
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     match msg {
         .SetView(_) | .AwSelectCard(_) | .AwSelectTask(_) | .AwCloseDetail | .AwRefresh | .AwTrustVendored
-        | .AwFilterFocus | .AwFilterShow(_) | .AwFilterClear | .AwShowBoard(_) | .AwShowDefaultBoard
+        | .AwFilterFocus | .AwFilterShow(_) | .AwFilterClear | .AwShowBoard(_) | .AwShowDefaultBoard | .AwShowArchive(_) | .AwSelectArchived(_) | .AwCardArchive(_) | .AwCardRestore
         | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerSend | .AwAnswerCancel | .AwCardMove(_) | .AwCardNew | .AwCardEdit | .AwStartAgent => {
             aw_handle_view_msg(mut app, win_id, msg, mux, now_ns)
         }
@@ -6578,6 +6578,7 @@ priv fn bt_run_headless_demo(
     match parsed.headless_mode {
         .Terminal => {}
         .Board => aw_headless_show(mut app, win_id, AwView.Board, parsed.task, now0),
+        .Archive => aw_headless_show(mut app, win_id, AwView.Board, parsed.task, now0, true),
         .Workflow => aw_headless_show(mut app, win_id, AwView.Workflow, parsed.task, now0),
         .Evidence => aw_headless_show(mut app, win_id, AwView.Evidence, parsed.task, now0),
         .Overview => aw_headless_overview(mut app, win_id, now0),

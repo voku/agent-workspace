@@ -40,6 +40,7 @@ priv struct AwBoardSummary {
     lanes: Vec<AwLaneCount>,
     total_cards: Option<u64>,
     done_count: Option<u64>,
+    has_archive: bool,
     /// The moves the board allows, per lane. Empty when the owner did not report them.
     moves: Vec<AwLaneMoves>,
     /// Every configured board, in the order of the configuration. Empty when the owner did not report them.
@@ -168,6 +169,8 @@ priv struct AwSnapshot {
     git_user: str = "",
     /// The board the summary and the cards were asked for with `--board`. Empty: the owner chose its default one.
     board: str = "",
+    /// The archive of that board. `.None` when nobody had it open, so it was not read.
+    archive: Option<AwSource<AwArchive>> = .None,
 }
 
 /// A board column. `cards` are indexes into the card list. `in_summary` is false for a lane the summary did
@@ -815,6 +818,14 @@ priv fn aw_snapshot_json(snap: AwSnapshot) -> str {
     out.push_str(",")
     awj_key(mut out, "workflow_status")
     awj_source(mut out, snap.workflow.exit, snap.workflow.stderr, aw_workflow_failure(snap))
+    if snap.archive is .Some(a) {
+        out.push_str(",")
+        awj_key(mut out, "board_archive")
+        awj_source(mut out, a.exit, a.stderr, match a.result {
+            .Ok(_) => .None,
+            .Err(f) => .Some(f.clone()),
+        })
+    }
     out.push_str("},")
 
     awj_key(mut out, "board")
@@ -835,6 +846,9 @@ priv fn aw_snapshot_json(snap: AwSnapshot) -> str {
             out.push_str(",")
             awj_key(mut out, "done_count")
             awj_opt_u64(mut out, s.done_count)
+            out.push_str(",")
+            awj_key(mut out, "has_archive")
+            awj_bool(mut out, s.has_archive)
         },
         .None => {
             out.push_str("null,")
@@ -845,6 +859,8 @@ priv fn aw_snapshot_json(snap: AwSnapshot) -> str {
             awj_key(mut out, "total_cards")
             out.push_str("null,")
             awj_key(mut out, "done_count")
+            out.push_str("null,")
+            awj_key(mut out, "has_archive")
             out.push_str("null")
         },
     }
@@ -878,7 +894,10 @@ priv fn aw_snapshot_json(snap: AwSnapshot) -> str {
         out.push_str("]}")
         li += 1u64
     }
-    out.push_str("]},")
+    out.push_str("],")
+    awj_key(mut out, "archive")
+    awj_archive(mut out, snap)
+    out.push_str("},")
 
     awj_key(mut out, "workflow")
     match workflow {

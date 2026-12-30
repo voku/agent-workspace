@@ -462,7 +462,7 @@ priv fn aw_draw_evidence(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: u
 /// What the answer is bound to, as the person sees it before confirming.
 priv fn aw_answer_binding(form: AwAnswerForm) -> str {
     match form.answer {
-        .MoveCard => match form.card {
+        .MoveCard | .ArchiveCard | .RestoreCard => match form.card {
             .Some(card) => "Card revision ${aw_line(card.revision)}",
             .None => "",
         },

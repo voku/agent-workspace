@@ -32,8 +32,8 @@ priv fn aw_ev_card(mut v: ui.View<BtMsg>, pal: ChPalette) -> ui.Box {
 }
 
 /// A list of owner strings, or what it means that there are none.
-priv fn aw_ev_list(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, label: str, items: Vec<str>, none: str, face: u8 = ui.FACE_REGULAR) {
-    aw_kv(mut v, pal, key, label, if items.is_empty() { none.clone() } else { std.text.join(items, "\n") }, if items.is_empty() { ui.FACE_REGULAR } else { face })
+priv fn aw_ev_list(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, key: str, label: str, items: Vec<str>, none: str, face: u8 = ui.FACE_REGULAR) {
+    aw_kv_linked(mut v, m, pal, key, label, if items.is_empty() { none.clone() } else { std.text.join(items, "\n") }, if items.is_empty() { ui.FACE_REGULAR } else { face })
 }
 
 // --- the way through the pipeline --------------------------------------------------------------------------------
@@ -143,7 +143,7 @@ priv fn aw_ev_around(mut v: ui.View<BtMsg>, pal: ChPalette, nodes: Vec<AwEvNode>
 
 // --- sections ----------------------------------------------------------------------------------------------------
 
-priv fn aw_ev_contract(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport, data: AwTaskData) {
+priv fn aw_ev_contract(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, r: AwTaskReport, data: AwTaskData) {
     v.col("contract", aw_ev_card(mut v, pal)) { mut v =>
         aw_section(mut v, pal, "head", "Contract", "agent-loop")
         if r.contract_revision is .None {
@@ -151,20 +151,20 @@ priv fn aw_ev_contract(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport, d
             aw_ev_write(mut v, pal, data)
             return
         }
-        aw_ev_list(mut v, pal, "acceptance", "Acceptance", r.acceptance, "none stated")
-        aw_ev_list(mut v, pal, "scope", "May change", r.scope, "nothing stated", ui.FACE_MONO)
-        aw_ev_list(mut v, pal, "non_goals", "Out of scope", r.non_goals, "none stated")
+        aw_ev_list(mut v, m, pal, "acceptance", "Acceptance", r.acceptance, "none stated")
+        aw_ev_list(mut v, m, pal, "scope", "May change", r.scope, "nothing stated", ui.FACE_MONO)
+        aw_ev_list(mut v, m, pal, "non_goals", "Out of scope", r.non_goals, "none stated")
         aw_kv(mut v, pal, "approval", "Approval", match r.approved_by {
             .Some(by) => "${by}\n${aw_time(r.approved_at)}",
             .None => "not approved",
         })
         if r.accepted_risk { aw_kv(mut v, pal, "risk", "Risk", "an accepted risk is on record") }
-        aw_ev_changes(mut v, pal, data.history, r.contract_revision)
+        aw_ev_changes(mut v, m, pal, data.history, r.contract_revision)
         aw_ev_write(mut v, pal, data)
     }
 }
 
-priv fn aw_ev_checks(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport, width: f32) {
+priv fn aw_ev_checks(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, r: AwTaskReport, width: f32) {
     v.col("checks", aw_ev_card(mut v, pal)) { mut v =>
         aw_section(mut v, pal, "head", "Validation", "agent-loop")
         if r.checks.is_empty() {
@@ -172,11 +172,19 @@ priv fn aw_ev_checks(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport, wid
         }
         for i in 0..r.checks.len() {
             let c = r.checks[i]
+            let shown: str = aw_fit(mut v, c.command, 11.0, ui.FACE_MONO, width - 130.0)
+            let cut: bool = shown != aw_line(c.command)
             v.col("c${i}", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                 v.row("top", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     aw_pill(mut v, "state", pal, ch_truncate_utf8(aw_line(c.status), 24u64), aw_tone(c.status))
-                    v.text("command", aw_fit(mut v, c.command, 11.0, ui.FACE_MONO, width - 130.0), ch_text_style(mut v, ch_ink(pal), 11.0, ui.FACE_MONO))
+                    if cut {
+                        v.text_box("command", shown, .Hug, .Hug, ch_text_style(mut v, ch_ink(pal), 11.0, ui.FACE_MONO))
+                    } else {
+                        aw_linked(mut v, m, pal, "command", shown, ch_text_style(mut v, ch_ink(pal), 11.0, ui.FACE_MONO), ui.FACE_MONO)
+                    }
                 }
+                // A file may be named in the part that is cut off.
+                if cut { aw_draw_named(mut v, m, pal, "files", c.command) }
                 let facts: str = ""
                 if c.exit_code is .Some(code) { facts.push("exit code ${code}") }
                 if !c.executed_at.is_empty() { facts.push("${if facts.is_empty() { "" } else { " · " }}${aw_time(c.executed_at)}") }
@@ -187,11 +195,11 @@ priv fn aw_ev_checks(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport, wid
     }
 }
 
-priv fn aw_ev_findings(mut v: ui.View<BtMsg>, pal: ChPalette, findings: Vec<AwReviewFinding>) {
+priv fn aw_ev_findings(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, findings: Vec<AwReviewFinding>) {
     for f in 0..findings.len() {
         let found = findings[f]
         let ink: ui.Color = aw_tone_ink(pal, if aw_tone(found.severity) == .Blocked { .Blocked } else { .Attention })
-        aw_lines(mut v, "f${f}", "${found.severity} · ${found.id}${if found.id.is_empty() { "" } else { ": " }}${found.message}", aw_para(mut v, ink, 11.5, ui.FACE_REGULAR))
+        aw_linked(mut v, m, pal, "f${f}", "${found.severity} · ${found.id}${if found.id.is_empty() { "" } else { ": " }}${found.message}", aw_para(mut v, ink, 11.5, ui.FACE_REGULAR))
     }
 }
 
@@ -203,7 +211,7 @@ priv fn aw_ev_is_review(r: AwTaskReport, stage_id: str) -> bool {
 }
 
 /// The review stages' results with every finding. Newest first, because the last round is the one that counts.
-priv fn aw_ev_reviews(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
+priv fn aw_ev_reviews(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, r: AwTaskReport) {
     v.col("reviews", aw_ev_card(mut v, pal)) { mut v =>
         aw_section(mut v, pal, "head", "Reviews", "agent-loop")
         if r.review_status is .Some(state) {
@@ -228,10 +236,10 @@ priv fn aw_ev_reviews(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
                         }
                         if !when.is_empty() { v.text("when", when, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
                     }
-                    if !res.summary.is_empty() { aw_lines(mut v, "summary", res.summary, aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR)) }
-                    aw_ev_findings(mut v, pal, res.findings)
+                    if !res.summary.is_empty() { aw_linked(mut v, m, pal, "summary", res.summary, aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR)) }
+                    aw_ev_findings(mut v, m, pal, res.findings)
                     for o in 0..res.observations.len() {
-                        aw_lines(mut v, "o${o}", "Observation: ${res.observations[o]}", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                        aw_linked(mut v, m, pal, "o${o}", "Observation: ${res.observations[o]}", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
                     }
                 }
             }
@@ -240,22 +248,22 @@ priv fn aw_ev_reviews(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
     }
 }
 
-priv fn aw_ev_files(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
+priv fn aw_ev_files(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, r: AwTaskReport) {
     v.col("files", aw_ev_card(mut v, pal)) { mut v =>
         aw_section(mut v, pal, "head", "Changed files", "agent-loop")
         if r.files.is_empty() {
             v.text("none", "The pipeline has recorded no changed file.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
         } else {
-            aw_lines(mut v, "list", std.text.join(r.files, "\n"), aw_para(mut v, ch_ink(pal), 11.0, ui.FACE_MONO))
+            aw_linked(mut v, m, pal, "list", std.text.join(r.files, "\n"), aw_para(mut v, ch_ink(pal), 11.0, ui.FACE_MONO))
         }
         if !r.outside_scope.is_empty() {
             v.text("outside", "Outside the approved scope", aw_para(mut v, aw_tone_ink(pal, .Blocked), 11.5, ui.FACE_SEMIBOLD))
-            aw_lines(mut v, "outside_list", std.text.join(r.outside_scope, "\n"), aw_para(mut v, aw_tone_ink(pal, .Blocked), 11.0, ui.FACE_MONO))
+            aw_linked(mut v, m, pal, "outside_list", std.text.join(r.outside_scope, "\n"), aw_para(mut v, aw_tone_ink(pal, .Blocked), 11.0, ui.FACE_MONO))
         }
     }
 }
 
-priv fn aw_ev_learning(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
+priv fn aw_ev_learning(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, r: AwTaskReport) {
     v.col("learning", aw_ev_card(mut v, pal)) { mut v =>
         aw_section(mut v, pal, "head", "Learning and recall", "agent-loop")
         aw_kv(mut v, pal, "decision", "Learning", match r.learning_decision {
@@ -263,7 +271,7 @@ priv fn aw_ev_learning(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
             .None => "no decision recorded",
         })
         if r.learning_findings is .Some(n) { aw_kv(mut v, pal, "findings", "Findings", "${n}") }
-        aw_kv(mut v, pal, "recall", "Recall", if r.recall_files.is_empty() { r.recall_status.clone() } else { "${r.recall_status}\n${std.text.join(r.recall_files, "\n")}" })
+        aw_kv_linked(mut v, m, pal, "recall", "Recall", if r.recall_files.is_empty() { r.recall_status.clone() } else { "${r.recall_status}\n${std.text.join(r.recall_files, "\n")}" })
         aw_kv_opt(mut v, pal, "run", "Run", r.run_id)
     }
 }
@@ -314,7 +322,7 @@ priv fn aw_ev_sessions(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette) {
     }
 }
 
-priv fn aw_ev_decision(mut v: ui.View<BtMsg>, pal: ChPalette, data: AwTaskData) {
+priv fn aw_ev_decision(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, data: AwTaskData) {
     match data.status.result {
         .Err(f) => aw_failure_block(mut v, pal, "status_failed", AW_SRC_TASK, data.status.exit, data.status.stderr, f),
         .Ok(status) => if status.decision is .Some(decision) {
@@ -325,8 +333,8 @@ priv fn aw_ev_decision(mut v: ui.View<BtMsg>, pal: ChPalette, data: AwTaskData) 
                     border: .Some(aw_tone_ink(pal, .Attention).with_alpha(0.55)), border_w: 1.0,
                 }),
             }) { mut v =>
-                aw_ev_findings(mut v, pal, status.review_findings)
-                aw_detail_decision(mut v, pal, decision, .Some((status.clone(), data.task_id.clone())))
+                aw_ev_findings(mut v, m, pal, status.review_findings)
+                aw_detail_decision(mut v, m, pal, decision, .Some((status.clone(), data.task_id.clone())))
             }
         },
     }
@@ -368,7 +376,7 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
         if narrow { v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v => aw_ev_actions(mut v, pal, data) } }
         match data.report.result {
             .Err(f) => {
-                aw_ev_decision(mut v, pal, data)
+                aw_ev_decision(mut v, m, pal, data)
                 aw_failure_block(mut v, pal, "report_failed", AW_SRC_REPORT, data.report.exit, data.report.stderr, f)
             },
             .Ok(r) => {
@@ -378,32 +386,32 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
                 } else {
                     aw_ev_graph(mut v, pal, aw_ev_nodes(r), inner)
                 }
-                aw_ev_decision(mut v, pal, data)
+                aw_ev_decision(mut v, m, pal, data)
                 if data.diff is .Some(diff) { aw_ev_diff(mut v, pal, diff, inner) }
                 if inner >= AW_EV_TWO_COLS_W {
                     let col_w: f32 = (inner - 12.0) / 2.0
                     v.row("cols", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
                         v.col("left", ui.Box { w: .Fixed { pt: col_w }, gap: 12.0 }) { mut v =>
-                            aw_ev_checks(mut v, pal, r, col_w)
-                            aw_ev_contract(mut v, pal, r, data)
+                            aw_ev_checks(mut v, m, pal, r, col_w)
+                            aw_ev_contract(mut v, m, pal, r, data)
                             aw_ev_reach(m, mut v, pal, data.contract.reach)
-                            aw_ev_learning(mut v, pal, r)
+                            aw_ev_learning(mut v, m, pal, r)
                             aw_ev_sessions(m, mut v, pal)
                         }
                         v.col("right", ui.Box { w: .Fixed { pt: col_w }, gap: 12.0 }) { mut v =>
-                            aw_ev_reviews(mut v, pal, r)
-                            aw_ev_files(mut v, pal, r)
+                            aw_ev_reviews(mut v, m, pal, r)
+                            aw_ev_files(mut v, m, pal, r)
                             aw_ev_why(m, mut v, pal, data.contract.why)
                         }
                     }
                 } else {
-                    aw_ev_checks(mut v, pal, r, inner)
-                    aw_ev_contract(mut v, pal, r, data)
+                    aw_ev_checks(mut v, m, pal, r, inner)
+                    aw_ev_contract(mut v, m, pal, r, data)
                     aw_ev_reach(m, mut v, pal, data.contract.reach)
-                    aw_ev_reviews(mut v, pal, r)
-                    aw_ev_files(mut v, pal, r)
+                    aw_ev_reviews(mut v, m, pal, r)
+                    aw_ev_files(mut v, m, pal, r)
                     aw_ev_why(m, mut v, pal, data.contract.why)
-                    aw_ev_learning(mut v, pal, r)
+                    aw_ev_learning(mut v, m, pal, r)
                     aw_ev_sessions(m, mut v, pal)
                 }
             },

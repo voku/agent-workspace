@@ -262,10 +262,36 @@ priv enum BtMsg {
     ChgStep(bool),
     /// The left edge was dragged to this x.
     ChgEdge(f32),
-    /// Open the selected file in the editor at the line of this row; `u64.MAX` means the first visible change.
+    /// Show the selected file in the Code view at the line of this row.
     ChgOpen(u64),
+    /// Open the selected file in the editor.
+    ChgEdit,
     /// Show the accepted change of the task in the Evidence view, at this file.
     ChgTask(u64),
+    // The Code view (`code_view.blood`).
+    /// Show a file that another view names.
+    CodeOpen(AwFileAt),
+    /// Show this one of the files offered for what was typed.
+    CodePick(u64),
+    /// Follow this one of the owner's links.
+    CodeLink(u64),
+    /// List where this one of the file's declarations is used.
+    CodeUses(u64),
+    /// Go to this place of the list below the code.
+    CodeTo(u64),
+    /// Go to a line of the shown file.
+    CodeGo(u64),
+    CodeLine(u64),
+    /// Back (false) or forward in the places visited.
+    CodeTurn(bool),
+    /// Scroll down and right, in points.
+    CodeScroll(f32, f32),
+    CodeFind(AwFindMode),
+    /// Next (true) or previous match.
+    CodeStep(bool),
+    CodeClose,
+    CodeCopy,
+    CodeEdit,
 }
 
 /// Active `OSC 9;4` progress bar state retained per pane.
@@ -365,6 +391,7 @@ priv struct BtWinModel {
     priv learn: AwLearnView = AwLearnView {},
     /// Right panel with the changes of the checkout.
     priv chg: AwChgView = AwChgView {},
+    priv code: AwCodeView = AwCodeView {},
 }
 
 /// Compact theme snapshot carried across chrome draw helpers.
@@ -1168,7 +1195,7 @@ priv struct BarMetrics {
     priv compact: bool,
 }
 
-priv const AW_VIEWS_W_PT: f32 = 330.0
+priv const AW_VIEWS_W_PT: f32 = 376.0
 
 /// Quick-terminal windows have no switcher: their bar only appears with a second tab. A bar too narrow
 /// for it drops it, so the action buttons stay on screen; the view commands still work from the keyboard.
@@ -1255,9 +1282,9 @@ priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette, bar: BarMetri
     }
 }
 
-/// Terminal | Board | Workflow | Evidence | Learning. A fixed width keeps the title and tab strip maths simple.
+/// Terminal | Board | Workflow | Evidence | Learning | Code. A fixed width keeps the title and tab strip maths simple.
 priv fn aw_draw_view_switcher(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    v.row("aw_views", ui.Box { w: .Fixed { pt: AW_VIEWS_W_PT }, h: .Hug, align: .Center }) { mut v =>
+    v.row("aw_views", ui.Box { w: .Fixed { pt: AW_VIEWS_W_PT }, h: .Hug, align: .Center, justify: .End }) { mut v =>
         v.describe_label("View")
         draw_segments(mut v, "seg", pal, [
             SegOption { label: "Terminal", selected: m.view == .Terminal, msg: .SetView(.Terminal) },
@@ -1265,7 +1292,8 @@ priv fn aw_draw_view_switcher(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMs
             SegOption { label: "Workflow", selected: m.view == .Workflow, msg: .SetView(.Workflow) },
             SegOption { label: "Evidence", selected: m.view == .Evidence, msg: .SetView(.Evidence) },
             SegOption { label: "Learning", selected: m.view == .Learning, msg: .SetView(.Learning) },
-        ], .Fill)
+            SegOption { label: "Code", selected: m.view == .Code, msg: .SetView(.Code) },
+        ], .Hug, 7.0)
     }
     v.spacer("aw_views_gap", .Fixed { pt: BAR_GAP_PT }, .Fixed { pt: 1.0 })
 }
@@ -1986,6 +2014,7 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .ShowWorkflow => "rectangle.stack",
         .ShowEvidence => "doc.text",
         .ShowLearning => "lightbulb",
+        .ShowCode => "chevron.left.forwardslash.chevron.right",
         .RefreshLoopData => "arrow.clockwise",
         .ToggleOverview => "sidebar.left",
         .ToggleChanges => "sidebar.right",
@@ -3687,6 +3716,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                             .Workflow => aw_draw_workflow(m, pal, main_w, avail_h, mut v),
                             .Evidence => aw_draw_evidence(m, pal, main_w, avail_h, mut v),
                             .Learning => aw_draw_learning(m, pal, main_w, avail_h, mut v),
+                            .Code => aw_draw_code(m, pal, main_w, avail_h, mut v),
                         }
                     }
                     if changes_docked { aw_draw_changes(m, pal, aw_chg_width(m), avail_h, mut v) }

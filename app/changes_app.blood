@@ -44,6 +44,7 @@ priv fn aw_changes_worker(
     // Without a thread of its own this would never return; the Agent Loop worker reads the changes then.
     if wanted && std.perf.thread_id() != parent_tid {
         while !aw_worker_stopping(shared) {
+            aw_serve_code(shared, AW_FETCH_TIMEOUT_MS)
             aw_serve_changes(shared, AW_CHG_TIMEOUT_MS)
             aw_serve_learning(shared, AW_FETCH_TIMEOUT_MS)
             let _ = std.sync.Channel.recv(wake) catch { std.sync.ChannelClosed { .. } => break }
@@ -228,7 +229,8 @@ priv fn aw_handle_changes_msg(
             aw_ask_changes(mut app, wi, true, now_ns)
         },
         .ChgTask(file) => aw_show_task_change(mut app, win_id, file, mux, now_ns),
-        .ChgOpen(row) => aw_open_source(mut app, win_id, row, mux, now_ns),
+        .ChgOpen(row) => if aw_chg_place(app.wins[wi].model, row) is .Some(to) { aw_open_place(mut app, win_id, to, mux, now_ns) },
+        .ChgEdit => if aw_chg_place(app.wins[wi].model, std.u64.MAX) is .Some(to) { aw_edit_file(mut app, win_id, to.root, to.path, to.line, mux, now_ns) },
         .ChgEdge(_) => {
             let _ = aw_chg_apply(mut app.wins[wi].model, msg)
             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
@@ -351,19 +353,24 @@ priv fn aw_chg_target(f: AwChgFile, row: u64) -> u64 {
     if starts.is_empty() { 1u64 } else { f.rows[starts[0]].new_line }
 }
 
-priv fn aw_open_source(
+/// The place in the working tree a row of the selected file leads to; its first change when the row is none.
+priv fn aw_chg_place(m: BtWinModel, row: u64) -> Option<AwPlace> {
+    let at: u64 = aw_chg_index(m)
+    let .Some(d) = m.chg.data else { return .None }
+    if at >= d.files.len() || d.files[at].status.is_empty() { return .None }
+    .Some(AwPlace { root: d.root.clone(), path: d.files[at].path.clone(), line: aw_chg_target(d.files[at], row) })
+}
+
+/// Opens a file of a checkout in the person's own editor.
+priv fn aw_edit_file(
     mut app: BtApp,
     win_id: u64,
-    row: u64,
+    root: str,
+    path: str,
+    line: u64,
     mux: view BtMux,
     now_ns: u64,
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let at: u64 = aw_chg_index(app.wins[wi].model)
-    let (root, path, line): (str, str, u64) = match app.wins[wi].model.chg.data {
-        .Some(d) => if at < d.files.len() { (d.root.clone(), d.files[at].path.clone(), aw_chg_target(d.files[at], row)) } else { return },
-        .None => return,
-    }
     let file: str = std.path.join(root, path)
     if !aw_is_file(file) {
         bt_set_toast(mut app, win_id, "${aw_line(path)} is not in the working tree.", now_ns)

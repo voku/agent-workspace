@@ -1,0 +1,401 @@
+namespace agent_workspace
+
+// The Code view, running side: reading in the background, opening a file from anywhere, and the keys of the view.
+
+/// How long missing links wait before the owner is asked again.
+priv const AW_CODE_LINKS_NS: u64 = 30_000_000_000u64
+
+// --- worker ------------------------------------------------------------------------------------------------------
+
+/// Reads what one request asks for: the text first, because someone is waiting for it, then the lists of files, then
+/// the links, which take the owner longest.
+priv fn aw_read_code(req: AwCodeReq, timeout_ms: u64, post: |AwCodeDone| -> ()) needs { std.sys.Fs, std.sys.Process } {
+    let empty: AwCodeDone = AwCodeDone { win_id: req.win_id, root: req.root.clone(), path: req.path.clone(), file: .None, links: .None, book: .None, last: false }
+    let lines: Vec<str> = []
+    let digest: u64 = 0u64
+    let sum: str = ""
+    let read: bool = false
+    if !req.path.is_empty() {
+        let file: AwCodeFile = match aw_read_text(req.root, req.path) {
+            .Ok((text, digits)) => {
+                sum = digits.clone()
+                digest = std.hash.fnv1a(text) | 1u64
+                read = true
+                lines = aw_raw_lines(text)
+                if digest == req.known { aw_no_code(req.root, req.path, "") } else { aw_code_file(req.root, req.path, text) }
+            },
+            .Err(why) => aw_no_code(req.root, req.path, why),
+        }
+        if read && digest != req.known || !read && file.digest != req.known {
+            let done: AwCodeDone = empty.clone()
+            done.file = .Some(move file)
+            post(done)
+        }
+    }
+    for i in 0..req.books.len() {
+        let (root, known) = req.books[i]
+        if root.is_empty() { continue }
+        let book: AwBook = aw_read_book(root, timeout_ms)
+        if book.digest != known {
+            let done: AwCodeDone = empty.clone()
+            done.book = .Some(move book)
+            post(done)
+        }
+    }
+    if read && aw_has_links(req.path) && (req.links || digest != req.known) {
+        let source = aw_fetch_links(req.root, req.executable, req.path, lines, timeout_ms)
+        // The owner reads the file itself. An answer for a text that was changed in between fits nothing on screen, and
+        // the next read asks again.
+        let same: bool = match source.result {
+            .Ok(l) => l.sha256 == sum,
+            .Err(_) => true,
+        }
+        if same {
+            let done: AwCodeDone = empty.clone()
+            done.links = .Some((digest, move source))
+            post(done)
+        }
+    }
+    let done: AwCodeDone = empty.clone()
+    done.last = true
+    post(done)
+}
+
+/// Answers the waiting reads of the Code view. Both workers call it, so a file that was clicked does not wait for a long
+/// answer of agent-loop.
+priv fn aw_serve_code(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, timeout_ms: u64) needs { std.sys.Process, std.sys.Fs, DmHostPostSys } {
+    let waiting: Vec<AwCodeReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwCodeReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwCodeReq> {
+        std.mem.replace(mut stb[0u64].code, Vec.new<AwCodeReq>())
+    })
+    for i in 0..waiting.len() {
+        if aw_worker_stopping(shared) { return }
+        let hosts: Vec<u64> = waiting[i].hosts.clone()
+        aw_read_code(waiting[i], timeout_ms, |done: AwCodeDone| {
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].coded.push(done.clone()) })
+            aw_wake_hosts(hosts)
+        })
+    }
+}
+
+// --- app state ---------------------------------------------------------------------------------------------------
+
+/// At most one read per window waits: the newest, with the links when any of them wanted those.
+priv fn aw_code_join(waiting: Vec<AwCodeReq>, req: AwCodeReq) -> Vec<AwCodeReq> {
+    let kept: Vec<AwCodeReq> = []
+    let next: AwCodeReq = req.clone()
+    for i in 0..waiting.len() {
+        if waiting[i].win_id == req.win_id { next.links = next.links || waiting[i].links } else { kept.push(waiting[i].clone()) }
+    }
+    kept.push(next)
+    kept
+}
+
+/// Asks for a read of the shown file and of the lists of files the window needs.
+priv fn aw_ask_code(mut app: BtApp, wi: u64, links: bool, now_ns: u64) {
+    let at: AwPlace = app.wins[wi].model.code.at.clone()
+    let books: Vec<(str, u64)> = []
+    let roots: Vec<str> = []
+    if app.aw.project is .Some(root) { roots.push(root.clone()) }
+    if !at.root.is_empty() && !roots.contains(at.root) { roots.push(at.root.clone()) }
+    for i in 0..roots.len() {
+        let known: u64 = match aw_book_at(app.wins[wi].model, roots[i]) {
+            .Some(b) => app.wins[wi].model.code.books[b].digest,
+            .None => 0u64,
+        }
+        books.push((roots[i].clone(), known))
+    }
+    if books.is_empty() && at.path.is_empty() { return }
+    let known: u64 = match app.wins[wi].model.code.file {
+        .Some(f) => f.digest,
+        .None => 0u64,
+    }
+    app.aw.code = aw_code_join(app.aw.code, AwCodeReq { win_id: app.wins[wi].model.win_id, root: at.root.clone(), path: at.path.clone(), executable: "", known, links, books, hosts: [] })
+    if !at.path.is_empty() { app.wins[wi].model.code.loading = true }
+    app.wins[wi].model.code.asked_ns = now_ns
+    if links { app.wins[wi].model.code.linked_ns = now_ns }
+}
+
+/// The lists of files change when an agent works. The owner is asked for the links again only on the person's own
+/// Refresh, or while something is missing in them: the map may have been built since.
+priv fn aw_refresh_code(mut app: BtApp, now_ns: u64) {
+    for wi in 0..app.wins.len() {
+        let links: bool = false
+        if app.wins[wi].model.view is AwView.Code {
+            let whole: bool = match app.wins[wi].model.code.links {
+                .Some((digest, source)) => match source.result {
+                    .Ok(l) => l.status == "complete" && aw_code_digest(app.wins[wi].model) == .Some(digest),
+                    .Err(_) => false,
+                },
+                .None => false,
+            }
+            links = !whole && dm_elapsed_ns(app.wins[wi].model.code.linked_ns, now_ns) >= AW_CODE_LINKS_NS
+        }
+        aw_ask_code(mut app, wi, links, now_ns)
+    }
+}
+
+/// One step on the window thread: hands over what was read and passes on what was asked for. The shown file is read
+/// again every few seconds, as the Changes panel reads the checkout.
+priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.WindowHost, std.sys.Fs } {
+    let done: Vec<AwCodeDone> = match link {
+        .Active { shared, .. } => std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwCodeDone>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwCodeDone> {
+            std.mem.replace(mut stb[0u64].coded, Vec.new<AwCodeDone>())
+        }),
+        .None => [],
+    }
+    for i in 0..done.len() {
+        if bt_find_win_idx(app.wins.view_of(), done[i].win_id) is .Some(wi) { aw_code_take(mut app.wins[wi].model, done[i].clone()) }
+    }
+    for wi in 0..app.wins.len() {
+        if !aw_code_watched(app.wins[wi].model) { continue }
+        let since: u64 = dm_elapsed_ns(app.wins[wi].model.code.asked_ns, now_ns)
+        if since >= (if app.wins[wi].model.code.loading { AW_CHG_GIVE_UP_NS } else { AW_CHG_PERIOD_NS }) { aw_ask_code(mut app, wi, false, now_ns) }
+    }
+    if app.aw.code.is_empty() { return }
+    let asked: Vec<AwCodeReq> = std.mem.replace(mut app.aw.code, Vec.new<AwCodeReq>())
+    match link {
+        .Active { shared, chg_wake, .. } => {
+            for i in 0..asked.len() {
+                let root: str = asked[i].root.clone()
+                asked[i].executable = aw_resolve_executable(app.cfg.agent_loop_bin, root, awtr_is_trusted(app.aw.trusted_roots.view_of(), root))
+                asked[i].hosts = aw_host_handles(app)
+            }
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
+                for i in 0..asked.len() { stb[0u64].code = aw_code_join(stb[0u64].code, asked[i]) }
+            })
+            let _ = std.sync.Sink.send(chg_wake, 1u64)
+        },
+        .None => {
+            for wi in 0..app.wins.len() { app.wins[wi].model.code.loading = false }
+        },
+    }
+}
+
+/// Whether the window shows a file that is read again from time to time.
+priv fn aw_code_watched(m: BtWinModel) -> bool { (m.view is AwView.Code) && !m.code.at.path.is_empty() && !m.loop_refresh_off }
+
+/// When the window thread has to wake for the next read of a shown file.
+priv fn aw_code_deadline_ns(app: BtApp) -> Option<u64> {
+    let next: Option<u64> = .None
+    for wi in 0..app.wins.len() {
+        if !aw_code_watched(app.wins[wi].model) { continue }
+        let due: u64 = app.wins[wi].model.code.asked_ns.saturating_add(if app.wins[wi].model.code.loading { AW_CHG_GIVE_UP_NS } else { AW_CHG_PERIOD_NS })
+        next = match next {
+            .Some(n) => .Some(if due < n { due } else { n }),
+            .None => .Some(due),
+        }
+    }
+    next
+}
+
+// --- going to a file ---------------------------------------------------------------------------------------------
+
+/// Shows a place in the Code view, from any view.
+priv fn aw_open_place(
+    mut app: BtApp,
+    win_id: u64,
+    to: AwPlace,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if app.wins[wi].model.is_quick { return }
+    if aw_code_goto(mut app.wins[wi].model, to) { aw_ask_code(mut app, wi, false, now_ns) }
+    if !(app.wins[wi].model.view is AwView.Code) {
+        aw_show_view(mut app, win_id, AwView.Code, mux, now_ns)
+        // The room for the text is known once the view is on screen.
+        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(at) { aw_code_settle(mut app.wins[at].model) }
+    }
+}
+
+/// The checkout an absolute path is in: the project's when it is below it, else the nearest directory above that git
+/// uses. Returns the checkout and the path in it.
+priv fn aw_place_of(project: Option<str>, file: str) -> Option<(str, str)> needs { std.sys.Fs } {
+    let dir: str = std.path.parent(file) catch { NotFound { .. } => return .None }
+    let above: str = dir.clone()
+    let root: str = dir.clone()
+    while above.len() > 1u64 {
+        let mark: str = std.path.join(above, ".git")
+        if project == .Some(above.clone()) || aw_is_dir(mark) || aw_is_file(mark) {
+            root = above.clone()
+            break
+        }
+        let up: str = std.path.parent(above) catch { NotFound { .. } => "" }
+        if up == above { break }
+        above = up
+    }
+    if root == "/" { return .Some((root, file[1u64..file.len()].clone())) }
+    .Some((root.clone(), file[root.len() + 1u64..file.len()].clone()))
+}
+
+/// A file name clicked in a terminal. A shell that does not report its directory leaves it relative.
+priv struct AwClicked { win_id: u64, path: str, line: u64 }
+
+/// Shows the files that were clicked in a terminal. What is no file here goes to the desktop, as before.
+priv fn aw_follow_clicked(
+    mut app: BtApp,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log, std.sys.Fs, std.sys.Process } {
+    if app.aw.clicked.is_empty() { return }
+    let clicked: Vec<AwClicked> = std.mem.replace(mut app.aw.clicked, Vec.new<AwClicked>())
+    for i in 0..clicked.len() {
+        let c = clicked[i]
+        let shown: bool = aw_open_path(mut app, c.win_id, c.path, c.line, mux, now_ns)
+        if !shown && !c.path.starts_with("/") {
+            // Relative to the directory of the pane, else to the project, as an agent names files from the root.
+            let project: str = match app.aw.project {
+                .Some(root) => root.clone(),
+                .None => "",
+            }
+            for dir in [awp_focused_cwd(app, c.win_id), project] {
+                if !shown && !dir.is_empty() { shown = aw_open_path(mut app, c.win_id, std.path.normalize(std.path.join(dir, c.path)), c.line, mux, now_ns) }
+            }
+        }
+        if !shown { dm_open_link(.File { path: c.path.clone(), line: .None, col: .None }, true) }
+    }
+}
+
+/// Opens a file by its absolute path. False when it is not a file here.
+priv fn aw_open_path(
+    mut app: BtApp,
+    win_id: u64,
+    path: str,
+    line: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log, std.sys.Fs } {
+    if !path.starts_with("/") || !aw_is_file(path) { return false }
+    // The quick window has no views.
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
+    if app.wins[wi].model.is_quick { return false }
+    let .Some((root, inside)) = aw_place_of(app.aw.project, path) else { return false }
+    aw_open_place(mut app, win_id, AwPlace { root, path: inside, line }, mux, now_ns)
+    true
+}
+
+/// The file a click in another view names, if the list it comes from is still the current one.
+priv fn aw_file_named(m: BtWinModel, at: AwFileAt) -> Option<AwPlace> {
+    for i in 0..m.code.books.len() {
+        if m.code.books[i].gen == at.gen && at.file < m.code.books[i].paths.len() {
+            return .Some(AwPlace { root: m.code.books[i].root.clone(), path: m.code.books[i].paths[at.file].clone(), line: at.line })
+        }
+    }
+    .None
+}
+
+/// `src/Foo.php:12`, as a person or an agent reads it.
+priv fn aw_place_text(at: AwPlace) -> str { if at.line > 0u64 { "${at.path}:${at.line}" } else { at.path.clone() } }
+
+priv fn aw_handle_code_msg(
+    mut app: BtApp,
+    win_id: u64,
+    msg: BtMsg,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let to: Option<AwPlace> = match msg {
+        .CodeOpen(at) => aw_file_named(app.wins[wi].model, at),
+        .CodePick(i) => if i < app.wins[wi].model.code.hits.len() {
+            let (_, line): (str, u64) = aw_split_line(app.wins[wi].model.code.files.value.trim())
+            .Some(AwPlace { root: aw_code_root(app.wins[wi].model), path: app.wins[wi].model.code.hits[i].clone(), line })
+        } else { .None },
+        .CodeLink(i) => aw_code_follow(mut app.wins[wi].model, i),
+        .CodeTo(i) => match app.wins[wi].model.code.places {
+            .Some(p) => if i < p.list.len() { .Some(AwPlace { root: app.wins[wi].model.code.at.root.clone(), path: p.list[i].path.clone(), line: p.list[i].line }) } else { .None },
+            .None => .None,
+        },
+        .CodeGo(line) => .Some(AwPlace { root: app.wins[wi].model.code.at.root.clone(), path: app.wins[wi].model.code.at.path.clone(), line }),
+        .CodeTurn(forward) => {
+            if aw_code_turn(mut app.wins[wi].model, forward) { aw_ask_code(mut app, wi, false, now_ns) }
+            return
+        },
+        .CodeCopy => {
+            let text: str = aw_place_text(app.wins[wi].model.code.at)
+            bt_set_toast(mut app, win_id, if app.wins[wi].sh.clipboard_write(text) { "Copied ${aw_line(text)}" } else { "The clipboard cannot be written here" }, now_ns)
+            return
+        },
+        .CodeEdit => {
+            let at: AwPlace = app.wins[wi].model.code.at.clone()
+            aw_edit_file(mut app, win_id, at.root, at.path, at.line, mux, now_ns)
+            return
+        },
+        _ => {
+            let _ = aw_code_apply(mut app.wins[wi].model, msg)
+            return
+        },
+    }
+    if to is .Some(place) { aw_open_place(mut app, win_id, place, mux, now_ns) }
+}
+
+/// The shortcut of the view: shows it, and in it asks for a file.
+priv fn aw_show_code(
+    mut app: BtApp,
+    win_id: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let there: bool = app.wins[wi].model.view is AwView.Code
+    if !there { aw_show_view(mut app, win_id, AwView.Code, mux, now_ns) }
+    if there || app.wins[wi].model.code.at.path.is_empty() { aw_code_focus(mut app.wins[wi].model, .Files) }
+}
+
+/// A key while the Code view is shown. False when the view has no use for it.
+priv fn aw_code_key(
+    mut app: BtApp,
+    win_id: u64,
+    key: i32,
+    mods: vt.KeyMods,
+    mux: view BtMux,
+    now_ns: u64,
+) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
+    if mods.alt && (key == ui.engine.HOST_KEY_LEFT || key == ui.engine.HOST_KEY_RIGHT) && !app.wins[wi].model.code.typing {
+        if aw_code_turn(mut app.wins[wi].model, key == ui.engine.HOST_KEY_RIGHT) { aw_ask_code(mut app, wi, false, now_ns) }
+        return true
+    }
+    if app.wins[wi].model.code.typing {
+        let root: str = aw_code_root(app.wins[wi].model)
+        if aw_code_field_key(mut app.wins[wi].model, key, mods.ctrl || mods.alt, mods.shift) is .Some((path, line)) {
+            aw_open_place(mut app, win_id, AwPlace { root, path, line }, mux, now_ns)
+        }
+        return true
+    }
+    if key == ui.engine.HOST_KEY_ESCAPE {
+        if app.wins[wi].model.code.places is .Some(_) {
+            let _ = aw_code_apply(mut app.wins[wi].model, .CodeClose)
+        } else if !app.wins[wi].model.code.text.value.is_empty() {
+            app.wins[wi].model.code.text.value = ""
+            app.wins[wi].model.code.found = []
+            app.wins[wi].model.dirty = true
+        } else {
+            let from: AwView = app.wins[wi].model.code.from
+            aw_show_view(mut app, win_id, from, mux, now_ns)
+        }
+        return true
+    }
+    aw_code_move_key(mut app.wins[wi].model, key)
+}
+
+// --- one-shot run ------------------------------------------------------------------------------------------------
+
+/// `--headless-mode code`: the file `--task` names, as `src/Foo.php:12`, or the list of files without one.
+priv fn aw_headless_code(mut app: BtApp, win_id: u64, place: Option<str>, now_ns: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    aw_headless_show(mut app, win_id, AwView.Code, .None, now_ns)
+    let .Some(root) = app.aw.project else { return }
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let exe: str = aw_resolve_executable(app.cfg.agent_loop_bin, root, awtr_is_trusted(app.aw.trusted_roots.view_of(), root))
+    let (path, line): (str, u64) = aw_split_line(place ?? "")
+    if !path.is_empty() { let _ = aw_code_goto(mut app.wins[wi].model, AwPlace { root: root.clone(), path: path.clone(), line }) }
+    let got: Vec<AwCodeDone> = aw_code_answers(AwCodeReq { win_id, root: root.clone(), path, executable: exe, known: 0u64, links: true, books: [(root.clone(), 0u64)], hosts: [] })
+    for i in 0..got.len() { aw_code_take(mut app.wins[wi].model, got[i].clone()) }
+}
+
+/// Everything one read answers, for a run without a worker.
+priv fn aw_code_answers(req: AwCodeReq) -> Vec<AwCodeDone> needs { std.sys.Fs, std.sys.Process } {
+    let got: Vec<AwCodeDone> = []
+    aw_read_code(req, AW_FETCH_TIMEOUT_MS, |done: AwCodeDone| { got.push(done.clone()) })
+    got
+}

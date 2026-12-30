@@ -3,7 +3,7 @@
 A native terminal workspace with tabs and split panes, plus views of the Agent Loop project
 you are working in: the **Board** (cards in lanes), the **Workflow** status (what needs you, what the
 agent can continue), the **Evidence** of one task, where you also answer a pending decision, the **Learning** records of the
-project, a left **Overview** of those items, and a right **Changes** panel with the diff of the checkout. It is written in [Blood](https://github.com/anomalyco/blood), entry point
+project, the **Code** with links between files, a left **Overview** of those items, and a right **Changes** panel with the diff of the checkout. It is written in [Blood](https://github.com/anomalyco/blood), entry point
 `agent_workspace.main`, and is adapted from Blood's `apps/bterm` (see
 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)). The terminal, tabs, splits, themes, settings and
 command palette are bterm's.
@@ -17,8 +17,8 @@ A task from start to end:
 1. **Board, New card:** a title and what is to be done. Select the card and move it to `READY`.
 2. **Start agent:** a tab opens with your coding agent and the task. It plans the Contract.
 3. The overview lists the task under "Needs you". Click it, read the Contract, approve it or ask for changes.
-4. The agent works in its tab. Watch or review what it changes with **Ctrl+Shift+D**; click a line to open it
-   in your editor.
+4. The agent works in its tab. Watch or review what it changes with **Ctrl+Shift+D**; click a line to see
+   it in its file, and a name there to go where it is declared.
 5. When a review report or a question waits for you, it is under "Needs you" again. Agent Loop closes the
    task and its card when the agent finishes it.
 
@@ -40,7 +40,7 @@ The toolchain setup is in the [repository README](../README.md).
 
 ## The views
 
-The bar at the top of every window has a switch: **Terminal | Board | Workflow | Evidence | Learning**. Each window has its own
+The bar at the top of every window has a switch: **Terminal | Board | Workflow | Evidence | Learning | Code**. Each window has its own
 view; the terminal sessions keep running while another view is shown. **Ctrl+Shift+L** (Cmd+Shift+L on
 macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (Cmd+Shift+U on macOS) or the
 **±** button the Changes panel on the right.
@@ -65,6 +65,7 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
 - **Learning:** every Finding, Proposal and note agent-learning keeps for the project, grouped by what each waits
   for, open ones first. A record shows its text, the task and the records it is linked to, what agent-learning found
   about it and what happened to it. One that waits for a person can be decided there (below).
+- **Code:** a whole file with syntax colours and, for PHP, links between files (below).
 - **Overview:** a toggleable left panel. It lists, from the same three JSON documents, tasks in
   `human_decision`, `blocked` and `runnable_or_repairable`, sessions nested on those tasks, and cards whose
   lane is `READY`. A click selects that card or task and opens its detail in the Board or Workflow, or in
@@ -76,7 +77,7 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
   *Uncommitted* compares with the last commit and includes files Git does not know yet; *Branch* compares with
   where the branch left `main` or `master` (the default branch of `origin` when it is known). Code has syntax
   colours, and the words that differ in a changed line are marked. The arrows go to the previous and next
-  change, also across files. A click on a line opens the file there in your editor. Agent Loop's own records
+  change, also across files. A click on a line shows the file there in the Code view, **Open** opens it in your editor. Agent Loop's own records
   are listed after the code. The panel is read again while it is open, and it writes nothing: no staging, no
   revert, not even Git's index.
 
@@ -112,6 +113,29 @@ A board with an `archiveDirectory` has an **Archive** button in its header. It s
 lanes: the highest card number first, each with its disposition, the lane it came from and who archived it. The search
 works there too. At most 200 cards are drawn; the list says so, and a search finds the others. Click a card for its text and
 **Restore card**. **Back to the board** or Esc leads back. The archive is read only while a window shows it.
+
+### Reading code and following names
+
+**Ctrl+Shift+S** shows the Code view; pressed again, or with a click on **Go to file**, it asks for a file. Type parts of its
+name, and `:120` after it for a line; `:120` alone goes to a line of the shown file. The files are those Git tracks or
+would track.
+
+Every file of the project that another view names is a link to it: the scope and the checks of a Contract, a decision,
+review findings with their line, changed files, what a scope reaches, a card, a Learning record, a line of the Changes panel. In
+the terminal, Ctrl+click on a path (Cmd+click on macOS) does the same. A name that is not a file of the project stays plain text.
+
+In a PHP file, move the pointer over a name:
+
+- A click on a class, method, property or constant goes to its declaration. When agent-map found it only by its name, the
+  possible places are listed below the code instead.
+- A click on a declaration lists where it is used. The left column has the declarations of the file with the number of
+  known uses.
+- `Alt+Left` and `Alt+Right`, or the arrows at the top, go back and forward through the places you visited.
+
+The line at the bottom says when something is missing: no project map yet, a file the map does not have, or one that
+changed since. **Copy path** copies `path:line`, for example for your agent. While the Changes panel is open, changed lines are
+marked beside their numbers. The view only reads; to edit, use **Open in editor**. The file is read again while it is
+shown. Files over 2 MB and binary files are not shown.
 
 ### What the views say about their data
 
@@ -152,6 +176,13 @@ The Learning view adds:
     agent-loop learn show <record> --format json                  # the chosen record
 
 They need agent-learning 0.28.1 or newer; with an older one the view says so.
+
+The Code view reads the file itself, and adds:
+
+    git ls-files -z --cached --others --exclude-standard
+    agent-loop map file-links <file> --format=json                # only for a PHP file, when its text changed
+
+The links need the release of agent-map that has `map file-links`; with an older one the view says so and shows the file without them.
 
 The Changes panel needs no project. It runs `git rev-parse`, `symbolic-ref`, `merge-base`, `config`, `diff`,
 `ls-files` and `check-attr` in the checkout. External diff programs, text conversion, filters, hooks, the file
@@ -284,9 +315,9 @@ already running finishes.
 |---|---|
 | `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
-| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `overview` or `changes`. The last seven read the project or its checkout once before drawing. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `code`, `overview` or `changes`. The last eight read the project or its checkout once before drawing. |
 | `--board <id>` | The board to show first in a project with several. Default: the one shown last when sessions persist, else the project's default board. |
-| `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. |
+| `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. For `code` it is a file, such as `src/Foo.php:12`. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
 | `--demo` | A static terminal showcase instead of a shell. |
 | `--dir <path>` | Start the shell in this directory. Without `--project`, the views also look for a project at or above this directory. |
@@ -310,11 +341,15 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+G` | Show Workflow | `show_workflow` |
 | `Ctrl+Shift+J` | Show Evidence | `show_evidence` |
 | `Ctrl+Shift+M` | Show Learning | `show_learning` |
+| `Ctrl+Shift+S` | Show Code, and in it Go to file | `show_code` |
 | `Ctrl+Shift+R` | Refresh Agent Loop Data | `refresh_agent_loop` |
 | `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
-| `/`, `Ctrl+Shift+F` (in Board, Workflow or Learning) | Search | `start_search` |
+| `/`, `Ctrl+Shift+F` (in Board, Workflow, Learning or Code) | Search; in Code, `Enter` and `Shift+Enter` go to the next and previous match | `start_search` |
+| `Alt+Left`, `Alt+Right` (in Code) | Back and forward | |
+| Arrows, `PageUp`, `PageDown`, `Home`, `End` (in Code) | Scroll | |
 | `Esc` (in Board or Workflow) | Close the detail panel, then drop the filter, then go back to the terminal | |
+| `Esc` (in Code) | Close the list below the code, then drop the search, then go back to the view it was opened from | |
 | `Ctrl+Shift+P` | Command palette (has the View actions, including Toggle Overview) | `toggle_command_palette` |
 | `Ctrl+Shift+T`, `Ctrl+Shift+O`, `Ctrl+Shift+E` | New tab, split right, split down | |
 | `Ctrl+,` | Settings | |
@@ -334,7 +369,7 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 |---|---|---|
 | `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else the installed bundle or `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
 | `agent` | `""` | Command of the coding agent that **Start agent** runs, for example `claude --model opus`. The prompt is added as one argument. Empty means: the first known one on `PATH`. |
-| `editor` | `""` | Command that opens a line of the Changes panel, for example `code` or `phpstorm`. Empty means `$VISUAL`, `$EDITOR`, then `vi`. A terminal editor opens in a tab. |
+| `editor` | `""` | Command that opens a file from the Code view or the Changes panel, for example `code` or `phpstorm`. Empty means `$VISUAL`, `$EDITOR`, then `vi`. A terminal editor opens in a tab. |
 | `loop_refresh_secs` | `5` | Seconds between refreshes while a view or the overview is open. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |
 | `persist_sessions` | `false` | Keep sessions running when the app closes and restore the layout at the next start. Needs tmux. Read at start only. See [Persistent sessions](#persistent-sessions). |
 
@@ -463,6 +498,9 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_archive.blood` | The archive of the shown board: its list, archiving and restoring |
 | `loop_overview.blood` | The left overview: sections from the owner JSON, drawing, dock versus overlay |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
+| `code.blood` | The Code view: reading a file and the list of files, decoding the links, finding file names in texts |
+| `code_view.blood` | Drawing of the Code view, and the links in the other views |
+| `code_app.blood` | The view's reads in the background, going to a place, its keys |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
 | `changes_view.blood` | Drawing of the Changes panel |
 | `changes_app.blood` | The panel's reads in the background, its clicks and keys, opening the editor |
@@ -479,7 +517,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 - One project per app run, chosen at start. It does not follow the shell's working directory.
 - Tested on Linux x86_64 only. The macOS and Windows code paths of bterm are still there but are not built
   or tested here.
-- The view switch is left out of the bar when the window is too narrow for it (about 290 pt) and in the
+- The view switch is left out of the bar when the window is too narrow for it (about 380 pt) and in the
   drop-down quick terminal. The shortcuts and the palette still work.
 - If the platform gives the app no second thread, the views say "Refresh is unavailable" instead of
   blocking the window; `--snapshot-json` still works there.
@@ -487,7 +525,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
   answer that is being recorded is not interrupted: the app waits for it.
 - `--ws` sessions and `--cmd` with `--screenshot` use bterm's single-pane runner and have no views.
 - Supported owner output: board summary and card list with `schemaVersion` 1, workflow status and
-  workflow history with `schema_version` "1.0" and workflow report with `schema_version` "2.0". Anything else is shown as an unsupported-schema error.
+  workflow history with `schema_version` "1.0" and workflow report with `schema_version` "2.0", and file links with `schema_version` "1.0". Anything else is shown as an unsupported-schema error.
 
 ## Portable runtime proof (Linux x86_64)
 

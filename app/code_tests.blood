@@ -1,0 +1,299 @@
+namespace agent_workspace
+
+// The Code view: what a file and the owner's links become, how a name in a text finds its file, and moving between them.
+
+priv const CDT_PHP: str = "<?php\nfinal class Prä\n{\n\tpublic function run(): Foo { return Foo::make(); }\n}\n"
+priv const CDT_LINKS: str = r#"{"type":"file_links","schema_version":"1.0","file":"src/P.php","sha256":"sha256:0","status":"partial","reason":"file_changed_since_map",
+"declarations":[
+ {"id":"class:Prä","kind":"class","name":"Prä","owner":null,"text":"Prä","line":2,"column":13,"line_end":5,"usages":[{"kind":"extends","file":"src/Q.php","line":7,"source_id":"class:Q","code":"class Q extends Prä"}],"usages_omitted":2},
+ {"id":"method:Prä::run","kind":"method","name":"run","owner":"Prä","text":"run","line":4,"column":18,"line_end":4,"usages":[],"usages_omitted":0}],
+"links":[
+ {"text":"Foo","line":4,"column":25,"kind":"type","certain":true,"targets":[{"id":"class:Foo","file":"src/Foo.php","line":3}]},
+ {"text":"make","line":4,"column":43,"kind":"calls","certain":false,"targets":[{"id":"method:Foo::make","file":"src/Foo.php","line":9}]},
+ {"text":"Gone","line":3,"column":1,"kind":"type","certain":true,"targets":[{"id":"class:Gone","file":"src/Gone.php","line":1}]}],
+"links_outside_map":1}"#
+
+priv fn cdt_book() -> AwBook {
+    AwBook { root: "/work/shop", paths: ["README.md", "a b.txt", "src/Foo.php", "src/FooFactory.php", "src/P.php", "src/deep/Foo.php", "tests/FooTest.php"], error: "", digest: 1u64 }
+}
+
+priv fn cdt_done() -> AwCodeDone {
+    AwCodeDone { win_id: 1u64, root: "/work/shop", path: "src/P.php", file: .None, links: .None, book: .None, last: true }
+}
+
+priv fn cdt_model() -> BtWinModel {
+    let m = cht_model()
+    m.win_w = 1400.0
+    m.win_h = 800.0
+    m.view = .Code
+    let _ = aw_code_goto(mut m, AwPlace { root: "/work/shop", path: "src/P.php", line: 4u64 })
+    let file = aw_code_file("/work/shop", "src/P.php", CDT_PHP)
+    let digest: u64 = file.digest
+    let done = cdt_done()
+    done.file = .Some(move file)
+    done.links = .Some((digest, AwSource { exit: .Code { code: 0u8 }, elapsed_ms: 1u64, stderr: "", result: aw_decode_links(CDT_LINKS, "src/P.php", aw_raw_lines(CDT_PHP)) }))
+    done.book = .Some(cdt_book())
+    aw_code_take(mut m, move done)
+    m
+}
+
+/// What of a text becomes a link.
+priv fn cdt_named(b: AwBook, text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let found = aw_mentions(b, text)
+    for i in 0..found.len() { out.push(text[found[i].from..found[i].to].clone()) }
+    out
+}
+
+test "code: a file is shown line by line, and what cannot be shown says why" {
+    let f = aw_code_file("/r", "a.php", "<?php\r\n\t$$a = 1;\n")
+    assert f.rows.len() == 2u64 && f.rows[1].text == "    $$a = 1;" && f.rows[1].new_line == 2u64 && f.wide == 11u64
+    assert aw_code_file("/r", "a.txt", "one\n\n").rows.len() == 2u64 && aw_code_file("/r", "a.txt", "").rows.len() == 1u64
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = ciot_temp_dir("code-read")?
+            defer { let _ = ciot_remove_tree(dir) }
+            assert awt_ok(awt_run("/bin/sh", ["-c", "mkdir d && printf 'ok\\n' > a.txt && printf 'a\\0b' > b.bin && mkfifo pipe && head -c 2000001 /dev/zero | tr '\\0' x > big.txt"], dir)?)
+            assert aw_read_text(dir, "a.txt") == .Ok("ok\n")
+            for (path, want) in [("b.bin", "binary"), ("big.txt", "larger than 2 MB"), ("d", "directory"), ("none", "does not exist"), ("../a.txt", "outside"), ("/etc/hostname", "outside"), ("d/../a.txt", "outside")] {
+                match aw_read_text(dir, path) {
+                    .Ok(_) => std.test.assert_msg(false, path),
+                    .Err(why) => std.test.assert_msg(why.contains(want), "${path}: ${why}"),
+                }
+            }
+            // A pipe is not waited for.
+            assert aw_read_text(dir, "pipe") is .Err(_)
+        } catch { _ => assert false }
+    }
+}
+
+test "code: the owner's columns are put on the text that is shown, and a name that is not there is left out" {
+    // Tabs become spaces, and columns count bytes.
+    assert aw_code_spot("\treturn Foo::make();", 9u64, "Foo") == .Some((11u64, 14u64))
+    assert aw_code_spot("äö Foo", 6u64, "Foo") == .Some((5u64, 8u64))
+    assert (aw_code_spot("äö Foo", 2u64, "Foo") is .None) && (aw_code_spot("Foo", 0u64, "Foo") is .None) && (aw_code_spot("Foo", 3u64, "Foo") is .None)
+    let .Ok(l) = aw_decode_links(CDT_LINKS, "src/P.php", aw_raw_lines(CDT_PHP)) else { assert false; return }
+    assert l.decls.len() == 2u64 && l.links.len() == 3u64 && l.decls[1].owner == "Prä" && l.decls[0].uses[0].line == 7u64
+    assert l.spots.len() == 4u64 && l.spots[0].what == AwSpotKind.Decl(0u64) && l.spots[1].what == AwSpotKind.Decl(1u64) && l.spots[2].what == AwSpotKind.Link(0u64)
+    assert l.spots[3].row == 3u64 && aw_spots_from(l.spots, 2u64) == 1u64 && aw_spots_from(l.spots, 9u64) == 4u64
+}
+
+test "code: another version, another file and a missing fact are errors, and an old owner is named as one" {
+    let lines = aw_raw_lines(CDT_PHP)
+    let .Err(version) = aw_decode_links(CDT_LINKS.replace("\"1.0\"", "\"2.0\""), "src/P.php", lines) else { assert false; return }
+    assert version.kind == .UnsupportedSchema && version.message.contains("2.0")
+    let .Err(other) = aw_decode_links(CDT_LINKS, "src/Q.php", lines) else { assert false; return }
+    assert other.message.contains("src/P.php")
+    let .Err(shape) = aw_decode_links(CDT_LINKS.replace("\"certain\":false,", ""), "src/P.php", lines) else { assert false; return }
+    assert shape.kind == .UnexpectedShape && shape.message.contains("certain")
+    assert aw_decode_links("{}", "src/P.php", lines) is .Err(_)
+    assert aw_links_too_old(AwRunObs { exit: .Code { code: 1u8 }, stdout: "", stderr: "Unknown command: file-links\n", elapsed_ms: 1u64 })
+    assert !aw_links_too_old(AwRunObs { exit: .Code { code: 0u8 }, stdout: "{}", stderr: "", elapsed_ms: 1u64 })
+}
+
+test "code: only names of files that exist become links, with their line" {
+    let b = cdt_book()
+    assert cdt_named(b, "see src/Foo.php:12, (`./src/P.php`) and /work/shop/README.md.") == ["src/Foo.php:12", "src/P.php", "README.md"]
+    assert cdt_named(b, "src/Foo.php:12-20 src/Foo.php#L7 src/Foo.php::run --file=src/P.php src/P.php") == ["src/Foo.php:12", "src/Foo.php#L7", "src/Foo.php", "src/P.php"]
+    assert cdt_named(b, "Foo.php src/Bar.php ../src/Foo.php src https://example.org/src/Foo.php").is_empty()
+    assert aw_mentions(b, "at src/Foo.php:12") == [AwMention { file: 2u64, line: 12u64, from: 3u64, to: 17u64 }]
+    assert aw_split_line("src/Foo.php:12:5") == ("src/Foo.php", 12u64) && aw_split_line(":9") == ("", 9u64)
+    for i in 0..b.paths.len() { assert aw_book_find(b, b.paths[i]) == .Some(i) }
+    assert aw_book_find(b, "src") is .None
+}
+
+test "code: a file is found by parts of its name, the name counts more than its directory" {
+    let b = cdt_book()
+    let best = aw_find_files(b, "foo", 10u64)
+    assert best.len() == 4u64 && best[0] == 2u64
+    assert aw_find_files(b, "deep foo:12", 10u64) == [5u64] && aw_find_files(b, "FFac", 10u64) == [3u64] && aw_find_files(b, "zzz", 10u64).is_empty()
+    assert aw_find_files(b, "foo", 1u64).len() == 1u64
+    let m = cdt_model()
+    aw_code_focus(mut m, .Files)
+    // Without a text: everything but the shown file.
+    assert m.code.hits.len() == 6u64 && !m.code.hits.contains("src/P.php")
+    aw_code_type(mut m, "foo:30")
+    assert m.code.hits[0] == "src/Foo.php"
+    assert aw_code_field_key(mut m, ui.engine.HOST_KEY_DOWN, false, false) is .None
+    assert m.code.pick == 1u64
+    let _ = aw_code_field_key(mut m, ui.engine.HOST_KEY_UP, false, false)
+    assert aw_code_field_key(mut m, ui.engine.HOST_KEY_ENTER, false, false) == .Some(("src/Foo.php", 30u64))
+    aw_code_focus(mut m, .Files)
+    aw_code_type(mut m, ":3")
+    assert aw_code_field_key(mut m, ui.engine.HOST_KEY_ENTER, false, false) == .Some(("src/P.php", 3u64))
+}
+
+test "code: a sure name leads on, an unsure one asks, and a declaration lists its uses" {
+    let m = cdt_model()
+    assert aw_code_follow(mut m, 0u64) == .Some(AwPlace { root: "/work/shop", path: "src/Foo.php", line: 3u64 })
+    assert m.code.places is .None
+    assert aw_code_follow(mut m, 1u64) is .None
+    let .Some(p) = m.code.places else { assert false; return }
+    assert p.title == "make: one possible place" && p.note.contains("by name only") && p.list.len() == 1u64
+    aw_code_show_uses(mut m, 0u64)
+    let .Some(u) = m.code.places else { assert false; return }
+    assert u.title == "Prä: used in 3 places" && u.note == "The first 1 of them." && u.list[0].path == "src/Q.php"
+    aw_code_show_uses(mut m, 1u64)
+    let .Some(none) = m.code.places else { assert false; return }
+    assert none.title.contains("knows no use") && none.note.contains("changed after the map")
+}
+
+test "code: back and forward return to the place and its scroll position, a new jump ends forward" {
+    let m = cdt_model()
+    m.code.top = 18.0
+    assert aw_code_goto(mut m, AwPlace { root: "/work/shop", path: "src/Foo.php", line: 3u64 })
+    assert (m.code.file is .None) && m.code.back.len() == 1u64 && m.code.seen.len() == 2u64
+    // An answer for the file before is not taken.
+    let late = cdt_done()
+    late.file = .Some(aw_code_file("/work/shop", "src/P.php", CDT_PHP))
+    aw_code_take(mut m, move late)
+    assert m.code.file is .None
+    assert aw_code_turn(mut m, false) && m.code.at.path == "src/P.php" && m.code.at.line == 4u64 && m.code.at.top == 18.0
+    assert m.code.ahead.len() == 1u64 && aw_code_turn(mut m, true) && m.code.at.path == "src/Foo.php"
+    assert !aw_code_turn(mut m, true)
+    let _ = aw_code_turn(mut m, false)
+    // Within a file nothing has to be read.
+    assert !aw_code_goto(mut m, AwPlace { root: "/work/shop", path: "src/P.php", line: 1u64 }) && m.code.ahead.is_empty()
+}
+
+test "code: a changed file keeps its place, drops the old links and searches again" {
+    let m = cdt_model()
+    aw_code_focus(mut m, .Text)
+    aw_code_type(mut m, "FOO")
+    assert m.code.found.len() == 2u64 && m.code.found[0] == (3u64, 27u64, 30u64)
+    aw_code_step(mut m, 1i64)
+    assert m.code.found_at == 1u64
+    aw_code_step(mut m, 1i64)
+    assert m.code.found_at == 0u64 && m.code.at.line == 4u64
+    assert aw_code_links(m) is .Some(_)
+    let done = cdt_done()
+    done.file = .Some(aw_code_file("/work/shop", "src/P.php", "<?php\n// Foo\n"))
+    aw_code_take(mut m, move done)
+    assert (aw_code_links(m) is .None) && m.code.found.len() == 1u64 && m.code.at.path == "src/P.php"
+}
+
+priv fn cdt_click(mut scene: ui.Scene<BtMsg>, mut m: BtWinModel, at: ui.Rect) {
+    scene.input_with(mut m, .Down { x: at.x + 4.0, y: at.y + 6.0 }, bt_draw_window, bt_on_msg)
+    scene.input_with(mut m, .Up { x: at.x + 4.0, y: at.y + 6.0 }, bt_draw_window, bt_on_msg)
+}
+
+test "code: a click on a name, on a line and on a declaration asks for what stands there" {
+    let m = cdt_model()
+    let scene = ui.Scene.open<BtMsg>(2048u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+    let body = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").child("aw_code").child("body")
+    let row = body.child("code").index(3u64)
+    let .Some(name) = scene.rect_of(row.child("k27")) else { assert false; return }
+    let .Some(line) = scene.rect_of(row) else { assert false; return }
+    let .Some(decl) = scene.rect_of(body.child("outline").index(1u64)) else { assert false; return }
+    cdt_click(mut scene, mut m, name)
+    cdt_click(mut scene, mut m, line)
+    cdt_click(mut scene, mut m, decl)
+    assert m.pending_msgs == [BtMsg.CodeLink(0u64), BtMsg.CodeLine(4u64), BtMsg.CodeGo(4u64)]
+    // The names stand where the text is painted.
+    assert name.w > 15.0 && name.w < 30.0 && name.y == line.y
+}
+
+test "code: files named in the other views open there, and a click on an outdated list does nothing" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        aw_code_take_book(mut app.wins[0].model, cdt_book())
+        app.wins[0].model.view = .Evidence
+        bt_handle_msg(mut app, 1u64, .CodeOpen(AwFileAt { gen: 1u64, file: 2u64, line: 5u64 }), mux, 5u64)
+        assert (app.wins[0].model.view is AwView.Code) && app.wins[0].model.code.at.path == "src/Foo.php" && app.wins[0].model.code.at.line == 5u64
+        assert app.aw.code.len() == 1u64 && app.wins[0].model.code.loading && aw_code_deadline_ns(app) == .Some(5u64 + AW_CHG_GIVE_UP_NS)
+        aw_code_take_book(mut app.wins[0].model, cdt_book())
+        bt_handle_msg(mut app, 1u64, .CodeOpen(AwFileAt { gen: 1u64, file: 4u64, line: 0u64 }), mux, 6u64)
+        assert app.wins[0].model.code.at.path == "src/Foo.php"
+        // The view's shortcut asks for a file, Esc leaves the field and then the view.
+        bt_exec_action(mut app, 1u64, BtAction.ShowCode, mux, 7u64)
+        assert app.wins[0].model.code.typing
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, vt.KeyMods {}, mux, 8u64) && !app.wins[0].model.code.typing
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, vt.KeyMods {}, mux, 9u64)
+        assert (app.wins[0].model.view is AwView.Evidence) && (aw_code_deadline_ns(app) is .None)
+        // From the Changes panel a line of the diff opens the file at that line.
+        app.wins[0].model.chg = chgt_model().chg.clone()
+        bt_handle_msg(mut app, 1u64, .ChgOpen(5u64), mux, 10u64)
+        assert app.wins[0].model.code.at == AwPlace { root: "/work/shop", path: "src/Price.php", line: 11u64 }
+    }
+}
+
+test "code: a path clicked in a terminal opens in the checkout it is in" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("code-place")?
+            defer { let _ = ciot_remove_tree(dir) }
+            assert awt_ok(awt_run("/bin/sh", ["-c", "git init -qb main one && mkdir -p one/src one/skip plain && printf 'skip\\n' > one/.gitignore && touch one/src/a.php one/skip/b 'one/src/ä b.php' plain/c.txt && git -C one add src/a.php && git init -qb main one/nested && touch one/nested/x"], dir)?)
+            let one: str = std.path.join(dir, "one")
+            assert aw_place_of(.None, std.path.join(one, "src/a.php")) == .Some((one.clone(), "src/a.php"))
+            assert aw_place_of(.Some(one.clone()), std.path.join(one, "src/a.php")) == .Some((one.clone(), "src/a.php"))
+            assert aw_place_of(.None, std.path.join(dir, "plain/c.txt")) is .Some(_)
+            let book = aw_read_book(one, 20_000u64)
+            std.test.assert_msg(book.error.is_empty() && book.paths == [".gitignore", "src/a.php", "src/ä b.php"], std.text.join(book.paths, ", "))
+            assert !aw_read_book(std.path.join(dir, "none"), 20_000u64).error.is_empty()
+        } catch { _ => assert false }
+    }
+}
+
+test "code: the owner is asked again only while links are missing, or when the person refreshes" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.view = .Code
+        app.wins[0].model.code = cdt_model().code.clone()
+        // The links are partial, but were asked for a moment ago.
+        app.wins[0].model.code.linked_ns = 5u64
+        aw_refresh_code(mut app, 6u64)
+        assert app.aw.code.len() == 1u64 && !app.aw.code[0].links
+        aw_refresh_code(mut app, 5u64 + AW_CODE_LINKS_NS)
+        assert app.aw.code[0].links && app.wins[0].model.code.linked_ns == 5u64 + AW_CODE_LINKS_NS
+        app.aw.code = []
+        bt_exec_action(mut app, 1u64, BtAction.RefreshLoopData, mux, 7u64 + AW_CODE_LINKS_NS)
+        assert app.aw.code.len() == 1u64 && app.aw.code[0].links
+        // An unchanged read draws nothing.
+        app.wins[0].model.dirty = false
+        aw_code_take(mut app.wins[0].model, cdt_done())
+        assert !app.wins[0].model.dirty && !app.wins[0].model.code.loading
+    }
+}
+
+test "code: one read per window waits, and asking for the links again is not lost" {
+    let req: AwCodeReq = AwCodeReq { win_id: 1u64, root: "/r", path: "a.php", executable: "", known: 0u64, links: true, books: [], hosts: [] }
+    let next = req.clone()
+    next.path = "b.php"
+    next.links = false
+    let other = req.clone()
+    other.win_id = 2u64
+    let waiting = aw_code_join(aw_code_join(aw_code_join([], req), other), next)
+    assert waiting.len() == 2u64 && waiting[1].path == "b.php" && waiting[1].links
+}
+
+/// Run by tests/acceptance/run.sh with a built map. An owner from before `map file-links` is named, not guessed around.
+@timeout(ms: 120000)
+test "aw owner code: a name in a PHP file leads to its declaration" {
+    provide { AwTaskLayers } {
+        let exe: str = std.sys.Env.var_non_empty("AW_OWNER_BIN") ?? ""
+        let root: str = std.sys.Env.var_non_empty("AW_OWNER_CODE") ?? ""
+        if exe.is_empty() || root.is_empty() { return () }
+        let got = aw_code_answers(AwCodeReq { win_id: 1u64, root: root.clone(), path: "src/Caller.php", executable: exe, known: 0u64, links: true, books: [(root.clone(), 0u64)], hosts: [] })
+        assert got.len() == 4u64 && got[3].last && (got[0].file is .Some(_)) && (got[1].book is .Some(_))
+        let .Some((_, source)) = got[2].links else { assert false; return }
+        match source.result {
+            .Ok(l) => {
+                let found: bool = false
+                for i in 0..l.links.len() { if l.links[i].text == "Callee" && l.links[i].targets.len() > 0u64 && l.links[i].targets[0].path == "src/Callee.php" { found = true } }
+                assert found
+            },
+            .Err(why) => std.test.assert_msg(why.message.contains("too old"), why.message),
+        }
+    }
+}

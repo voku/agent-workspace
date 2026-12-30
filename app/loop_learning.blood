@@ -786,10 +786,10 @@ priv fn aw_learn_decide(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwLearnRecord,
     if !r.actions.is_empty() && !aw_lines_whole(aw_learn_question(r)) { v.text("long", "Its text is too long to show all of it here.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
 }
 
-priv fn aw_learn_texts(mut v: ui.View<BtMsg>, pal: ChPalette, texts: Vec<(str, str)>) {
+priv fn aw_learn_texts(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, texts: Vec<(str, str)>) {
     for i in 0..texts.len() {
         let (label, text) = texts[i]
-        aw_kv(mut v, pal, "t${i}", label, text, if label == "Files" { ui.FACE_MONO } else { ui.FACE_REGULAR })
+        aw_kv_linked(mut v, m, pal, "t${i}", label, text, if label == "Files" { ui.FACE_MONO } else { ui.FACE_REGULAR })
     }
 }
 
@@ -838,18 +838,18 @@ priv fn aw_learn_full(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, r: A
         }
         v.col("says", aw_ev_card(mut v, pal)) { mut v =>
             aw_section(mut v, pal, "head", "What it says", "agent-learning")
-            aw_learn_texts(mut v, pal, r.says)
+            aw_learn_texts(mut v, m, pal, r.says)
         }
         aw_learn_linked(m, mut v, pal, r, w)
         if !r.signals.is_empty() {
             v.col("signals", aw_ev_card(mut v, pal)) { mut v =>
                 aw_section(mut v, pal, "head", "What was found about it", "agent-learning")
-                for i in 0..r.signals.len() { v.text("s${i}", aw_line(r.signals[i]), aw_para(mut v, ch_ink(pal), 11.0, ui.FACE_MONO)) }
+                for i in 0..r.signals.len() { aw_linked(mut v, m, pal, "s${i}", aw_line(r.signals[i]), aw_para(mut v, ch_ink(pal), 11.0, ui.FACE_MONO)) }
             }
         }
         v.col("past", aw_ev_card(mut v, pal)) { mut v =>
             aw_section(mut v, pal, "head", "What happened to it", "")
-            aw_learn_texts(mut v, pal, r.past)
+            aw_learn_texts(mut v, m, pal, r.past)
             aw_kv(mut v, pal, "revision", "Revision", r.revision, ui.FACE_MONO)
         }
     }

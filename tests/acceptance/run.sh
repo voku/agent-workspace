@@ -77,7 +77,7 @@ config_for() { printf 'agent_loop_bin = "%s"\n' "$2" > "$1"; }
 # snapshot <project> <config> <out.json> [board]: one read of the project through the app.
 snapshot() { "$AW" --project "$1" --config "$2" --snapshot-json "$3" ${4:+--board "$4"}; }
 
-# shot <project> <config> <board|workflow|evidence|overview|changes> <out.png> [task]
+# shot <project> <config> <board|workflow|evidence|code|overview|changes> <out.png> [task]
 shot() { "$AW" --demo --project "$1" --config "$2" --headless-mode "$3" --screenshot "$4" ${5:+--task "$5"}; }
 
 is_png() {
@@ -623,6 +623,24 @@ ac26_learning() {
   jq -e '.status == "validated" and .record.validated_by == "Acceptance Person" and .record.validated_conclusion == "--status=stays text; $(id)"' "$OUT/json/ac26-owner-record.json"
 }
 
+# A file is shown with its links, read by the owner under test, and reading changes nothing in the checkout.
+ac27_code() {
+  local dir="$WORK/code" before
+  cp -a "$P" "$dir"
+  mkdir -p "$dir/src"
+  printf '<?php\n\nfinal class Callee\n{\n    public static function make(): self { return new self(); }\n}\n' > "$dir/src/Callee.php"
+  printf '<?php\n\nfinal class Caller\n{\n    public function run(): Callee { return Callee::make(); }\n}\n' > "$dir/src/Caller.php"
+  (cd "$dir" && "$AL" map build) || return 1
+  before="$(cd "$dir" && find . -type f -print0 | sort -z | xargs -0 sha256sum)"
+  shot "$dir" "$WORK/real.toml" code "$OUT/screenshots/ac27-files.png" && is_png "$OUT/screenshots/ac27-files.png" || return 1
+  shot "$dir" "$WORK/real.toml" code "$OUT/screenshots/ac27-code.png" src/Caller.php:5 && is_png "$OUT/screenshots/ac27-code.png" || return 1
+  ! cmp -s "$OUT/screenshots/ac27-files.png" "$OUT/screenshots/ac27-code.png" || return 1
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_CODE="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner code") 2>&1 \
+    | tee "$OUT/logs/blood-owner-code.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-code.txt" || return 1
+  [ "$before" = "$(cd "$dir" && find . -type f -print0 | sort -z | xargs -0 sha256sum)" ] || { echo "reading changed the project"; return 1; }
+}
+
 # A project with a second board: each is shown as the owner prints it, and a board that does not exist is an error.
 ac22_boards() {
   local dir="$WORK/boards" config=.agent-loop/todo/kanban.config.json
@@ -650,6 +668,7 @@ if command -v blood > /dev/null; then
   check AC-24 "the history and the graph of a task are read as the owner prints them" ac24_history
   check AC-25 "a Contract written in the app waits for approval, and only the shown revision can be replaced" ac25_contract
   check AC-26 "the Learning view lists what agent-learning reports, and a Finding is confirmed only as it was shown" ac26_learning
+  check AC-27 "the Code view shows a file and where its names lead, and reading it changes nothing" ac27_code
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"
@@ -659,6 +678,7 @@ elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-24 "blood is not on PATH, so the history was not read"
   fail AC-25 "blood is not on PATH, so no Contract was written"
   fail AC-26 "blood is not on PATH, so the Learning records were not read"
+  fail AC-27 "blood is not on PATH, so the links of a file were not read"
 else
   skip AC-18 "blood is not on PATH"
   skip AC-19 "blood is not on PATH"
@@ -667,6 +687,7 @@ else
   skip AC-24 "blood is not on PATH"
   skip AC-25 "blood is not on PATH"
   skip AC-26 "blood is not on PATH"
+  skip AC-27 "blood is not on PATH"
 fi
 
 # ---- AC-01 and AC-03: the build and the whole test suite, which run before this script -------------------------

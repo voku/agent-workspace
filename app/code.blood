@@ -1,0 +1,476 @@
+namespace agent_workspace
+
+// The Code view, reading side: a whole file as rows that can be painted, the files of the checkout, and where the names
+// in a PHP file lead. git lists the files and agent-map, through agent-loop, says what a name points to; this app only
+// puts the answer on the text it shows. Everything that reads runs on a worker.
+
+priv const AW_CODE_MAX_BYTES: u64 = 2_000_000u64
+/// Files kept of a checkout.
+priv const AW_BOOK_MAX: u64 = 60_000u64
+priv const AW_CODE_SCHEMA: str = "1.0"
+priv const AW_SRC_LINKS: str = "map file-links"
+
+/// A line of a file in a checkout. `line` is 1-based; 0 means none.
+@derive(Eq, Show)
+priv struct AwPlace {
+    root: str,
+    path: str,
+    line: u64,
+    /// Scroll position to come back to; negative when the line decides.
+    top: f32 = -1.0,
+}
+
+priv struct AwCodeFile {
+    root: str,
+    path: str,
+    rows: Vec<AwChgRow>,
+    /// Cells of its longest line.
+    wide: u64,
+    /// Why there are no rows. Empty means it was read.
+    problem: str,
+    digest: u64,
+}
+
+/// A place the owner names: where a name is declared, or where a declaration is used.
+priv struct AwCodePlace {
+    path: str,
+    line: u64,
+    /// The declaration's id, or the line of code.
+    note: str,
+    /// "call", "extends" and the like; empty for a declaration.
+    kind: str,
+}
+
+priv struct AwCodeDecl {
+    kind: str,
+    name: str,
+    /// The class it is in, or empty.
+    owner: str,
+    line: u64,
+    uses: Vec<AwCodePlace>,
+    uses_omitted: u64,
+}
+
+priv struct AwCodeLink {
+    text: str,
+    /// False when the owner found the member by its name only.
+    certain: bool,
+    targets: Vec<AwCodePlace>,
+}
+
+@derive(Copy, Eq, Show)
+priv enum AwSpotKind { Link(u64), Decl(u64) }
+
+/// Bytes `from..to` of a row that can be clicked.
+@derive(Copy)
+priv struct AwCodeSpot { row: u64, from: u64, to: u64, what: AwSpotKind }
+
+priv struct AwCodeLinks {
+    /// "complete" or "partial", and the owner's reason for the latter.
+    status: str,
+    reason: str,
+    decls: Vec<AwCodeDecl>,
+    links: Vec<AwCodeLink>,
+    /// In the order of the text, without overlaps.
+    spots: Vec<AwCodeSpot>,
+}
+
+/// The files of one checkout, sorted. `gen` is new with every list, so a click on an older one is not taken for a file
+/// of this one.
+priv struct AwBook { root: str, paths: Vec<str>, error: str, digest: u64, gen: u64 = 0u64 }
+
+/// Names a file of a book in a click message, which cannot carry the path.
+@derive(Copy, Eq, Show)
+priv struct AwFileAt { gen: u64, file: u64, line: u64 }
+
+/// A read for one window. An empty `path` asks for the list of files only.
+priv struct AwCodeReq {
+    win_id: u64,
+    root: str,
+    path: str,
+    executable: str,
+    /// Digest of the text the window shows, so that an unchanged file is not sent again.
+    known: u64,
+    /// Ask the owner for the links even when the text did not change.
+    links: bool,
+    /// Checkouts whose files are listed, each with the digest of the list the window has.
+    books: Vec<(str, u64)>,
+    hosts: Vec<u64>,
+}
+
+priv struct AwCodeDone {
+    win_id: u64,
+    root: str,
+    path: str,
+    file: Option<AwCodeFile>,
+    /// The links, and the digest of the text they are for.
+    links: Option<(u64, AwSource<AwCodeLinks>)>,
+    book: Option<AwBook>,
+    /// No more of this read follows.
+    last: bool,
+}
+
+// --- files -------------------------------------------------------------------------------------------------------
+
+priv fn aw_book_args() -> Vec<str> { aw_git_args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"]) }
+
+priv fn aw_read_book(root: str, timeout_ms: u64) -> AwBook needs { std.sys.Process } {
+    let found: Vec<str> = match aw_git(root, aw_book_args(), timeout_ms) {
+        .Ok(text) => aw_nul_list(text),
+        .Err(why) => return AwBook { root: root.clone(), paths: [], error: why.clone(), digest: std.hash.fnv1a(why) | 1u64 },
+    }
+    found.sort()
+    let paths: Vec<str> = []
+    for i in 0..found.len() {
+        // A nested checkout ends with a slash, and a file in conflict is listed once per side.
+        if found[i].ends_with("/") || paths.len() >= AW_BOOK_MAX || (paths.len() > 0u64 && paths[paths.len() - 1u64] == found[i]) { continue }
+        paths.push(found[i].clone())
+    }
+    AwBook { root: root.clone(), digest: std.hash.fnv1a(std.text.join(paths, "\n")) | 1u64, paths, error: "" }
+}
+
+priv fn aw_book_find(book: AwBook, path: str) -> Option<u64> {
+    let lo: u64 = 0u64
+    let hi: u64 = book.paths.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        match book.paths[mid].cmp(path) {
+            .Less => lo = mid + 1u64,
+            .Greater => hi = mid,
+            .Equal => return .Some(mid),
+        }
+    }
+    .None
+}
+
+/// Whether a path names something inside the checkout, whatever it is.
+priv fn aw_path_inside(path: str) -> bool {
+    if path.is_empty() || path.starts_with("/") || path.contains("\0") { return false }
+    let parts = path.split("/")
+    for i in 0..parts.len() { if parts[i] == ".." { return false } }
+    true
+}
+
+/// Splits the line off `src/Foo.php:12`, `src/Foo.php:12-20`, `src/Foo.php:12:5` and `src/Foo.php#L12`.
+priv fn aw_split_line(text: str) -> (str, u64) {
+    let i: u64 = 0u64
+    while i < text.len() {
+        let b: u8 = text.byte(i)
+        let from: u64 = if b == ':' { i + 1u64 } else if b == '#' && i + 1u64 < text.len() && text.byte(i + 1u64) == 'L' { i + 2u64 } else { 0u64 }
+        if from > 0u64 {
+            let line: u64 = 0u64
+            let at: u64 = from
+            while at < text.len() && text.byte(at) >= '0' && text.byte(at) <= '9' && line < 100_000_000u64 {
+                line = line * 10u64 + (text.byte(at) - '0').to_u64()
+                at += 1u64
+            }
+            return (text[0u64..i].clone(), line)
+        }
+        i += 1u64
+    }
+    (text.clone(), 0u64)
+}
+
+/// A file a text names: its index in the book, the line, and the bytes of the text that say so.
+@derive(Copy, Eq, Show)
+priv struct AwMention { file: u64, line: u64, from: u64, to: u64 }
+
+/// The files a text names, each file and line once. Only a path that is in the list counts, so a word that merely looks
+/// like one is left alone.
+priv fn aw_mentions(book: AwBook, text: str) -> Vec<AwMention> {
+    let out: Vec<AwMention> = []
+    if book.paths.is_empty() { return out }
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    while i <= text.len() {
+        let b: u8 = if i < text.len() { text.byte(i) } else { 0x20u8 }
+        let ends: bool = b <= 0x20u8 || b == '"' || b == '\'' || b == '`' || b == '(' || b == ')' || b == '[' || b == ']' || b == '{' || b == '}' || b == '<' || b == '>' || b == ',' || b == ';' || b == '|' || b == '=' || b == '*'
+        if ends {
+            if i > start { if aw_mention(book, text[start..i].clone(), start) is .Some(m) {
+                let known: bool = false
+                for k in 0..out.len() { known = known || (out[k].file == m.file && out[k].line == m.line) }
+                if !known { out.push(m) }
+            } }
+            start = i + 1u64
+        }
+        i += 1u64
+    }
+    out
+}
+
+priv fn aw_mention(book: AwBook, word: str, at: u64) -> Option<AwMention> {
+    let from: u64 = 0u64
+    if word.starts_with(book.root) && word.len() > book.root.len() + 1u64 { from = book.root.len() + 1u64 }
+    if word[from..word.len()].starts_with("./") { from += 2u64 }
+    let name: str = word[from..word.len()].clone()
+    if !name.contains(".") && !name.contains("/") { return .None }
+    let (path, line): (str, u64) = aw_split_line(name)
+    while path.ends_with(".") || path.ends_with("!") || path.ends_with("?") { path = path[0u64..path.len() - 1u64].clone() }
+    let .Some(file) = aw_book_find(book, path) else { return .None }
+    let mark: u64 = if line == 0u64 { 0u64 } else if name.byte(path.len()) == '#' { 2u64 + "${line}".len() } else { 1u64 + "${line}".len() }
+    let to: u64 = from + path.len() + mark
+    .Some(AwMention { file, line, from: at + from, to: at + (if to > word.len() { word.len() } else { to }) })
+}
+
+/// The files that fit what was typed, best first. The name of a file counts more than its directory.
+priv fn aw_find_files(book: AwBook, query: str, most: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let (wanted, _): (str, u64) = aw_split_line(query.trim())
+    if wanted.is_empty() { return out }
+    let matcher: fuzzy.Matcher = fuzzy.Matcher.new(.Smart)
+    let words = wanted.split(" ")
+    let found: Vec<(i64, u64)> = []
+    for i in 0..book.paths.len() {
+        let path: str = book.paths[i].clone()
+        let name: str = aw_base_name(path)
+        let total: i64 = 0i64
+        let all: bool = true
+        for w in 0..words.len() {
+            if words[w].is_empty() { continue }
+            let word: str = words[w].clone()
+            let hay: Vec<u8> = std.bytes.of_str(path)
+            let needle: Vec<u8> = std.bytes.of_str(word)
+            if matcher.score_only(needle.view_of(), hay.view_of()) is .Some(score) {
+                total += score
+                let short: Vec<u8> = std.bytes.of_str(name)
+                if matcher.score_only(needle.view_of(), short.view_of()) is .Some(more) { total += more * 2i64 }
+            } else {
+                all = false
+                break
+            }
+        }
+        if all { found.push((total * 1000i64 - path.len().to_i64(), i)) }
+    }
+    found.sort_by { (a: (i64, u64), b: (i64, u64)) -> Ordering =>
+        let (sa, ia) = a
+        let (sb, ib) = b
+        if sa == sb { ia.cmp(ib) } else { sb.cmp(sa) }
+    }
+    for i in 0..found.len() {
+        if out.len() >= most { break }
+        let (_, at) = found[i]
+        out.push(at)
+    }
+    out
+}
+
+/// Every place in the shown rows where the text stands, whatever its case: `(row, from, to)`.
+priv fn aw_find_text(rows: Vec<AwChgRow>, query: str, most: u64) -> Vec<(u64, u64, u64)> {
+    let out: Vec<(u64, u64, u64)> = []
+    let wanted: str = aw_fold(query)
+    if wanted.is_empty() { return out }
+    for i in 0..rows.len() {
+        let line: str = aw_fold(rows[i].text)
+        if !line.contains(wanted) { continue }
+        let at: u64 = 0u64
+        while at + wanted.len() <= line.len() {
+            if std.text.is_char_boundary(line, at) && std.text.is_char_boundary(line, at + wanted.len()) && line[at..at + wanted.len()] == wanted {
+                if out.len() >= most { return out }
+                out.push((i, at, at + wanted.len()))
+                at += wanted.len()
+            } else {
+                at += 1u64
+            }
+        }
+    }
+    out
+}
+
+// --- the text ----------------------------------------------------------------------------------------------------
+
+priv fn aw_no_code(root: str, path: str, problem: str) -> AwCodeFile {
+    AwCodeFile { root: root.clone(), path: path.clone(), rows: [], wide: 0u64, problem: problem.clone(), digest: std.hash.fnv1a(problem) | 1u64 }
+}
+
+/// The lines of a file as they are on disk.
+priv fn aw_raw_lines(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let lines = text.split("\n")
+    // A newline at the end of the file ends its last line and starts none.
+    let n: u64 = if lines.len() > 1u64 && lines[lines.len() - 1u64].is_empty() { lines.len() - 1u64 } else { lines.len() }
+    for i in 0..n { out.push(lines[i].clone()) }
+    out
+}
+
+priv fn aw_code_file(root: str, path: str, text: str) -> AwCodeFile {
+    let language: str = aw_code_language(path)
+    let lexer: syntax.Lexer = syntax.start(aw_lexer_name(language))
+    let lines: Vec<str> = aw_raw_lines(text)
+    let rows: Vec<AwChgRow> = Vec.with_capacity<AwChgRow>(lines.len())
+    let wide: u64 = 0u64
+    for i in 0..lines.len() {
+        let line: str = aw_code_line(lines[i])
+        let spans = aw_lex_row(mut lexer, language, line)
+        let cells: u64 = aw_cells(line, 0u64, line.len()).to_u64()
+        if cells > wide { wide = cells }
+        rows.push(AwChgRow { kind: .Same, old_line: 0u64, new_line: i + 1u64, text: line, spans, hot_from: 0u64, hot_to: 0u64 })
+    }
+    AwCodeFile { root: root.clone(), path: path.clone(), rows, wide, problem: "", digest: std.hash.fnv1a(text) | 1u64 }
+}
+
+/// The text of a file, or why it cannot be shown.
+priv fn aw_read_text(root: str, path: str) -> Result<str, str> needs { std.sys.Fs } {
+    if !aw_path_inside(path) { return .Err("This path is outside the project.") }
+    let full: str = std.path.join(root, path)
+    let data: std.bytes.Bytes = try { std.sys.Fs.read_regular_bounded(full, AW_CODE_MAX_BYTES)? } catch {
+        e => return .Err(if e.kind is .NotFound {
+            "This file does not exist any more, or not in this checkout."
+        } else if aw_is_dir(full) {
+            "This is a directory."
+        } else if !aw_is_file(full) {
+            "This is not a regular file."
+        } else {
+            "This file cannot be read, or it is larger than ${AW_CODE_MAX_BYTES / 1_000_000u64} MB."
+        }),
+    }
+    let bytes = data.view_of()
+    let look: u64 = if bytes.len < 8000u64 { bytes.len } else { 8000u64 }
+    for i in 0..look { if bytes[i] == 0u8 { return .Err("A binary file.") } }
+    .Ok(std.text.from_utf8_lossy(bytes))
+}
+
+// --- links -------------------------------------------------------------------------------------------------------
+
+priv fn aw_links_args(path: str) -> Vec<str> { ["map", "file-links", path.clone(), "--format=json"] }
+
+/// agent-map follows names in PHP files.
+priv fn aw_has_links(path: str) -> bool { std.text.ascii_lower_str(path).ends_with(".php") }
+
+/// The part of the shown row that stands for `text` at a column of the line on disk, which counts bytes from 1. `None`
+/// when the line does not have that text there, as after an edit.
+priv fn aw_code_spot(raw: str, column: u64, text: str) -> Option<(u64, u64)> {
+    if column == 0u64 || text.is_empty() { return .None }
+    let at: u64 = column - 1u64
+    let end: u64 = at + text.len()
+    if end > raw.len() || !std.text.is_char_boundary(raw, at) || !std.text.is_char_boundary(raw, end) { return .None }
+    if raw[at..end] != text { return .None }
+    let from: u64 = aw_code_line(raw[0u64..at].clone()).len()
+    if from >= AW_CHG_MAX_LINE { return .None }
+    .Some((from, from + aw_code_line(text).len()))
+}
+
+priv fn awd_code_targets(link: std.json.DocNode, ctx: str) -> Vec<AwCodePlace> fails { AwShape } {
+    let out: Vec<AwCodePlace> = []
+    let list = awd_req_list(link, ctx, "targets")?
+    let it = list.elems()
+    while it.next(list) is .Some(t) {
+        let at: str = "${ctx}.targets[${out.len()}]"
+        out.push(AwCodePlace { path: awd_req_str(t, at, "file")?, line: awd_req_u64(t, at, "line")?, note: awd_req_str(t, at, "id")?, kind: "" })
+    }
+    out
+}
+
+priv fn awd_code_uses(decl: std.json.DocNode, ctx: str) -> Vec<AwCodePlace> fails { AwShape } {
+    let out: Vec<AwCodePlace> = []
+    let list = awd_req_list(decl, ctx, "usages")?
+    let it = list.elems()
+    while it.next(list) is .Some(u) {
+        let at: str = "${ctx}.usages[${out.len()}]"
+        out.push(AwCodePlace { path: awd_req_str(u, at, "file")?, line: awd_req_u64(u, at, "line")?, note: awd_str_or_empty(u, at, "code")?, kind: awd_req_str(u, at, "kind")? })
+    }
+    out
+}
+
+priv fn awd_code_links(root: std.json.DocNode, lines: Vec<str>) -> AwCodeLinks fails { AwShape } {
+    let spots: Vec<AwCodeSpot> = []
+    let decls: Vec<AwCodeDecl> = []
+    let links: Vec<AwCodeLink> = []
+    let found = awd_req_list(root, "links", "declarations")?
+    let it = found.elems()
+    while it.next(found) is .Some(d) {
+        let ctx: str = "links.declarations[${decls.len()}]"
+        let line: u64 = awd_req_u64(d, ctx, "line")?
+        aw_push_spot(mut spots, lines, line, awd_req_u64(d, ctx, "column")?, awd_req_str(d, ctx, "text")?, .Decl(decls.len()))
+        decls.push(AwCodeDecl {
+            kind: awd_req_str(d, ctx, "kind")?, name: awd_req_str(d, ctx, "name")?, owner: awd_str_or_empty(d, ctx, "owner")?, line,
+            uses: awd_code_uses(d, ctx)?, uses_omitted: awd_req_u64(d, ctx, "usages_omitted")?,
+        })
+    }
+    let named = awd_req_list(root, "links", "links")?
+    let more = named.elems()
+    while more.next(named) is .Some(l) {
+        let ctx: str = "links.links[${links.len()}]"
+        let text: str = awd_req_str(l, ctx, "text")?
+        aw_push_spot(mut spots, lines, awd_req_u64(l, ctx, "line")?, awd_req_u64(l, ctx, "column")?, text, .Link(links.len()))
+        links.push(AwCodeLink { text, certain: awd_req_bool(l, ctx, "certain")?, targets: awd_code_targets(l, ctx)? })
+    }
+    AwCodeLinks { status: awd_req_str(root, "links", "status")?, reason: awd_str_or_empty(root, "links", "reason")?, decls, links, spots: aw_order_spots(spots) }
+}
+
+priv fn aw_push_spot(mut spots: Vec<AwCodeSpot>, lines: Vec<str>, line: u64, column: u64, text: str, what: AwSpotKind) {
+    if line == 0u64 || line > lines.len() { return }
+    if aw_code_spot(lines[line - 1u64], column, text) is .Some((from, to)) { spots.push(AwCodeSpot { row: line - 1u64, from, to, what }) }
+}
+
+/// Sorted by place. Of two that overlap the first one stays.
+priv fn aw_order_spots(spots: Vec<AwCodeSpot>) -> Vec<AwCodeSpot> {
+    let sorted: Vec<AwCodeSpot> = spots.clone()
+    sorted.sort_by { (a: AwCodeSpot, b: AwCodeSpot) -> Ordering => if a.row == b.row { a.from.cmp(b.from) } else { a.row.cmp(b.row) } }
+    let out: Vec<AwCodeSpot> = []
+    for i in 0..sorted.len() {
+        let s = sorted[i]
+        if out.len() > 0u64 && out[out.len() - 1u64].row == s.row && s.from < out[out.len() - 1u64].to { continue }
+        out.push(s)
+    }
+    out
+}
+
+/// Index of the first spot in `row` or below it.
+priv fn aw_spots_from(spots: Vec<AwCodeSpot>, row: u64) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = spots.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        if spots[mid].row < row { lo = mid + 1u64 } else { hi = mid }
+    }
+    lo
+}
+
+priv fn aw_decode_links(stdout: str, path: str, lines: Vec<str>) -> Result<AwCodeLinks, AwFailure> {
+    let doc: std.json.Doc = match awd_parse(AW_SRC_LINKS, stdout) { .Ok(d) => d, .Err(f) => return .Err(f) }
+    let root = doc.root()
+    if !root.is_object() { return .Err(aw_failure(.UnexpectedShape, "${AW_SRC_LINKS} printed ${awd_kind_name(root)}, not a JSON object.")) }
+    let version: str = match root.get("schema_version") {
+        .Some(v) => v.as_str() ?? awd_raw(v),
+        .None => "none",
+    }
+    if version != AW_CODE_SCHEMA { return .Err(aw_failure(.UnsupportedSchema, "${AW_SRC_LINKS} reports schema_version ${version}; this app reads schema_version \"${AW_CODE_SCHEMA}\".")) }
+    try {
+        let kind: str = awd_req_str(root, "links", "type")?
+        if kind != "file_links" { return .Err(aw_failure(.UnexpectedShape, "${AW_SRC_LINKS} printed a document of the type ${kind}, not file_links.")) }
+        let file: str = awd_req_str(root, "links", "file")?
+        if file != path { return .Err(aw_failure(.UnexpectedShape, "${AW_SRC_LINKS} answered for ${file}, not ${path}.")) }
+        .Ok(awd_code_links(root, lines)?)
+    } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "${AW_SRC_LINKS} has an unexpected shape: ${message}.")),
+    }
+}
+
+/// An agent-map from before this command says that it does not know it and prints its help.
+priv fn aw_links_too_old(obs: AwRunObs) -> bool { obs.stdout.trim().is_empty() && obs.stderr.contains("nknown command") }
+
+priv fn aw_fetch_links(root: str, executable: str, path: str, lines: Vec<str>, timeout_ms: u64) -> AwSource<AwCodeLinks> needs { std.sys.Process } {
+    match aw_run_read(executable, root, aw_links_args(path), timeout_ms) {
+        .Ok(obs) => if aw_links_too_old(obs) {
+            AwSource {
+                exit: obs.exit, elapsed_ms: obs.elapsed_ms, stderr: awd_keep_stderr(obs.stderr),
+                result: .Err(aw_failure(.UnsupportedSchema, "This agent-loop is too old to follow names. Update voku/agent-map, or voku/agent-loop, which brings it.")),
+            }
+        } else {
+            aw_said_on_stderr<AwCodeLinks>(obs, aw_decode_links(obs.stdout, path, lines))
+        },
+        .Err(f) => aw_failed_source<AwCodeLinks>(f),
+    }
+}
+
+/// Why names are missing, in words. A reason this app does not know is shown as it is.
+priv fn aw_links_reason(reason: str) -> str {
+    match reason {
+        "" => "",
+        "no_map" => "This project has no map yet, so only the declarations are known. `agent-loop map build` makes one.",
+        "file_not_in_map" => "The map does not have this file yet: calls in it are not linked, and its usages are not known.",
+        "file_changed_since_map" => "This file changed after the map was built, so some names may be missing.",
+        "structural_only_map" => "The map was built without types, so methods and properties are not linked.",
+        _ => aw_line(reason),
+    }
+}

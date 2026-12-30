@@ -43,6 +43,10 @@ priv struct AwAppState {
     priv changes: Vec<AwChgReq> = [],
     /// Reads of the Learning view, at most one per window.
     priv learn: Vec<AwLearnReq> = [],
+    /// Reads of the Code view, at most one per window.
+    priv code: Vec<AwCodeReq> = [],
+    /// File names clicked in a terminal, until the end of the turn.
+    priv clicked: Vec<AwClicked> = [],
     /// The name the last answer was recorded under, offered for the next one.
     priv actor: str = "",
     /// Persistent sessions; see `persist.blood`.
@@ -76,6 +80,9 @@ priv struct AwShared {
     /// Reads of the Learning view, at most one per window.
     learn: Vec<AwLearnReq>,
     learned: Vec<AwLearnDone>,
+    /// Reads of the Code view, at most one per window.
+    code: Vec<AwCodeReq>,
+    coded: Vec<AwCodeDone>,
     shutdown: bool,
     inline_fallback: bool,
 }
@@ -96,7 +103,7 @@ priv enum AwLink {
 priv fn aw_new_shared() -> std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> {
     let boxed: Vec<AwShared> = Vec.with_capacity<AwShared>(1u64)
     boxed.push(AwShared {
-        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], shutdown: false, inline_fallback: false,
+        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], code: [], coded: [], shutdown: false, inline_fallback: false,
     })
     std.sync.Shared.new_mutex<Vec<AwShared>>(move boxed)
 }
@@ -188,6 +195,7 @@ priv fn aw_worker_main(
         return
     }
     while !aw_worker_stopping(shared) {
+        aw_serve_code(shared, timeout_ms)
         aw_serve_changes(shared, timeout_ms)
         aw_serve_learning(shared, timeout_ms)
         let answers: Vec<AwAnswerReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwAnswerReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwAnswerReq> {
@@ -348,6 +356,12 @@ priv fn aw_periodic_due(app: BtApp, now_ns: u64) -> bool {
 priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
     if (app.aw.want_fetch && !app.aw.in_flight) || !app.aw.answers.is_empty() { return .Some(now_ns) }
     let next: Option<u64> = aw_chg_deadline_ns(app)
+    if aw_code_deadline_ns(app) is .Some(due) {
+        next = match next {
+            .Some(n) => .Some(if due < n { due } else { n }),
+            .None => .Some(due),
+        }
+    }
     if !aw_any_view_open(app) { return next }
     let period: u64 = aw_refresh_period_ns(app.cfg)
     if period > 0u64 && (app.aw.project is .Some(_)) && (app.aw.worker is AwWorker.Running) && !app.aw.in_flight {
@@ -508,6 +522,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
     aw_drain_tasks(mut app, link, now_ns)
     aw_pump_changes(mut app, link, now_ns)
     aw_pump_learning(mut app, link)
+    aw_pump_code(mut app, link, now_ns)
     let answers: Vec<AwAnswerReq> = std.mem.replace(mut app.aw.answers, Vec.new<AwAnswerReq>())
     for i in 0..answers.len() {
         let req: AwAnswerReq = answers[i].clone()
@@ -546,6 +561,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
                 app.aw.last_fetch_ns = now_ns
                 aw_mark_refreshing(mut app, true)
                 aw_refresh_learning(mut app)
+                aw_refresh_code(mut app, now_ns)
             } else {
                 aw_mark_refresh_off(mut app)
             }
@@ -580,7 +596,7 @@ priv fn aw_action_scope(action: BtAction) -> AwActionScope {
     match action {
         .Unbound | .CloseWindow | .QuitApp | .NewWindow | .ToggleQuickTerminal | .OpenSettings | .OpenPalette
         | .FontIncrease | .FontDecrease | .FontReset | .ReloadConfig
-        | .ShowTerminal | .ShowBoard | .ShowWorkflow | .ShowEvidence | .ShowLearning | .RefreshLoopData | .ToggleOverview
+        | .ShowTerminal | .ShowBoard | .ShowWorkflow | .ShowEvidence | .ShowLearning | .ShowCode | .RefreshLoopData | .ToggleOverview
         | .ToggleChanges | .NextChange | .PrevChange => .Global,
         .NewTab | .NextTab | .PrevTab | .SelectTab(_) | .MoveTabLeft | .MoveTabRight | .SplitRight | .SplitDown => .ShowsTerminal,
         .CloseTab | .ClosePane | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .EqualizeSplits | .ToggleZoom
@@ -600,14 +616,20 @@ priv fn aw_show_view(
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if app.wins[wi].model.view == view { return }
     bt_clear_win_pointer_state(mut app.wins[wi])
+    if view is AwView.Code { app.wins[wi].model.code.from = app.wins[wi].model.view }
     app.wins[wi].model.view = view
     app.wins[wi].model.loop_filter.typing = false
+    app.wins[wi].model.code.typing = false
     app.wins[wi].model.loop_now_ns = now_ns
     if (view is AwView.Evidence) && (app.wins[wi].model.loop_selected is .None) { aw_select_first_task(mut app.wins[wi].model) }
     app.wins[wi].ime_has_state = false
     app.wins[wi].model.dirty = true
     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
     if view is AwView.Learning { aw_ask_learning(mut app, wi, true) }
+    if view is AwView.Code {
+        aw_code_offer(mut app.wins[wi].model)
+        aw_ask_code(mut app, wi, false, now_ns)
+    }
     if !(view is AwView.Terminal) {
         let _ = aw_request_refresh(mut app)
     }
@@ -704,6 +726,9 @@ priv fn aw_exec_trust(mut app: BtApp, win_id: u64, now_ns: u64) needs { std.sys.
 
 /// Runs the Refresh command and says why when it cannot do anything.
 priv fn aw_exec_refresh(mut app: BtApp, win_id: u64, now_ns: u64) {
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        if app.wins[wi].model.view is AwView.Code { aw_ask_code(mut app, wi, true, now_ns) }
+    }
     if !aw_request_refresh(mut app) {
         bt_set_toast(mut app, win_id, "No Agent Loop project here", now_ns)
     } else if app.aw.worker is AwWorker.Unavailable {
@@ -1040,6 +1065,14 @@ priv fn aw_handle_view_msg(
 
 /// What a pane action means over a view: Find goes to the search field, and Paste into it while it has the caret.
 priv fn aw_view_action(mut win: BtWin, action: BtAction) needs { ui.WindowHost } {
+    if win.model.view is AwView.Code {
+        if action is .OpenFind {
+            aw_code_focus(mut win.model, .Text)
+        } else if (action is .Paste) && win.model.code.typing {
+            if win.sh.clipboard_read() is .Some(clip) { aw_code_type(mut win.model, clip) }
+        }
+        return
+    }
     if !aw_has_filter(win.model, win.model.view) { return }
     if action is .OpenFind {
         aw_apply_msg(mut win.model, .AwFilterFocus)
@@ -1101,6 +1134,10 @@ priv fn aw_handle_view_event(
         if app.wins[wi].model.learn.chosen != before { aw_ask_learning(mut app, wi, false) }
         return true
     }
+    if ev.kind == ui.engine.EV_KEY && (app.wins[wi].model.view is AwView.Code) {
+        if ev.a == ui.engine.HOST_KEY_ESCAPE && (ev.mods & ui.engine.MOD_REPEAT) != 0u32 { return true }
+        if aw_code_key(mut app, win_id, ev.a, ui.terminal.mods_from_host_for(ev.mods, app.platform), mux, now_ns) { return true }
+    }
     if ev.kind == ui.engine.EV_KEY {
         if ev.a == ui.engine.HOST_KEY_ESCAPE {
             if (ev.mods & ui.engine.MOD_REPEAT) != 0u32 { return true }
@@ -1126,7 +1163,13 @@ priv fn aw_handle_view_event(
         return true
     }
     let typed: str = if ev.kind == ui.engine.EV_TEXT { aw_typed(ev, app.platform) } else if ev.kind == ui.engine.EV_COMMIT { ime_text.clone() } else { "" }
-    if app.wins[wi].model.loop_filter.typing {
+    if app.wins[wi].model.view is AwView.Code {
+        if app.wins[wi].model.code.typing {
+            if !typed.is_empty() { aw_code_type(mut app.wins[wi].model, typed) }
+        } else if typed == "/" && !app.wins[wi].model.code.at.path.is_empty() {
+            aw_code_focus(mut app.wins[wi].model, .Text)
+        }
+    } else if app.wins[wi].model.loop_filter.typing {
         if !typed.is_empty() { aw_filter_type(mut app.wins[wi].model, typed) }
     } else if typed == "/" && aw_has_filter(app.wins[wi].model, app.wins[wi].model.view) {
         aw_apply_msg(mut app.wins[wi].model, .AwFilterFocus)
@@ -1156,6 +1199,7 @@ priv fn aw_headless_show(
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
             app.wins[wi].model.loop_archive = archive
             app.wins[wi].model.loop_selected = task.clone()
+            aw_code_take_book(mut app.wins[wi].model, aw_read_book(root, AW_FETCH_TIMEOUT_MS))
         }
         if (view is AwView.Evidence) && (task is .Some(_)) {
             aw_apply_task(mut app, aw_fetch_task(root, exe, task ?? "", AW_FETCH_TIMEOUT_MS), now_ns)

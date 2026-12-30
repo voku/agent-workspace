@@ -387,7 +387,7 @@ priv fn aw_contract_field(name: str) -> str {
 }
 
 /// What the shown revision changed. It stands in the Contract, because an approval is about exactly this.
-priv fn aw_ev_changes(mut v: ui.View<BtMsg>, pal: ChPalette, history: AwSource<AwHistory>, revision: Option<i64>) {
+priv fn aw_ev_changes(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, history: AwSource<AwHistory>, revision: Option<i64>) {
     let .Ok(h) = history.result else { return }
     let .Some(now) = revision else { return }
     if now < 2i64 { return }
@@ -406,7 +406,7 @@ priv fn aw_ev_changes(mut v: ui.View<BtMsg>, pal: ChPalette, history: AwSource<A
         v.row("change${i}", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
             v.text_box("k", aw_contract_field(c.field), .Fixed { pt: AW_KEY_W }, .Hug, aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
             v.col("v", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-                for a in 0..c.added.len() { aw_lines(mut v, "a${a}", "+ ${c.added[a]}", aw_para(mut v, aw_tone_ink(pal, .Ok), 11.5, ui.FACE_REGULAR)) }
+                for a in 0..c.added.len() { aw_linked(mut v, m, pal, "a${a}", "+ ${c.added[a]}", aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR)) }
                 for r in 0..c.removed.len() { aw_lines(mut v, "r${r}", "− ${c.removed[r]}", aw_para(mut v, aw_tone_ink(pal, .Blocked), 11.5, ui.FACE_REGULAR)) }
                 if c.added.is_empty() && c.removed.is_empty() { v.text("order", "only the order", aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR)) }
             }
@@ -465,7 +465,7 @@ priv fn aw_ev_reach(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, source
                     unsure = unsure || r.paths[i].uncertain
                 }
                 let shown: u64 = if m.loop_reach_all { r.outside.len() } else { std.num.min(r.outside.len(), AW_REACH_SHORT) }
-                for i in 0..shown { v.text("o${i}", aw_line(r.outside[i]), aw_para(mut v, ch_ink(pal), 11.0, ui.FACE_MONO)) }
+                for i in 0..shown { aw_linked(mut v, m, pal, "o${i}", aw_line(r.outside[i]), aw_para(mut v, ch_ink(pal), 11.0, ui.FACE_MONO)) }
                 aw_show_all(mut v, pal, r.outside.len(), AW_REACH_SHORT, m.loop_reach_all, "files", .AwReachAll(!m.loop_reach_all))
                 if unsure { v.text("unsure", "Some of it is a guess, because the code decides at run time what it calls.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
                 if !unknown.is_empty() && unknown.len() < r.paths.len() {
@@ -488,7 +488,7 @@ priv fn aw_show_all(mut v: ui.View<BtMsg>, pal: ChPalette, total: u64, short: u6
     }
 }
 
-priv fn aw_ev_why_items(mut v: ui.View<BtMsg>, pal: ChPalette, items: Vec<AwWhyItem>, selected: bool, most: u64) {
+priv fn aw_ev_why_items(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, items: Vec<AwWhyItem>, selected: bool, most: u64) {
     let shown: u64 = 0u64
     for i in 0..items.len() {
         let it = items[i]
@@ -504,6 +504,7 @@ priv fn aw_ev_why_items(mut v: ui.View<BtMsg>, pal: ChPalette, items: Vec<AwWhyI
                     let facts: Vec<str> = [if it.why.is_empty() { "no reason recorded" } else { aw_line(it.why) }, aw_line(it.kind)]
                     if !it.source.is_empty() { facts.push("from ${aw_line(it.source)}") }
                     v.text("why", std.text.join(facts, " · "), aw_para(mut v, ch_muted(pal), 10.5, ui.FACE_REGULAR))
+                    aw_draw_named(mut v, m, pal, "files", "${it.what} ${it.source}")
                 }
             }
         }
@@ -533,12 +534,12 @@ priv fn aw_ev_why(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, source: 
                 }
                 for i in 0..w.warnings.len() { aw_lines(mut v, "warn${i}", w.warnings[i], aw_para(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_REGULAR)) }
                 let most: u64 = if m.loop_why_all { w.items.len() } else { AW_WHY_SHORT }
-                aw_ev_why_items(mut v, pal, w.items, true, most)
+                aw_ev_why_items(mut v, m, pal, w.items, true, most)
                 if left > 0u64 { v.text("left", "Left out", ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_SEMIBOLD)) }
-                aw_ev_why_items(mut v, pal, w.items, false, if m.loop_why_all { left } else if taken >= AW_WHY_SHORT { 0u64 } else { AW_WHY_SHORT - taken })
+                aw_ev_why_items(mut v, m, pal, w.items, false, if m.loop_why_all { left } else if taken >= AW_WHY_SHORT { 0u64 } else { AW_WHY_SHORT - taken })
                 aw_show_all(mut v, pal, w.items.len(), AW_WHY_SHORT, m.loop_why_all, "decisions of Recall", .AwWhyAll(!m.loop_why_all))
-                if w.skipped is .Some(list) { if !list.is_empty() { aw_kv(mut v, pal, "skipped", "Not read", std.text.join(list, "\n")) } }
-                if w.omitted is .Some(list) { if !list.is_empty() { aw_kv(mut v, pal, "omitted", "No room for", std.text.join(list, "\n")) } }
+                if w.skipped is .Some(list) { if !list.is_empty() { aw_kv_linked(mut v, m, pal, "skipped", "Not read", std.text.join(list, "\n")) } }
+                if w.omitted is .Some(list) { if !list.is_empty() { aw_kv_linked(mut v, m, pal, "omitted", "No room for", std.text.join(list, "\n")) } }
             },
         }
     }

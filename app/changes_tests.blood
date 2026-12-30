@@ -277,6 +277,8 @@ rm -f ran-*
             let top: str = std.path.join(dir, "top")
             let before = awt_run("cksum", [".git/index"], top)?.stdout.clone()
             let .Some(c) = aw_fetch_changes(AwChgReq { win_id: 1u64, dir: top.clone(), scope: .Uncommitted, known: 0u64, hosts: [] }, 20_000u64) else { assert false; return }
+            // The list of files for the Code view, from the same checkout.
+            assert aw_read_book(top, 20_000u64).paths.contains("a.txt")
             assert awt_run("cksum", [".git/index"], top)?.stdout == before
             std.test.assert_msg(c.error.is_empty(), c.error)
             let ran = awt_run("/bin/sh", ["-c", "ls | grep ran- || true"], dir)?.stdout.clone()

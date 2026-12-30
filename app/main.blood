@@ -3263,7 +3263,12 @@ priv fn bt_dispatch_pane_actions(
                 }
             }
             .OpenLink(target) => {
-                dm_open_link(target, !is_remote)
+                // A file name an agent or a tool printed opens in the Code view; anything else as before.
+                if !is_remote && target is .File { path, line, .. } {
+                    app.aw.clicked.push(AwClicked { win_id, path: path.clone(), line: line ?? 0u64 })
+                } else {
+                    dm_open_link(target, !is_remote)
+                }
             }
             .OscExt(ext) => {
                 if !apply_workspace_osc_ext(mut app.wins[wi].model, pane_id, pi, ext, mut sync_cursor) {
@@ -4627,6 +4632,7 @@ priv fn bt_exec_action(
         .ShowWorkflow => aw_show_view(mut app, win_id, AwView.Workflow, mux, now_ns),
         .ShowEvidence => aw_show_view(mut app, win_id, AwView.Evidence, mux, now_ns),
         .ShowLearning => aw_show_view(mut app, win_id, AwView.Learning, mux, now_ns),
+        .ShowCode => aw_show_code(mut app, win_id, mux, now_ns),
         .RefreshLoopData => aw_exec_refresh(mut app, win_id, now_ns),
         .ToggleOverview => aw_toggle_overview(mut app, win_id, mux, now_ns),
         .ToggleChanges => aw_toggle_changes(mut app, win_id, mux, now_ns),
@@ -4866,8 +4872,12 @@ priv fn bt_handle_msg(
         | .AwContractWrite | .AwLearnPick(_) | .AwLearnOnly(_) | .AwLearnTask(_) | .AwLearnDecide(_) => {
             aw_handle_view_msg(mut app, win_id, msg, mux, now_ns)
         }
-        .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgEdge(_) | .ChgOpen(_) | .ChgTask(_) => {
+        .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgEdge(_) | .ChgOpen(_) | .ChgEdit | .ChgTask(_) => {
             aw_handle_changes_msg(mut app, win_id, msg, mux, now_ns)
+        }
+        .CodeOpen(_) | .CodePick(_) | .CodeLink(_) | .CodeUses(_) | .CodeTo(_) | .CodeGo(_) | .CodeLine(_) | .CodeTurn(_) | .CodeScroll(_, _) | .CodeFind(_) | .CodeStep(_)
+        | .CodeClose | .CodeCopy | .CodeEdit => {
+            aw_handle_code_msg(mut app, win_id, msg, mux, now_ns)
         }
         .SelectTab(idx) => bt_exec_action(mut app, win_id, BtAction.SelectTab(idx), mux, now_ns),
         .CloseTab(idx) => bt_request_close_tab(mut app, win_id, idx, mux, now_ns),
@@ -6584,6 +6594,7 @@ priv fn bt_run_headless_demo(
         .Workflow => aw_headless_show(mut app, win_id, AwView.Workflow, parsed.task, now0),
         .Evidence => aw_headless_show(mut app, win_id, AwView.Evidence, parsed.task, now0),
         .Learning => aw_headless_learning(mut app, win_id, parsed.task, now0),
+        .Code => aw_headless_code(mut app, win_id, parsed.task, now0),
         .Overview => aw_headless_overview(mut app, win_id, now0),
         .Changes => aw_headless_changes(mut app, win_id, parsed.cwd ?? "", now0),
         .Splits => {
@@ -6729,6 +6740,7 @@ priv fn bt_run_app_inner(
         if mux_events2.len() > 0u64 {
             bt_apply_mux_events(mut app, move mux_events2, mux, post_ns)
         }
+        aw_follow_clicked(mut app, mux, post_ns)
         aw_pump(mut app, link, post_ns)
         awp_tick(mut app, post_ns)
         bt_reconcile_hotkey_and_liveness(mut app, mux, post_ns)

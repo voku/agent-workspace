@@ -510,6 +510,7 @@ test "split dividers emit painted quads for horizontal and vertical splits" {
 
 test "inactive tabs reveal close buttons on hover and show a separator only between idle tabs" {
     let m = cht_model()
+    m.win_w = 906.0
     let (ws, p0) = ly_workspace_new()
     let .Some(p1) = ly_new_tab(mut ws) else { assert false; return }
     let .Some(p2) = ly_new_tab(mut ws) else { assert false; return }
@@ -600,8 +601,8 @@ test "OSC 9;4 progress and OSC 22 pointer shape helpers and tab progress renderi
     assert ly_select_tab(mut ws, 0)
     let m = cht_model()
     m.ws = move ws
-    // The views this app adds to the switcher take 108 pt of the bar.
-    m.win_w = 968.0
+    // The views this app adds to the switcher take 154 pt of the bar.
+    m.win_w = 1014.0
     m.top_inset = 38.0
     let e0 = cht_pane(p0)
     e0.progress = .Some(PaneProgress { state: .Normal, progress: .Some(60) })

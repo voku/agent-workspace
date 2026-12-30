@@ -100,19 +100,19 @@
     },
     {
       "name": "voku/agent-kanban",
-      "version": "0.5.9",
+      "version": "0.6.0",
       "lock_licence": "MIT",
       "chosen_licence": "MIT"
     },
     {
       "name": "voku/agent-learning",
-      "version": "0.27.6",
+      "version": "0.28.0",
       "lock_licence": "MIT",
       "chosen_licence": "MIT"
     },
     {
       "name": "voku/agent-loop",
-      "version": "0.24.14",
+      "version": "0.25.0",
       "lock_licence": "MIT",
       "chosen_licence": "MIT"
     },
@@ -124,13 +124,13 @@
     },
     {
       "name": "voku/agent-recall-compiler",
-      "version": "0.31.7",
+      "version": "0.32.0",
       "lock_licence": "MIT",
       "chosen_licence": "MIT"
     },
     {
       "name": "voku/agent-session",
-      "version": "0.7.7",
+      "version": "0.7.8",
       "lock_licence": "MIT",
       "chosen_licence": "MIT"
     },

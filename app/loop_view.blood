@@ -960,8 +960,8 @@ priv fn aw_task_row(
         let facts: str = if title.is_empty() { aw_task_facts(task) } else { "${aw_line(task.task_id)} · ${aw_task_facts(task)}" }
         v.text("facts", aw_fit(mut v, facts, 11.0, ui.FACE_REGULAR, text_w), muted)
         // The owner's next action for a pending decision is the command of one of the choices. Printing it here
-        // would present that choice as the answer.
-        if task.human_decision is .None {
+        // would present that choice as the answer. The kind "none" is the owner's word for nothing left to do.
+        if task.human_decision is .None && task.next_action_kind != .Some("none") {
             if task.next_action is .Some(action) {
                 v.text("next", aw_fit(mut v, "Next: ${action}", 11.0, ui.FACE_REGULAR, text_w), quiet)
             }

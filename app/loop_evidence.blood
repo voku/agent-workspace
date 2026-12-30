@@ -190,7 +190,7 @@ priv fn aw_ev_reviews(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwTaskReport) {
         if r.review_status is .Some(state) {
             aw_kv(mut v, pal, "report", "Report", match r.acknowledged_by {
                 .Some(by) => "${state}, acknowledged by ${by}",
-                .None => "${state}, not acknowledged",
+                .None => state.clone(),
             })
         }
         let shown: u64 = 0u64

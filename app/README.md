@@ -111,9 +111,11 @@ Press **Shift twice**, as in PhpStorm, in any view and also while the terminal h
 - an action of the app, such as `show board`, or a theme.
 
 `Up` and `Down` choose a line, `Enter` or a click goes there, `Tab` and `Shift+Tab` keep only one kind, `Esc` closes. The last
-line searches the text in all files. Before you type, the list has the files you opened last and the tasks that need you.
+line searches the text in all files. While names are still looked up, `Enter` waits for them and then goes to the first line;
+a line you chose yourself opens at once. Before you type, the list has the files you opened last and the tasks that need you.
 
-Class and method names are what `agent-loop map symbols` prints, so they are PHP names of the project's map. The line at the
+Class and method names are what `agent-loop map symbols` prints, so they are PHP names of the project's map. In the Code view
+the search is for the checkout of the shown file, everywhere else for the project. The line at the
 bottom says when there is no map, when names may be missing, or when the installed Agent Loop does not know this command yet;
 everything else is found without it. The app only offers what is there: choosing a task shows it and changes nothing.
 

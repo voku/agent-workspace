@@ -2,7 +2,7 @@ namespace agent_workspace
 
 // Search everywhere: Shift pressed twice, in any view. One field finds names of the code, files, tasks and actions, and
 // Enter goes there. The names come from the owner's map in the background (`map symbols`), everything else from what the
-// window has already. Nothing here writes, and an action is one of those the command palette lists.
+// window has already. It writes nothing itself, and an action is one of those the command palette lists.
 
 /// The longest a press of Shift may last, and the longest wait for the second one.
 priv const AW_TAP_NS: u64 = 300_000_000u64
@@ -12,13 +12,20 @@ priv const AW_ANY_FEW: u64 = 6u64
 priv const AW_ANY_MANY: u64 = 60u64
 /// Shorter texts fit nearly every name.
 priv const AW_ANY_LEAST: u64 = 2u64
+/// How long the owner may take: nobody waits longer for a list while typing.
+priv const AW_NAMES_MS: u64 = 5_000u64
 priv const AW_SRC_NAMES: str = "map symbols"
 priv const AW_ANY_TABS_H: f32 = 36.0
 priv const AW_ANY_WIDTH: f32 = 720.0
 
 /// The presses of Shift so far. Any other key, text, click or scroll starts anew.
 @derive(Copy, Eq, Show)
-priv struct AwTaps { priv down_ns: u64 = 0u64, priv up_ns: u64 = 0u64 }
+priv struct AwTaps {
+    priv down_ns: u64 = 0u64,
+    priv up_ns: u64 = 0u64,
+    /// A modifier is still down from something else, as at the end of Ctrl+Shift+X, so Shift is no press of its own.
+    priv tail: bool = false,
+}
 
 @derive(Copy, Eq, Show)
 priv enum AwAnyTab { All, Names, Files, Tasks, Actions }
@@ -28,6 +35,7 @@ priv const AW_ANY_TABS: [(AwAnyTab, str); 5] = [
 ]
 
 /// A declaration the map found.
+@derive(Eq)
 priv struct AwNamed { kind: str, name: str, owner: str, path: str, line: u64 }
 
 priv struct AwNames {
@@ -39,8 +47,10 @@ priv struct AwNames {
 }
 
 /// Where a line of the list leads.
+@derive(Eq)
 priv enum AwAnyTo { Place(AwPlace), Task(str), Card(str), Action(BtAction), Theme(u64), Text }
 
+@derive(Eq)
 priv struct AwAnyHit { group: str, title: str, note: str, side: str, sign: str, to: AwAnyTo }
 
 priv struct AwAny {
@@ -51,8 +61,12 @@ priv struct AwAny {
     priv at: u64 = 0u64,
     priv moved: bool = false,
     priv names: Option<AwNames> = .None,
-    /// The owner has to be asked for names.
+    /// The owner has to be asked for names, and the project and text it was asked for last.
     priv ask: bool = false,
+    priv asked_root: str = "",
+    priv asked: str = "",
+    /// Enter was pressed while the names were on their way: go to the first line once they are there.
+    priv go: bool = false,
     priv gen: u64 = 0u64,
 }
 
@@ -60,24 +74,30 @@ priv struct AwAny {
 
 /// Whether this event ends the second of two short presses of Shift, with nothing in between.
 priv fn aw_shift_twice(mut taps: AwTaps, ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> bool {
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, platform)
+    let other: bool = mods.ctrl || mods.alt || mods.super_key
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT
         || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_SCROLL
     {
-        taps = AwTaps {}
+        taps = AwTaps { tail: taps.tail || other || mods.shift }
         return false
     }
+    // What was pressed in another window does not count.
+    if ev.kind == ui.engine.EV_BLUR || ev.kind == ui.engine.EV_FOCUS { taps = AwTaps {} }
     if ev.kind != ui.engine.EV_MODS { return false }
-    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, platform)
-    let other: bool = mods.ctrl || mods.alt || mods.super_key
     let before: AwTaps = taps
-    if mods.shift && !other {
+    if other || mods.shift && before.tail {
+        taps = AwTaps { tail: true }
+        return false
+    }
+    if mods.shift {
         if before.down_ns > 0u64 { return false }
         let soon: bool = before.up_ns > 0u64 && dm_elapsed_ns(before.up_ns, ev.t_ns) <= AW_TAP_GAP_NS
         taps = AwTaps { down_ns: ev.t_ns, up_ns: if soon { before.up_ns } else { 0u64 } }
         return false
     }
     taps = AwTaps {}
-    if mods.shift || other || before.down_ns == 0u64 || dm_elapsed_ns(before.down_ns, ev.t_ns) > AW_TAP_NS { return false }
+    if before.down_ns == 0u64 || dm_elapsed_ns(before.down_ns, ev.t_ns) > AW_TAP_NS { return false }
     if before.up_ns > 0u64 { return true }
     taps = AwTaps { down_ns: 0u64, up_ns: ev.t_ns }
     false
@@ -106,7 +126,7 @@ priv fn aw_names_query(typed: str) -> str {
 
 priv fn aw_names_args(query: str) -> Vec<str> { ["map", "symbols", query.clone(), "--limit=${AW_ANY_MANY}", "--format=json"] }
 
-priv fn aw_decode_names(stdout: str, query: str) -> Result<(Vec<AwNamed>, str), AwFailure> {
+priv fn aw_decode_names(stdout: str, query: str) -> Result<(Vec<AwNamed>, str, u64), AwFailure> {
     let doc: std.json.Doc = match awd_parse(AW_SRC_NAMES, stdout) { .Ok(d) => d, .Err(f) => return .Err(f) }
     let root = doc.root()
     if !root.is_object() { return .Err(aw_failure(.UnexpectedShape, "${AW_SRC_NAMES} printed ${awd_kind_name(root)}, not a JSON object.")) }
@@ -130,7 +150,7 @@ priv fn aw_decode_names(stdout: str, query: str) -> Result<(Vec<AwNamed>, str), 
             if owner.is_empty() { owner = aw_name_space(awd_req_str(s, ctx, "id")?) }
             out.push(AwNamed { kind: awd_req_str(s, ctx, "kind")?, name, owner, path: awd_req_str(s, ctx, "file")?, line: awd_req_u64(s, ctx, "line")? })
         }
-        .Ok((out, awd_str_or_empty(root, "names", "reason")?))
+        .Ok((out, awd_str_or_empty(root, "names", "reason")?, awd_req_u64(root, "names", "symbols_omitted")?))
     } catch {
         AwShape { message } => .Err(aw_failure(.UnexpectedShape, "${AW_SRC_NAMES} has an unexpected shape: ${message}.")),
     }
@@ -148,9 +168,9 @@ priv fn aw_name_space(id: str) -> str {
 }
 
 /// Why names are missing, in words. A reason this app does not know is shown as it is.
-priv fn aw_names_reason(reason: str) -> str {
+priv fn aw_names_reason(reason: str, omitted: u64) -> str {
     match reason {
-        "" => "",
+        "" => if omitted == 0u64 { "" } else { "More names fit. Type more to narrow it down." },
         "no_map" => "No class names yet: `agent-loop map build` makes the map.",
         "map_of_other_builder" => "Names may be missing: `agent-loop map refresh` renews the map.",
         "structural_only_map" => "The map has no properties and constants.",
@@ -172,7 +192,7 @@ priv fn aw_fetch_names(root: str, executable: str, query: str, timeout_ms: u64) 
                 return none
             }
             match aw_decode_names(obs.stdout, query) {
-                .Ok((list, reason)) => AwNames { root: root.clone(), query: query.clone(), list, note: aw_names_reason(reason) },
+                .Ok((list, reason, omitted)) => AwNames { root: root.clone(), query: query.clone(), list, note: aw_names_reason(reason, omitted) },
                 .Err(f) => {
                     none.note = "Class names: ${f.message}"
                     none
@@ -192,7 +212,7 @@ priv fn aw_names_now(m: BtWinModel) -> Vec<AwNamed> {
     let wanted: str = aw_names_query(m.any.field.value)
     let out: Vec<AwNamed> = []
     let .Some(names) = m.any.names else { return out }
-    if wanted.is_empty() || names.root != aw_code_root(m) { return out }
+    if wanted.is_empty() || names.root != aw_any_root(m) { return out }
     let same: bool = names.query == wanted
     let longer: bool = wanted.starts_with(names.query)
     if !same && !longer && !names.query.starts_with(wanted) { return out }
@@ -303,9 +323,20 @@ priv fn aw_any_seen(m: BtWinModel, root: str, most: u64) -> Vec<AwAnyHit> {
     out
 }
 
-/// Works out the list. A line the person moved to stays chosen while it is still there.
+/// The checkout that is searched: in the Code view the one of the shown file, everywhere else the project.
+priv fn aw_any_root(m: BtWinModel) -> str {
+    if !(m.view is AwView.Code) {
+        if m.loop_snap is .Some(snap) { if !snap.project_root.is_empty() { return snap.project_root.clone() } }
+    }
+    aw_code_root(m)
+}
+
+priv fn aw_any_same(a: AwAnyHit, b: AwAnyHit) -> bool { a.group == b.group && a.title == b.title && a.note == b.note && a.side == b.side }
+
+/// Works out the list. A line the person moved to stays chosen while it is still found.
 priv fn aw_any_offer(mut m: BtWinModel) {
-    let root: str = aw_code_root(m)
+    let root: str = aw_any_root(m)
+    let was: Option<AwAnyHit> = if m.any.moved && m.any.at < m.any.hits.len() { .Some(m.any.hits[m.any.at].clone()) } else { .None }
     let typed: str = m.any.field.value.trim().clone()
     let tab: AwAnyTab = m.any.tab
     let every: bool = tab == .All
@@ -313,7 +344,12 @@ priv fn aw_any_offer(mut m: BtWinModel) {
     let hits: Vec<AwAnyHit> = []
     if (every || tab == .Names) && !root.is_empty() {
         let names: Vec<AwNamed> = aw_names_now(m)
-        for i in 0..names.len() { if i < most { hits.push(aw_any_name_hit(names[i], root)) } }
+        for i in 0..names.len() {
+            let hit = aw_any_name_hit(names[i], root)
+            // A chosen name stays in the short list, though others fit better now.
+            let chosen: bool = match was { .Some(w) => aw_any_same(w, hit), .None => false }
+            if i < most || chosen { hits.push(hit) }
+        }
     }
     // A path that only has the letters somewhere comes after a task or an action that has the words.
     let loose: Vec<AwAnyHit> = []
@@ -336,13 +372,22 @@ priv fn aw_any_offer(mut m: BtWinModel) {
         hits.push(AwAnyHit { group: "Text", title: "Search all files for “${typed}”", note: "", side: "", sign: "magnifyingglass", to: .Text })
     }
     let at: u64 = 0u64
-    if m.any.moved && m.any.at < m.any.hits.len() {
-        let was = m.any.hits[m.any.at]
-        for i in 0..hits.len() { if hits[i].group == was.group && hits[i].title == was.title && hits[i].note == was.note && hits[i].side == was.side { at = i } }
+    let kept: bool = false
+    if was is .Some(w) {
+        for i in 0..hits.len() {
+            if !kept && aw_any_same(w, hits[i]) {
+                at = i
+                kept = true
+            }
+        }
     }
-    m.any.hits = hits
+    m.any.moved = kept
     m.any.at = at
-    m.any.gen += 1u64
+    // The same list again stays the same list, so a press on it is not lost.
+    if m.any.hits != hits {
+        m.any.hits = hits
+        m.any.gen += 1u64
+    }
     m.dirty = true
 }
 
@@ -355,23 +400,40 @@ priv fn aw_first_files(book: AwBook, most: u64) -> Vec<u64> {
 /// The text or the tab changed.
 priv fn aw_any_changed(mut m: BtWinModel) {
     m.any.moved = false
-    let query: str = aw_names_query(m.any.field.value)
-    let got: bool = match m.any.names {
-        .Some(n) => n.query == query && n.root == aw_code_root(m),
-        .None => false,
-    }
-    m.any.ask = !got && !query.is_empty() && (m.any.tab == .All || m.any.tab == .Names)
+    m.any.go = false
+    // What went wrong once may work now.
+    if m.any.names is .Some(n) { if n.list.is_empty() && !n.note.is_empty() { m.any.names = .None } }
+    aw_any_need(mut m)
     aw_any_offer(mut m)
 }
 
+/// Works out whether the owner has to be asked: not for what it has answered or is looking for already.
+priv fn aw_any_need(mut m: BtWinModel) {
+    let query: str = aw_names_query(m.any.field.value)
+    let root: str = aw_any_root(m)
+    let got: bool = match m.any.names {
+        .Some(n) => n.query == query && n.root == root,
+        .None => false,
+    }
+    m.any.ask = !got && !(m.any.asked == query && m.any.asked_root == root) && !root.is_empty() && !query.is_empty() && (m.any.tab == .All || m.any.tab == .Names)
+}
+
+/// Takes an answer, if it is for the text as it is now.
 priv fn aw_any_take(mut m: BtWinModel, move names: AwNames) {
-    if names.query != aw_names_query(m.any.field.value) || names.root != aw_code_root(m) { return }
+    if !(m.overlay is BtOverlay.Everywhere) || names.query != aw_names_query(m.any.field.value) || names.root != aw_any_root(m) { return }
     m.any.names = .Some(move names)
+    m.any.asked = ""
     aw_any_offer(mut m)
+    if m.any.go && !m.any.hits.is_empty() { m.pending_msgs.push(BtMsg.AnyPick(AwHitAt { gen: m.any.gen, hit: m.any.at })) }
+    m.any.go = false
 }
 
 /// Something the list is made of was read again.
-priv fn aw_any_refresh(mut m: BtWinModel) { if m.overlay is BtOverlay.Everywhere { aw_any_offer(mut m) } }
+priv fn aw_any_refresh(mut m: BtWinModel) {
+    if !(m.overlay is BtOverlay.Everywhere) { return }
+    aw_any_need(mut m)
+    aw_any_offer(mut m)
+}
 
 priv fn aw_any_type(mut m: BtWinModel, extra: str) {
     let _ = aw_field_type(mut m.any.field, extra)
@@ -396,7 +458,7 @@ priv fn aw_any_next_tab(tab: AwAnyTab, back: bool) -> AwAnyTab {
 /// The owner has not answered yet for the text as it is now.
 priv fn aw_any_waits(m: BtWinModel) -> bool {
     let query: str = aw_names_query(m.any.field.value)
-    if query.is_empty() || m.loop_refresh_off { return false }
+    if query.is_empty() || m.loop_refresh_off || aw_any_root(m).is_empty() || !(m.any.tab == .All || m.any.tab == .Names) { return false }
     match m.any.names { .Some(n) => n.query != query, .None => true }
 }
 
@@ -404,14 +466,14 @@ priv fn aw_any_said(m: BtWinModel) -> str {
     let names: bool = m.any.tab == .All || m.any.tab == .Names
     let query: str = aw_names_query(m.any.field.value)
     if m.any.names is .Some(n) && names && !n.note.is_empty() && n.query == query { return n.note.clone() }
-    if names && aw_any_waits(m) && !aw_code_root(m).is_empty() { return "Looking for names…" }
+    if names && aw_any_waits(m) { return if m.any.go { "Looking for names, then going to the first line…" } else { "Looking for names…" } }
     let n: u64 = m.any.hits.len()
     if n == 1u64 { "1 result" } else { "${n} results" }
 }
 
 priv fn aw_any_empty(m: BtWinModel) -> str {
     if m.any.tab == .Names {
-        if aw_code_root(m).is_empty() { return "No Agent Loop project here" }
+        if aw_any_root(m).is_empty() { return "No Agent Loop project here" }
         if m.any.field.value.trim().char_count() < AW_ANY_LEAST { return "Type a class, method or constant: UserService, US or UserService::find" }
         if aw_any_waits(m) { return "Searching…" }
     }
@@ -423,9 +485,11 @@ priv fn aw_any_empty(m: BtWinModel) -> str {
 
 priv fn aw_ask_names(mut app: BtApp, wi: u64) {
     app.wins[wi].model.any.ask = false
-    let root: str = aw_code_root(app.wins[wi].model)
+    let root: str = aw_any_root(app.wins[wi].model)
     let names: str = aw_names_query(app.wins[wi].model.any.field.value)
-    if root.is_empty() || names.is_empty() { return }
+    if !(app.wins[wi].model.overlay is BtOverlay.Everywhere) || root.is_empty() || names.is_empty() { return }
+    app.wins[wi].model.any.asked_root = root.clone()
+    app.wins[wi].model.any.asked = names.clone()
     app.aw.code = aw_code_join(app.aw.code, AwCodeReq { win_id: app.wins[wi].model.win_id, root, path: "", executable: "", known: 0u64, links: false, books: [], names, hosts: [] })
 }
 
@@ -446,6 +510,9 @@ priv fn aw_toggle_everywhere(mut app: BtApp, win_id: u64, now_ns: u64) needs { u
     app.wins[wi].model.any.field.value = ""
     app.wins[wi].model.any.field.caret = 0u64
     app.wins[wi].model.any.tab = .All
+    // The map may have been built again since, so nothing is kept from the last time.
+    app.wins[wi].model.any.names = .None
+    app.wins[wi].model.any.asked = ""
     aw_any_changed(mut app.wins[wi].model)
     // The list of files is there once the Code view was open, and may be old.
     aw_ask_code(mut app, wi, false, now_ns)
@@ -481,6 +548,11 @@ priv fn aw_handle_any_msg(
         .Theme(theme) => bt_handle_msg(mut app, win_id, BtMsg.PickTheme(theme), mux, now_ns),
         .Text => {
             let text: str = app.wins[wi].model.any.field.value.trim().clone()
+            let root: str = aw_any_root(app.wins[wi].model)
+            // The Code view may show a file of another checkout.
+            if root != aw_code_root(app.wins[wi].model) {
+                if aw_code_goto(mut app.wins[wi].model, AwPlace { root, path: "", line: 0u64 }) { aw_ask_code(mut app, wi, false, now_ns) }
+            }
             aw_show_view(mut app, win_id, AwView.Code, mux, now_ns)
             let .Some(at_win) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
             aw_code_focus(mut app.wins[at_win].model, .Project)
@@ -506,7 +578,13 @@ priv fn aw_any_key(
     if ev.a == ui.engine.HOST_KEY_ESCAPE {
         app.wins[wi].model.overlay = BtOverlay.None
     } else if ev.a == ui.engine.HOST_KEY_ENTER {
-        if !again { aw_handle_any_msg(mut app, win_id, BtMsg.AnyPick(AwHitAt { gen: app.wins[wi].model.any.gen, hit: app.wins[wi].model.any.at }), mux, now_ns) }
+        // The first line may be another one in a moment, so what Enter does would depend on how fast the owner is.
+        if again { return }
+        if aw_any_waits(app.wins[wi].model) && !app.wins[wi].model.any.moved {
+            app.wins[wi].model.any.go = true
+            return
+        }
+        aw_handle_any_msg(mut app, win_id, BtMsg.AnyPick(AwHitAt { gen: app.wins[wi].model.any.gen, hit: app.wins[wi].model.any.at }), mux, now_ns)
     } else if ev.a == ui.engine.HOST_KEY_TAB {
         aw_any_show_tab(mut app.wins[wi].model, aw_any_next_tab(app.wins[wi].model.any.tab, mods.shift))
     } else if ev.a == ui.engine.HOST_KEY_SPACE {
@@ -532,6 +610,7 @@ priv fn aw_any_move(mut m: BtWinModel, key: i32) -> bool {
     } else { return false }
     m.any.at = to
     m.any.moved = true
+    m.any.go = false
     true
 }
 
@@ -581,7 +660,8 @@ priv fn aw_draw_any_row(m: BtWinModel, pal: ChPalette, i: u64, on: bool, width: 
     } else {
         ui.Style { corners: .Squircle, radius: 10.0, clip_children: true, ..fill }
     }
-    v.row_ix(i, ui.Box { h: .Fixed { pt: PALETTE_ROW_HEIGHT_PT }, pad: ui.Insets.xy(10.0, 0.0), align: .Center, gap: 10.0, style: v.style(row_style) }) { mut v =>
+    // Rows of another list are other rows: a press on one of the last list does not end as a click on this one.
+    v.row_at("${m.any.gen}", i, ui.Box { h: .Fixed { pt: PALETTE_ROW_HEIGHT_PT }, pad: ui.Insets.xy(10.0, 0.0), align: .Center, gap: 10.0, style: v.style(row_style) }) { mut v =>
         v.on_click(BtMsg.AnyPick(AwHitAt { gen: m.any.gen, hit: i }))
         v.describe(ch_selection(on), "")
         v.describe_label("${aw_line(hit.title)} ${aw_line(hit.note)} ${aw_line(hit.side)}")
@@ -739,7 +819,7 @@ priv fn aw_headless_everywhere(mut app: BtApp, win_id: u64, text: str, now_ns: u
     aw_toggle_everywhere(mut app, win_id, now_ns)
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     aw_any_type(mut app.wins[wi].model, text)
-    let root: str = aw_code_root(app.wins[wi].model)
+    let root: str = aw_any_root(app.wins[wi].model)
     let query: str = aw_names_query(text)
     if root.is_empty() || query.is_empty() { return }
     let exe: str = aw_resolve_executable(app.cfg.agent_loop_bin, root, awtr_is_trusted(app.aw.trusted_roots.view_of(), root))

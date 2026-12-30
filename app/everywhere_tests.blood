@@ -5,28 +5,35 @@ namespace agent_workspace
 priv const EVT_NAMES: str = r#"{"type":"symbol_matches","schema_version":"1.0","query":"foo","status":"partial","reason":"map_of_other_builder","symbols":[
  {"id":"class:App\\Shop\\Foo","kind":"class","name":"Foo","owner":null,"file":"src/Foo.php","line":3},
  {"id":"method:App\\Shop\\Foo::fooBar","kind":"method","name":"fooBar","owner":"App\\Shop\\Foo","file":"src/Foo.php","line":9},
- {"id":"property:App\\Shop\\Foo::$foo","kind":"property","name":"foo","owner":"App\\Shop\\Foo","file":"src/Foo.php","line":5}],"symbols_omitted":0}"#
+ {"id":"property:App\\Shop\\Foo::$foo","kind":"property","name":"foo","owner":"App\\Shop\\Foo","file":"src/Foo.php","line":5}],"symbols_omitted":2}"#
 
 priv fn evt_ev(kind: u32, mods: u32, a: i32, ms: u64) -> ui.engine.HostEvent {
     ui.engine.HostEvent { kind, mods, a, b: 0i32, t_ns: ms * 1_000_000u64 }
 }
 
-/// Runs `(milliseconds, modifiers)` changes and other events; the mods 99 stand for a key.
+/// Runs `(milliseconds, modifiers)` changes and other events; the mods 99 stand for a key, 98 for a key with Ctrl and Shift.
 priv fn evt_twice(steps: Vec<(u64, u32)>) -> bool {
     let taps: AwTaps = AwTaps {}
     let got: bool = false
     for i in 0..steps.len() {
         let (ms, mods) = steps[i]
-        let ev = if mods == 99u32 { evt_ev(ui.engine.EV_KEY, 0u32, 97i32, ms) } else { evt_ev(ui.engine.EV_MODS, mods, 0i32, ms) }
+        let ev = if mods == 98u32 { evt_ev(ui.engine.EV_KEY, 3u32, 97i32, ms) } else if mods == 99u32 { evt_ev(ui.engine.EV_KEY, 0u32, 97i32, ms) } else { evt_ev(ui.engine.EV_MODS, mods, 0i32, ms) }
         got = aw_shift_twice(mut taps, ev, .Other)
         if got && i + 1u64 < steps.len() { return false }
     }
     got
 }
 
+/// The demo data as the data of the project whose files the tests use.
+priv fn evt_snapshot() -> AwSnapshot {
+    let snap = awo_demo()
+    snap.project_root = "/work/shop"
+    snap
+}
+
 priv fn evt_model() -> BtWinModel {
     let m = cdt_model()
-    aw_set_snapshot(mut m, .Some(awo_demo()))
+    aw_set_snapshot(mut m, .Some(evt_snapshot()))
     m.palette_entries = km_palette_entries_for(.Other, km_default(.Other))
     m.overlay = .Everywhere
     m
@@ -41,6 +48,8 @@ priv fn evt_lines(m: BtWinModel) -> Vec<str> {
 test "everywhere: only two short presses of Shift alone open it" {
     // Shift is bit 1, Ctrl bit 0 (the main modifier), Alt bit 2.
     assert evt_twice([(1000u64, 2u32), (1080u64, 0u32), (1200u64, 2u32), (1270u64, 0u32)])
+    // The end of Ctrl+Shift+X with Ctrl let go first is no press.
+    assert !evt_twice([(1000u64, 1u32), (1040u64, 3u32), (1060u64, 98u32), (1120u64, 2u32), (1160u64, 0u32), (1300u64, 2u32), (1370u64, 0u32)])
     // One press, a slow second one, a long hold.
     assert !evt_twice([(1000u64, 2u32), (1080u64, 0u32)])
     assert !evt_twice([(1000u64, 2u32), (1080u64, 0u32), (1900u64, 2u32), (1960u64, 0u32)])
@@ -61,15 +70,25 @@ test "everywhere: only two short presses of Shift alone open it" {
     assert taps.up_ns > 0u64
     let _ = aw_shift_twice(mut taps, evt_ev(ui.engine.EV_DOWN, 0u32, 0i32, 1090u64), .Other)
     assert taps == AwTaps {}
+    // A held key repeats without a modifier: the next two presses count.
+    let _ = aw_shift_twice(mut taps, evt_ev(ui.engine.EV_KEY, ui.engine.MOD_REPEAT, 97i32, 1100u64), .Other)
+    assert taps == AwTaps {}
+    // Another window was in front between the presses. X11 lets go of the modifiers when the focus leaves.
+    let last: bool = false
+    for (kind, mods, ms) in [(ui.engine.EV_MODS, 2u32, 2000u64), (ui.engine.EV_MODS, 0u32, 2100u64), (ui.engine.EV_BLUR, 0u32, 2100u64), (ui.engine.EV_FOCUS, 0u32, 2200u64), (ui.engine.EV_MODS, 2u32, 2200u64), (ui.engine.EV_MODS, 0u32, 2300u64)] {
+        last = aw_shift_twice(mut taps, evt_ev(kind, mods, 0i32, ms), .Other)
+    }
+    assert !last
 }
 
 test "everywhere: the owner is asked for names only, and its answer is checked" {
     assert aw_names_query(" User Serv ") == "UserServ" && aw_names_query("App\\Foo::bar()") == "App\\Foo::bar()" && aw_names_query("Foo:12") == "Foo" && aw_names_query("Prä") == "Prä"
     for none in ["", "a", "src/Foo", "Foo.php", "--root=/x", "a;b", "'x'"] { std.test.assert_msg(aw_names_query(none).is_empty(), none) }
     assert aw_names_args("foo") == ["map", "symbols", "foo", "--limit=60", "--format=json"]
-    let .Ok((names, reason)) = aw_decode_names(EVT_NAMES, "foo") else { assert false; return }
+    let .Ok((names, reason, omitted)) = aw_decode_names(EVT_NAMES, "foo") else { assert false; return }
     assert names.len() == 3u64 && names[0].owner == "App\\Shop" && names[1].owner == "App\\Shop\\Foo" && names[1].line == 9u64
-    assert aw_names_reason(reason).contains("map refresh") && aw_names_reason("something new") == "something new"
+    assert omitted == 2u64 && aw_names_reason(reason, omitted).contains("map refresh") && aw_names_reason("something new", 0u64) == "something new"
+    assert aw_names_reason("", 2u64).starts_with("More names fit") && aw_names_reason("", 0u64).is_empty()
     for (bad, query) in [(EVT_NAMES, "other"), (EVT_NAMES.replace("1.0", "2.0"), "foo"), (EVT_NAMES.replace("symbol_matches", "x"), "foo"), (EVT_NAMES.replace("\"line\":9", "\"line\":\"9\""), "foo"), ("[]", "foo"), ("oops", "foo")] {
         assert aw_decode_names(bad, query) is .Err(_)
     }
@@ -97,7 +116,7 @@ test "everywhere: names, files, tasks and actions stand together, best first" {
     assert m.any.ask
     std.test.assert_msg(evt_lines(m).len() == 5u64, std.text.join(evt_lines(m), ", "))
     assert evt_lines(m) == ["Files: Foo.php", "Files: Foo.php", "Files: FooTest.php", "Files: FooFactory.php", "Text: Search all files for “foo”"]
-    let .Ok((list, _)) = aw_decode_names(EVT_NAMES, "foo") else { assert false; return }
+    let .Ok((list, _, _)) = aw_decode_names(EVT_NAMES, "foo") else { assert false; return }
     let names: AwNames = AwNames { root: "/work/shop", query: "foo", list, note: "Names may be missing" }
     let root: str = aw_code_root(m)
     assert root == "/work/shop" && aw_any_said(m) == "Looking for names…"
@@ -179,7 +198,7 @@ test "everywhere: Shift twice opens it over any view, typing and Enter go there"
         let .Some(app) = dmtm_bt_app() else { assert false; return }
         defer bt_consume_app(move app)
         app.aw.project = .Some("/work/shop")
-        aw_set_snapshot(mut app.wins[0].model, .Some(awo_demo()))
+        aw_set_snapshot(mut app.wins[0].model, .Some(evt_snapshot()))
         app.wins[0].model.code = cdt_model().code.clone()
         app.wins[0].model.view = .Board
         for (ms, mods) in [(1000u64, 2u32), (1080u64, 0u32), (1200u64, 2u32), (1270u64, 0u32)] {
@@ -199,7 +218,13 @@ test "everywhere: Shift twice opens it over any view, typing and Enter go there"
         // An older list is not taken for this one.
         bt_handle_msg(mut app, 1u64, .AnyPick(AwHitAt { gen: app.wins[0].model.any.gen - 1u64, hit: 0u64 }), mux, 2100u64)
         assert app.wins[0].model.overlay is BtOverlay.Everywhere
+        // Enter waits for the names: what it opens must not depend on how fast the owner is.
         assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0, ui.engine.HOST_KEY_ENTER, 0), "", mux, 2200u64)
+        assert (app.wins[0].model.overlay is BtOverlay.Everywhere) && aw_any_said(app.wins[0].model).contains("then going")
+        aw_any_take(mut app.wins[0].model, AwNames { root: "/work/shop", query: "fo", list: [evt_named("wrong", 1u64)], note: "" })
+        assert app.wins[0].model.pending_msgs.is_empty()
+        aw_any_take(mut app.wins[0].model, AwNames { root: "/work/shop", query: "foo", list: [], note: "" })
+        bt_drain_win_msgs(mut app, 1u64, mux, 2300u64)
         assert (app.wins[0].model.overlay is BtOverlay.None) && (app.wins[0].model.view is AwView.Code) && app.wins[0].model.code.at.path == "src/Foo.php"
 
         // The last line looks for the text in all files.
@@ -218,6 +243,7 @@ test "everywhere: Shift twice opens it over any view, typing and Enter go there"
         assert app.wins[0].model.loop_selected == .Some(id) && !(app.wins[0].model.view is AwView.Code)
         bt_exec_action(mut app, 1u64, BtAction.SearchEverywhere, mux, 5000u64)
         aw_any_type(mut app.wins[0].model, "show learning")
+        aw_any_take(mut app.wins[0].model, AwNames { root: "/work/shop", query: "showlearning", list: [], note: "" })
         assert bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, 0, ui.engine.HOST_KEY_ENTER, 0), "", mux, 5100u64)
         assert app.wins[0].model.view is AwView.Learning
 
@@ -242,7 +268,7 @@ test "everywhere: the list is read out, a click picks a line, and it fits small 
     let (_, spoken) = cht_render_a11y(m)
     assert spoken.contains("Search everywhere, Looking for names…") && spoken.contains("Classes and names") && spoken.contains("FooFactory.php src")
     let row = ui.key("bt_root").child("aw_any_overlay").child("anchor").child("shadow").child("card").child("list")
-    let .Some(r) = awa_rect_of(m, row.index(2u64)) else { assert false; return }
+    let .Some(r) = awa_rect_of(m, row.child("${m.any.gen}").index(2u64)) else { assert false; return }
     let .Some(card) = awa_rect_of(m, ui.key("bt_root").child("aw_any_overlay").child("anchor").child("shadow").child("card")) else { assert false; return }
     assert r.h == PALETTE_ROW_HEIGHT_PT && card.w > 700.0 && r.y + r.h < card.y + card.h
     for size in [ui.Size { w: 360.0, h: 260.0 }, ui.Size { w: 520.0, h: 400.0 }] {
@@ -251,6 +277,124 @@ test "everywhere: the list is read out, a click picks a line, and it fits small 
         let .Some(small) = awa_rect_of(m, ui.key("bt_root").child("aw_any_overlay").child("anchor").child("shadow").child("card")) else { assert false; return }
         assert small.w <= size.w && small.y + small.h <= size.h && small.h > 150.0
     }
+}
+
+priv fn evt_named(name: str, line: u64) -> AwNamed { AwNamed { kind: "method", name: name.clone(), owner: "App\\X", path: "src/X.php", line } }
+
+test "everywhere: Enter before the names are there runs no action that only stood first until then" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.project = .Some("/work/shop")
+        app.wins[0].model.code = cdt_model().code.clone()
+        aw_toggle_everywhere(mut app, 1u64, 1u64)
+        aw_any_type(mut app.wins[0].model, "close")
+        assert app.wins[0].model.any.hits[0].group == "Actions"
+        let enter = dmtm_host_event(ui.engine.EV_KEY, 0, ui.engine.HOST_KEY_ENTER, 0)
+        assert bt_handle_host_event(mut app, 1u64, enter, "", mux, 2u64)
+        assert app.wins.len() == 1u64 && (app.wins[0].model.overlay is BtOverlay.Everywhere)
+        // Typing on takes the Enter back.
+        aw_any_type(mut app.wins[0].model, "d")
+        assert !app.wins[0].model.any.go
+        let _ = aw_field_key(mut app.wins[0].model.any.field, ui.engine.HOST_KEY_BACKSPACE, false)
+        aw_any_changed(mut app.wins[0].model)
+        assert bt_handle_host_event(mut app, 1u64, enter, "", mux, 3u64)
+        aw_any_take(mut app.wins[0].model, AwNames { root: "/work/shop", query: "close", list: [evt_named("close", 7u64)], note: "" })
+        bt_drain_win_msgs(mut app, 1u64, mux, 4u64)
+        assert app.wins[0].model.code.at == AwPlace { root: "/work/shop", path: "src/X.php", line: 7u64 }
+        // A line the person moved to opens at once.
+        aw_toggle_everywhere(mut app, 1u64, 5u64)
+        aw_any_type(mut app.wins[0].model, "foo")
+        assert aw_any_move(mut app.wins[0].model, ui.engine.HOST_KEY_DOWN)
+        assert bt_handle_host_event(mut app, 1u64, enter, "", mux, 6u64)
+        assert app.wins[0].model.overlay is BtOverlay.None
+    }
+}
+
+test "everywhere: the owner is asked once for a text, not after closing, and again after a failure" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.project = .Some("/work/shop")
+        app.wins[0].model.code = cdt_model().code.clone()
+        aw_toggle_everywhere(mut app, 1u64, 1u64)
+        aw_any_type(mut app.wins[0].model, "foo")
+        aw_ask_names(mut app, 0u64)
+        aw_any_show_tab(mut app.wins[0].model, .Names)
+        assert !app.wins[0].model.any.ask && aw_any_waits(app.wins[0].model)
+        let failed: AwNames = AwNames { root: "/work/shop", query: "foo", list: [], note: "Class names: timed out" }
+        aw_any_take(mut app.wins[0].model, failed.clone())
+        assert aw_any_said(app.wins[0].model).contains("timed out")
+        aw_any_type(mut app.wins[0].model, "b")
+        let _ = aw_field_key(mut app.wins[0].model.any.field, ui.engine.HOST_KEY_BACKSPACE, false)
+        aw_any_changed(mut app.wins[0].model)
+        assert app.wins[0].model.any.ask
+        // Opened again, it starts anew: the map may be another one.
+        aw_any_take(mut app.wins[0].model, AwNames { root: "/work/shop", query: "foo", list: [evt_named("foo", 1u64)], note: "" })
+        aw_toggle_everywhere(mut app, 1u64, 2u64)
+        aw_toggle_everywhere(mut app, 1u64, 3u64)
+        aw_any_type(mut app.wins[0].model, "foo")
+        assert app.wins[0].model.any.ask && (app.wins[0].model.any.names is .None)
+        // Closed before the request went out.
+        app.aw.code = []
+        aw_toggle_everywhere(mut app, 1u64, 4u64)
+        aw_ask_names(mut app, 0u64)
+        assert app.aw.code.is_empty() && !app.wins[0].model.any.ask
+    }
+}
+
+test "everywhere: a chosen name stays chosen, and a press on a line is no click on a newer list" {
+    let m = evt_model()
+    aw_any_type(mut m, "fo")
+    aw_any_take(mut m, AwNames { root: "/work/shop", query: "fo", list: [evt_named("fooA", 1u64), evt_named("fooWanted", 2u64)], note: "" })
+    aw_any_type(mut m, "o")
+    assert aw_any_move(mut m, ui.engine.HOST_KEY_DOWN) && m.any.hits[1].title == "fooWanted()"
+    let list: Vec<AwNamed> = []
+    for k in 0..8u64 { list.push(evt_named("foo${k}", 10u64 + k)) }
+    list.push(evt_named("fooWanted", 2u64))
+    aw_any_take(mut m, AwNames { root: "/work/shop", query: "foo", list, note: "" })
+    assert m.any.hits[m.any.at].title == "fooWanted()" && m.any.moved
+    // The same list again is the same list.
+    let gen: u64 = m.any.gen
+    aw_any_refresh(mut m)
+    assert m.any.gen == gen
+
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.project = .Some("/work/shop")
+        app.wins[0].model.code = cdt_model().code.clone()
+        for newer in [true, false] {
+            aw_toggle_everywhere(mut app, 1u64, 1u64)
+            aw_any_type(mut app.wins[0].model, "foo")
+            let rows = ui.key("bt_root").child("aw_any_overlay").child("anchor").child("shadow").child("card").child("list")
+            let .Some(r) = awa_rect_of(app.wins[0].model, rows.child("${app.wins[0].model.any.gen}").index(0u64)) else { assert false; return }
+            let _ = bt_win_step_host(mut app.wins[0])
+            let (x, y): (i32, i32) = (((r.x + r.w * 0.5) * 16.0).to_i32(), ((r.y + r.h * 0.5) * 16.0).to_i32())
+            let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_DOWN, 0u32, x, y), "", mux, 12u64)
+            if newer { aw_any_take(mut app.wins[0].model, AwNames { root: "/work/shop", query: "foo", list: [evt_named("fooBar", 77u64)], note: "" }) }
+            let _ = bt_win_step_host(mut app.wins[0])
+            let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_UP, 0u32, x, y), "", mux, 13u64)
+            bt_drain_win_msgs(mut app, 1u64, mux, 13u64)
+            assert (app.wins[0].model.overlay is BtOverlay.Everywhere) == newer
+            if newer { aw_toggle_everywhere(mut app, 1u64, 14u64) }
+        }
+        assert app.wins[0].model.code.at.path == "src/Foo.php"
+    }
+}
+
+test "everywhere: outside the Code view it searches the project, not the checkout a file was opened from" {
+    let m = evt_model()
+    m.code.at.root = "/work/other"
+    assert aw_any_root(m) == "/work/other"
+    m.view = .Board
+    assert aw_any_root(m) == "/work/shop"
 }
 
 /// Run by tests/acceptance/run.sh with a built map. An owner from before `map symbols` is named, not guessed around.

@@ -61,11 +61,18 @@ priv fn aw_overview_task_item(task: AwTask) -> AwOverviewItem {
         .Some(board) => if board.card_id.is_empty() { task.task_id.clone() } else { board.card_id.clone() },
         .None => task.task_id.clone(),
     }
-    let detail: str = match task.state {
-        .Some(state) => state.clone(),
-        .None => match task.next_action {
-            .Some(action) => action.clone(),
-            .None => "",
+    // What a person is asked says more than the state, which is "incomplete" for every open task.
+    let detail: str = match task.human_decision {
+        .Some(d) => match task.contract_revision {
+            .Some(rev) => "${d.kind.replace("_", " ")} · revision ${rev}",
+            .None => d.kind.replace("_", " "),
+        },
+        .None => match task.state {
+            .Some(state) => state.clone(),
+            .None => match task.next_action {
+                .Some(action) => action.clone(),
+                .None => "",
+            },
         },
     }
     AwOverviewItem { kind: .Task, id: task.task_id.clone(), title, detail }

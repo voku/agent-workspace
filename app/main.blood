@@ -4861,7 +4861,8 @@ priv fn bt_handle_msg(
     match msg {
         .SetView(_) | .AwSelectCard(_) | .AwSelectTask(_) | .AwCloseDetail | .AwRefresh | .AwTrustVendored
         | .AwFilterFocus | .AwFilterShow(_) | .AwFilterClear | .AwShowBoard(_) | .AwShowDefaultBoard | .AwShowArchive(_) | .AwSelectArchived(_) | .AwCardArchive(_) | .AwCardRestore
-        | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerSend | .AwAnswerCancel | .AwCardMove(_) | .AwCardNew | .AwCardEdit | .AwStartAgent | .AwHistoryAll(_) => {
+        | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerSend | .AwAnswerCancel | .AwCardMove(_) | .AwCardNew | .AwCardEdit | .AwStartAgent | .AwHistoryAll(_) | .AwReachAll(_) | .AwWhyAll(_)
+        | .AwContractWrite => {
             aw_handle_view_msg(mut app, win_id, msg, mux, now_ns)
         }
         .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgEdge(_) | .ChgOpen(_) | .ChgTask(_) => {

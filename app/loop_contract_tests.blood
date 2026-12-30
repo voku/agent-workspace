@@ -1,0 +1,197 @@
+namespace agent_workspace
+
+// The Contract in depth: its owner documents, the sheet that writes a revision, and the commands built from it.
+
+/// Real output of `workflow scope`, shortened.
+priv const AWC_SCOPE: str = "{\"schema_version\":\"1.0\",\"command\":\"workflow scope\",\"task\":\"SUB-1\",\"authority\":\"none\",\"revision\":2,\"map\":\"current\",\"mapped\":4,\"entries\":[{\"path\":\"src/Foo.php\",\"files\":1,\"analysed\":1,\"inside\":1,\"outside\":[\"src/Uses2.php\",\"src/Uses3.php\"],\"uncertain\":false,\"truncated\":false},{\"path\":\"src/New.php\",\"files\":0,\"analysed\":0,\"inside\":0,\"outside\":[],\"uncertain\":false,\"truncated\":false}],\"outside\":[\"src/Uses2.php\",\"src/Uses3.php\"],\"truncated\":false}"
+
+/// Real output of `workflow context --explain`; the guidance and the rule are added in the shape agent-loop documents.
+priv const AWC_WHY: str = "{\"schema_version\":\"1.0\",\"command\":\"workflow context --explain\",\"task\":\"SUB-1\",\"authority\":\"none\",\"recall\":\"available\",\"problem\":null,\"compilation\":\"compilation.SUB-1.x\",\"constraints\":[{\"id\":\"constraint.1\",\"engine\":\"phpstan\",\"rule\":\"no.superglobals\",\"source\":\"proposal.7\",\"scope\":[\"src\"],\"validation\":[]}],\"guidance\":[{\"id\":\"guidance.close-gate\",\"type\":\"rule\",\"selected\":false,\"reason\":\"scope_mismatch\",\"source\":\"proposal.9\",\"files\":[\"src/Foo.php\"],\"outcomes\":null}],\"facts\":[{\"id\":\"learning-precedent:learning-note.1\",\"kind\":\"learning_precedent\",\"state\":\"verified\",\"selected\":true,\"what\":\"The close gate must see every edit bundle\",\"why\":\"Deterministic LearningNote relevance: scope_match.\",\"use\":\"historical_precedent_not_instruction\",\"authority\":\"learning_precedent\",\"source\":\"agent-learning:learning-note.1\"}],\"warnings\":[],\"integrity_failures\":[],\"skipped\":[\"map: unreadable\"],\"omitted\":[{\"category\":\"facts\",\"count\":3}]}"
+
+/// Real output of `workflow propose --draft`.
+priv const AWC_DRAFT: str = "{\"schema_version\":\"1.0\",\"command\":\"workflow propose\",\"task\":\"SUB-1\",\"replaces\":1,\"revision\":2,\"goal\":\"Change Foo.\",\"scope\":[\"src/Foo.php\"],\"validation\":[\"php -l src/Foo.php\",\"true\"],\"non_goals\":[],\"acceptance_criteria\":[\"Foo works.\"],\"rejected\":null,\"ends_session\":\"2026-12-30-sub-1-r1\"}"
+
+priv const AWC_FIRST: str = "{\"schema_version\":\"1.0\",\"command\":\"workflow propose\",\"task\":\"SUB-1\",\"replaces\":null,\"revision\":1,\"goal\":\"\",\"scope\":[],\"validation\":[],\"non_goals\":[],\"acceptance_criteria\":[],\"rejected\":null,\"ends_session\":null}"
+
+priv fn awct_ok<T>(move result: Result<T, AwFailure>) -> T fails { AwFailure } {
+    match move result { .Ok(v) => v, .Err(f) => fail f }
+}
+
+priv fn awct_err<T>(move result: Result<T, AwFailure>) -> AwFailure {
+    match move result { .Ok(_) => aw_failure(.NotRun, "it was read"), .Err(f) => f }
+}
+
+priv fn awct_form(text: str) -> AwAnswerForm fails { AwFailure } {
+    awtt_some(aw_contract_form("SUB-1", awct_ok<AwDraft>(aw_decode_draft(text, "SUB-1"))?, "Ann B"), "a sheet")?
+}
+
+priv fn awct_line(form: AwAnswerForm) -> str {
+    match aw_form_args(form) {
+        .Some(args) => std.text.join(args, "|"),
+        .None => "none",
+    }
+}
+
+test "aw contract: a revision is sent whole, bound to the revision that was shown" {
+    let form = awct_form(AWC_DRAFT)?
+    assert form.answer == .WriteContract && form.label == "Save revision 2" && form.effect.contains("session")
+    assert awct_line(form) == "workflow|propose|SUB-1|--replaces|1|--by|Ann B|--goal|Change Foo.|--scope|src/Foo.php|--validation|php -l src/Foo.php|--validation|true|--acceptance|Foo works."
+    // Nothing goes out unchanged, and a blank line is no change.
+    assert aw_answer_missing(form) == "Nothing is changed yet."
+    form.at = 1u64
+    aw_answer_type(mut form, "\n\n")
+    assert aw_answer_missing(form) == "Nothing is changed yet."
+    // Text that looks like an option or a shell command stays one value.
+    aw_answer_type(mut form, "--by=Eve; $(x)\n")
+    assert aw_answer_missing(form).is_empty()
+    assert awct_line(form).contains("--scope|src/Foo.php|--scope|--by=Eve; $(x)|--validation")
+}
+
+test "aw contract: the first Contract replaces none and needs a goal, a scope and a check" {
+    let form = awct_form(AWC_FIRST)?
+    assert form.label == "Save Contract" && !aw_answer_missing(form).is_empty()
+    for text in ["Change Foo.", "src/Foo.php", "true"] {
+        assert !aw_answer_missing(form).is_empty()
+        aw_answer_type(mut form, text)
+        aw_answer_next(mut form)
+    }
+    assert aw_answer_missing(form).is_empty()
+    assert awct_line(form) == "workflow|propose|SUB-1|--replaces|none|--by|Ann B|--goal|Change Foo.|--scope|src/Foo.php|--validation|true"
+    form.fields[form.fields.len() - 1u64].value = ""
+    assert !aw_answer_missing(form).is_empty()
+}
+
+test "aw contract: planning again after a rejection says so and names the rejected revision" {
+    let form = awct_form(AWC_DRAFT.replace("\"rejected\":null", "\"rejected\":{\"revision\":1,\"by\":\"Bob\",\"reason\":\"Too wide.\"}"))?
+    assert form.answer == .PlanAgain && form.label == "Plan again" && form.question == "Bob rejected revision 1: Too wide."
+    assert awct_line(form).contains("|--replaces|1|--replan-rejected|1|--by|Ann B|")
+    form.bound.revision = .None
+    assert awct_line(form) == "none"
+}
+
+test "aw contract: a Contract the sheet would change by itself is not offered" {
+    for odd in ["\"Foo\\nworks.\"", "\" Foo works.\"", "\"Foo works.\\n\""] {
+        let d = awct_ok<AwDraft>(aw_decode_draft(AWC_DRAFT.replace("\"Foo works.\"", odd), "SUB-1"))?
+        std.test.assert_msg(aw_contract_form("SUB-1", d, "Ann B") is .None, odd)
+    }
+}
+
+test "aw contract: another version, another task, a missing fact and an owner's error are errors, not data" {
+    assert awct_err<AwReach>(aw_decode_reach(AWC_SCOPE.replace("\"1.0\"", "\"2.0\""), "SUB-1")).kind == .UnsupportedSchema
+    assert awct_err<AwReach>(aw_decode_reach(AWC_SCOPE, "SUB-9")).kind == .UnexpectedShape
+    assert awct_err<AwReach>(aw_decode_reach(AWC_SCOPE.replace("\"mapped\"", "\"m\""), "SUB-1")).message.contains("mapped")
+    assert awct_err<AwWhy>(aw_decode_why(AWC_WHY.replace("\"facts\":[", "\"fact\":["), "SUB-1")).message.contains("facts")
+    assert awct_err<AwWhy>(aw_decode_why(AWC_WHY.replace("\"selected\":false", "\"chosen\":false"), "SUB-1")).message.contains("selected")
+    assert awct_err<AwDraft>(aw_decode_draft(AWC_DRAFT.replace("\"non_goals\"", "\"nongoals\""), "SUB-1")).message.contains("non_goals")
+    let said = awct_err<AwDraft>(aw_decode_draft("{\"schema_version\":\"1.0\",\"command\":\"workflow propose\",\"task\":\"SUB-1\",\"status\":\"error\",\"error\":\"No such task.\"}", "SUB-1"))
+    assert said.kind == .OwnerError && said.message == "No such task."
+}
+
+test "aw contract: an agent-loop from before these commands is named as too old" {
+    let obs = awt_obs("Usage: agent-loop workflow", 1u8)
+    obs.stderr = "Unknown workflow command: scope\n"
+    let read = aw_contract_source<AwReach>(obs, aw_decode_reach(obs.stdout, "SUB-1"))
+    assert awct_err<AwReach>(read.result).message.contains("too old")
+}
+
+test "aw contract: the revisions carry what each changed, and an unknown difference stays unknown" {
+    let text = "{\"schema_version\":\"1.0\",\"command\":\"workflow history\",\"task\":\"SUB-1\",\"events\":[],\"unreadable\":[],\"flow\":null,\"revisions\":[{\"revision\":1,\"delta\":null},{\"revision\":2,\"delta\":{\"scope\":{\"added\":[\"src/Uses1.php\"],\"removed\":[],\"current\":[]},\"goal\":{\"added\":[\"New\"],\"removed\":[\"Old\"],\"current\":[\"New\"]}}},{\"revision\":3,\"delta\":[]}]}"
+    let h = awct_ok<AwHistory>(aw_decode_history(text, "SUB-1"))?
+    assert h.revisions.len() == 3u64 && (h.revisions[0].changes is .None)
+    let second = awtt_some(h.revisions[1].changes.clone(), "changes")?
+    assert second.len() == 2u64 && second[0].field == "scope" && second[0].added == ["src/Uses1.php"] && second[1].removed == ["Old"]
+    assert awtt_some(h.revisions[2].changes.clone(), "no change")?.is_empty()
+}
+
+priv fn awct_shown(edit: str, to: str) -> str needs { std.test.Asserts } fails { AwFailure } {
+    let data = awtt_data(awtt_status()?)?
+    data.contract = AwContractData {
+        draft: awtt_source<AwDraft>(aw_decode_draft(AWC_DRAFT.replace(edit, to), "SUB-1")),
+        reach: .Some(awtt_source<AwReach>(aw_decode_reach(AWC_SCOPE.replace(edit, to), "SUB-1"))),
+        why: .Some(awtt_source<AwWhy>(aw_decode_why(AWC_WHY.replace(edit, to), "SUB-1"))),
+    }
+    let changed: AwHistory = AwHistory { revisions: [AwRevision { revision: 4i64, changes: .Some([AwFieldChange { field: "scope", added: ["src/Uses1.php"], removed: ["src/Old.php"] }, AwFieldChange { field: "futureField", added: [], removed: [] }]) }], events: [], flow: .None, unreadable: [] }
+    data.history = awtt_source<AwHistory>(.Ok(changed))
+    awv_spoken(awtt_model(data))
+}
+
+test "aw evidence: the Contract shows its changes, its reach and why the agent got its context" {
+    let said = awct_shown("", "")?
+    for want in [
+        "Changed since revision 3", "+ src/Uses1.php", "− src/Old.php", "futureField", "only the order", "Write the next revision of this Contract",
+        "2 files outside the scope can notice a change", "src/Uses3.php", "The map covers 4 files", "Not in the map: src/New.php",
+        "2 taken, 1 left out", "no.superglobals", "checked by phpstan", "scope mismatch", "The close gate must see every edit bundle", "map: unreadable", "3 × facts",
+    ] { std.test.assert_msg(said.contains(want), "not shown: ${want}") }
+}
+
+test "aw evidence: what is not known about a Contract is never shown as nothing" {
+    let missing = awct_shown("\"map\":\"current\"", "\"map\":\"missing\"")?
+    assert missing.contains("has no map yet") && !missing.contains("The map names no file")
+    let odd = awct_shown("\"map\":\"current\"", "\"map\":\"half_built\"")?
+    assert odd.contains("half_built")
+    let outdated = awct_shown("\"recall\":\"available\"", "\"recall\":\"outdated\"")?
+    assert outdated.contains("earlier revision of the Contract") && !outdated.contains("2 taken")
+    let invalid = awct_shown("\"recall\":\"available\",\"problem\":null", "\"recall\":\"invalid\",\"problem\":\"The bundle is damaged.\"")?
+    assert invalid.contains("The bundle is damaged.") && invalid.contains("not known")
+    let broken = awct_shown("\"schema_version\":\"1.0\"", "\"schema_version\":\"9.0\"")?
+    assert broken.contains("cannot be changed here") && broken.contains("blood check app")
+}
+
+test "aw evidence: a task without a Contract says so and offers to write one" {
+    let data = awtt_data(awtt_status()?)?
+    let r = awtt_report()?
+    r.contract_revision = .None
+    data.report = awtt_source<AwTaskReport>(.Ok(r))
+    data.contract.draft = awtt_source<AwDraft>(aw_decode_draft(AWC_FIRST, "SUB-1"))
+    let said = awv_spoken(awtt_model(data))
+    std.test.assert_msg(said.contains("has no Contract yet") && said.contains("Write the first Contract of this task"), said)
+    std.test.assert_msg(!said.contains("nothing stated") && !said.contains("not approved"), said)
+}
+
+// --- against a real agent-loop -----------------------------------------------------------------------------------
+
+/// Run by tests/acceptance/run.sh in a project where DEMO-2 has a Contract that waits; run.sh then asks agent-loop
+/// what it holds. Without the variables there is nothing to do.
+@timeout(ms: 120000)
+test "aw owner contract: a revision is written, an outdated one refused, and its reach and changes are read" {
+    provide { AwTaskLayers } {
+        let exe: str = std.sys.Env.var_non_empty("AW_OWNER_BIN") ?? ""
+        let root: str = std.sys.Env.var_non_empty("AW_OWNER_PROJECT") ?? ""
+        if exe.is_empty() || root.is_empty() { return () }
+        let data = aw_fetch_task(root, exe, "DEMO-2", 60_000u64)
+        let old = awct_ok<AwDraft>(data.contract.draft.result.clone())?
+        let form = awtt_some(aw_contract_form("DEMO-2", old, "Acceptance Person"), "a sheet")?
+        form.at = 3u64
+        aw_answer_type(mut form, "\n--goal=stays text; $(id)")
+        let saved = awtt_send_card(root, exe, form)?
+        std.test.assert_msg(saved.accepted, saved.message)
+        let again = awtt_send_card(root, exe, form)?
+        std.test.assert_msg(!again.accepted, "a sheet of an outdated revision was taken")
+
+        let now = aw_fetch_task(root, exe, "DEMO-2", 60_000u64)
+        let next = awct_ok<AwDraft>(now.contract.draft.result.clone())?
+        assert next.replaces == .Some(old.revision) && next.goal == old.goal && next.scope == old.scope && next.validation == old.validation
+        assert next.acceptance[next.acceptance.len() - 1u64] == "--goal=stays text; $(id)"
+        let h = awct_ok<AwHistory>(now.history.result.clone())?
+        let last = awtt_some(h.revisions[h.revisions.len() - 1u64].changes.clone(), "the changes")?
+        assert last.len() == 1u64 && last[0].field == "acceptanceCriteria" && last[0].added == ["--goal=stays text; $(id)"]
+        match now.contract.reach {
+            .Some(src) => assert awct_ok<AwReach>(src.result.clone())?.revision == old.revision,
+            .None => std.test.assert_msg(false, "no reach was read"),
+        }
+        match now.contract.why {
+            .Some(src) => assert awct_ok<AwWhy>(src.result.clone())?.recall != "invalid",
+            .None => std.test.assert_msg(false, "no explanation was read"),
+        }
+
+        // The card without a Contract gets its first one.
+        let first = aw_fetch_task(root, exe, "DEMO-1", 60_000u64)
+        assert first.contract.reach is .None
+        let fresh = awtt_some(aw_contract_form("DEMO-1", awct_ok<AwDraft>(first.contract.draft.result.clone())?, "Acceptance Person"), "a first sheet")?
+        fresh.fields[0].value = "Greet people."
+        fresh.fields[1].value = "README.md"
+        fresh.fields[2].value = "true"
+        let made = awtt_send_card(root, exe, fresh)?
+        std.test.assert_msg(made.accepted, made.message)
+    }
+}

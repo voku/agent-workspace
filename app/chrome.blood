@@ -238,6 +238,9 @@ priv enum BtMsg {
     AwStartAgent,
     /// List every event of the task's history, or only the newest.
     AwHistoryAll(bool),
+    AwReachAll(bool),
+    AwWhyAll(bool),
+    AwContractWrite,
     AwAnswerSend,
     AwAnswerCancel,
     // The Changes panel (`changes_view.blood`).
@@ -349,6 +352,8 @@ priv struct BtWinModel {
     /// The task last read for the Evidence view. Drawn only while it is the selected one.
     priv loop_task: Option<AwTaskData> = .None,
     priv loop_history_all: bool = false,
+    priv loop_reach_all: bool = false,
+    priv loop_why_all: bool = false,
     priv loop_answer: Option<AwAnswerForm> = .None,
     /// Right panel with the changes of the checkout.
     priv chg: AwChgView = AwChgView {},

@@ -590,6 +590,20 @@ ac24_history() {
   shot "$dir" "$WORK/real.toml" evidence "$OUT/screenshots/ac24-evidence.png" DEMO-3 && is_png "$OUT/screenshots/ac24-evidence.png"
 }
 
+# The test writes the next revision of DEMO-2 and the first Contract of DEMO-1. Neither may be approved by that.
+ac25_contract() {
+  local dir="$WORK/contract"
+  cp -a "$P" "$dir"
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_PROJECT="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner contract") 2>&1 \
+    | tee "$OUT/logs/blood-owner-contract.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-contract.txt" || return 1
+  (cd "$dir" && "$AL" workflow report DEMO-2 --format json) > "$OUT/json/ac25-owner-revised.json" || return 1
+  jq -e '.contract.status != "approved" and .contract.approval.by == null and (.contract.acceptance_criteria | last) == "--goal=stays text; $(id)"' "$OUT/json/ac25-owner-revised.json" || return 1
+  (cd "$dir" && "$AL" workflow report DEMO-1 --format json) > "$OUT/json/ac25-owner-first.json" || return 1
+  jq -e '.contract.status != "approved" and .contract.revision == 1 and .contract.scope == ["README.md"]' "$OUT/json/ac25-owner-first.json" || return 1
+  shot "$dir" "$WORK/real.toml" evidence "$OUT/screenshots/ac25-evidence.png" DEMO-2 && is_png "$OUT/screenshots/ac25-evidence.png"
+}
+
 # A project with a second board: each is shown as the owner prints it, and a board that does not exist is an error.
 ac22_boards() {
   local dir="$WORK/boards" config=.agent-loop/todo/kanban.config.json
@@ -615,6 +629,12 @@ if command -v blood > /dev/null; then
   check AC-21 "a card edited in the app is changed on the board, and a task is paused, continued and abandoned" ac21_work
   check AC-23 "a card archived in the app is in the archive and ends its Run, and only the shown revision can be archived or restored" ac23_archive
   check AC-24 "the history and the graph of a task are read as the owner prints them" ac24_history
+  # agent-loop 0.26.1 has no command that writes a Contract for a person.
+  if (cd "$P" && "$AL" workflow propose DEMO-2 --draft --format json) | jq -e '.command == "workflow propose"' > /dev/null; then
+    check AC-25 "a Contract written in the app waits for approval, and only the shown revision can be replaced" ac25_contract
+  else
+    skip AC-25 "the installed agent-loop has no 'workflow propose'"
+  fi
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"
@@ -622,12 +642,14 @@ elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-21 "blood is not on PATH, so the card and task commands were not run"
   fail AC-23 "blood is not on PATH, so the archive commands were not run"
   fail AC-24 "blood is not on PATH, so the history was not read"
+  fail AC-25 "blood is not on PATH, so no Contract was written"
 else
   skip AC-18 "blood is not on PATH"
   skip AC-19 "blood is not on PATH"
   skip AC-21 "blood is not on PATH"
   skip AC-23 "blood is not on PATH"
   skip AC-24 "blood is not on PATH"
+  skip AC-25 "blood is not on PATH"
 fi
 
 # ---- AC-01 and AC-03: the build and the whole test suite, which run before this script -------------------------

@@ -1,0 +1,544 @@
+namespace agent_workspace
+
+// The Contract of a task in depth: what changed since the revision before, which files outside its scope can notice
+// the change, why the agent got its context, and the sheet in which a person writes the next revision. All of it is
+// read from agent-loop. Nothing here judges a Contract.
+
+priv const AW_SRC_SCOPE: str = "workflow scope"
+priv const AW_SRC_WHY: str = "workflow context --explain"
+priv const AW_SRC_DRAFT: str = "workflow propose --draft"
+priv const AW_CONTRACT_SCHEMA: str = "1.0"
+/// So many files and decisions of Recall are listed until the person asks for all.
+priv const AW_REACH_SHORT: u64 = 12u64
+priv const AW_WHY_SHORT: u64 = 8u64
+
+/// One field of a Contract that differs from the revision before.
+priv struct AwFieldChange { field: str, added: Vec<str>, removed: Vec<str> }
+
+/// `changes` is `.None` when agent-loop could not compare: there is no revision before, or it cannot be read.
+priv struct AwRevision { revision: i64, changes: Option<Vec<AwFieldChange>> }
+
+/// What one path of the scope reaches. With `files` 0 the map does not know the path.
+priv struct AwReachPath { path: str, files: u64, outside: u64, uncertain: bool }
+
+/// `mapped` is how many files the map covers; no other file can be named.
+priv struct AwReach { map: str, mapped: u64, revision: i64, paths: Vec<AwReachPath>, outside: Vec<str>, truncated: bool }
+
+/// Something Recall took into the context or left out, and its reason.
+priv struct AwWhyItem { kind: str, what: str, why: str, source: str, selected: bool }
+
+priv struct AwWhy {
+    recall: str,
+    problem: str,
+    items: Vec<AwWhyItem>,
+    warnings: Vec<str>,
+    /// What agent-loop could not read and what had no room, `.None` when it does not know.
+    skipped: Option<Vec<str>>,
+    omitted: Option<Vec<str>>,
+}
+
+/// What the sheet starts with. `replaces` is `.None` for the first Contract of a task.
+priv struct AwDraft {
+    replaces: Option<i64>,
+    revision: i64,
+    goal: str,
+    scope: Vec<str>,
+    validation: Vec<str>,
+    non_goals: Vec<str>,
+    acceptance: Vec<str>,
+    /// Who rejected the shown revision and why. Planning it again is that person's kind of decision.
+    rejected: Option<(str, str)>,
+    ends_session: bool,
+}
+
+/// The reads about a Contract. Reach and context need one, so they are `.None` for a task without.
+priv struct AwContractData { draft: AwSource<AwDraft>, reach: Option<AwSource<AwReach>>, why: Option<AwSource<AwWhy>> }
+
+// --- reading -----------------------------------------------------------------------------------------------------
+
+priv fn aw_scope_args(task_id: str) -> Vec<str> { ["workflow", "scope", task_id.clone(), "--format", "json"] }
+
+priv fn aw_why_args(task_id: str) -> Vec<str> { ["workflow", "context", task_id.clone(), "--explain", "--format", "json"] }
+
+priv fn aw_draft_args(task_id: str) -> Vec<str> { ["workflow", "propose", task_id.clone(), "--draft", "--format", "json"] }
+
+priv fn awd_req_i64(n: std.json.DocNode, ctx: str, key: str) -> i64 fails { AwShape } {
+    match awd_opt_i64(n, ctx, key)? {
+        .Some(i) => i,
+        .None => fail awd_missing(ctx, key, "a number"),
+    }
+}
+
+priv fn awd_req_u64(n: std.json.DocNode, ctx: str, key: str) -> u64 fails { AwShape } {
+    match awd_opt_u64(n, ctx, key)? {
+        .Some(i) => i,
+        .None => fail awd_missing(ctx, key, "a number"),
+    }
+}
+
+/// A list of strings that must be there: without it this is another document, not an empty list.
+priv fn awd_req_strings(n: std.json.DocNode, ctx: str, key: str) -> Vec<str> fails { AwShape } {
+    let _ = awd_req_list(n, ctx, key)?
+    awd_strings(n, ctx, key)?
+}
+
+/// The revisions of `workflow history`, oldest first, with what each changed.
+priv fn awd_revisions(root: std.json.DocNode) -> Vec<AwRevision> fails { AwShape } {
+    let out: Vec<AwRevision> = []
+    let list = awd_req_list(root, "history", "revisions")?
+    let it = list.elems()
+    while it.next(list) is .Some(r) {
+        let ctx: str = "history.revisions[]"
+        let changes: Option<Vec<AwFieldChange>> = .None
+        // PHP prints an empty map as a list: nothing changed.
+        let same: bool = match r.get("delta") {
+            .Some(d) => d.is_array(),
+            .None => false,
+        }
+        if same {
+            changes = .Some([])
+        } else if awd_has_object(r, ctx, "delta")? {
+            if r.get("delta") is .Some(delta) {
+                let fields: Vec<AwFieldChange> = []
+                let entry = delta.fields()
+                while entry.next(delta) is .Some(f) {
+                    fields.push(AwFieldChange {
+                        field: f.key_str(), added: awd_req_strings(f.value, "history.revisions[].delta", "added")?,
+                        removed: awd_req_strings(f.value, "history.revisions[].delta", "removed")?,
+                    })
+                }
+                changes = .Some(move fields)
+            }
+        }
+        out.push(AwRevision { revision: awd_req_i64(r, ctx, "revision")?, changes: move changes })
+    }
+    out
+}
+
+priv fn awd_reach_body(root: std.json.DocNode) -> AwReach fails { AwShape } {
+    let paths: Vec<AwReachPath> = []
+    let list = awd_req_list(root, "scope", "entries")?
+    let it = list.elems()
+    while it.next(list) is .Some(e) {
+        let ctx: str = "scope.entries[]"
+        paths.push(AwReachPath {
+            path: awd_req_str(e, ctx, "path")?,
+            files: awd_req_u64(e, ctx, "files")?,
+            outside: awd_req_strings(e, ctx, "outside")?.len(),
+            uncertain: awd_opt_bool(e, ctx, "uncertain")? ?? false,
+        })
+    }
+    AwReach {
+        map: awd_req_str(root, "scope", "map")?, mapped: awd_req_u64(root, "scope", "mapped")?, revision: awd_req_i64(root, "scope", "revision")?, paths,
+        outside: awd_req_strings(root, "scope", "outside")?, truncated: awd_opt_bool(root, "scope", "truncated")? ?? false,
+    }
+}
+
+priv fn awd_req_bool(n: std.json.DocNode, ctx: str, key: str) -> bool fails { AwShape } {
+    match awd_opt_bool(n, ctx, key)? {
+        .Some(b) => b,
+        .None => fail awd_missing(ctx, key, "true or false"),
+    }
+}
+
+priv fn awd_why_body(root: std.json.DocNode) -> AwWhy fails { AwShape } {
+    let items: Vec<AwWhyItem> = []
+    let rules = awd_req_list(root, "context", "constraints")?
+    let rule = rules.elems()
+    while rule.next(rules) is .Some(c) {
+        let ctx: str = "context.constraints[]"
+        items.push(AwWhyItem {
+            kind: "rule", what: awd_req_str(c, ctx, "rule")?, why: "checked by ${awd_req_str(c, ctx, "engine")?}",
+            source: awd_str_or_empty(c, ctx, "source")?, selected: true,
+        })
+    }
+    let guidance = awd_req_list(root, "context", "guidance")?
+    let guide = guidance.elems()
+    while guide.next(guidance) is .Some(g) {
+        let ctx: str = "context.guidance[]"
+        items.push(AwWhyItem {
+            kind: awd_req_str(g, ctx, "type")?, what: awd_req_str(g, ctx, "id")?, why: awd_str_or_empty(g, ctx, "reason")?.replace("_", " "),
+            source: awd_str_or_empty(g, ctx, "source")?, selected: awd_req_bool(g, ctx, "selected")?,
+        })
+    }
+    let facts = awd_req_list(root, "context", "facts")?
+    let fact = facts.elems()
+    while fact.next(facts) is .Some(f) {
+        let ctx: str = "context.facts[]"
+        items.push(AwWhyItem {
+            kind: awd_req_str(f, ctx, "kind")?.replace("_", " "), what: awd_req_str(f, ctx, "what")?, why: awd_str_or_empty(f, ctx, "why")?,
+            source: awd_str_or_empty(f, ctx, "source")?, selected: awd_req_bool(f, ctx, "selected")?,
+        })
+    }
+    let omitted: Option<Vec<str>> = .None
+    if awd_has_array(root, "context", "omitted")? {
+        let kinds: Vec<str> = []
+        if root.get("omitted") is .Some(list) {
+            let it = list.elems()
+            while it.next(list) is .Some(o) {
+                let ctx: str = "context.omitted[]"
+                kinds.push("${awd_opt_u64(o, ctx, "count")? ?? 0u64} × ${awd_req_str(o, ctx, "category")?}")
+            }
+        }
+        omitted = .Some(move kinds)
+    }
+    let warnings: Vec<str> = awd_req_strings(root, "context", "integrity_failures")?
+    let more: Vec<str> = awd_req_strings(root, "context", "warnings")?
+    for i in 0..more.len() { warnings.push(more[i].clone()) }
+    AwWhy {
+        recall: awd_req_str(root, "context", "recall")?, problem: awd_str_or_empty(root, "context", "problem")?, items, warnings,
+        skipped: if awd_has_array(root, "context", "skipped")? { .Some(awd_strings(root, "context", "skipped")?) } else { .None }, omitted,
+    }
+}
+
+priv fn awd_draft_body(root: std.json.DocNode) -> AwDraft fails { AwShape } {
+    let rejected: Option<(str, str)> = .None
+    if awd_has_object(root, "draft", "rejected")? {
+        if root.get("rejected") is .Some(r) {
+            rejected = .Some((awd_str_or_empty(r, "draft.rejected", "by")?, awd_str_or_empty(r, "draft.rejected", "reason")?))
+        }
+    }
+    AwDraft {
+        replaces: awd_opt_i64(root, "draft", "replaces")?, revision: awd_req_i64(root, "draft", "revision")?, goal: awd_req_str(root, "draft", "goal")?,
+        scope: awd_req_strings(root, "draft", "scope")?, validation: awd_req_strings(root, "draft", "validation")?,
+        non_goals: awd_req_strings(root, "draft", "non_goals")?, acceptance: awd_req_strings(root, "draft", "acceptance_criteria")?,
+        rejected: move rejected, ends_session: awd_opt_str(root, "draft", "ends_session")? is .Some(_),
+    }
+}
+
+/// The error agent-loop reports in one of these documents, instead of the facts.
+priv fn awd_contract_error(root: std.json.DocNode) -> Option<AwFailure> {
+    let .Some(e) = root.get("error") else { return .None }
+    .Some(aw_failure(.OwnerError, e.as_str() ?? awd_raw(e)))
+}
+
+priv fn aw_decode_reach(stdout: str, task_id: str) -> Result<AwReach, AwFailure> {
+    let doc: std.json.Doc = match awd_task_doc(AW_SRC_SCOPE, stdout, AW_CONTRACT_SCHEMA, task_id, "task") { .Ok(d) => d, .Err(f) => return .Err(f) }
+    if awd_contract_error(doc.root()) is .Some(f) { return .Err(f) }
+    try { .Ok(awd_reach_body(doc.root())?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "${AW_SRC_SCOPE} has an unexpected shape: ${message}.")),
+    }
+}
+
+priv fn aw_decode_why(stdout: str, task_id: str) -> Result<AwWhy, AwFailure> {
+    let doc: std.json.Doc = match awd_task_doc(AW_SRC_WHY, stdout, AW_CONTRACT_SCHEMA, task_id, "task") { .Ok(d) => d, .Err(f) => return .Err(f) }
+    if awd_contract_error(doc.root()) is .Some(f) { return .Err(f) }
+    try { .Ok(awd_why_body(doc.root())?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "${AW_SRC_WHY} has an unexpected shape: ${message}.")),
+    }
+}
+
+priv fn aw_decode_draft(stdout: str, task_id: str) -> Result<AwDraft, AwFailure> {
+    let doc: std.json.Doc = match awd_task_doc(AW_SRC_DRAFT, stdout, AW_CONTRACT_SCHEMA, task_id, "task") { .Ok(d) => d, .Err(f) => return .Err(f) }
+    if awd_contract_error(doc.root()) is .Some(f) { return .Err(f) }
+    try { .Ok(awd_draft_body(doc.root())?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "${AW_SRC_DRAFT} has an unexpected shape: ${message}.")),
+    }
+}
+
+/// An agent-loop from before these commands says that it does not know them and prints its help.
+priv fn aw_is_too_old(obs: AwRunObs) -> bool {
+    obs.stderr.contains("Unknown workflow command")
+}
+
+priv fn aw_contract_source<T>(obs: AwRunObs, move result: Result<T, AwFailure>) -> AwSource<T> {
+    if aw_is_too_old(obs) {
+        return aw_failed_source<T>(aw_failure(.UnsupportedSchema, "This agent-loop is too old. Update voku/agent-loop in the project."))
+    }
+    aw_said_on_stderr<T>(obs, move result)
+}
+
+priv fn aw_fetch_contract(project_root: str, executable: str, task_id: str, has_contract: bool, timeout_ms: u64) -> AwContractData needs { std.sys.Process } {
+    // An agent-loop without this command has the other two neither: the Contract card says so once.
+    let too_old: bool = false
+    let draft: AwSource<AwDraft> = match aw_run_read(executable, project_root, aw_draft_args(task_id), timeout_ms) {
+        .Ok(obs) => {
+            too_old = aw_is_too_old(obs)
+            aw_contract_source<AwDraft>(obs, aw_decode_draft(obs.stdout, task_id))
+        },
+        .Err(f) => aw_failed_source<AwDraft>(f),
+    }
+    if !has_contract || too_old { return AwContractData { draft, reach: .None, why: .None } }
+    let reach: AwSource<AwReach> = match aw_run_read(executable, project_root, aw_scope_args(task_id), timeout_ms) {
+        .Ok(obs) => aw_contract_source<AwReach>(obs, aw_decode_reach(obs.stdout, task_id)),
+        .Err(f) => aw_failed_source<AwReach>(f),
+    }
+    let why: AwSource<AwWhy> = match aw_run_read(executable, project_root, aw_why_args(task_id), timeout_ms) {
+        .Ok(obs) => aw_contract_source<AwWhy>(obs, aw_decode_why(obs.stdout, task_id)),
+        .Err(f) => aw_failed_source<AwWhy>(f),
+    }
+    AwContractData { draft, reach: .Some(reach), why: .Some(why) }
+}
+
+// --- the sheet ---------------------------------------------------------------------------------------------------
+
+/// The lines of a field that say something.
+priv fn aw_field_lines(value: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let lines = value.split("\n")
+    for i in 0..lines.len() {
+        let line: str = lines[i].trim().clone()
+        if !line.is_empty() { out.push(line) }
+    }
+    out
+}
+
+/// A list of the Contract, one entry in each line.
+priv fn aw_list_field(option: str, label: str, items: Vec<str>, required: bool) -> AwField {
+    let value: str = std.text.join(items, "\n")
+    AwField { label: "${label}, one in each line", value: value.clone(), required, is_name: false, many_lines: true, caret: value.len(), option: option.clone(), was: value }
+}
+
+/// Whether every entry fits in one line of the sheet. One that has line breaks would come back as several.
+priv fn aw_draft_fits(d: AwDraft) -> bool {
+    let lists: [Vec<str>; 4] = [d.scope.clone(), d.validation.clone(), d.acceptance.clone(), d.non_goals.clone()]
+    for l in 0..lists.len() {
+        for i in 0..lists[l].len() { if lists[l][i].contains("\n") || lists[l][i].trim() != lists[l][i] { return false } }
+        if std.text.join(lists[l], "\n").len() > AW_TEXT_MAX_BYTES { return false }
+    }
+    !d.goal.contains("\n") && d.goal.len() <= AW_FIELD_MAX_BYTES
+}
+
+/// The Contract as it is now, to write its next revision. `.None` when the sheet cannot hold it unchanged.
+priv fn aw_contract_form(task_id: str, d: AwDraft, name: str) -> Option<AwAnswerForm> {
+    if !aw_draft_fits(d) { return .None }
+    let again: bool = d.rejected is .Some(_)
+    let effect: str = if d.replaces is .Some(old) {
+        "Revision ${d.revision} replaces revision ${old} and waits for approval like every Contract."
+    } else {
+        "Nothing is approved by this: the Contract waits for a decision before an agent may work."
+    }
+    if d.ends_session { effect.push("\nThe session of the agent that works on the old revision ends.") }
+    let question: str = ""
+    if d.rejected is .Some((by, reason)) {
+        question = "${if by.is_empty() { "Somebody" } else { by }} rejected revision ${d.replaces ?? 0i64}${if reason.is_empty() { "." } else { ": ${reason}" }}"
+        effect.push("\nWith this you decide that the task is planned again after the rejection.")
+    }
+    let bound: AwTaskStatus = aw_no_status()
+    bound.revision = d.replaces
+    let goal: AwField = aw_needed_field("Goal", d.goal, false)
+    goal.option = "goal"
+    goal.was = d.goal.clone()
+    .Some(AwAnswerForm {
+        task_id: task_id.clone(), answer: if again { .PlanAgain } else { .WriteContract },
+        label: if again { "Plan again" } else if d.replaces is .Some(_) { "Save revision ${d.revision}" } else { "Save Contract" },
+        effect, question, bound, card: .None,
+        fields: [
+            goal,
+            aw_list_field("scope", "Files and directories it may change", d.scope, true),
+            aw_list_field("validation", "Commands that check it", d.validation, true),
+            aw_list_field("acceptance", "What must be true at the end", d.acceptance, false),
+            aw_list_field("non-goal", "What is out of scope", d.non_goals, false),
+            aw_needed_field("Written by", name, true),
+        ],
+        at: 0u64, sending: false, error: "",
+    })
+}
+
+/// Whether the person changed anything of the Contract. The name is not a part of it.
+priv fn aw_contract_changed(form: AwAnswerForm) -> bool {
+    for i in 0..form.fields.len() {
+        let f = form.fields[i]
+        if !f.is_name && std.text.join(aw_field_lines(f.value), "\n") != std.text.join(aw_field_lines(f.was), "\n") { return true }
+    }
+    false
+}
+
+/// The owner command of the sheet. Every list is sent whole, bound to the revision that was shown.
+priv fn aw_contract_args(form: AwAnswerForm) -> Option<Vec<str>> {
+    let out: Vec<str> = ["workflow", "propose", form.task_id.clone()]
+    aw_push_pair(mut out, "--replaces", match form.bound.revision {
+        .Some(rev) => "${rev}",
+        .None => "none",
+    })
+    if form.answer == .PlanAgain {
+        let .Some(rev) = form.bound.revision else { return .None }
+        aw_push_pair(mut out, "--replan-rejected", "${rev}")
+    }
+    aw_push_pair(mut out, "--by", aw_form_name(form))
+    for i in 0..form.fields.len() {
+        let f = form.fields[i]
+        if !f.is_name {
+            let lines: Vec<str> = aw_field_lines(f.value)
+            for l in 0..lines.len() { aw_push_pair(mut out, "--${f.option}", lines[l]) }
+        }
+    }
+    .Some(out)
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+/// The name of a Contract field for a person. One the app does not know is shown as agent-loop calls it.
+priv fn aw_contract_field(name: str) -> str {
+    match name {
+        "goal" => "Goal",
+        "scope" => "May change",
+        "nonGoals" => "Out of scope",
+        "acceptanceCriteria" => "Acceptance",
+        "validation" => "Validation",
+        "preReviewValidation" => "Pre-review",
+        "behaviorAnchors" => "Behavior",
+        "baseCommit" => "Base commit",
+        "surfaces" => "Surfaces",
+        "tags" => "Tags",
+        _ => aw_line(name),
+    }
+}
+
+/// What the shown revision changed. It stands in the Contract, because an approval is about exactly this.
+priv fn aw_ev_changes(mut v: ui.View<BtMsg>, pal: ChPalette, history: AwSource<AwHistory>, revision: Option<i64>) {
+    let .Ok(h) = history.result else { return }
+    let .Some(now) = revision else { return }
+    if now < 2i64 { return }
+    let found: Option<Vec<AwFieldChange>> = .None
+    for i in 0..h.revisions.len() {
+        if h.revisions[i].revision == now { found = h.revisions[i].changes.clone() }
+    }
+    v.text("since", "Changed since revision ${now - 1i64}", ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_SEMIBOLD))
+    let .Some(changes) = found else {
+        v.text("since_none", "agent-loop could not compare them.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+        return
+    }
+    if changes.is_empty() { v.text("since_same", "Nothing in the Contract itself.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)) }
+    for i in 0..changes.len() {
+        let c = changes[i]
+        v.row("change${i}", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            v.text_box("k", aw_contract_field(c.field), .Fixed { pt: AW_KEY_W }, .Hug, aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+            v.col("v", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                for a in 0..c.added.len() { aw_lines(mut v, "a${a}", "+ ${c.added[a]}", aw_para(mut v, aw_tone_ink(pal, .Ok), 11.5, ui.FACE_REGULAR)) }
+                for r in 0..c.removed.len() { aw_lines(mut v, "r${r}", "− ${c.removed[r]}", aw_para(mut v, aw_tone_ink(pal, .Blocked), 11.5, ui.FACE_REGULAR)) }
+                if c.added.is_empty() && c.removed.is_empty() { v.text("order", "only the order", aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR)) }
+            }
+        }
+    }
+}
+
+/// The button that opens the sheet, with the word for what it does now.
+priv fn aw_ev_write(mut v: ui.View<BtMsg>, pal: ChPalette, data: AwTaskData) {
+    match data.contract.draft.result {
+        .Err(f) => v.text("no_draft", "It cannot be changed here: ${aw_line(f.message)}", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)),
+        .Ok(d) => v.row("write", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            if !aw_draft_fits(d) {
+                v.text("no_fit", "An entry of this Contract has more than one line, so it can only be changed in a terminal.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+            } else if d.rejected is .Some(_) {
+                draw_small_button(mut v, pal, "Plan again…", "Write the next revision after the rejection, asks for confirmation", .AwContractWrite)
+            } else if d.replaces is .Some(_) {
+                draw_small_button(mut v, pal, "Change…", "Write the next revision of this Contract", .AwContractWrite)
+            } else {
+                draw_small_button(mut v, pal, "Write a Contract…", "Write the first Contract of this task", .AwContractWrite)
+            }
+        },
+    }
+}
+
+priv fn aw_reach_head(r: AwReach) -> (str, AwTone) {
+    let known: u64 = 0u64
+    for i in 0..r.paths.len() { if r.paths[i].files > 0u64 { known += 1u64 } }
+    if r.map == "missing" { return ("The project has no map yet, so nothing is known. Build it with `agent-loop map build`.", .Neutral) }
+    if r.map != "current" && r.map != "stale" { return ("The project map is ${aw_line(r.map)}, so nothing is known.", .Attention) }
+    if known == 0u64 { return ("The map knows no file of this scope, so nothing is known about what depends on it.", .Neutral) }
+    let n: u64 = r.outside.len()
+    let least: str = if r.truncated { "at least " } else { "" }
+    if n == 0u64 { return (if r.truncated { "No file outside the scope was found that notices a change. The search stopped at its limit." } else { "The map names no file outside the scope that notices a change." }, .Neutral) }
+    ("${least}${n} ${if n == 1u64 { "file" } else { "files" }} outside the scope can notice a change", .Attention)
+}
+
+/// The files outside the scope that depend on it. An observation of agent-map, not a verdict on the Contract.
+priv fn aw_ev_reach(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, source: Option<AwSource<AwReach>>) {
+    let .Some(src) = source else { return }
+    v.col("reach", aw_ev_card(mut v, pal)) { mut v =>
+        aw_section(mut v, pal, "head", "What this scope reaches", "agent-map")
+        match src.result {
+            .Err(f) => aw_failure_block(mut v, pal, "failed", AW_SRC_SCOPE, src.exit, src.stderr, f),
+            .Ok(r) => {
+                let (head, tone) = aw_reach_head(r)
+                v.text("sum", head, aw_para(mut v, if tone == .Neutral { ch_ink(pal) } else { aw_tone_ink(pal, tone) }, 11.5, ui.FACE_MEDIUM))
+                if r.map == "current" || r.map == "stale" {
+                    v.text("mapped", "The map covers ${r.mapped} ${if r.mapped == 1u64 { "file" } else { "files" }}. A file it does not cover is not named.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                }
+                if r.map == "stale" { v.text("stale", "Files changed since the map was built. `agent-loop map refresh` brings it up to date.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
+                let unknown: Vec<str> = []
+                let unsure: bool = false
+                for i in 0..r.paths.len() {
+                    if r.paths[i].files == 0u64 { unknown.push(aw_line(r.paths[i].path)) }
+                    unsure = unsure || r.paths[i].uncertain
+                }
+                let shown: u64 = if m.loop_reach_all { r.outside.len() } else { std.num.min(r.outside.len(), AW_REACH_SHORT) }
+                for i in 0..shown { v.text("o${i}", aw_line(r.outside[i]), aw_para(mut v, ch_ink(pal), 11.0, ui.FACE_MONO)) }
+                aw_show_all(mut v, pal, r.outside.len(), AW_REACH_SHORT, m.loop_reach_all, "files", .AwReachAll(!m.loop_reach_all))
+                if unsure { v.text("unsure", "Some of it is a guess, because the code decides at run time what it calls.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
+                if !unknown.is_empty() && unknown.len() < r.paths.len() {
+                    v.text("unknown", "Not in the map: ${std.text.join(unknown, ", ")}", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                }
+            },
+        }
+    }
+}
+
+/// The button that shows the rest of a long list, or hides it again.
+priv fn aw_show_all(mut v: ui.View<BtMsg>, pal: ChPalette, total: u64, short: u64, all: bool, what: str, msg: BtMsg) {
+    if total <= short { return }
+    v.row("more", ui.Box { w: .Hug }) { mut v =>
+        if all {
+            draw_small_button(mut v, pal, "Show fewer", "Show fewer ${what}", msg)
+        } else {
+            draw_small_button(mut v, pal, "Show all ${total}", "Show all ${what}", msg)
+        }
+    }
+}
+
+priv fn aw_ev_why_items(mut v: ui.View<BtMsg>, pal: ChPalette, items: Vec<AwWhyItem>, selected: bool, most: u64) {
+    let shown: u64 = 0u64
+    for i in 0..items.len() {
+        let it = items[i]
+        if it.selected == selected && shown < most {
+            shown += 1u64
+            v.row("${if selected { "in" } else { "out" }}${i}", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                v.col("dot", ui.Box { w: .Hug, pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    ch_dot(mut v, "d", 7.0, aw_tone_ink(pal, if selected { .Ok } else { .Neutral }))
+                    v.decorative()
+                }
+                v.col("words", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    v.text("what", aw_line(it.what), aw_para(mut v, if selected { ch_ink(pal) } else { ch_quiet(pal) }, 11.5, ui.FACE_MEDIUM))
+                    let facts: Vec<str> = [if it.why.is_empty() { "no reason recorded" } else { aw_line(it.why) }, aw_line(it.kind)]
+                    if !it.source.is_empty() { facts.push("from ${aw_line(it.source)}") }
+                    v.text("why", std.text.join(facts, " · "), aw_para(mut v, ch_muted(pal), 10.5, ui.FACE_REGULAR))
+                }
+            }
+        }
+    }
+}
+
+/// Why the agent got its context: what Recall took and left out, each with its reason.
+priv fn aw_ev_why(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, source: Option<AwSource<AwWhy>>) {
+    let .Some(src) = source else { return }
+    v.col("why", aw_ev_card(mut v, pal)) { mut v =>
+        aw_section(mut v, pal, "head", "Why this context", "agent-recall-compiler")
+        match src.result {
+            .Err(f) => aw_failure_block(mut v, pal, "failed", AW_SRC_WHY, src.exit, src.stderr, f),
+            .Ok(w) => {
+                let taken: u64 = 0u64
+                for i in 0..w.items.len() { if w.items[i].selected { taken += 1u64 } }
+                let left: u64 = w.items.len() - taken
+                if w.recall == "available" {
+                    v.text("sum", if w.items.is_empty() { "Recall found no rule, guidance or earlier case for this task." } else { "${taken} taken, ${left} left out" }, aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_MEDIUM))
+                } else if w.recall == "outdated" {
+                    v.text("sum", "This was compiled for an earlier revision of the Contract. The next one is compiled when the work starts again.", aw_para(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_REGULAR))
+                } else if w.recall == "missing" {
+                    v.text("sum", "Recall has compiled nothing for this task yet. It does so when the work starts.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+                } else {
+                    // Never "nothing was relevant": it is not known.
+                    aw_lines(mut v, "sum", "Recall's record is ${aw_line(w.recall)}, so the reasons are not known.\n${w.problem}", aw_para(mut v, aw_tone_ink(pal, .Blocked), 11.5, ui.FACE_REGULAR))
+                }
+                for i in 0..w.warnings.len() { aw_lines(mut v, "warn${i}", w.warnings[i], aw_para(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_REGULAR)) }
+                let most: u64 = if m.loop_why_all { w.items.len() } else { AW_WHY_SHORT }
+                aw_ev_why_items(mut v, pal, w.items, true, most)
+                if left > 0u64 { v.text("left", "Left out", ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_SEMIBOLD)) }
+                aw_ev_why_items(mut v, pal, w.items, false, if m.loop_why_all { left } else if taken >= AW_WHY_SHORT { 0u64 } else { AW_WHY_SHORT - taken })
+                aw_show_all(mut v, pal, w.items.len(), AW_WHY_SHORT, m.loop_why_all, "decisions of Recall", .AwWhyAll(!m.loop_why_all))
+                if w.skipped is .Some(list) { if !list.is_empty() { aw_kv(mut v, pal, "skipped", "Not read", std.text.join(list, "\n")) } }
+                if w.omitted is .Some(list) { if !list.is_empty() { aw_kv(mut v, pal, "omitted", "No room for", std.text.join(list, "\n")) } }
+            },
+        }
+    }
+}

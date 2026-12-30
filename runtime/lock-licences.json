@@ -100,7 +100,7 @@
     },
     {
       "name": "voku/agent-kanban",
-      "version": "0.6.1",
+      "version": "0.6.3",
       "lock_licence": "MIT",
       "chosen_licence": "MIT"
     },

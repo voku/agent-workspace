@@ -197,7 +197,7 @@ priv fn aw_tree_key(mut m: BtWinModel, key: i32) -> Option<str> {
 // --- layout ------------------------------------------------------------------------------------------------------
 
 /// Whether a file is being looked for, so its candidates stand where the code was.
-priv fn aw_code_asking(m: BtWinModel) -> bool { (m.code.typing && (m.code.mode is .Files)) || m.code.at.path.is_empty() }
+priv fn aw_code_asking(m: BtWinModel) -> bool { (m.code.typing && !(m.code.mode is .Text)) || m.code.at.path.is_empty() }
 
 priv fn aw_side_h(m: BtWinModel) -> f32 {
     if aw_code_asking(m) { std.f32.max(0.0, aw_chg_height(m) - AW_CODE_HEAD_H - AW_CODE_BAR_H) } else { aw_code_body_h(m) }
@@ -579,13 +579,14 @@ priv fn aw_draw_outline(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
 priv fn aw_draw_code_keys(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let ctrl: str = if m.platform is .MacOs { "Cmd" } else { "Ctrl" }
     let tab: str = if m.platform is .MacOs { "Cmd" } else { "Alt" }
-    let keys: [(str, str); 16] = [
+    let keys: [(str, str); 17] = [
         ("${tab}+1", "Files: go to the tree, again to hide it. Arrows, Enter; typing looks for a file"),
         ("${tab}+7, ${ctrl}+F12", "Structure: the declarations of this file"),
         ("${ctrl}+N, ${ctrl}+Shift+S", "Go to file"),
         ("${ctrl}+E", "Files opened before"),
         ("${ctrl}+G", "Go to line"),
         ("${ctrl}+F, /", "Find in this file; F3 and Shift+F3 go on and back"),
+        ("${ctrl}+Shift+F", "Search all files, first for the chosen name. Up, Down and Enter in the list"),
         ("Tab, Shift+Tab", "Next and previous name that leads somewhere"),
         ("Left, Right", "The same on the current line"),
         ("Enter, ${ctrl}+B", "Go to the declaration of the name; on a declaration, list its uses"),

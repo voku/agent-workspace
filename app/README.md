@@ -125,6 +125,11 @@ review findings with their line, changed files, what a scope reaches, a card, a 
 the terminal, Ctrl+click on a path (Cmd+click on macOS) does the same. A name that is not a file of the project stays plain text, and so does a
 bare word in lower case, such as `test`, inside a sentence.
 
+**Ctrl+Shift+F** searches all files of the checkout, those Git tracks or would track, while you type. The text is taken as it
+is, in any case, from two characters on. The lines are listed by file, Agent Loop's own records last; a click or `Enter` goes
+to one, marks the text in that file, and `F3` goes on from there. Pressed again, the list is back where you left it, and typing starts
+a new search. With a name chosen by `Tab` it starts with that name. It shows the first 1000 lines.
+
 In a PHP file, move the pointer over a name:
 
 - A click on a class, method, property or constant goes to its declaration. When agent-map found it only by its name, the
@@ -149,6 +154,7 @@ or `F1` lists them in the view. They count only while the Code view is shown:
 | `Ctrl+E` | The files opened before |
 | `Ctrl+G` | Go to line |
 | `Ctrl+F`, `/` | Find in the file, `F3` and `Shift+F3` for the next and previous match |
+| `Ctrl+Shift+F` | Search all files: `Up` and `Down` choose a line, `Enter` goes there |
 | `Up`, `Down`, `Page Up`, `Page Down`, `Home`, `End` | Move the current line |
 | `Tab`, `Shift+Tab` | Next and previous name that leads somewhere; `Left` and `Right` stay on the line |
 | `Enter`, `Ctrl+B` | Go to where the chosen name leads; on a declaration, list its uses |
@@ -159,7 +165,7 @@ or `F1` lists them in the view. They count only while the Code view is shown:
 | `Ctrl+Shift+C` | Copy the path with the line |
 | `Esc` | Close the list or the shortcuts, back to the code, then to the view before |
 
-`Alt+1` and `Alt+7` choose a tab in every other view. On macOS it is `Cmd` in place of `Ctrl`, and `Cmd+1` and `Cmd+7`.
+`Alt+1` and `Alt+7` choose a tab in every other view. On macOS it is `Cmd` in place of `Ctrl`, and `Cmd+1` and `Cmd+7`. In the Terminal view `Ctrl+Shift+F` finds in the terminal.
 
 The line at the bottom says when something is missing: no project map yet, a file the map does not have, or one that
 changed since. **Copy path** copies `path:line`, for example for your agent. While the Changes panel is open, changed lines are
@@ -209,6 +215,7 @@ They need agent-learning 0.28.1 or newer; with an older one the view says so.
 The Code view reads the file itself, and adds:
 
     git ls-files -z --cached --others --exclude-standard
+    git grep --untracked -I -i -F -n -z -e <text>                 # only for a search in all files
     agent-loop map file-links <file> --format=json                # only for a PHP file, when its text changed
 
 The links need agent-map 0.26.26 or newer; with an older one the view says so and shows the file without them.
@@ -530,6 +537,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `code.blood` | The Code view: reading a file and the list of files, decoding the links, finding file names in texts |
 | `code_view.blood` | Drawing of the Code view, and the links in the other views |
 | `code_tree.blood` | The left column of the view, its lists, and moving in the view with the keyboard |
+| `code_search.blood` | The search in all files: asking Git, its list, drawing |
 | `code_app.blood` | The view's reads in the background, going to a place, its keys |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
 | `changes_view.blood` | Drawing of the Changes panel |

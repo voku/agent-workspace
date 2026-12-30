@@ -1067,7 +1067,8 @@ priv fn aw_handle_view_msg(
 priv fn aw_view_action(mut win: BtWin, action: BtAction) needs { ui.WindowHost } {
     if win.model.view is AwView.Code {
         if action is .OpenFind {
-            aw_code_focus(mut win.model, .Text)
+            // On macOS this is Cmd+F, elsewhere Ctrl+Shift+F.
+            aw_code_focus(mut win.model, if win.model.platform is .MacOs { .Text } else { .Project })
         } else if (action is .Paste) && win.model.code.typing {
             if win.sh.clipboard_read() is .Some(clip) { aw_code_type(mut win.model, clip) }
         }

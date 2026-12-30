@@ -123,6 +123,81 @@ priv fn aw_git(dir: str, args: Vec<str>, timeout_ms: u64, one_is_ok: bool = fals
     }
 }
 
+/// Adds a piece of an output to `kept`, but of each line only its first `line_most` bytes. `line` is how long the last
+/// line is so far; returns that for the next piece.
+priv fn aw_keep_lines(mut kept: std.bytes.Bytes, piece: [u8], line: u64, line_most: u64) -> u64 {
+    let long: u64 = line
+    let from: u64 = 0u64
+    while from < piece.len {
+        let end: u64 = std.bytes.find_byte(piece, from, piece.len, 10u8)
+        let room: u64 = if long < line_most { line_most - long } else { 0u64 }
+        kept.push_bytes(piece[from..if end - from < room { end } else { from + room }])
+        long += end - from
+        if end < piece.len {
+            kept.push_bytes(piece[end..end + 1u64])
+            long = 0u64
+        }
+        from = end + 1u64
+    }
+    long
+}
+
+/// Like `aw_git`, but stops git after `most` bytes; then the second value is true and the last line may be cut. A line
+/// counts and is kept only up to `line_most` bytes, so that one huge line does not take the room of all others.
+/// Exit code 1 is git's word for "nothing found". The third value is what git complained about all the same, for example
+/// a file it may not read.
+priv fn aw_git_some(dir: str, args: Vec<str>, timeout_ms: u64, most: u64, line_most: u64) -> Result<(str, bool, str), str> needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command("env")
+    for word in ["GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1", "git"] { std.sys.arg(mut cmd, word) }
+    for i in 0..args.len() { std.sys.arg(mut cmd, args[i]) }
+    std.sys.in_dir(mut cmd, dir)
+    std.sys.timeout(mut cmd, timeout_ms * 1_000_000u64)
+    let options: std.sys.SpawnOptions = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true }
+    let spawned: Result<std.sys.IoChild, std.sys.IoError> = try { .Ok(std.sys.spawn_io(cmd, options)?) } catch { e => .Err(e) }
+    match move spawned {
+        .Err(e) => .Err("git could not be started: ${std.sys.IoKind.message(e.kind)}."),
+        .Ok(child) => {
+            let data: std.bytes.Bytes = std.bytes.Bytes.new()
+            let piece: std.bytes.Bytes = std.bytes.Bytes.new()
+            let line: u64 = 0u64
+            let problem: Option<str> = .None
+            while data.len() <= most {
+                piece.clear()
+                let got: Result<u64, std.sys.IoError> = try { .Ok(child.read_stdout_some(mut piece)?) } catch { e => .Err(e) }
+                match got {
+                    .Ok(n) => if n == 0u64 { break } else { line = aw_keep_lines(mut data, piece.view_of(), line, line_most) },
+                    .Err(e) => {
+                        problem = .Some(if e.kind is .TimedOut { "git did not finish within ${timeout_ms} ms." } else { "git could not be read: ${std.sys.IoKind.message(e.kind)}." })
+                        break
+                    },
+                }
+            }
+            let cut: bool = data.len() > most
+            if cut || (problem is .Some(_)) {
+                child.abort()
+                return match problem {
+                    .Some(why) => .Err(why),
+                    .None => .Ok((std.text.from_utf8_lossy(data.view_of()), true, "")),
+                }
+            }
+            let ended: Result<std.sys.Output, std.sys.IoError> = try { .Ok(child.close()?) } catch { e => .Err(e) }
+            match ended {
+                .Err(e) => .Err("git did not finish: ${std.sys.IoKind.message(e.kind)}."),
+                .Ok(o) => if aw_exit_of(o.status) is .Code(code) {
+                    if code <= 1u8 {
+                        .Ok((std.text.from_utf8_lossy(data.view_of()), false, aw_first_line(o.stderr)))
+                    } else {
+                        let said: str = aw_first_line(o.stderr)
+                        .Err(if said.is_empty() { "git ended with exit code ${code}." } else { said })
+                    }
+                } else {
+                    .Err("git did not finish: ${aw_exit_text(aw_exit_of(o.status))}")
+                },
+            }
+        },
+    }
+}
+
 priv fn aw_git_line(dir: str, args: Vec<str>, timeout_ms: u64) -> str needs { std.sys.Process } {
     match aw_git(dir, aw_git_args(args), timeout_ms) {
         .Ok(text) => text.trim().clone(),

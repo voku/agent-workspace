@@ -11,6 +11,14 @@ priv const AW_CODE_LINKS_NS: u64 = 30_000_000_000u64
 /// the links, which take the owner longest.
 priv fn aw_read_code(req: AwCodeReq, timeout_ms: u64, post: |AwCodeDone| -> ()) needs { std.sys.Fs, std.sys.Process } {
     let empty: AwCodeDone = AwCodeDone { win_id: req.win_id, root: req.root.clone(), path: req.path.clone(), file: .None, links: .None, book: .None, last: false }
+    if !req.find.is_empty() {
+        let done: AwCodeDone = empty.clone()
+        let found: AwSearch = aw_read_search(req.root, req.find, timeout_ms)
+        found.turn = req.turn
+        done.search = .Some(move found)
+        post(done)
+        return
+    }
     let lines: Vec<str> = []
     let digest: u64 = 0u64
     let sum: str = ""
@@ -61,16 +69,19 @@ priv fn aw_read_code(req: AwCodeReq, timeout_ms: u64, post: |AwCodeDone| -> ()) 
     post(done)
 }
 
-/// Answers the waiting reads of the Code view. Both workers call it, so a file that was clicked does not wait for a long
-/// answer of agent-loop.
+/// Answers the waiting reads of the Code view, one at a time. Both workers call it and both are woken, so what is asked
+/// next does not wait for a long answer of agent-loop.
 priv fn aw_serve_code(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, timeout_ms: u64) needs { std.sys.Process, std.sys.Fs, DmHostPostSys } {
-    let waiting: Vec<AwCodeReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwCodeReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwCodeReq> {
-        std.mem.replace(mut stb[0u64].code, Vec.new<AwCodeReq>())
-    })
-    for i in 0..waiting.len() {
-        if aw_worker_stopping(shared) { return }
-        let hosts: Vec<u64> = waiting[i].hosts.clone()
-        aw_read_code(waiting[i], timeout_ms, |done: AwCodeDone| {
+    while !aw_worker_stopping(shared) {
+        let next: Option<AwCodeReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Option<AwCodeReq>>(shared, |mut stb: Vec<AwShared>| -> Option<AwCodeReq> {
+            if stb[0u64].code.is_empty() { return .None }
+            let first: AwCodeReq = stb[0u64].code[0].clone()
+            stb[0u64].code = stb[0u64].code[1u64..stb[0u64].code.len()].to_vec()
+            .Some(move first)
+        })
+        let .Some(req) = next else { return }
+        let hosts: Vec<u64> = req.hosts.clone()
+        aw_read_code(req, timeout_ms, |done: AwCodeDone| {
             std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].coded.push(done.clone()) })
             aw_wake_hosts(hosts)
         })
@@ -79,15 +90,27 @@ priv fn aw_serve_code(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>
 
 // --- app state ---------------------------------------------------------------------------------------------------
 
-/// At most one read per window waits: the newest, with the links when any of them wanted those.
+/// What is asked for: a text in all files, or a file.
+priv fn aw_code_lane(req: AwCodeReq) -> u64 { if !req.find.is_empty() { 0u64 } else { 1u64 } }
+
+/// Who comes first: a file whose text is not on screen yet, then a search, then a file that is only read again.
+priv fn aw_code_turn_of(req: AwCodeReq) -> u64 {
+    if aw_code_lane(req) == 0u64 { 1u64 } else if req.known == 0u64 && !req.path.is_empty() { 0u64 } else { 2u64 }
+}
+
+/// At most one request of each lane waits per window: the newest, a read with the links when any wanted those.
 priv fn aw_code_join(waiting: Vec<AwCodeReq>, req: AwCodeReq) -> Vec<AwCodeReq> {
-    let kept: Vec<AwCodeReq> = []
     let next: AwCodeReq = req.clone()
+    let rest: Vec<AwCodeReq> = []
     for i in 0..waiting.len() {
-        if waiting[i].win_id == req.win_id { next.links = next.links || waiting[i].links } else { kept.push(waiting[i].clone()) }
+        if waiting[i].win_id == req.win_id && aw_code_lane(waiting[i]) == aw_code_lane(req) { next.links = next.links || waiting[i].links } else { rest.push(waiting[i].clone()) }
     }
-    kept.push(next)
-    kept
+    let mine: u64 = aw_code_turn_of(next)
+    let out: Vec<AwCodeReq> = []
+    for i in 0..rest.len() { if aw_code_turn_of(rest[i]) <= mine { out.push(rest[i].clone()) } }
+    out.push(move next)
+    for i in 0..rest.len() { if aw_code_turn_of(rest[i]) > mine { out.push(rest[i].clone()) } }
+    out
 }
 
 /// Asks for a read of the shown file and of the lists of files the window needs.
@@ -113,6 +136,15 @@ priv fn aw_ask_code(mut app: BtApp, wi: u64, links: bool, now_ns: u64) {
     if !at.path.is_empty() { app.wins[wi].model.code.loading = true }
     app.wins[wi].model.code.asked_ns = now_ns
     if links { app.wins[wi].model.code.linked_ns = now_ns }
+}
+
+/// Asks for the lines that have the text of the search field.
+priv fn aw_ask_search(mut app: BtApp, wi: u64) {
+    app.wins[wi].model.code.finder.ask = false
+    let root: str = aw_code_root(app.wins[wi].model)
+    if root.is_empty() || !aw_search_ready(app.wins[wi].model) { return }
+    app.wins[wi].model.code.finder.turn += 1u64
+    app.aw.code = aw_code_join(app.aw.code, AwCodeReq { win_id: app.wins[wi].model.win_id, root, path: "", executable: "", known: 0u64, links: false, books: [], find: app.wins[wi].model.code.finder.field.value.clone(), turn: app.wins[wi].model.code.finder.turn, hosts: [] })
 }
 
 /// The lists of files change when an agent works. The owner is asked for the links again only on the person's own
@@ -147,6 +179,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
         if bt_find_win_idx(app.wins.view_of(), done[i].win_id) is .Some(wi) { aw_code_take(mut app.wins[wi].model, done[i].clone()) }
     }
     for wi in 0..app.wins.len() {
+        if app.wins[wi].model.code.finder.ask { aw_ask_search(mut app, wi) }
         if !aw_code_watched(app.wins[wi].model) { continue }
         let since: u64 = dm_elapsed_ns(app.wins[wi].model.code.asked_ns, now_ns)
         if since >= (if app.wins[wi].model.code.loading { AW_CHG_GIVE_UP_NS } else { AW_CHG_PERIOD_NS }) { aw_ask_code(mut app, wi, false, now_ns) }
@@ -154,7 +187,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
     if app.aw.code.is_empty() { return }
     let asked: Vec<AwCodeReq> = std.mem.replace(mut app.aw.code, Vec.new<AwCodeReq>())
     match link {
-        .Active { shared, chg_wake, .. } => {
+        .Active { shared, wake, chg_wake } => {
             for i in 0..asked.len() {
                 let root: str = asked[i].root.clone()
                 asked[i].executable = aw_resolve_executable(app.cfg.agent_loop_bin, root, awtr_is_trusted(app.aw.trusted_roots.view_of(), root))
@@ -164,6 +197,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
                 for i in 0..asked.len() { stb[0u64].code = aw_code_join(stb[0u64].code, asked[i]) }
             })
             let _ = std.sync.Sink.send(chg_wake, 1u64)
+            let _ = std.sync.Sink.send(wake, 1u64)
         },
         .None => {
             for wi in 0..app.wins.len() { app.wins[wi].model.code.loading = false }
@@ -316,6 +350,13 @@ priv fn aw_handle_code_msg(
             }
             .Some(AwPlace { root: app.wins[wi].model.code.tree.root.clone(), path: app.wins[wi].model.code.tree.rows[at.row].path.clone(), line: 0u64 })
         },
+        .CodeHit(at) => {
+            let place: AwPlace = aw_search_place(app.wins[wi].model, at) ?? return
+            app.wins[wi].model.code.finder.at = at.hit
+            aw_open_place(mut app, win_id, place, mux, now_ns)
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(now) { aw_search_carry(mut app.wins[now].model) }
+            return
+        },
         .CodeGo(line) => .Some(AwPlace { root: app.wins[wi].model.code.at.root.clone(), path: app.wins[wi].model.code.at.path.clone(), line }),
         .CodeTurn(forward) => {
             if aw_code_turn(mut app.wins[wi].model, forward) { aw_ask_code(mut app, wi, false, now_ns) }
@@ -381,6 +422,10 @@ priv fn aw_code_key(
         return true
     }
     if app.wins[wi].model.code.typing {
+        if key == ui.engine.HOST_KEY_ENTER && aw_searching(app.wins[wi].model) {
+            if aw_search_chosen(app.wins[wi].model) is .Some(at) { aw_handle_code_msg(mut app, win_id, .CodeHit(at), mux, now_ns) }
+            return true
+        }
         let root: str = aw_code_root(app.wins[wi].model)
         if aw_code_field_key(mut app.wins[wi].model, key, mods.ctrl || mods.alt, mods.shift) is .Some((path, line)) {
             aw_open_place(mut app, win_id, AwPlace { root, path, line }, mux, now_ns)
@@ -474,6 +519,8 @@ priv fn aw_code_chord(m: BtWinModel, raw: i32, mods: vt.KeyMods) -> Option<AwCod
         if key == AW_KEY_G && file { return .Some(.Line) }
         if key == AW_KEY_F && file { return .Some(.Msg(.CodeFind(.Text))) }
     }
+    // Elsewhere the app's own Find has these keys, and `aw_view_action` leads it here.
+    if mac && main && mods.shift && !mods.alt && key == AW_KEY_F { return .Some(.Msg(.CodeFind(.Project))) }
     if plain && key == ui.engine.HOST_KEY_F3 { return .Some(.Msg(.CodeStep(!mods.shift))) }
     if plain && !mods.shift && key == ui.engine.HOST_KEY_F1 { return .Some(.Msg(.CodeKeys)) }
     if m.code.typing { return .None }
@@ -503,6 +550,17 @@ priv fn aw_headless_code(mut app: BtApp, win_id: u64, place: Option<str>, now_ns
     if !path.is_empty() { let _ = aw_code_goto(mut app.wins[wi].model, AwPlace { root: root.clone(), path: path.clone(), line }) }
     let got: Vec<AwCodeDone> = aw_code_answers(AwCodeReq { win_id, root: root.clone(), path, executable: exe, known: 0u64, links: true, books: [(root.clone(), 0u64)], hosts: [] })
     for i in 0..got.len() { aw_code_take(mut app.wins[wi].model, got[i].clone()) }
+}
+
+/// `--headless-mode search`: the lines that have the text of `--task`.
+priv fn aw_headless_search(mut app: BtApp, win_id: u64, text: str, now_ns: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    aw_headless_code(mut app, win_id, .None, now_ns)
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    aw_code_focus(mut app.wins[wi].model, .Project)
+    aw_code_type(mut app.wins[wi].model, text)
+    let root: str = aw_code_root(app.wins[wi].model)
+    if root.is_empty() || !aw_search_ready(app.wins[wi].model) { return }
+    aw_search_take(mut app.wins[wi].model, aw_read_search(root, app.wins[wi].model.code.finder.field.value, AW_FETCH_TIMEOUT_MS))
 }
 
 /// Everything one read answers, for a run without a worker.

@@ -1,0 +1,346 @@
+namespace agent_workspace
+
+// Search in all files of the checkout, for the Code view. git finds the lines, in the background and with every change of
+// the text; this file only cuts them to what fits a row. The list stands where the code was, a click or Enter goes there.
+
+/// Lines kept of an answer, and bytes read of it: a short text can be on a million lines.
+priv const AW_SEARCH_LINES: u64 = 1_000u64
+priv const AW_SEARCH_BYTES: u64 = 4_000_000u64
+/// Bytes kept of one line. A built file can be a single line of many megabytes.
+priv const AW_SEARCH_LINE: u64 = 20_000u64
+/// Shorter texts are on nearly every line.
+priv const AW_SEARCH_LEAST: u64 = 2u64
+/// How far into a line a match may begin before the start of the line is cut.
+priv const AW_SEARCH_LEAD: u64 = 90u64
+
+/// A line that has the text.
+priv struct AwHit { file: u64, line: u64, row: AwChgRow }
+
+/// A row of the list: a file, or below it one of its lines.
+@derive(Copy, Eq, Show)
+priv struct AwHitRow { file: u64, hit: Option<u64> }
+
+priv struct AwSearch {
+    root: str,
+    query: str,
+    files: Vec<str>,
+    hits: Vec<AwHit>,
+    rows: Vec<AwHitRow>,
+    /// There are more lines than were kept.
+    more: bool,
+    error: str,
+    /// Set by the window, so a click on an older list is not taken for one on this one.
+    gen: u64,
+    /// The request this answers.
+    turn: u64 = 0u64,
+}
+
+/// A line of the list in a click message.
+@derive(Copy, Eq, Show)
+priv struct AwHitAt { gen: u64, hit: u64 }
+
+/// What the window has of the search.
+priv struct AwFinder {
+    priv field: AwField = AwField { label: "Search all files", value: "", required: false, is_name: false, many_lines: false, caret: 0u64, option: "", was: "" },
+    /// The text has to be looked for.
+    priv ask: bool = false,
+    priv got: Option<AwSearch> = .None,
+    /// The line Enter goes to.
+    priv at: u64 = 0u64,
+    priv rail: AwRail = AwRail {},
+    priv gen: u64 = 0u64,
+    /// The last request sent.
+    priv turn: u64 = 0u64,
+}
+
+// --- reading -----------------------------------------------------------------------------------------------------
+
+/// The text is taken as it is, in any case. Agent Loop's own records are looked through apart, to stand last.
+priv fn aw_search_args(query: str, records: bool) -> Vec<str> {
+    let out: Vec<str> = aw_git_args([
+        "-c", "grep.fullName=false", "grep", "--untracked", "--no-recurse-submodules", "--no-textconv", "--no-color", "--no-column", "--no-heading", "--no-break",
+        "-I", "-i", "-F", "-n", "-z", "-e", query.clone(), "--",
+    ])
+    if records {
+        out.push(":(literal)${AW_RECORDS_DIR}")
+    } else {
+        out.push(".")
+        out.push(":(exclude,literal)${AW_RECORDS_DIR}")
+    }
+    out
+}
+
+/// The path, line and text of a line git printed.
+priv fn aw_search_line(line: str) -> Option<(str, u64, str)> {
+    let end: u64 = std.text.find_byte_in(line, 0u64, line.len(), 0u8)
+    if end == 0u64 || end >= line.len() { return .None }
+    let i: u64 = end + 1u64
+    let n: u64 = 0u64
+    while i < line.len() && line.byte(i) >= 48u8 && line.byte(i) <= 57u8 && n < 1_000_000_000u64 {
+        n = n * 10u64 + (line.byte(i) - 48u8).to_u64()
+        i += 1u64
+    }
+    if n == 0u64 || i >= line.len() { return .None }
+    .Some((line[0u64..end].clone(), n, line[i + 1u64..line.len()].clone()))
+}
+
+/// The first place of a text in a line, in any case.
+priv fn aw_search_in(line: str, wanted: str) -> Option<u64> {
+    let hay: str = aw_fold(line)
+    if wanted.is_empty() || wanted.len() > hay.len() || !hay.contains(wanted) { return .None }
+    for at in 0..hay.len() - wanted.len() + 1u64 {
+        if std.text.is_char_boundary(hay, at) && std.text.is_char_boundary(hay, at + wanted.len()) && hay[at..at + wanted.len()] == wanted { return .Some(at) }
+    }
+    .None
+}
+
+/// A line as a row: without its indentation, and cut in front when the match is far to the right.
+priv fn aw_search_hit(file: u64, path: str, line: u64, raw: str, wanted: str) -> AwHit {
+    let text: str = raw.trim_start().clone()
+    if aw_search_in(text, wanted) is .Some(at) {
+        if at > AW_SEARCH_LEAD {
+            let cut: u64 = at - AW_SEARCH_LEAD / 2u64
+            while cut < at && !std.text.is_char_boundary(text, cut) { cut += 1u64 }
+            text = "… ${text[cut..text.len()]}"
+        }
+    }
+    text = aw_code_line(text)
+    let language: str = aw_code_language(path)
+    let lexer: syntax.Lexer = syntax.start(aw_lexer_name(language))
+    let spans = aw_lex_row(mut lexer, language, text)
+    AwHit { file, line, row: AwChgRow { kind: .Same, old_line: 0u64, new_line: line, text, spans, hot_from: 0u64, hot_to: 0u64 } }
+}
+
+/// Adds the lines of one answer. A path ends at its zero byte and may have a line break in it.
+priv fn aw_search_add(mut found: AwSearch, printed: str) {
+    let wanted: str = aw_fold(found.query)
+    let from: u64 = 0u64
+    while from < printed.len() {
+        let named: u64 = std.text.find_byte_in(printed, from, printed.len(), 0u8)
+        let end: u64 = std.text.find_byte_in(printed, named, printed.len(), '\n')
+        let read: Option<(str, u64, str)> = aw_search_line(printed[from..end])
+        from = end + 1u64
+        let .Some((path, line, text)) = read else { continue }
+        if found.hits.len() >= AW_SEARCH_LINES {
+            found.more = true
+            return
+        }
+        if found.files.is_empty() || found.files[found.files.len() - 1u64] != path {
+            found.files.push(path.clone())
+            found.rows.push(AwHitRow { file: found.files.len() - 1u64, hit: .None })
+        }
+        let file: u64 = found.files.len() - 1u64
+        found.rows.push(AwHitRow { file, hit: .Some(found.hits.len()) })
+        found.hits.push(aw_search_hit(file, path, line, text, wanted))
+    }
+}
+
+priv fn aw_read_search(root: str, query: str, timeout_ms: u64) -> AwSearch needs { std.sys.Process } {
+    let found: AwSearch = AwSearch { root: root.clone(), query: query.clone(), files: [], hits: [], rows: [], more: false, error: "", gen: 0u64 }
+    for records in [false, true] {
+        if found.more { break }
+        match aw_git_some(root, aw_search_args(query, records), timeout_ms, AW_SEARCH_BYTES, AW_SEARCH_LINE) {
+            .Ok((printed, cut, said)) => {
+                aw_search_add(mut found, printed)
+                if cut { found.more = true }
+                if found.error.is_empty() { found.error = said }
+            },
+            .Err(why) => {
+                found.error = why
+                break
+            },
+        }
+    }
+    found
+}
+
+// --- state -------------------------------------------------------------------------------------------------------
+
+/// Whether the list of the search stands where the code was.
+priv fn aw_searching(m: BtWinModel) -> bool { m.code.typing && (m.code.mode is .Project) }
+
+/// Whether the text is long enough to be looked for.
+priv fn aw_search_ready(m: BtWinModel) -> bool { m.code.finder.field.value.char_count() >= AW_SEARCH_LEAST && !m.code.finder.field.value.trim().is_empty() }
+
+/// Whether the list is the answer for the text in the field.
+priv fn aw_search_now(m: BtWinModel) -> bool {
+    match m.code.finder.got {
+        .Some(s) => s.query == m.code.finder.field.value && s.root == aw_code_root(m),
+        .None => false,
+    }
+}
+
+priv fn aw_search_rows(m: BtWinModel) -> u64 {
+    match m.code.finder.got {
+        .Some(s) => s.rows.len(),
+        .None => 0u64,
+    }
+}
+
+priv fn aw_search_h(m: BtWinModel) -> f32 { std.f32.max(0.0, aw_chg_height(m) - AW_CODE_HEAD_H - AW_CODE_BAR_H - AW_SIDE_HEAD_H) }
+
+/// The line of a list that has the same text in the same file, best at the same place.
+priv fn aw_search_same(found: AwSearch, path: str, line: u64, text: str) -> Option<u64> {
+    let at: Option<u64> = .None
+    for i in 0..found.hits.len() {
+        if found.files[found.hits[i].file] != path || found.hits[i].row.text != text { continue }
+        if found.hits[i].line == line { return .Some(i) }
+        if at is .None { at = .Some(i) }
+    }
+    at
+}
+
+/// Takes an answer, if the text is still the one in the field. The same search again keeps the chosen line, though the
+/// files may have changed around it.
+priv fn aw_search_take(mut m: BtWinModel, move found: AwSearch) {
+    if found.query != m.code.finder.field.value || found.root != aw_code_root(m) { return }
+    // Two requests for one text can end in the other order.
+    if m.code.finder.got is .Some(s) { if found.turn < s.turn { return } }
+    let again: Option<u64> = match m.code.finder.got {
+        .Some(s) => if s.query == found.query && s.root == found.root && m.code.finder.at < s.hits.len() {
+            let was = s.hits[m.code.finder.at]
+            aw_search_same(found, s.files[was.file], was.line, was.row.text)
+        } else { .None },
+        .None => .None,
+    }
+    m.code.finder.gen += 1u64
+    found.gen = m.code.finder.gen
+    m.code.finder.got = .Some(move found)
+    if again is .Some(at) {
+        m.code.finder.at = at
+        m.code.finder.rail = aw_rail_clamp(m.code.finder.rail, aw_search_rows(m), AW_SIDE_ROW_H, aw_search_h(m))
+    } else {
+        m.code.finder.at = 0u64
+        m.code.finder.rail = AwRail {}
+        aw_search_mark(mut m, 0u64)
+    }
+    m.dirty = true
+}
+
+/// Chooses a line and scrolls to it, with the name of the file when it is the first of one.
+priv fn aw_search_mark(mut m: BtWinModel, hit: u64) {
+    let row: u64 = match m.code.finder.got {
+        .Some(s) => if hit < s.hits.len() { hit + s.hits[hit].file + 1u64 } else { return },
+        .None => return,
+    }
+    m.code.finder.at = hit
+    let rows: u64 = aw_search_rows(m)
+    let h: f32 = aw_search_h(m)
+    m.code.finder.rail = aw_rail_to(aw_rail_to(m.code.finder.rail, row - 1u64, rows, AW_SIDE_ROW_H, h), row, rows, AW_SIDE_ROW_H, h)
+    m.dirty = true
+}
+
+/// Up, Down and the page keys while the field has the caret. False for another key.
+priv fn aw_search_key(mut m: BtWinModel, key: i32) -> bool {
+    let n: u64 = match m.code.finder.got {
+        .Some(s) => s.hits.len(),
+        .None => 0u64,
+    }
+    // Home and End belong to the text that is typed.
+    if key == ui.engine.HOST_KEY_HOME || key == ui.engine.HOST_KEY_END { return false }
+    let to: u64 = aw_rail_key(AwRail { at: m.code.finder.at, top: 0.0 }, key, n, AW_SIDE_ROW_H, aw_search_h(m)) ?? return false
+    aw_search_mark(mut m, to)
+    true
+}
+
+priv fn aw_search_scroll(mut m: BtWinModel, dy: f32) {
+    m.code.finder.rail.top += dy
+    m.code.finder.rail = aw_rail_clamp(m.code.finder.rail, aw_search_rows(m), AW_SIDE_ROW_H, aw_search_h(m))
+    m.dirty = true
+}
+
+/// The place of a line of the list, if that list is still the current one and belongs to the text in the field.
+priv fn aw_search_place(m: BtWinModel, at: AwHitAt) -> Option<AwPlace> {
+    let .Some(s) = m.code.finder.got else { return .None }
+    if !aw_search_now(m) || s.gen != at.gen || at.hit >= s.hits.len() { return .None }
+    .Some(AwPlace { root: s.root.clone(), path: s.files[s.hits[at.hit].file].clone(), line: s.hits[at.hit].line })
+}
+
+/// What Enter goes to. Nothing while the list is for an earlier text.
+priv fn aw_search_chosen(m: BtWinModel) -> Option<AwHitAt> {
+    if !aw_search_now(m) { return .None }
+    let .Some(s) = m.code.finder.got else { return .None }
+    if m.code.finder.at < s.hits.len() { .Some(AwHitAt { gen: s.gen, hit: m.code.finder.at }) } else { .None }
+}
+
+/// Marks the text in the file that was opened, so F3 goes on from there.
+priv fn aw_search_carry(mut m: BtWinModel) {
+    m.code.text.value = m.code.finder.field.value.clone()
+    m.code.text.caret = m.code.text.value.len()
+    aw_code_search(mut m)
+    aw_code_reveal_found(mut m)
+}
+
+/// What stands above the list.
+priv fn aw_search_said(m: BtWinModel) -> (str, AwTone) {
+    if aw_code_root(m).is_empty() { return ("No Agent Loop project here, so there are no files to search.", .Neutral) }
+    if !aw_search_ready(m) { return ("Type at least two characters.", .Neutral) }
+    let waiting: str = if m.loop_refresh_off { "Files cannot be read in this run." } else { "Searching…" }
+    if !aw_search_now(m) { return (waiting, .Neutral) }
+    let .Some(s) = m.code.finder.got else { return (waiting, .Neutral) }
+    if !s.error.is_empty() { return ("${if s.hits.is_empty() { "The files cannot be searched" } else { "Not everything could be searched" }}: ${s.error}", .Attention) }
+    if s.hits.is_empty() { return ("No file has this text.", .Neutral) }
+    if s.more { return ("The first ${s.hits.len()} lines. Type more to narrow it down.", .Attention) }
+    ("${if s.hits.len() == 1u64 { "1 line" } else { "${s.hits.len()} lines" }} in ${if s.files.len() == 1u64 { "1 file" } else { "${s.files.len()} files" }}", .Neutral)
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+priv fn aw_draw_search(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    let h: f32 = aw_search_h(m)
+    v.col("search", ui.Box { w: .Fixed { pt: width }, h: .Fill, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: 0.0 } }) { mut v =>
+        let (said, tone): (str, AwTone) = aw_search_said(m)
+        v.row("said", ui.Box { w: .Fill, h: .Fixed { pt: AW_SIDE_HEAD_H }, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+            v.text("t", aw_fit(mut v, aw_line(said), 12.0, ui.FACE_REGULAR, width - 40.0), ch_text_style(mut v, if tone == .Neutral { ch_quiet(pal) } else { aw_tone_ink(pal, tone) }, 12.0, ui.FACE_REGULAR))
+            v.describe_live_polite()
+        }
+        // While the next answer is on its way the last one stays, so that the list does not flicker with every letter.
+        if !aw_search_ready(m) { return }
+        let .Some(s) = m.code.finder.got else { return }
+        if s.root != aw_code_root(m) { return }
+        let mono: ui.Font = ui.Font.sized(AW_CHG_FONT_PT, ui.FACE_MONO)
+        let measured: f32 = v.measure_text("MMMMMMMMMM", mono) / 10.0
+        let adv: f32 = if std.f32.is_finite(measured) && measured > 2.0 { measured } else { AW_CHG_FONT_PT * 0.6 }
+        let y: f32 = (AW_SIDE_ROW_H - AW_CHG_ROW_H) / 2.0 + 0.5
+        let text_x: f32 = 6.0 * adv + 16.0
+        v.col("list", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.describe_label("Lines that have the text")
+            let (first, end): (u64, u64) = aw_rail_range(m.code.finder.rail, s.rows.len(), AW_SIDE_ROW_H, h)
+            // Rows of another list are other rows: a press on one of the last list does not end as a click on this one.
+            let list: str = "${s.gen}"
+            for i in first..end {
+                let r: AwHitRow = s.rows[i]
+                let .Some(ix) = r.hit else {
+                    v.row_at(list, i, ui.Box { w: .Fill, h: .Fixed { pt: AW_SIDE_ROW_H }, align: .Center, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
+                        aw_draw_path(mut v, pal, s.files[r.file], width - 60.0, ui.FACE_SEMIBOLD)
+                    }
+                    continue
+                }
+                let hit = s.hits[ix]
+                let on: bool = ix == m.code.finder.at
+                v.row_at(list, i, ui.Box {
+                    w: .Fill, h: .Fixed { pt: AW_SIDE_ROW_H },
+                    style: v.style(ui.Style { corners: .Squircle, radius: 5.0, clip_children: true, ..press_fills(pal, ch_bg(pal, 1.0), if on { .Selected } else { .Idle }) }),
+                }) { mut v =>
+                    v.on_click(.CodeHit(AwHitAt { gen: s.gen, hit: ix }))
+                    v.describe_label("${aw_line(s.files[r.file])}, line ${hit.line}: ${hit.row.text}")
+                    v.describe(ch_selection(on), "")
+                    let _ = v.paint_text("${hit.line}", ui.PaintText {
+                        at: ui.Rect.new(0.0, y + 0.5, 6.0 * adv + 4.0, AW_CHG_ROW_H), color: if on { ch_ink(pal) } else { ch_muted(pal) }, font: ui.Font.aligned(AW_CHG_FONT_PT - 1.0, ui.FACE_MONO, .Right),
+                    })
+                    let marks: Vec<(u64, u64, u64)> = aw_find_text([hit.row.clone()], s.query, 40u64)
+                    for k in 0..marks.len() {
+                        let (_, from, to) = marks[k]
+                        let x: f32 = text_x + aw_cells(hit.row.text, 0u64, from) * adv
+                        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 1.0, 2.0, aw_cells(hit.row.text, from, to) * adv + 2.0, AW_SIDE_ROW_H - 4.0), fill: ch_tone_ink(pal, .Warning).with_alpha(0.17), radius: 3.0 })
+                    }
+                    aw_paint_code(mut v, pal, hit.row, mono, adv, text_x, y, width - 2.0 * AW_PAD, 0u64)
+                }
+            }
+        }
+        v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| match ev.kind {
+            .Wheel { dy, .. } => ui.Reply.Send(BtMsg.CodeSeek(dy)),
+            _ => ui.Reply.Pass,
+        })
+    }
+}

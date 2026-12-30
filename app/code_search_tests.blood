@@ -1,0 +1,240 @@
+namespace agent_workspace
+
+// Search in all files: what git is asked, what becomes of its answer, and using the list.
+
+priv fn cst_lines(s: AwSearch) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..s.hits.len() { out.push("${s.files[s.hits[i].file]}:${s.hits[i].line}:${s.hits[i].row.text}") }
+    out
+}
+
+priv fn cst_found(root: str, query: str, printed: str) -> AwSearch {
+    let s: AwSearch = AwSearch { root: root.clone(), query: query.clone(), files: [], hits: [], rows: [], more: false, error: "", gen: 0u64 }
+    aw_search_add(mut s, printed)
+    s
+}
+
+priv const CST_PRINTED: str = "README.md\u{0}3\u{0}Run it\nsrc/Foo.php\u{0}7\u{0}    public function run(): int\nsrc/Foo.php\u{0}12\u{0}\t$$this->run();\r\n"
+
+test "search: it finds the text as it is, in any case, in the files git tracks or would track" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("search")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let setup: str = r#"set -e
+git init -qb main . && git config user.name T && git config user.email t@example.org && git config commit.gpgsign false
+mkdir -p src .agent-loop/a vendor deep/er
+printf '<?php\n\t$x->run(1);\n// a.*b --not\n' > src/A.php
+printf 'RUN here\n' > "z y.txt"; printf 'run\0' > b.bin; printf 'run\n' > vendor/v.php; printf 'vendor/\n' > .gitignore
+printf '{"run":1}\n' > .agent-loop/a/r.json; printf 'run below\n' > deep/er/d.txt
+git add -A && git commit -qm s
+printf 'new run\n' > new.md
+git config grep.patternType perl; git config grep.column true; git config grep.fullName true; git config color.ui always; git config grep.heading true
+"#
+            let made = awt_run("/bin/sh", ["-c", setup], dir)?
+            std.test.assert_msg(awt_ok(made), made.stderr)
+            let s = aw_read_search(dir, "Run", 20_000u64)
+            std.test.assert_msg(s.error.is_empty(), s.error)
+            // The records of Agent Loop stand last, whatever the alphabet says.
+            assert cst_lines(s) == ["deep/er/d.txt:1:run below", "new.md:1:new run", "src/A.php:2:$$x->run(1);", "z y.txt:1:RUN here", ".agent-loop/a/r.json:1:{\"run\":1}"] && !s.more
+            // No pattern and no option.
+            assert cst_lines(aw_read_search(dir, "a.*b", 20_000u64)) == ["src/A.php:3:// a.*b --not"]
+            assert cst_lines(aw_read_search(dir, "--not", 20_000u64)) == ["src/A.php:3:// a.*b --not"]
+            let none = aw_read_search(dir, "nowhere at all", 20_000u64)
+            assert none.hits.is_empty() && none.error.is_empty()
+            // A project below the top of its checkout has its own files, named from there.
+            assert cst_lines(aw_read_search(std.path.join(dir, "deep"), "run", 20_000u64)) == ["er/d.txt:1:run below"]
+        } catch { _ => assert false }
+    }
+}
+
+test "search: a text that is everywhere ends early, and what cannot be searched says why" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("search-many")?
+            defer { let _ = ciot_remove_tree(dir) }
+            assert awt_ok(awt_run("/bin/sh", ["-c", "git init -q . && yes 'many many lines' | head -n 400000 > a.txt && printf 'many\\n' > b.txt"], dir)?)
+            let s = aw_read_search(dir, "many", 20_000u64)
+            assert s.more && s.hits.len() == AW_SEARCH_LINES && s.files == ["a.txt"] && s.error.is_empty()
+            // A file git may not read: it says so, and ends as if nothing were wrong.
+            assert aw_git_some(dir, ["-c", "alias.zz=!echo no access >&2; exit 1", "zz"], 20_000u64, 1_000u64, 100u64) == .Ok(("", false, "no access"))
+            assert aw_git_some(dir, aw_search_args("many", false), 20_000u64, 1_000u64, 100u64) is .Ok((_, true, _))
+            // One huge line does not take the place of the files after it.
+            assert awt_ok(awt_run("/bin/sh", ["-c", "(printf 'user:'; head -c 5000000 /dev/zero | tr '\\0' a; printf '\\nuser\\n') > d.map && printf 'class user\\n' > z.php"], dir)?)
+            let after = aw_read_search(dir, "user", 20_000u64)
+            assert cst_lines(after).len() == 3u64 && after.files == ["d.map", "z.php"] && after.hits[1].line == 2u64 && !after.more
+            assert awt_ok(awt_run("/bin/sh", ["-c", "rm -rf .git"], dir)?)
+            assert !aw_read_search(dir, "many", 20_000u64).error.is_empty()
+        } catch { _ => assert false }
+    }
+}
+
+test "search: an answer becomes a list by file, and a match far to the right is in sight" {
+    let s = cst_found("/work/shop", "run", CST_PRINTED)
+    assert cst_lines(s) == ["README.md:3:Run it", "src/Foo.php:7:public function run(): int", "src/Foo.php:12:$$this->run();"]
+    assert s.rows == [AwHitRow { file: 0u64, hit: .None }, AwHitRow { file: 0u64, hit: .Some(0u64) }, AwHitRow { file: 1u64, hit: .None }, AwHitRow { file: 1u64, hit: .Some(1u64) }, AwHitRow { file: 1u64, hit: .Some(2u64) }]
+    let far = aw_search_hit(0u64, "a.js", 1u64, "${"ä=1;".repeat(300u64)}Needle();", "needle")
+    let at: u64 = aw_search_in(far.row.text, "needle") ?? 9_999u64
+    assert far.row.text.starts_with("… ") && far.row.text.ends_with("Needle();") && at <= AW_SEARCH_LEAD
+    // A line cut by the limit, and one that is no answer.
+    assert (aw_search_line("src/Foo.p") is .None) && (aw_search_line("src/Foo.php\u{0}12") is .None) && (aw_search_line("") is .None)
+    // Older versions of git end the number with a colon.
+    let odd = cst_found("/w", "needle", "a\nb.txt\u{0}1\u{0}needle\nc.txt\u{0}2\u{0}needle\nd.txt\u{0}3")
+    assert odd.files == ["a\nb.txt", "c.txt"] && odd.hits.len() == 2u64
+    assert aw_search_line("a.php\u{0}12:x: y") == .Some(("a.php", 12u64, "x: y"))
+}
+
+test "search: a late answer does not replace a newer one, and an old list leads nowhere" {
+    let m = cdt_model()
+    aw_code_focus(mut m, .Project)
+    aw_code_type(mut m, "run")
+    // The answer to an earlier request for the same text comes last.
+    let newer = cst_found("/work/shop", "run", "A.md\u{0}1\u{0}run\n")
+    newer.turn = 3u64
+    aw_search_take(mut m, newer.clone())
+    let older = cst_found("/work/shop", "run", CST_PRINTED)
+    older.turn = 2u64
+    aw_search_take(mut m, move older)
+    let .Some(first) = aw_search_chosen(m) else { assert false; return }
+    assert aw_search_place(m, first) == .Some(AwPlace { root: "/work/shop", path: "A.md", line: 1u64 })
+    // A list that waits for the answer to another text leads nowhere.
+    m.code.finder.field.value = "stop"
+    assert aw_search_place(m, first) is .None
+    // Two characters are two characters, but blanks alone are no text.
+    m.code.finder.field.value = "= "
+    assert aw_search_ready(m)
+    m.code.finder.field.value = "   "
+    assert !aw_search_ready(m)
+}
+
+test "search: keys choose a line, typing starts anew, and only an answer for the typed text counts" {
+    let m = cdt_model()
+    aw_code_focus(mut m, .Project)
+    aw_code_type(mut m, "r")
+    assert aw_searching(m) && aw_code_asking(m) && !aw_search_ready(m)
+    aw_code_type(mut m, "un")
+    assert m.code.finder.ask && aw_search_ready(m) && (aw_search_chosen(m) is .None)
+    aw_search_take(mut m, cst_found("/work/shop", "ru", CST_PRINTED))
+    assert m.code.finder.got is .None
+    aw_search_take(mut m, cst_found("/work/shop", "run", CST_PRINTED))
+    let (said, _): (str, AwTone) = aw_search_said(m)
+    assert said == "3 lines in 2 files"
+    let _ = aw_code_field_key(mut m, ui.engine.HOST_KEY_DOWN, false, false)
+    let _ = aw_code_field_key(mut m, ui.engine.HOST_KEY_DOWN, false, false)
+    let _ = aw_code_field_key(mut m, ui.engine.HOST_KEY_DOWN, false, false)
+    let .Some(at) = aw_search_chosen(m) else { assert false; return }
+    assert aw_search_place(m, at) == .Some(AwPlace { root: "/work/shop", path: "src/Foo.php", line: 12u64 })
+    // The same search again keeps the line, though it may have moved, and the list before is not taken for this one.
+    aw_search_take(mut m, cst_found("/work/shop", "run", "A.md\u{0}1\u{0}run\n${CST_PRINTED.replace("\u{0}12\u{0}", "\u{0}14\u{0}")}"))
+    assert m.code.finder.at == 3u64 && (aw_search_place(m, at) is .None)
+    let .Some(moved) = aw_search_chosen(m) else { assert false; return }
+    assert aw_search_place(m, moved) == .Some(AwPlace { root: "/work/shop", path: "src/Foo.php", line: 14u64 })
+    aw_search_take(mut m, cst_found("/work/shop", "run", CST_PRINTED))
+    assert m.code.finder.at == 2u64
+    // Looking around in the tree does not close it.
+    let _ = aw_code_apply(mut m, .CodeRail(.Tree, 10.0))
+    let _ = aw_code_apply(mut m, .CodeSeek(10.0))
+    assert aw_searching(m)
+    let _ = aw_code_field_key(mut m, ui.engine.HOST_KEY_ESCAPE, false, false)
+    assert !aw_searching(m) && m.code.finder.field.value == "run"
+    aw_code_focus(mut m, .Project)
+    assert m.code.whole && m.code.finder.at == 2u64
+    aw_code_type(mut m, "x")
+    assert m.code.finder.field.value == "x" && !m.code.whole && !aw_search_now(m)
+    // An arrow keeps the text, Backspace takes all of it.
+    aw_code_focus(mut m, .Project)
+    let _ = aw_code_field_key(mut m, ui.engine.HOST_KEY_LEFT, false, false)
+    aw_code_type(mut m, "a")
+    assert m.code.finder.field.value == "ax"
+    aw_code_focus(mut m, .Project)
+    let _ = aw_code_field_key(mut m, ui.engine.HOST_KEY_BACKSPACE, false, false)
+    assert m.code.finder.field.value.is_empty()
+}
+
+test "search: it starts with the name chosen in the code, and marks the text in the file it opens" {
+    let m = cdt_model()
+    aw_code_to_line(mut m, 4u64)
+    aw_name_step(mut m, true, false)
+    let name: str = aw_code_name_text(m)
+    assert !name.is_empty()
+    aw_code_focus(mut m, .Project)
+    assert m.code.finder.field.value == name && m.code.whole
+    m.code.finder.field.value = "make"
+    let _ = aw_code_goto(mut m, AwPlace { root: "/work/shop", path: "src/Foo.php", line: 3u64 })
+    aw_search_carry(mut m)
+    assert m.code.text.value == "make" && m.code.found.is_empty()
+    let done = cdt_done()
+    done.path = "src/Foo.php"
+    done.file = .Some(aw_code_file("/work/shop", "src/Foo.php", "make\n\n${" ".repeat(900u64)}make\nmake\n"))
+    aw_code_take(mut m, move done)
+    // The match of the line, and not the first of the file; scrolled to where it is.
+    assert m.code.found.len() == 3u64 && m.code.found_at == 1u64 && m.code.left > 0.0
+    // The same when the file is already open.
+    m.code.left = 0.0
+    let _ = aw_code_goto(mut m, AwPlace { root: "/work/shop", path: "src/Foo.php", line: 3u64 })
+    aw_search_carry(mut m)
+    assert m.code.left > 0.0
+    aw_code_step(mut m, 1i64)
+    assert m.code.at.line == 4u64
+}
+
+test "search: pieces of an output are kept line by line, long lines cut" {
+    let kept: std.bytes.Bytes = std.bytes.Bytes.new()
+    let line: u64 = 0u64
+    for piece in ["ab", "cdef\ngh", "\n", "\nijk", "lmn", "o\np"] {
+        let bytes: Vec<u8> = std.bytes.of_str(piece)
+        line = aw_keep_lines(mut kept, bytes.view_of(), line, 4u64)
+    }
+    assert std.text.from_utf8_lossy(kept.view_of()) == "abcd\ngh\n\nijkl\np" && line == 1u64
+}
+
+test "search: a press on a line does not end as a click on the line of a newer list" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.view = .Code
+        app.wins[0].model.win_w = 1200.0
+        app.wins[0].model.win_h = 700.0
+        app.wins[0].model.code = cdt_model().code.clone()
+        for newer in [false, true] {
+            aw_code_focus(mut app.wins[0].model, .Project)
+            aw_code_type(mut app.wins[0].model, "run")
+            aw_search_take(mut app.wins[0].model, cst_found("/work/shop", "run", CST_PRINTED))
+            let list = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").child("aw_code").child("ask").child("search").child("list")
+            let .Some(r) = awa_rect_of(app.wins[0].model, list.child("${app.wins[0].model.code.finder.gen}").index(1u64)) else { assert false; return }
+            let _ = bt_win_step_host(mut app.wins[0])
+            let (x, y): (i32, i32) = (((r.x + r.w * 0.5) * 16.0).to_i32(), ((r.y + r.h * 0.5) * 16.0).to_i32())
+            let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_DOWN, 0u32, x, y), "", mux, 12u64)
+            if newer { aw_search_take(mut app.wins[0].model, cst_found("/work/shop", "run", "A.md\u{0}1\u{0}run\n${CST_PRINTED}")) }
+            let _ = bt_win_step_host(mut app.wins[0])
+            let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_UP, 0u32, x, y), "", mux, 13u64)
+            bt_drain_win_msgs(mut app, 1u64, mux, 13u64)
+            assert aw_searching(app.wins[0].model) == newer
+        }
+    }
+}
+
+test "search: its shortcut on both platforms, and a request of its own" {
+    let m = cdt_model()
+    let mods: vt.KeyMods = vt.KeyMods { super_key: true, shift: true }
+    m.platform = .MacOs
+    assert aw_code_chord(m, AW_KEY_F, mods) is .Some(.Msg(.CodeFind(.Project)))
+    let read: AwCodeReq = AwCodeReq { win_id: 1u64, root: "/r", path: "a.php", executable: "", known: 7u64, links: true, books: [], hosts: [] }
+    let one: AwCodeReq = read.clone()
+    one.find = "ab"
+    let two: AwCodeReq = read.clone()
+    two.find = "abc"
+    let waiting = aw_code_join(aw_code_join(aw_code_join([], read), one), two)
+    // Before the read, which can take long, and only the newest.
+    assert waiting.len() == 2u64 && waiting[0].find == "abc" && waiting[1].find.is_empty() && waiting[1].links
+    // A file that was just chosen comes first: nothing of it is on screen yet.
+    let chosen: AwCodeReq = read.clone()
+    chosen.path = "b.php"
+    chosen.known = 0u64
+    let then = aw_code_join(waiting, chosen)
+    assert then.len() == 2u64 && then[0].path == "b.php" && then[0].links && then[1].find == "abc"
+}

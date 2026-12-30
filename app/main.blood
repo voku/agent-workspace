@@ -4879,7 +4879,7 @@ priv fn bt_handle_msg(
         .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgEdge(_) | .ChgOpen(_) | .ChgEdit | .ChgTask(_) => {
             aw_handle_changes_msg(mut app, win_id, msg, mux, now_ns)
         }
-        .CodeOpen(_) | .CodePick(_) | .CodeLink(_) | .CodeUses(_) | .CodeTo(_) | .CodeGo(_) | .CodeLine(_) | .CodeTurn(_) | .CodeScroll(_, _) | .CodeFind(_) | .CodeStep(_)
+        .CodeOpen(_) | .CodePick(_) | .CodeLink(_) | .CodeUses(_) | .CodeTo(_) | .CodeGo(_) | .CodeLine(_) | .CodeTurn(_) | .CodeScroll(_, _) | .CodeFind(_) | .CodeHit(_) | .CodeSeek(_) | .CodeStep(_)
         | .CodeClose | .CodeTree(_) | .CodeRail(_, _) | .CodePane(_) | .CodeKeys | .CodeCopy | .CodeEdit => {
             aw_handle_code_msg(mut app, win_id, msg, mux, now_ns)
         }
@@ -6603,6 +6603,7 @@ priv fn bt_run_headless_demo(
         .Evidence => aw_headless_show(mut app, win_id, AwView.Evidence, parsed.task, now0),
         .Learning => aw_headless_learning(mut app, win_id, parsed.task, now0),
         .Code => aw_headless_code(mut app, win_id, parsed.task, now0),
+        .Search => aw_headless_search(mut app, win_id, parsed.task ?? "", now0),
         .Overview => aw_headless_overview(mut app, win_id, now0),
         .Changes => aw_headless_changes(mut app, win_id, parsed.cwd ?? "", now0),
         .Splits => {

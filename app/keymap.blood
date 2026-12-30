@@ -53,6 +53,9 @@ priv enum BtAction {
     RefreshLoopData,
     ToggleOverview,
     ToggleChanges,
+    /// Open the sheet that commits the chosen files, or the one that pushes.
+    Commit,
+    Push,
     NextChange,
     PrevChange,
     /// A place or list of the Code view, see `key_presets.blood`.
@@ -124,7 +127,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 76] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 78] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.CloseTab, "close_tab"),
@@ -180,6 +183,8 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 76] = [
     (BtAction.RefreshLoopData, "refresh_agent_loop"),
     (BtAction.ToggleOverview, "toggle_overview"),
     (BtAction.ToggleChanges, "toggle_changes"),
+    (BtAction.Commit, "commit"),
+    (BtAction.Push, "push"),
     (BtAction.NextChange, "next_change"),
     (BtAction.PrevChange, "previous_change"),
     (BtAction.Go(.File), "go_to_file"),
@@ -700,6 +705,8 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .RefreshLoopData
         | .ToggleOverview
         | .ToggleChanges
+        | .Commit
+        | .Push
         | .Go(_)
         | .SendText(_) => false,
     }
@@ -1062,7 +1069,9 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, bindings, platform, "Refresh Agent Loop Data", "View", .RefreshLoopData)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Overview", "View", .ToggleOverview)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Changes", "View", .ToggleChanges)
+    km_push_palette_cmd(mut out, bindings, platform, "Push", "Git", .Push)
     let views = km.views.view_of()
+    km_push_palette_cmd(mut out, views, platform, "Commit", "Git", .Commit)
     km_push_palette_cmd(mut out, views, platform, "Go to File", "Code", .Go(.File))
     km_push_palette_cmd(mut out, views, platform, "Recent Files", "Code", .Go(.Recent))
     km_push_palette_cmd(mut out, views, platform, "Search All Files", "Code", .Go(.AllFiles))

@@ -79,8 +79,8 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
   where the branch left `main` or `master` (the default branch of `origin` when it is known). Code has syntax
   colours, and the words that differ in a changed line are marked. The arrows go to the previous and next
   change, also across files. A click on a line shows the file there in the Code view, **Open** opens it in your editor. Agent Loop's own records
-  are listed after the code. The panel is read again while it is open, and it writes nothing: no staging, no
-  revert, not even Git's index.
+  are listed after the code. The panel is read again while it is open, and reading writes nothing, not even Git's
+  index. **Commit…** and **Push…** are for a person (below).
 
 ### Searching and filtering
 
@@ -177,6 +177,7 @@ configuration, PhpStorm unless you choose).
 | Search all files, first for the chosen name | `Ctrl+Shift+F` | `Ctrl+Shift+F` | `Ctrl+H` | `Ctrl+Shift+F` | `Ctrl+Shift+F` | `search_all_files` |
 | Every action by its name | `Ctrl+Shift+A` | `Ctrl+Shift+P`, `F1` | `Ctrl+3` | `Ctrl+I` | `Ctrl+Shift+P` | `toggle_command_palette` |
 | Read the data of Agent Loop again | `Ctrl+Shift+R` | `Ctrl+Shift+R` | `F5` | `Ctrl+Shift+R` | `F5` | `refresh_agent_loop` |
+| Commit the files chosen in the Changes panel | `Ctrl+K` | `Ctrl+K` | `Ctrl+Alt+K` | `Ctrl+K` | `Ctrl+K` | `commit` |
 | Files: go to the tree, again to hide it | `Alt+1` | `Ctrl+Shift+E` | `Alt+1` | `Ctrl+1` | `Alt+1` | `show_file_tree` |
 | Structure: the declarations of this file | `Alt+7`, `Ctrl+F12` | `Ctrl+Shift+O` | `Ctrl+O` | `Ctrl+7` | `Ctrl+R` | `show_structure` |
 | Go to line | `Ctrl+G` | `Ctrl+G` | `Ctrl+L` | `Ctrl+G` | `Ctrl+G` | `go_to_line` |
@@ -207,7 +208,7 @@ These are the same in every preset:
 
 The keys of a preset count in the views and come before those of the table in [Keys](#keys): with Eclipse, `Ctrl+Shift+T` is
 "open type" there and still a new tab in the terminal. The terminal itself keeps every key for the program that runs in it.
-Go to file, the files opened before, search everywhere, the palette and refresh work from every view, the others only in the
+Go to file, the files opened before, search everywhere, the palette, refresh and commit work from every view, the others only in the
 Code view; there, `Alt+1` is the tree, and in every other view it is the first tab. On macOS it is `Cmd` in place of `Ctrl`,
 except: PhpStorm has `Cmd+O` and `Cmd+Shift+O` for files, `Cmd+Alt+O` for search everywhere and `Cmd+L` for the line; the tree is
 `Cmd+1` instead of `Alt+1`, and PhpStorm's structure `Cmd+7`; and VS Code's `Ctrl+Alt+-` and `Ctrl+Shift+-`, and `Ctrl+G` of VS Code,
@@ -259,6 +260,10 @@ The Learning view adds:
 
 They need agent-learning 0.28.1 or newer; with an older one the view says so.
 
+While a Changes panel is open, this is read with the board:
+
+    agent-loop pipeline status --all --format=json
+
 The Code view reads the file itself, and adds:
 
     git ls-files -z --cached --others --exclude-standard
@@ -268,11 +273,15 @@ The Code view reads the file itself, and adds:
 
 The links need agent-map 0.26.26 or newer; with an older one the view says so and shows the file without them.
 
-The Changes panel needs no project. It runs `git rev-parse`, `symbolic-ref`, `merge-base`, `config`, `diff`,
-`ls-files` and `check-attr` in the checkout. External diff programs, text conversion, filters, hooks, the file
+The Changes panel needs no project. To read, it runs `git rev-parse`, `symbolic-ref`, `merge-base`, `config`, `diff`,
+`ls-files`, `check-attr`, `for-each-ref`, `remote` and `rev-list` in the checkout. External diff programs, text conversion, filters, hooks, the file
 system monitor and fetching are off, so a repository's own configuration starts nothing. For that reason a file
 with a filter, such as one in Git LFS, is named without its lines, and a submodule is listed only when its commit
-changed.
+changed. A confirmed sheet runs these, and they do start the programs of the repository:
+
+    git --literal-pathspecs add --intent-to-add -- <new files>    # taken back when the commit is refused
+    git --literal-pathspecs commit --only --message=<message> -- <files>
+    git push --no-follow-tags [--set-upstream] -- <remote> <branch>:<branch there>
 
 ### Creating, editing and moving a card
 
@@ -330,6 +339,27 @@ that can notice a change inside it, as far as the project map covers them. **Why
 and earlier cases Recall took or left out, with its reason, and says when it was compiled for an earlier revision. Except
 for the changes, this needs agent-loop 0.26.2 or newer. With an older one the Contract says so in place of the button,
 and the two parts are left out.
+
+### Committing and pushing
+
+An agent need not commit: whether it may is a setting of Agent Loop (`git_actions`), and while a task's pipeline runs,
+agent-loop forbids it. In the Changes panel you do it yourself, after you saw what is in it.
+
+*Uncommitted* has a box for each file. Changed files are chosen, files Git does not know yet are not, and the box below the
+list chooses all. **Commit…** (`Ctrl+K` in a view, `Ctrl+Alt+K` with Eclipse's keys) opens a sheet with the files, the branch, the new files that are left out
+and a field for the message. Enter starts a new line in it; **Commit** or `Ctrl+Enter` commits, **Commit and push** or
+`Ctrl+Shift+Enter` also pushes. **Push…** shows the commits the remote does not have and the branch they go to.
+
+- What you saw is what is committed. The app reads the checkout once more; when a chosen file, the commit or the branch is
+  another one by then, it commits nothing and says so. Something else you staged stays staged and is not part of it.
+- Git runs as in a terminal: under the name it is configured with, with the hooks, filters and signing of the repository. When a hook
+  refuses, the sheet shows what it said and keeps your message, also after you closed it. The app waits up to five minutes.
+- When agent-loop says that a task forbids a commit, the sheet says so with its reason. It does not know which checkout a task
+  works in, so the decision is yours.
+- A push goes to the branch Git is configured to push to, else to the same name on `origin` or the only remote. It never
+  overwrites commits and sends no tags. When only the push fails, the commit stays and the sheet offers the push again.
+- Git cannot ask you anything here. Settle a password, a passphrase or a new host key in a terminal once. Merging, amending and
+  reverting are also done there.
 
 ### Starting a coding agent
 
@@ -429,6 +459,7 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+R` | Refresh Agent Loop Data | `refresh_agent_loop` |
 | `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
+| no key by default | Commit, Push | `commit`, `push` |
 | `Shift`, `Shift` | Search everywhere | `search_everywhere` |
 | `/`, `Ctrl+Shift+F` (in Board, Workflow, Learning or Code) | Search; in Code, `Enter` and `Shift+Enter` go to the next and previous match | `start_search` |
 | `Alt+Left`, `Alt+Right` (in Code) | Back and forward | |
@@ -593,6 +624,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `code_app.blood` | The view's reads in the background, going to a place, its keys |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
 | `changes_view.blood` | Drawing of the Changes panel |
+| `commit.blood` | Committing and pushing: what is chosen, the check against what was shown, the Git commands, their sheets |
 | `changes_app.blood` | The panel's reads in the background, its clicks and keys, opening the editor |
 | `persist.blood` | Persistent sessions: the state file format and its checks, the tmux command lines and calls |
 | `persist_app.blood` | Persistent sessions in the app: what closing does, saving the layout, restoring it |
@@ -602,7 +634,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 
 - Only the cards of the shown board are read. `workflow status` covers every configured board, so in the Workflow a task
   whose card is on another board has its id instead of a title. The app does not read `kanban.config.json`.
-- There is no way to record a learning decision or run a next action from the app; use the terminal for that.
+- There is no way to run a next action from the app; use the terminal for that.
 - The accepted change is shown only when the Git repository here still has the accepted state.
 - One project per app run, chosen at start. It does not follow the shell's working directory.
 - Tested on Linux x86_64 only. The macOS and Windows code paths of bterm are still there but are not built
@@ -615,7 +647,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
   answer that is being recorded is not interrupted: the app waits for it.
 - `--ws` sessions and `--cmd` with `--screenshot` use bterm's single-pane runner and have no views.
 - Supported owner output: board summary and card list with `schemaVersion` 1, workflow status and
-  workflow history with `schema_version` "1.0" and workflow report with `schema_version` "2.0", and file links with `schema_version` "1.0". Anything else is shown as an unsupported-schema error.
+  workflow history and pipeline status with `schema_version` "1.0" and workflow report with `schema_version` "2.0", and file links with `schema_version` "1.0". Anything else is shown as an unsupported-schema error.
 
 ## The bundle (Linux x86_64)
 

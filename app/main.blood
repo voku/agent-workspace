@@ -4644,6 +4644,8 @@ priv fn bt_exec_action(
         .Go(go) => aw_go(mut app, win_id, go, mux, now_ns),
         .ToggleOverview => aw_toggle_overview(mut app, win_id, mux, now_ns),
         .ToggleChanges => aw_toggle_changes(mut app, win_id, mux, now_ns),
+        .Commit => aw_start_commit(mut app, win_id, false, mux, now_ns),
+        .Push => aw_start_commit(mut app, win_id, true, mux, now_ns),
         .NextChange => aw_step_change(mut app, win_id, true),
         .PrevChange => aw_step_change(mut app, win_id, false),
         .NewTab => bt_exec_new_tab(mut app, win_id, mux, now_ns),
@@ -4879,11 +4881,11 @@ priv fn bt_handle_msg(
     match msg {
         .SetView(_) | .AwSelectCard(_) | .AwSelectTask(_) | .AwCloseDetail | .AwRefresh | .AwTrustVendored
         | .AwFilterFocus | .AwFilterShow(_) | .AwFilterClear | .AwShowBoard(_) | .AwShowDefaultBoard | .AwShowArchive(_) | .AwSelectArchived(_) | .AwCardArchive(_) | .AwCardRestore
-        | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerSend | .AwAnswerCancel | .AwCardMove(_) | .AwCardNew | .AwCardEdit | .AwStartAgent | .AwHistoryAll(_) | .AwReachAll(_) | .AwWhyAll(_)
+        | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerSend | .AwAnswerCancel | .AwCommitPush | .AwCardMove(_) | .AwCardNew | .AwCardEdit | .AwStartAgent | .AwHistoryAll(_) | .AwReachAll(_) | .AwWhyAll(_)
         | .AwContractWrite | .AwLearnPick(_) | .AwLearnOnly(_) | .AwLearnTask(_) | .AwLearnDecide(_) => {
             aw_handle_view_msg(mut app, win_id, msg, mux, now_ns)
         }
-        .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgEdge(_) | .ChgOpen(_) | .ChgEdit | .ChgTask(_) => {
+        .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgEdge(_) | .ChgOpen(_) | .ChgEdit | .ChgTask(_) | .ChgPick(_) | .ChgPickAll(_) | .ChgCommit | .ChgPush => {
             aw_handle_changes_msg(mut app, win_id, msg, mux, now_ns)
         }
         .CodeOpen(_) | .CodePick(_) | .CodeLink(_) | .CodeUses(_) | .CodeTo(_) | .CodeGo(_) | .CodeLine(_) | .CodeTurn(_) | .CodeScroll(_, _) | .CodeFind(_) | .CodeHit(_) | .CodeSeek(_) | .CodeStep(_)

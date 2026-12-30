@@ -43,6 +43,14 @@ priv struct AwChgFile {
     rows: Vec<AwChgRow>,
     /// Cells of its longest line.
     wide: u64 = 0u64,
+    /// The path it had before, for a renamed file.
+    was: str = "",
+    /// Git does not know the file yet.
+    fresh: bool = false,
+    /// False for an entry that is no file of this checkout: a list that was cut, or another checkout inside this one.
+    can_commit: bool = true,
+    /// Changes with the content of the file, also where no line of it is shown.
+    digest: u64 = 0u64,
 }
 
 priv struct AwChanges {
@@ -56,6 +64,13 @@ priv struct AwChanges {
     error: str,
     /// Changes when anything shown does.
     digest: u64,
+    /// The commit that is checked out, and the full name of its branch. Empty in an empty repository and on no branch.
+    head: str = "",
+    ref: str = "",
+    /// Where a push goes. `.None` without a remote.
+    push: Option<AwPush> = .None,
+    /// The directory all checkouts of this repository share.
+    shared: str = "",
 }
 
 priv struct AwChgReq {
@@ -98,7 +113,7 @@ priv fn aw_git_args(rest: Vec<str>) -> Vec<str> {
 
 /// A submodule counts by its commit only: to look into it, git would run with that repository's own configuration.
 priv fn aw_patch_args(rest: Vec<str>) -> Vec<str> {
-    let out: Vec<str> = aw_git_args(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--ignore-submodules=dirty", "-M", "-U3", "--patch"])
+    let out: Vec<str> = aw_git_args(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "--ignore-submodules=dirty", "--full-index", "-M", "-U3", "--patch"])
     for i in 0..rest.len() { out.push(rest[i].clone()) }
     out
 }
@@ -205,6 +220,11 @@ priv fn aw_git_line(dir: str, args: Vec<str>, timeout_ms: u64) -> str needs { st
     }
 }
 
+/// The directory all checkouts of a repository share: two checkouts with the same one are of the same repository.
+priv fn aw_git_shared(dir: str, timeout_ms: u64) -> str needs { std.sys.Process } {
+    aw_git_line(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"], timeout_ms)
+}
+
 /// Names of the filters git is configured to run on files. A name git's `-c` cannot switch off is an error.
 priv fn aw_git_filters(root: str, timeout_ms: u64) -> Result<Vec<str>, str> needs { std.sys.Process } {
     let keys: Vec<str> = match aw_git(root, aw_git_args(["config", "-z", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process|required)$$"]), timeout_ms, true) {
@@ -284,7 +304,9 @@ priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std
     }
     if root.is_empty() { return aw_no_changes("", "", "", "This git repository has no working tree.") }
     let head: str = aw_git_line(root, ["rev-parse", "--verify", "-q", "HEAD"], timeout_ms)
-    let named: str = aw_git_line(root, ["symbolic-ref", "-q", "--short", "HEAD"], timeout_ms)
+    let ref: str = aw_git_line(root, ["symbolic-ref", "-q", "HEAD"], timeout_ms)
+    let shared: str = aw_git_shared(root, timeout_ms)
+    let named: str = aw_branch_name(ref)
     let branch: str = if !named.is_empty() { named } else if head.len() >= 8u64 { head[0u64..8u64].clone() } else { "" }
 
     let from: str = if head.is_empty() { AW_GIT_EMPTY_TREE.clone() } else { head.clone() }
@@ -333,19 +355,25 @@ priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std
         }
         if !why.is_empty() {
             if unread.len() < AW_CHG_MAX_FILES {
-                unread.push(AwChgFile { path: untracked[i].clone(), status: "A", added: 0u64, removed: 0u64, rows: [aw_note_row(why)] })
+                unread.push(AwChgFile {
+                    path: untracked[i].clone(), status: "A", added: 0u64, removed: 0u64, rows: [aw_note_row(why)], fresh: true,
+                    can_commit: !untracked[i].ends_with("/"), digest: aw_file_stamp(std.path.join(root, untracked[i])),
+                })
             } else { left_out += 1u64 }
         }
     }
     let notes: str = ""
-    for i in 0..unread.len() { notes.push(unread[i].rows[0].text) }
-    let digest: u64 = std.hash.fnv1a("${root}\n${branch}\n${base}\n${from}\n${std.text.join(filters, "\n")}\n${std.text.join(untracked, "\n")}\n${notes}\n${patch}${new_patches}") | 1u64
-    if digest == req.known { return AwChanges { root, branch, base, files: [], error: "", digest } }
+    for i in 0..unread.len() { notes.push("${unread[i].rows[0].text}${unread[i].digest}") }
+    let push: Option<AwPush> = aw_read_push(root, ref, head, timeout_ms)
+    if push is .Some(p) { notes.push("${p.remote}\n${p.branch}\n${p.known}${p.follows}${p.ahead}\n${std.text.join(p.commits, "\n")}") }
+    let digest: u64 = std.hash.fnv1a("${root}\n${branch}\n${base}\n${from}\n${head}\n${ref}\n${std.text.join(filters, "\n")}\n${std.text.join(untracked, "\n")}\n${notes}\n${patch}${new_patches}") | 1u64
+    if digest == req.known { return AwChanges { root, branch, base, files: [], error: "", digest, head, ref, push, shared } }
     let files: Vec<AwChgFile> = aw_patch_files(patch)
     let added: Vec<AwChgFile> = aw_patch_files(new_patches)
     for i in 0..added.len() {
         let f: AwChgFile = added[i].clone()
         if f.path.starts_with("./") { f.path = f.path[2u64..f.path.len()].clone() }
+        f.fresh = true
         files.push(move f)
     }
     if aw_hide_filtered(root, filters, mut files, timeout_ms) is .Err(why) { return aw_no_changes(root, branch, base, why) }
@@ -355,12 +383,12 @@ priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std
     for i in 0..files.len() { if !files[i].status.is_empty() && !files[i].path.starts_with(AW_RECORDS_DIR) { ordered.push(files[i].clone()) } }
     for i in 0..files.len() { if !files[i].status.is_empty() && files[i].path.starts_with(AW_RECORDS_DIR) { ordered.push(files[i].clone()) } }
     for i in 0..files.len() { if files[i].status.is_empty() { ordered.push(files[i].clone()) } }
-    AwChanges { root, branch, base, files: ordered, error: "", digest }
+    AwChanges { root, branch, base, files: ordered, error: "", digest, head, ref, push, shared }
 }
 
 /// Stands at the end of a list for the files that are not in it. It is the one entry without a status.
 priv fn aw_left_out(count: u64) -> AwChgFile {
-    AwChgFile { path: if count == 1u64 { "1 more file" } else { "${count} more files" }, status: "", added: 0u64, removed: 0u64, rows: [aw_note_row("Not shown: the list ends after ${AW_CHG_MAX_FILES} files. Use git diff in a terminal.")] }
+    AwChgFile { path: if count == 1u64 { "1 more file" } else { "${count} more files" }, status: "", can_commit: false, added: 0u64, removed: 0u64, rows: [aw_note_row("Not shown: the list ends after ${AW_CHG_MAX_FILES} files. Use git diff in a terminal.")] }
 }
 
 /// Agent Loop's own records are listed after the code, and are the first to be left unread.
@@ -382,6 +410,15 @@ priv fn aw_nul_list(text: str) -> Vec<str> {
     let parts = text.split("\0")
     for i in 0..parts.len() { if !parts[i].is_empty() { out.push(parts[i].clone()) } }
     out
+}
+
+/// Size and time of a file whose content is not read.
+priv fn aw_file_stamp(path: str) -> u64 needs { std.sys.Fs } {
+    let said: str = try {
+        let st = std.sys.Fs.lstat(path)?
+        "${st.len.to_i64()} ${st.modified.ns}"
+    } catch { _ => "" }
+    std.hash.fnv1a(said)
 }
 
 /// Why an untracked file is only named, or "" when it can be read.
@@ -567,7 +604,7 @@ priv fn aw_lex_row(mut lexer: syntax.Lexer, language: str, text: str) -> Vec<AwC
 priv fn aw_patch_files(patch: str) -> Vec<AwChgFile> {
     let out: Vec<AwChgFile> = []
     if patch.len() > AW_CHG_MAX_PATCH {
-        out.push(AwChgFile { path: "All files", status: "M", added: 0u64, removed: 0u64, rows: [aw_note_row("The change is too large to show here (${patch.len() / 1_000_000u64} MB). Use git diff in a terminal.")] })
+        out.push(AwChgFile { path: "All files", status: "M", can_commit: false, added: 0u64, removed: 0u64, rows: [aw_note_row("The change is too large to show here (${patch.len() / 1_000_000u64} MB). Use git diff in a terminal.")] })
         return out
     }
     let owned: Vec<u8> = std.bytes.of_str(patch)
@@ -600,7 +637,8 @@ priv fn aw_patch_files(patch: str) -> Vec<AwChgFile> {
                 if line.starts_with("new mode ") { f.rows.push(aw_note_row(line)) }
                 if line.starts_with("rename from ") {
                     f.status = "R"
-                    f.rows.push(aw_note_row("Renamed from ${aw_unquote(line[12u64..line.len()].clone())}"))
+                    f.was = aw_unquote(line[12u64..line.len()].clone())
+                    f.rows.push(aw_note_row("Renamed from ${f.was}"))
                 }
                 if line.starts_with("rename to ") { f.path = aw_unquote(line[10u64..line.len()].clone()) }
                 if line.starts_with("Binary files ") { f.rows.push(aw_note_row("A binary file. git shows no lines of it.")) }
@@ -666,6 +704,7 @@ priv fn aw_patch_files(patch: str) -> Vec<AwChgFile> {
     }
     if move file is .Some(f) { aw_finish_file(mut out, move f, dropped) }
     if count > out.len() { out.push(aw_left_out(count - out.len())) }
+    aw_put_digests(mut out, patch)
     out
 }
 

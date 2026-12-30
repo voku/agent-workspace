@@ -10,6 +10,7 @@ priv const AW_CHG_SHARE: f32 = 0.48
 priv const AW_CHG_EDGE_W: f32 = 6.0
 priv const AW_CHG_HEAD_H: f32 = 78.0
 priv const AW_CHG_BAR_H: f32 = 34.0
+priv const AW_CHG_ACT_H: f32 = 40.0
 priv const AW_CHG_FILE_H: f32 = 24.0
 priv const AW_CHG_ROW_H: f32 = 18.0
 priv const AW_CHG_FONT_PT: f32 = 11.5
@@ -34,6 +35,11 @@ priv struct AwChgView {
     priv top: f32 = 0.0,
     priv left: f32 = 0.0,
     priv files_top: f32 = 0.0,
+    /// What the person chose for the next commit, and the message of a sheet that was closed.
+    priv picks: Vec<AwPick> = [],
+    priv draft: str = "",
+    /// A sheet that was asked for before the checkout was read: a commit, or with true a push.
+    priv sheet: Option<bool> = .None,
 }
 
 // --- layout ------------------------------------------------------------------------------------------------------
@@ -88,7 +94,7 @@ priv fn aw_chg_files_h(m: BtWinModel) -> f32 {
 }
 
 priv fn aw_chg_body_h(m: BtWinModel) -> f32 {
-    std.f32.max(0.0, aw_chg_height(m) - AW_CHG_HEAD_H - aw_chg_files_h(m) - AW_CHG_BAR_H)
+    std.f32.max(0.0, aw_chg_height(m) - AW_CHG_HEAD_H - aw_chg_files_h(m) - AW_CHG_BAR_H - (if aw_chg_can_commit(m) { AW_CHG_ACT_H } else { 0.0 }))
 }
 
 /// Index of the selected file: the named one, or the first when it has gone.
@@ -206,6 +212,12 @@ priv fn aw_chg_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
             aw_chg_clamp(mut m)
         },
         .ChgStep(forward) => aw_chg_step(mut m, forward),
+        .ChgPick(i) => if m.chg.data is .Some(d) {
+            if i < d.files.len() { aw_set_pick(mut m.chg.picks, d.files[i].path, !aw_is_picked(m.chg.picks, d.files[i])) }
+        },
+        .ChgPickAll(on) => if m.chg.data is .Some(d) {
+            for i in 0..d.files.len() { aw_set_pick(mut m.chg.picks, d.files[i].path, on) }
+        },
         .ChgEdge(x) => {
             m.chg.width = std.f32.max(AW_CHG_MIN_W, m.win_w - x)
             aw_chg_clamp(mut m)
@@ -222,6 +234,7 @@ priv fn aw_chg_take(mut m: BtWinModel, move done: AwChgDone) {
     m.chg.loading = false
     if !done.now_in.is_empty() { m.chg.dir = done.now_in.clone() }
     if move done.changes is .Some(changes) {
+        if m.chg.data is .Some(before) { if before.root != changes.root { m.chg.picks = [] } }
         m.chg.data = .Some(move changes)
         aw_chg_clamp(mut m)
         m.dirty = true
@@ -321,6 +334,7 @@ priv fn aw_draw_changes(m: BtWinModel, pal: ChPalette, panel_w: f32, avail_h: f3
                         aw_draw_chg_empty(m, pal, d, mut v)
                     } else {
                         aw_draw_chg_files(m, pal, d, inner, mut v)
+                        if aw_chg_can_commit(m) { aw_draw_chg_commit(m, pal, d, mut v) }
                         let at: u64 = aw_chg_index(m)
                         aw_draw_chg_bar(m, pal, d.files[at], inner, mut v)
                         aw_draw_chg_rows(m, pal, d.files[at], inner, mut v)
@@ -396,6 +410,7 @@ priv fn aw_draw_chg_empty(m: BtWinModel, pal: ChPalette, d: AwChanges, mut v: ui
         v.text("t", aw_line(text), aw_para(mut v, if failed { ch_ink(pal) } else { ch_quiet(pal) }, 12.5, ui.FACE_REGULAR))
         if !failed && m.chg.scope is .Uncommitted {
             draw_small_button(mut v, pal, "Show the whole branch", "Compare with the default branch", .ChgScope(.Branch))
+            aw_draw_push(mut v, pal, d)
         }
     }
 }
@@ -406,6 +421,7 @@ priv fn aw_draw_chg_files(m: BtWinModel, pal: ChPalette, d: AwChanges, width: f3
     let fit: u64 = (h / AW_CHG_FILE_H).to_u64() + 1u64
     let end: u64 = if first + fit > d.files.len() { d.files.len() } else { first + fit }
     let at: u64 = aw_chg_index(m)
+    let choose: bool = aw_chg_can_commit(m)
     v.col("files", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         v.describe_label("Changed files")
         for i in first..end {
@@ -418,8 +434,9 @@ priv fn aw_draw_chg_files(m: BtWinModel, pal: ChPalette, d: AwChanges, width: f3
                 v.on_click(.ChgFile(i))
                 v.describe_label("${aw_chg_status_word(f.status)} ${aw_line(f.path)}, ${f.added} added, ${f.removed} removed")
                 v.describe(ch_selection(selected), "")
+                if choose { aw_draw_check(mut v, pal, "pick", aw_is_picked(m.chg.picks, f), f.can_commit, "${aw_line(f.path)} in the commit", .ChgPick(i)) }
                 v.text_box("s", f.status, .Fixed { pt: 12.0 }, .Hug, ch_text_style(mut v, aw_chg_status_ink(pal, f.status), 11.0, ui.FACE_MONO))
-                aw_draw_path(mut v, pal, f.path, width - 130.0, if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
+                aw_draw_path(mut v, pal, f.path, width - (if choose { 156.0 } else { 130.0 }), if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR })
                 aw_draw_counts(mut v, pal, f.added, f.removed)
             }
         }
@@ -429,6 +446,52 @@ priv fn aw_draw_chg_files(m: BtWinModel, pal: ChPalette, d: AwChanges, width: f3
         _ => ui.Reply.Pass,
     })
     ch_hairline_at(mut v, "files_line", pal)
+}
+
+/// Whether files can be chosen: only what differs from the last commit can be committed.
+priv fn aw_chg_can_commit(m: BtWinModel) -> bool {
+    if !(m.chg.scope is .Uncommitted) { return false }
+    match m.chg.data {
+        .Some(d) => d.error.is_empty() && !d.files.is_empty(),
+        .None => false,
+    }
+}
+
+/// A box with a tick. One that cannot be chosen keeps its room, so that the names stay in line.
+priv fn aw_draw_check(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, on: bool, can: bool, spoken: str, msg: BtMsg) {
+    let ground: ui.Color = ch_bg(pal, 1.0)
+    let border: Option<ui.Color> = if !can { .None } else if on { .Some(ch_accent(pal, 1.0)) } else { .Some(ch_muted(pal)) }
+    v.row(key, ui.Box {
+        w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, align: .Center, justify: .Center,
+        style: v.style(ui.Style { bg: if on && can { .Some(ch_accent(pal, 1.0)) } else { .None }, radius: 3.5, border, border_w: 1.2 }),
+    }) { mut v =>
+        if can {
+            v.on_click(msg)
+            v.describe_label(spoken)
+            v.describe(ch_selection(on), "")
+        }
+        if on && can { ch_symbol(mut v, "checkmark", 11.0, 9.5, ground) }
+    }
+}
+
+priv fn aw_draw_push(mut v: ui.View<BtMsg>, pal: ChPalette, d: AwChanges) {
+    if d.push is .Some(p) {
+        if p.ahead > 0u64 { draw_small_button(mut v, pal, "Push ${aw_count_commits(p.ahead)}…", "Push ${aw_count_commits(p.ahead)} to ${aw_push_name(p)}", .ChgPush) }
+    }
+}
+
+/// How much is chosen, and the two sheets it leads to.
+priv fn aw_draw_chg_commit(m: BtWinModel, pal: ChPalette, d: AwChanges, mut v: ui.View<BtMsg>) {
+    let (on, all): (u64, u64) = aw_pick_counts(m.chg.picks, d.files)
+    v.row("commit", ui.Box {
+        w: .Fill, h: .Fixed { pt: AW_CHG_ACT_H - HAIRLINE_PT }, gap: 8.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 10.0, bottom: 0.0 },
+    }) { mut v =>
+        aw_draw_check(mut v, pal, "all", all > 0u64 && on == all, all > 0u64, "All files in the commit", .ChgPickAll(on < all))
+        v.text_box("count", if on == 0u64 { "No file chosen for a commit" } else { "${on} of ${aw_count_files(all)} for the commit" }, .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
+        aw_draw_push(mut v, pal, d)
+        if on > 0u64 { draw_small_button(mut v, pal, "Commit…", "Write the message and commit ${aw_count_files(on)}", .ChgCommit) }
+    }
+    ch_hairline_at(mut v, "commit_line", pal)
 }
 
 priv fn aw_draw_chg_bar(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32, mut v: ui.View<BtMsg>) {

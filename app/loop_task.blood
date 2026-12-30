@@ -100,7 +100,7 @@ priv struct AwTaskData {
 
 /// The answers this app can send. Everything else a decision offers stays in the terminal.
 @derive(Copy, Eq, Show)
-priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge, Pause, Continue, AbandonRun, AbandonContract, MoveCard, NewCard, EditCard, ArchiveCard, RestoreCard, WriteContract, PlanAgain, ApproveProposal, RejectProposal, CloseProposal, ChangeFinding }
+priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge, Pause, Continue, AbandonRun, AbandonContract, MoveCard, NewCard, EditCard, ArchiveCard, RestoreCard, WriteContract, PlanAgain, ApproveProposal, RejectProposal, CloseProposal, ChangeFinding, Commit, Push }
 
 /// One line of the sheet. The last field of a decision is the person's name.
 priv struct AwField {
@@ -140,6 +140,8 @@ priv struct AwAnswerForm {
     at: u64,
     sending: bool,
     error: str,
+    /// For a commit or a push: what git is to do.
+    git: Option<AwGitJob> = .None,
 }
 
 priv struct AwAnswerReq {
@@ -149,11 +151,14 @@ priv struct AwAnswerReq {
     executable: str,
     args: Vec<str>,
     hosts: Vec<u64>,
+    /// Git runs instead of agent-loop.
+    git: Option<AwGitJob> = .None,
 }
 
 /// How the owner command ended, in its own words. `accepted` is only its exit code, and `finish` also ends with
 /// another one when it recorded the answer and the next step is open: the task is read again.
-priv struct AwAnswerDone { win_id: u64, task_id: str, accepted: bool, message: str }
+/// `left` is the push that failed after its commit was made.
+priv struct AwAnswerDone { win_id: u64, task_id: str, accepted: bool, message: str, left: Option<AwGitJob> = .None }
 
 // --- answers -----------------------------------------------------------------------------------------------------
 
@@ -285,7 +290,7 @@ priv fn aw_answer_args(task_id: str, bound: AwTaskStatus, answer: AwAnswer, acto
             if answer == .Repair { out.push("--repair") }
         },
         .Acknowledge | .Pause | .Continue | .MoveCard | .NewCard | .EditCard | .ArchiveCard | .RestoreCard | .WriteContract | .PlanAgain
-        | .ApproveProposal | .RejectProposal | .CloseProposal | .ChangeFinding => return .None,
+        | .ApproveProposal | .RejectProposal | .CloseProposal | .ChangeFinding | .Commit | .Push => return .None,
     }
     .Some(out)
 }
@@ -565,7 +570,7 @@ priv fn aw_field_type(mut field: AwField, extra: str) -> bool {
 }
 
 priv fn aw_answer_type(mut form: AwAnswerForm, extra: str) {
-    if form.sending { return }
+    if form.sending || form.fields.is_empty() { return }
     let fits: bool = aw_field_type(mut form.fields[form.at], extra)
     form.error = if fits { "" } else { "The text is too long; the rest was left out." }
 }
@@ -1034,27 +1039,38 @@ priv fn aw_first_line(text: str) -> str {
     ""
 }
 
-/// Runs the owner command of an answer to its end, also while the app is closing: a write must not be cut off.
-priv fn aw_run_answer(req: AwAnswerReq, timeout_ms: u64) -> AwAnswerDone needs { std.sys.Process } {
-    let cmd: std.sys.Command = std.sys.command(req.executable)
-    for i in 0..req.args.len() { std.sys.arg(mut cmd, req.args[i]) }
-    std.sys.in_dir(mut cmd, req.project_root)
+/// How a program ended that was given its time. `text` says it in words.
+priv struct AwEnded { ok: bool, text: str, stdout: str, stderr: str }
+
+/// Runs a program to its end, also while the app is closing: a write must not be cut off. `Err` holds why there is no
+/// end; it is empty when the time was up.
+priv fn aw_run_to_end(program: str, dir: str, args: Vec<str>, timeout_ms: u64) -> Result<AwEnded, str> needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command(program)
+    for i in 0..args.len() { std.sys.arg(mut cmd, args[i]) }
+    std.sys.in_dir(mut cmd, dir)
     std.sys.timeout(mut cmd, timeout_ms * 1_000_000u64)
-    let late: str = "agent-loop did not finish in time. Look at the task before you answer again."
-    let (accepted, message): (bool, str) = match (try std.sys.Process.run_status(cmd)) {
+    match (try std.sys.Process.run_status(cmd)) {
         .Ok(o) => {
-            if o.timed_out {
-                (false, late)
-            } else {
-                let ok: bool = match o.status {
-                    .Code(code) => code == 0u8,
-                    _ => false,
-                }
-                let said: str = aw_first_line(if ok { o.stdout } else { std.text.concat(o.stderr, o.stdout) })
-                (ok, if said.is_empty() { "agent-loop ended with ${aw_exit_text(aw_exit_of(o.status))} and said nothing." } else { said })
+            if o.timed_out { return .Err("") }
+            let ok: bool = match o.status {
+                .Code(code) => code == 0u8,
+                _ => false,
             }
+            .Ok(AwEnded { ok, text: aw_exit_text(aw_exit_of(o.status)), stdout: o.stdout.clone(), stderr: o.stderr.clone() })
         },
-        .Err(e) => (false, if e.kind is .TimedOut { late } else { "Could not run ${req.executable}: ${std.sys.IoKind.message(e.kind)}." }),
+        .Err(e) => .Err(if e.kind is .TimedOut { "" } else { "Could not run ${program}: ${std.sys.IoKind.message(e.kind)}." }),
+    }
+}
+
+/// Runs the owner command of an answer.
+priv fn aw_run_answer(req: AwAnswerReq, timeout_ms: u64) -> AwAnswerDone needs { std.sys.Process, std.sys.Fs } {
+    if req.git is .Some(job) { return aw_run_git(req, job.clone(), timeout_ms) }
+    let (accepted, message): (bool, str) = match aw_run_to_end(req.executable, req.project_root, req.args, timeout_ms) {
+        .Ok(end) => {
+            let said: str = aw_first_line(if end.ok { end.stdout } else { std.text.concat(end.stderr, end.stdout) })
+            (end.ok, if said.is_empty() { "agent-loop ended with ${end.text} and said nothing." } else { said })
+        },
+        .Err(why) => (false, if why.is_empty() { "agent-loop did not finish in time. Look at the task before you answer again." } else { why }),
     }
     AwAnswerDone { win_id: req.win_id, task_id: req.task_id.clone(), accepted, message }
 }

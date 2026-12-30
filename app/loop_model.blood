@@ -171,6 +171,10 @@ priv struct AwSnapshot {
     board: str = "",
     /// The archive of that board. `.None` when nobody had it open, so it was not read.
     archive: Option<AwSource<AwArchive>> = .None,
+    /// What agent-loop says about commits, and the repository it says it for. `.None` when no Changes panel was open, so
+    /// it was not read.
+    authority: Option<AwSource<Vec<AwCommitWord>>> = .None,
+    shared: str = "",
 }
 
 /// A board column. `cards` are indexes into the card list. `in_summary` is false for a lane the summary did

@@ -507,6 +507,10 @@ priv fn aw_answer_binding(form: AwAnswerForm) -> str {
             .None => "",
         },
         .NewCard | .EditCard => "",
+        .Commit | .Push => match form.git {
+            .Some(job) => if job.head.is_empty() { "" } else { "HEAD ${aw_line(job.head)}" },
+            .None => "",
+        },
         .WriteContract | .PlanAgain => match form.bound.revision {
             .Some(rev) => "Contract revision ${rev}",
             .None => "",
@@ -578,7 +582,8 @@ priv fn aw_answer_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, field: 
 priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let .Some(form) = m.loop_answer else { return }
     let writing: bool = form.answer == .WriteContract || form.answer == .PlanAgain
-    let editing: bool = form.answer == .EditCard || writing
+    let git: bool = form.git is .Some(_)
+    let editing: bool = form.answer == .EditCard || writing || git
     let card_w: f32 = ch_clamp_dim(m.win_w, if editing { 640.0 } else { 480.0 })
     let top_pad: f32 = ch_overlay_top_pad(m)
     let body_h: f32 = std.f32.max(54.0, ch_clamp_dim(m.win_h - top_pad, if editing { 800.0 } else { 560.0 }) - 64.0 - 2.0 * SHEET_CONTOUR_PT)
@@ -605,18 +610,31 @@ priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                         for i in 0..form.fields.len() {
                             aw_answer_field(mut v, pal, "field${i}", form.fields[i], form.at == i, text_lines, .AwAnswerField(i))
                         }
+                        // Read while the sheet is open, because git answers before agent-loop does.
+                        let warning: str = if form.answer != .Commit { "" } else {
+                            match m.chg.data {
+                                .Some(d) => aw_commit_warnings(m.loop_snap, d.shared),
+                                .None => "",
+                            }
+                        }
+                        if !warning.is_empty() {
+                            aw_lines(mut v, "warning", warning, aw_para(mut v, aw_tone_ink(pal, .Attention), 12.0, ui.FACE_MEDIUM))
+                        }
                         if form.sending {
-                            v.text("sending", "Waiting for agent-loop…", aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+                            v.text("sending", if git { "Git is at work, with the hooks of the repository…" } else { "Waiting for agent-loop…" }, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
                             v.describe_live_polite()
                         } else if !form.error.is_empty() {
                             aw_lines(mut v, "error", form.error, aw_para(mut v, aw_tone_ink(pal, .Blocked), 12.0, ui.FACE_MEDIUM))
                         } else {
-                            v.text("keys", if form.fields[form.at].many_lines { "Tab changes the field, Enter starts a new line. Send with the button or Ctrl+Enter." } else { "Tab changes the field. Enter alone sends nothing: use the button or Ctrl+Enter." }, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                            v.text("keys", if form.fields.is_empty() { "Enter alone sends nothing: use the button or Ctrl+Enter." } else if form.answer == .Commit { "Enter starts a new line. Commit with the button or Ctrl+Enter, with a push after it Ctrl+Shift+Enter." } else if form.fields[form.at].many_lines { "Tab changes the field, Enter starts a new line. Send with the button or Ctrl+Enter." } else { "Tab changes the field. Enter alone sends nothing: use the button or Ctrl+Enter." }, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
                         }
                     }
                     v.row("actions", ui.Box { h: .Fixed { pt: 64.0 }, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
                         v.button_box("cancel", "Cancel", .Fill, .Fill, ch_confirm_button(mut v, pal, .Cancel), .AwAnswerCancel)
                         let role: ConfirmRole = if form.answer == .Reject || form.answer == .RejectProposal || form.answer == .AbandonRun || form.answer == .AbandonContract { .Destroy } else { .Proceed }
+                        if form.answer == .Commit && aw_can_push(form) {
+                            v.button_box("push", "Commit and push", .Fill, .Fill, ch_confirm_button(mut v, pal, .Cancel), .AwCommitPush)
+                        }
                         v.button_box("accept", aw_line(form.label), .Fill, .Fill, ch_confirm_button(mut v, pal, role), .AwAnswerSend)
                     }
                 }

@@ -104,7 +104,12 @@ priv fn aw_pump_changes(mut app: BtApp, link: view AwLink, now_ns: u64) needs { 
         .None => [],
     }
     for i in 0..done.len() {
-        if bt_find_win_idx(app.wins.view_of(), done[i].win_id) is .Some(wi) { aw_chg_take(mut app.wins[wi].model, done[i].clone()) }
+        if bt_find_win_idx(app.wins.view_of(), done[i].win_id) is .Some(wi) {
+            aw_chg_take(mut app.wins[wi].model, done[i].clone())
+            if app.wins[wi].model.chg.sheet is .Some(push) {
+                if app.wins[wi].model.chg.data is .Some(_) { aw_open_git_sheet(mut app, wi, push, now_ns) }
+            }
+        }
     }
     for wi in 0..app.wins.len() {
         if !app.wins[wi].model.chg.open || (app.wins[wi].model.chg.scope is .Task) { continue }
@@ -165,6 +170,7 @@ priv fn aw_toggle_changes(
     if app.wins[wi].model.is_quick { return }
     bt_clear_win_pointer_state(mut app.wins[wi])
     app.wins[wi].model.chg.open = !app.wins[wi].model.chg.open
+    app.wins[wi].model.chg.sheet = .None
     app.wins[wi].model.dirty = true
     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
     awp_mark_dirty(mut app.aw.ps, now_ns)
@@ -172,6 +178,8 @@ priv fn aw_toggle_changes(
         app.wins[wi].model.chg.pane = aw_chg_active_pane(app.wins[wi].model)
         app.wins[wi].model.chg.dir = aw_chg_directory(app, win_id)
         aw_ask_changes(mut app, wi, false, now_ns)
+        // What agent-loop says about commits is read only while a panel is open.
+        let _ = aw_request_refresh(mut app)
     }
 }
 
@@ -228,6 +236,8 @@ priv fn aw_handle_changes_msg(
             app.wins[wi].model.dirty = true
             aw_ask_changes(mut app, wi, true, now_ns)
         },
+        .ChgCommit => aw_start_commit(mut app, win_id, false, mux, now_ns),
+        .ChgPush => aw_start_commit(mut app, win_id, true, mux, now_ns),
         .ChgTask(file) => aw_show_task_change(mut app, win_id, file, mux, now_ns),
         .ChgOpen(row) => if aw_chg_place(app.wins[wi].model, row) is .Some(to) { aw_open_place(mut app, win_id, to, mux, now_ns) },
         .ChgEdit => if aw_chg_place(app.wins[wi].model, std.u64.MAX) is .Some(to) { aw_edit_file(mut app, win_id, to.root, to.path, to.line, mux, now_ns) },

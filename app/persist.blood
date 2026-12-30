@@ -365,9 +365,28 @@ priv fn awp_tmux_word(word: str) -> str {
 }
 
 /// A directory as the argument of `new-session -c`. tmux expands that argument as a format, so `#(cmd)` in a
-/// directory name would run `cmd`: `##` is a plain `#`.
+/// directory name would run `cmd`: `##` is a plain `#`. Only a run of `#` before `[` is taken as it is, because
+/// there it could start a style.
 priv fn awp_tmux_dir(cwd: str) -> str {
-    awp_tmux_word(cwd.replace("#", "##"))
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < cwd.len() {
+        let start: u64 = i
+        while i < cwd.len() && cwd.byte(i) == '#' { i += 1u64 }
+        let run: str = cwd[start..i].clone()
+        out.push(run)
+        if i < cwd.len() && cwd.byte(i) == '[' { out.push("[") } else {
+            out.push(run)
+            if i < cwd.len() {
+                let from: u64 = i
+                while i < cwd.len() && cwd.byte(i) != '#' { i += 1u64 }
+                out.push(cwd[from..i])
+                continue
+            }
+        }
+        i += 1u64
+    }
+    awp_tmux_word(out)
 }
 
 /// The title a pane reports to the app: what the program set, or the program's name while the title is still

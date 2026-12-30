@@ -170,7 +170,14 @@ if (!is_array($workflow)) {
             $same("group {$group['key']} label", $labels[$group['key']], $group['label']);
         }
     }
-    $same('unreadable sources', $status['unreadable_sources'] ?? [], $workflow['unreadable_sources'] ?? []);
+    // Two objects with the same members are the same source, whatever order the members were written in.
+    $sorted = static fn (array $sources): array => array_map(static function (mixed $source): mixed {
+        if (is_array($source)) {
+            ksort($source);
+        }
+        return $source;
+    }, $sources);
+    $same('unreadable sources', $sorted($status['unreadable_sources'] ?? []), $sorted($workflow['unreadable_sources'] ?? []));
 }
 
 // The snapshot must not carry the commands of the decision choices: they are never shown or run.

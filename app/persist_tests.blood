@@ -282,6 +282,8 @@ test "persist: the pane command attaches to its own session on the private serve
 test "persist: a directory name is not a tmux format and does not end the tmux command" {
     assert awp_tmux_dir("/home/dev/shop") == "/home/dev/shop"
     assert awp_tmux_dir("/w/#(touch x) ##b #{y}") == "/w/##(touch x) ####b ##{y}"
+    assert awp_tmux_dir("/w/a#[b]") == "/w/a#[b]"
+    assert awp_tmux_dir("/w/#a##[b]#") == "/w/##a##[b]##"
     assert awp_tmux_dir("/w/semi;") == "/w/semi\\;"
     assert awp_tmux_dir("/w/a;b") == "/w/a;b"
     assert awp_tmux_word("make; make test;") == "make; make test\\;"

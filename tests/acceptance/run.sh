@@ -162,13 +162,17 @@ check AC-02 "split panes render (screenshots/ac02-splits.png)" ac02
 check AC-07 "lanes, lane order, cards per lane and workflow groups equal the owner's JSON" compare_with_owner ac07 "$P"
 # The comparison itself: one wrong value in the snapshot has to be reported, or a PASS above would mean little.
 ac07_comparison_notices() {
-  local edit missed=0
+  local edit status missed=0
   while IFS= read -r edit; do
     jq "$edit" "$OUT/json/ac07-snapshot.json" > "$WORK/mutated.json" || return 1
     ! cmp -s <(jq -S . "$OUT/json/ac07-snapshot.json") <(jq -S . "$WORK/mutated.json") || { echo "changes nothing: $edit"; missed=1; continue; }
-    if php "$HERE/compare.php" "$WORK/mutated.json" "$OUT/json/ac07-owner-board-summary.json" \
-      "$OUT/json/ac07-owner-board-render.json" "$OUT/json/ac07-owner-workflow-status.json"; then
-      echo "not noticed: $edit"; missed=1
+    # A comparison that breaks has noticed nothing: it has to end with 1 and name the difference.
+    status=0
+    php "$HERE/compare.php" "$WORK/mutated.json" "$OUT/json/ac07-owner-board-summary.json" \
+      "$OUT/json/ac07-owner-board-render.json" "$OUT/json/ac07-owner-workflow-status.json" > "$WORK/mutated.txt" 2>&1 || status=$?
+    cat "$WORK/mutated.txt"
+    if [ "$status" -ne 1 ] || ! grep -q '^DIFF' "$WORK/mutated.txt"; then
+      echo "not noticed (exit $status): $edit"; missed=1
     fi
   done <<'EDITS'
 .board.lanes |= reverse
@@ -489,6 +493,10 @@ ac01_pins() {
   . "$ROOT/blood-pins.env"
   [ "$(cat "$HOME/.blood/toolchains/v$BLOOD_VERSION/.archive-sha256")" = "$BLOOD_TARBALL_SHA256" ] || { echo "the compiler is not the pinned one"; return 1; }
   [ "$(cat "$ROOT/pkg/.blood-commit")" = "$BLOOD_COMMIT" ] || { echo "pkg/ is not the pinned commit"; return 1; }
+  # The toolchain directory can be right while another `blood` comes first on PATH.
+  local found
+  found="$(cd "$ROOT" && blood --version)" || return 1
+  echo "$found" | grep -Eq "(^|[^0-9.])${BLOOD_VERSION//./\\.}([^0-9.]|$)" || { echo "blood on PATH is not $BLOOD_VERSION: $found"; return 1; }
   "$AW" --version
 }
 if command -v blood > /dev/null && [ -f "$ROOT/pkg/.blood-commit" ]; then

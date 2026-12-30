@@ -558,6 +558,8 @@ test "aw owner work: a card is edited, and a task is paused, continued and aband
         std.test.assert_msg(awtt_send_card(root, exe, less)?.accepted, "the priority could not be emptied")
         assert awtt_card(root, exe, "In verification, still")?.priority is .None
 
+        let offered = awtt_some(aw_answer_open(aw_fetch_task(root, exe, "DEMO-3", 60_000u64), .Pause, ""), "a pause offered")?
+        std.test.assert_msg(aw_form_name(offered) == "Demo Dev", "git's name is not offered: ${aw_form_name(offered)}")
         let paused = awtt_do(root, exe, .Pause, "")?
         assert (paused.pause is .None) && (paused.resume is .Some(_)) && (paused.run_id is .Some(_))
         assert aw_answer_choice(paused, "DEMO-3", .Continue) is .Some(_)

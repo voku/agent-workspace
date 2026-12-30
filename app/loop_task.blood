@@ -956,7 +956,8 @@ priv fn aw_fetch_task(project_root: str, executable: str, task_id: str, timeout_
         .Err(f) => aw_failed_source<AwTaskReport>(f),
     }
     let asks: bool = match status.result {
-        .Ok(s) => s.decision is .Some(_),
+        // A pause or a give-up records a name too, and both need an open Run.
+        .Ok(s) => (s.decision is .Some(_)) || (s.run_id is .Some(_)),
         .Err(_) => false,
     }
     let git_user: str = if asks { aw_git_user(project_root, timeout_ms) } else { "" }

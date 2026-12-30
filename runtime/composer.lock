@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "2899804d5d404c32c74fd972e10a21e0",
+    "content-hash": "b412d1e0582a5b5753acb54503497f85",
     "packages": [
         {
             "name": "doctrine/deprecations",
@@ -1197,16 +1197,16 @@
         },
         {
             "name": "voku/agent-loop",
-            "version": "0.26.0",
+            "version": "0.26.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/voku/agent-loop.git",
-                "reference": "81fb0916d2ac85ff1689e54b731c8fd898643fae"
+                "reference": "0c56cc893561f814c522370562f22d61b3abc348"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/voku/agent-loop/zipball/81fb0916d2ac85ff1689e54b731c8fd898643fae",
-                "reference": "81fb0916d2ac85ff1689e54b731c8fd898643fae",
+                "url": "https://api.github.com/repos/voku/agent-loop/zipball/0c56cc893561f814c522370562f22d61b3abc348",
+                "reference": "0c56cc893561f814c522370562f22d61b3abc348",
                 "shasum": ""
             },
             "require": {
@@ -1284,7 +1284,7 @@
                     "type": "github"
                 }
             ],
-            "time": "2026-12-30T11:43:22+00:00"
+            "time": "2026-12-30T14:10:08+00:00"
         },
         {
             "name": "voku/agent-map",

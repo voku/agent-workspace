@@ -31,8 +31,11 @@ test "aw boards: reads and card commands name the shown board" {
     assert aw_summary_args() == ["board", "summary", "--format=json"] && aw_cards_args() == ["board", "render", "--format=json"]
     assert aw_summary_args("ops") == ["board", "summary", "--format=json", "--board=ops"]
     assert aw_cards_args("ops") == ["board", "render", "--format=json", "--board=ops"]
-    // The default board is named too once there is another one: the default can change while a sheet is open.
+    // The default board is named too: the default can change while a sheet is open.
     assert aw_board_of(awbd_snapshot("shop", "")) == "shop" && aw_board_of(awbd_snapshot("ops", "ops")) == "ops"
+    // Also when it is the only one so far. It is no choice, but another one may be added.
+    let only = awt_snapshot(awfx_lanes_summary().replace("\"totalCards\": 5,", "\"boards\": [{\"id\": \"shop\", \"title\": null, \"projectPrefix\": \"DEMO\", \"default\": true, \"selected\": true}], \"totalCards\": 5,"), awfx_lanes_cards(), awfx_lanes_workflow())
+    assert aw_board_of(only) == "shop" && aw_board_choices(only).is_empty()
     let card = awtt_card_of("DEMO-2")?
     let edit = aw_edit_form(card, "ops")
     edit.fields[0].value = "New"

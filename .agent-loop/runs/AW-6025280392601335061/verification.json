@@ -1,0 +1,46 @@
+{
+    "contract_revision": 4,
+    "contract_sha256": "sha256:b2c1c4a2a45b6f9f11deb1415a16560b691db19d60cb27ab839c1c660eb3fe39",
+    "implementation_snapshot": "sha256:7466b4a3416a42693ab2cfd033ae865522412fdd989ba5f9c9e68ab4b07bd2b2",
+    "kind": "run_verification_receipt",
+    "obligations": [
+        {
+            "command": "blood check app",
+            "duration_ms": null,
+            "executed_at": "2026-12-29T12:02:29+00:00",
+            "exit_code": 0,
+            "recorded_by": "agent-loop.finish.reused",
+            "status": "passed"
+        },
+        {
+            "command": "blood test app",
+            "duration_ms": null,
+            "executed_at": "2026-12-29T12:02:29+00:00",
+            "exit_code": 0,
+            "recorded_by": "agent-loop.finish.reused",
+            "status": "passed"
+        },
+        {
+            "command": "blood build --dev agent_workspace.main -o build/agent-workspace",
+            "duration_ms": null,
+            "executed_at": "2026-12-29T12:02:29+00:00",
+            "exit_code": 0,
+            "recorded_by": "agent-loop.finish.reused",
+            "status": "passed"
+        },
+        {
+            "command": "bash tests/acceptance/run.sh",
+            "duration_ms": null,
+            "executed_at": "2026-12-29T12:02:29+00:00",
+            "exit_code": 0,
+            "recorded_by": "agent-loop.finish.reused",
+            "status": "passed"
+        }
+    ],
+    "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+    "schema_version": "1.1",
+    "source_session_id": "2026-12-29-aw-6025280392601335061-r4-4838fbf6",
+    "task_id": "AW-6025280392601335061",
+    "verdict": "satisfied",
+    "verified_at": "2026-12-29T12:02:51+00:00"
+}

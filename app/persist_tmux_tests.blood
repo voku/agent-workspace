@@ -141,6 +141,8 @@ priv fn awpx_first_run(dir: str, socket: str, mux: view BtMux) -> (str, str)
     assert awpx_option(app.aw.ps, "-g", "mouse") == "mouse on"
     assert awpx_option(app.aw.ps, "-g", "set-titles") == "set-titles on"
     assert awpx_option(app.aw.ps, "-s", "escape-time") == "escape-time 0"
+    // Two panes attached by now: the terminal entry is written once, not added by each of them.
+    assert awpx_option(app.aw.ps, "-s", "terminal-overrides").split("xterm-256color:Tc").len() == 2u64
     assert awp_tmux(app.aw.ps, ["display-message", "-p", "-t", "=${s_left}:", "#{history_limit}"]) is .Ok(limit) && limit.trim() == "50000"
 
     // tmux is where the directory of a pane comes from: both sessions started in the directory given, and a
@@ -352,6 +354,8 @@ priv fn awpx_case_rejected(dir: str, socket: str)
     defer bt_mux_release(move mux)
     let .Some(app) = awpx_empty_app(socket, dir, mux) else { assert false; return }
     defer bt_consume_app(move app)
+    // Stands in for a tmux without a server: it says no to everything.
+    app.aw.ps.tmux = "/bin/false"
     let path: str = app.aw.ps.state_path.clone()
     let aside: str = "${path}.rejected"
     let good: AwpState = awpt_state()
@@ -411,6 +415,90 @@ priv fn awpx_case_rejected(dir: str, socket: str)
     app.aw.ps.notice = ""
     assert awp_restore_at_start(mut app, mux, 0u64).len() == 0u64
     assert app.aw.ps.notice == "" && app.aw.ps.kill_queue.len() == 0u64 && app.aw.ps.parked.len() == 0u64
+}
+
+/// A tmux that hangs says nothing about the state file or the sessions.
+priv fn awpx_case_no_answer(dir: str)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    fails { std.sys.IoError, std.Malformed }
+{
+    let mux: BtMux = BtMux.None
+    defer bt_mux_release(move mux)
+    let .Some(app) = awpx_empty_app("awt-unused", dir, mux) else { assert false; return }
+    defer bt_consume_app(move app)
+    let hung: str = std.path.join(dir, "tmux")
+    std.sys.write_text(hung, "#!/bin/sh\nexec sleep 20\n")?
+    assert awt_ok(awt_run("chmod", ["+x", hung.clone()], dir)?)
+    app.aw.ps.tmux = hung
+    let good: AwpState = awpt_state()
+    good.root = dir.clone()
+    good.is_project = false
+    good.tmux_socket = "awt-unused"
+    let text: str = awp_encode(good)
+    std.sys.write_text(app.aw.ps.state_path, text)?
+    assert awp_restore_at_start(mut app, mux, 0u64).len() == 0u64
+    assert app.wins.len() == 0u64 && !app.aw.ps.enabled
+    assert app.aw.ps.notice.starts_with("Sessions are not persistent in this run, a saved layout is kept: ")
+    assert app.aw.ps.notice.contains("did not answer")
+    // Neither the restore nor the end of this run touches the layout.
+    awp_finish(mut app, 0u64)
+    assert std.sys.Fs.read_text(app.aw.ps.state_path)? == text
+    assert !aw_is_file("${app.aw.ps.state_path}.rejected")
+}
+
+@timeout(ms: 60000)
+test "persist: a tmux that does not answer at start leaves the saved layout alone" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { MultiPaneLayers } {
+        provide { PaLayers } {
+            std.test.with_temp_dir_in("/tmp", "awp-hung") { dir => awpx_case_no_answer(aw_absolute(dir))? }?
+        }
+    }
+}
+
+priv fn awpx_case_odd_dir(dir_in: str, socket: str)
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    fails { std.sys.IoError }
+{
+    let dir: str = aw_absolute(dir_in)
+    let mux: BtMux = BtMux.None
+    defer bt_mux_release(move mux)
+    let .Some(app) = pa_app() else { assert false; return }
+    defer bt_consume_app(move app)
+    app.aw.ps = awpx_runtime(socket, dir)
+    let ids: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[0])
+    let names: Vec<str> = ["a #(touch ran) ##b #{pane_id}", "q\\'(touch ran)\\'", "semi;"]
+    let i: u64 = 0u64
+    while i < names.len() {
+        let odd: str = std.path.join(dir, names[i])
+        std.sys.Fs.make_dir_all(odd)?
+        assert bt_spawn_pane(mut app, 1u64, ids[0], vt.GridSize.new(24u64, 80u64), odd, "", true, mux, std.sys.Clock.now()) is .Ok(_)
+        let session: str = "${awp_session_prefix(dir, false)}${i + 1u64}"
+        assert awpx_wait_session(app.aw.ps, session, true)
+        std.test.assert_msg(awp_session_cwd(app.aw.ps, session) == .Some(odd.clone()), names[i])
+        // tmux runs `#(...)` in the background, in the directory of the client or the server.
+        std.sys.Clock.sleep(std.time.millis(200i64))
+        assert !aw_is_file(std.path.join(odd, "ran")) && !aw_is_file("ran")
+        i += 1u64
+    }
+    bt_close_all(mut app, mux)
+}
+
+@timeout(ms: 60000)
+test "persist (tmux): a pane starts in a directory whose name looks like shell or tmux syntax, and runs none of it" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { MultiPaneLayers } {
+        provide { PaLayers } {
+            if !awpx_has_tmux() {
+                std.test.skip("tmux is not installed")
+                return ()
+            }
+            let socket: str = "awt-${std.sys.Process.pid()}-odd"
+            awpx_guard_server(socket)
+            defer awpx_kill_server(socket)
+            std.test.with_temp_dir_in("/tmp", "awp-odd") { dir => awpx_case_odd_dir(dir, socket)? }?
+        }
+    }
 }
 
 test "persist: a state file that cannot be used is set aside and named in a toast, and nothing is restored" {
@@ -694,6 +782,7 @@ priv fn awpx_view_action(view: AwView) -> BtAction {
     match view {
         .Board => BtAction.ShowBoard,
         .Workflow => BtAction.ShowWorkflow,
+        .Evidence => BtAction.ShowEvidence,
         .Terminal => BtAction.ShowTerminal,
     }
 }

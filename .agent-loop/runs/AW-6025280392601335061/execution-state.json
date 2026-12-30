@@ -1,0 +1,620 @@
+{
+    "attention": null,
+    "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+    "contract_revision": 4,
+    "current_attempt": 0,
+    "current_stage_id": null,
+    "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+    "history": [
+        {
+            "accepted_at": "2026-12-29T11:54:38+00:00",
+            "handoff": {
+                "accepted_at": "2026-12-29T11:54:38+00:00",
+                "artifact_references": [],
+                "candidate_revision": "393c340527b3a921e9d5e10955ac6a20dd846975",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "from_stage": "investigate",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "schema_version": "1.0",
+                "task_id": "AW-6025280392601335061",
+                "to_stage": "build",
+                "validation_references": []
+            },
+            "result": {
+                "artifact_references": [],
+                "attempt": 1,
+                "candidate_revision": "393c340527b3a921e9d5e10955ac6a20dd846975",
+                "context_id": "cursor-agent-investigate-1",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "outcome": "completed",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "stage_id": "investigate",
+                "submission_id": "submission:investigate:1:76a6e456",
+                "summary": "Investigate rev4: implementation from rev3 is already in the tree. Overview reads the three owner JSON documents. keymap_tests.blood is now in scope. session list still has no JSON. map still has no Blood adapter. pkg/ is required for blood check.",
+                "task_id": "AW-6025280392601335061",
+                "validation_references": []
+            }
+        },
+        {
+            "accepted_at": "2026-12-29T11:54:40+00:00",
+            "handoff": {
+                "accepted_at": "2026-12-29T11:54:40+00:00",
+                "artifact_references": [],
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:083a6059e7af599a542aabde8baae16cc5faa933",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "from_stage": "build",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "schema_version": "1.0",
+                "task_id": "AW-6025280392601335061",
+                "to_stage": "pre-review-validation",
+                "validation_references": []
+            },
+            "result": {
+                "artifact_references": [],
+                "attempt": 1,
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:083a6059e7af599a542aabde8baae16cc5faa933",
+                "context_id": "cursor-agent-investigate-1",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "outcome": "completed",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "stage_id": "build",
+                "submission_id": "submission:build:1:95e47eca",
+                "summary": "Build rev4: overview panel already implemented. Added keymap_tests.blood to scope after default chord counts changed. Gap log records the export validation miss. Local blood check/test/build and acceptance passed.",
+                "task_id": "AW-6025280392601335061",
+                "validation_references": []
+            }
+        },
+        {
+            "accepted_at": "2026-12-29T11:55:30+00:00",
+            "handoff": {
+                "accepted_at": "2026-12-29T11:55:30+00:00",
+                "artifact_references": [],
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:083a6059e7af599a542aabde8baae16cc5faa933",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "from_stage": "pre-review-validation",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "schema_version": "1.0",
+                "task_id": "AW-6025280392601335061",
+                "to_stage": "correctness-review",
+                "validation_references": [
+                    "execution-evidence:sha256:deeddde724ea0f1befec4d38efb628c087be59a1b4588c0728ced0f9e023487a",
+                    "execution-evidence:sha256:1fe1f5a7ecf312003908a5933eb3754c898234b25a50ae253f4ba9af7874b1da",
+                    "execution-evidence:sha256:b9b27e516e5e335ccdda40f938e4708fd5af67de9c407938e5333157faf8a91d",
+                    "execution-evidence:sha256:8f3d352332e1c50d282284679f2dd5fd32694181fdff7b95705aacee49e1c94e"
+                ]
+            },
+            "result": {
+                "artifact_references": [],
+                "attempt": 1,
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:083a6059e7af599a542aabde8baae16cc5faa933",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "outcome": "pass",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "stage_id": "pre-review-validation",
+                "submission_id": "deterministic:sha256:7ac3c852fcc20d2185ab17fafeab2b085c7cea2ece51eca3b876690460ca7ea5",
+                "summary": "[OK] blood check app\n\n[OK] blood test app\n\n[OK] blood build --dev agent_workspace.main -o build/agent-workspace\n\n[OK] bash tests/acceptance/run.sh",
+                "task_id": "AW-6025280392601335061",
+                "validation_references": [
+                    "execution-evidence:sha256:deeddde724ea0f1befec4d38efb628c087be59a1b4588c0728ced0f9e023487a",
+                    "execution-evidence:sha256:1fe1f5a7ecf312003908a5933eb3754c898234b25a50ae253f4ba9af7874b1da",
+                    "execution-evidence:sha256:b9b27e516e5e335ccdda40f938e4708fd5af67de9c407938e5333157faf8a91d",
+                    "execution-evidence:sha256:8f3d352332e1c50d282284679f2dd5fd32694181fdff7b95705aacee49e1c94e"
+                ]
+            }
+        },
+        {
+            "accepted_at": "2026-12-29T11:56:55+00:00",
+            "handoff": {
+                "accepted_at": "2026-12-29T11:56:55+00:00",
+                "artifact_references": [
+                    "execution-evidence:sha256:bde19570387f394a3d395280d8a5f43734566b5bd4f3264a0c2608b0f11ff5d3",
+                    "execution-evidence:sha256:df79e9d8492c7437dbd4190de5252ef71d8028a22cd83803158a650a8601e910",
+                    "execution-evidence:sha256:9c93128f5637c2b296be4dcfc29f37f277bed186a980981318967e50411a06cf",
+                    "execution-evidence:sha256:1b77a41867d1e0356ad0da548d2af060d6cc6b4974317df6e7a646e64a7c2c98",
+                    "execution-evidence:sha256:d96dfbeb2b258dea66a5e6f530c3054f4ee70e29cab357104844e1d0ee7011be",
+                    "execution-evidence:sha256:638c3fcd8da47d2fe2a8a2732a143f4fbab34c810c15500e7a6506bddc60c497",
+                    "execution-evidence:sha256:abd3582b6aaf7892e20fd5ed264e75a16f629f345c09004cab8bce5ca3904cfc",
+                    "execution-evidence:sha256:cf8cc468be71bf7eaee396e23770354880453743d40d3cb6fde95e59392031a2",
+                    "execution-evidence:sha256:08219217912d8e6117a993cfeff9b77041ea3585f8079cd34e93dcbf5ff326bb",
+                    "execution-evidence:sha256:d1f2a333bb250b704585ff30b2f2782441fd3a74acd9f68ca81da39bbc1df27d",
+                    "execution-evidence:sha256:e70fcca24e5e2144a7f314354ad096d9964ffce5b40af05c4d6c0e499c27c593",
+                    "execution-evidence:sha256:5c8488a00273b30648863aa14b5e31ed643832f71388440d4506d37738b5349c",
+                    "execution-evidence:sha256:2c050118bc7cb0bcd2ba9bc91d013970b875eb400e8362104e90a4eb9eea7776",
+                    "execution-evidence:sha256:28dd35b49fab619b48faf1eb1e06712f15c994ad5a527ad74fb0555ed6668de1",
+                    "execution-evidence:sha256:185c9779b41e732413ed96b10512e68b1e1f6e5292eccd60a9f6d88b4e683865",
+                    "execution-evidence:sha256:0ad55cbebfe6b224e11fabf8614ba33582bedfcdb81af4f6f1c528a7fd873558",
+                    "execution-evidence:sha256:ce73f1a3e0f1e44330ed3c35803c1d73aebfc765caf4d1964d38d1f7b60b0fcb",
+                    "execution-evidence:sha256:ae6691dafaff1b34ada63c0e1d76c3469fa0161312e1845213dbfa01ea6a528e"
+                ],
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:083a6059e7af599a542aabde8baae16cc5faa933",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "from_stage": "correctness-review",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "schema_version": "1.0",
+                "task_id": "AW-6025280392601335061",
+                "to_stage": "blindspot-review",
+                "validation_references": []
+            },
+            "result": {
+                "artifact_references": [
+                    "execution-evidence:sha256:bde19570387f394a3d395280d8a5f43734566b5bd4f3264a0c2608b0f11ff5d3",
+                    "execution-evidence:sha256:df79e9d8492c7437dbd4190de5252ef71d8028a22cd83803158a650a8601e910",
+                    "execution-evidence:sha256:9c93128f5637c2b296be4dcfc29f37f277bed186a980981318967e50411a06cf",
+                    "execution-evidence:sha256:1b77a41867d1e0356ad0da548d2af060d6cc6b4974317df6e7a646e64a7c2c98",
+                    "execution-evidence:sha256:d96dfbeb2b258dea66a5e6f530c3054f4ee70e29cab357104844e1d0ee7011be",
+                    "execution-evidence:sha256:638c3fcd8da47d2fe2a8a2732a143f4fbab34c810c15500e7a6506bddc60c497",
+                    "execution-evidence:sha256:abd3582b6aaf7892e20fd5ed264e75a16f629f345c09004cab8bce5ca3904cfc",
+                    "execution-evidence:sha256:cf8cc468be71bf7eaee396e23770354880453743d40d3cb6fde95e59392031a2",
+                    "execution-evidence:sha256:08219217912d8e6117a993cfeff9b77041ea3585f8079cd34e93dcbf5ff326bb",
+                    "execution-evidence:sha256:d1f2a333bb250b704585ff30b2f2782441fd3a74acd9f68ca81da39bbc1df27d",
+                    "execution-evidence:sha256:e70fcca24e5e2144a7f314354ad096d9964ffce5b40af05c4d6c0e499c27c593",
+                    "execution-evidence:sha256:5c8488a00273b30648863aa14b5e31ed643832f71388440d4506d37738b5349c",
+                    "execution-evidence:sha256:2c050118bc7cb0bcd2ba9bc91d013970b875eb400e8362104e90a4eb9eea7776",
+                    "execution-evidence:sha256:28dd35b49fab619b48faf1eb1e06712f15c994ad5a527ad74fb0555ed6668de1",
+                    "execution-evidence:sha256:185c9779b41e732413ed96b10512e68b1e1f6e5292eccd60a9f6d88b4e683865",
+                    "execution-evidence:sha256:0ad55cbebfe6b224e11fabf8614ba33582bedfcdb81af4f6f1c528a7fd873558",
+                    "execution-evidence:sha256:ce73f1a3e0f1e44330ed3c35803c1d73aebfc765caf4d1964d38d1f7b60b0fcb",
+                    "execution-evidence:sha256:ae6691dafaff1b34ada63c0e1d76c3469fa0161312e1845213dbfa01ea6a528e"
+                ],
+                "attempt": 1,
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:083a6059e7af599a542aabde8baae16cc5faa933",
+                "context_id": "cursor-agent-review-correctness-1",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "findings": [
+                    {
+                        "evidence": [
+                            "app/README.md:77"
+                        ],
+                        "id": "readme-refresh",
+                        "message": "README still says periodic refresh runs only while a Board or Workflow view is open. The overview also keeps refresh alive. Update the sentence to include the overview.",
+                        "severity": "FAIL"
+                    },
+                    {
+                        "evidence": [
+                            "app/README.md:49"
+                        ],
+                        "id": "readme-both-views",
+                        "message": "README still says Both views for provenance and failures. The overview also shows source failures. Update the wording.",
+                        "severity": "FAIL"
+                    },
+                    {
+                        "evidence": [
+                            "tests/acceptance/run.sh:182"
+                        ],
+                        "id": "ac16-jq",
+                        "message": "AC-16 jq clause length >= 0 always passes. Drop it and keep the DEMO-2 human_decision check.",
+                        "severity": "WARN"
+                    }
+                ],
+                "outcome": "changes_required",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "stage_id": "correctness-review",
+                "submission_id": "submission:correctness-review:1:73cef92d",
+                "summary": "Overview stays within the three owner reads. README refresh wording and AC-16 jq need a repair.",
+                "task_id": "AW-6025280392601335061",
+                "validation_references": []
+            }
+        },
+        {
+            "accepted_at": "2026-12-29T11:58:27+00:00",
+            "handoff": {
+                "accepted_at": "2026-12-29T11:58:27+00:00",
+                "artifact_references": [
+                    "execution-evidence:sha256:eb714709b670d8819ee0ee7fe9067ba9b0f5c64718cb0e087d608793396269c1",
+                    "execution-evidence:sha256:f9cced2209a4967e0f1a91ad82d36f67f076e80f1ac99aa29c4f24d4d782c68c",
+                    "execution-evidence:sha256:97cb1eb025a106d14f794af2fb9ce32ab5a831ce5cc3ce2ce511e22972436a4e",
+                    "execution-evidence:sha256:f3747832210563f83130f7917917c6f99d1c95a158b46673e3cdb3c9a9e8fda8",
+                    "execution-evidence:sha256:5ffbffd1ecfc2c59ef5ccc0e0a93cf37d66165d5e2ddcc2822d74a241890c3ee",
+                    "execution-evidence:sha256:fabfde38155f2fd6f5f99c0e25b21d73b22ac729cf1349f43d8a1184d02dcde7",
+                    "execution-evidence:sha256:817589bb2232def16b6f730699aab6bcfd4502e9f6379066a2b912a058bd333b",
+                    "execution-evidence:sha256:a0bff44e2b17841140b0718cf9d111d119df0934fca8ec7cec24a4cb7542454f",
+                    "execution-evidence:sha256:244d201b6aacb341d69d7011772748934d71cac2016a4a1ee214053567813634",
+                    "execution-evidence:sha256:7abfed9c962d08fb6d7923988047232ff536358dff229af2dfd4841527877be5",
+                    "execution-evidence:sha256:4007f4f8815ce19d6360876eeaaed609b56405bc3cce3c1e3178e74ad1cad5ab",
+                    "execution-evidence:sha256:9d30869173018cba9d4656aaa81743dbf0c8e0b3d5bed7dcf007a548a5e2594e",
+                    "execution-evidence:sha256:e515ee533be68ab373512467ec65bee152b4c033f54608faa56bb5794d5f8a72",
+                    "execution-evidence:sha256:b1dee3d8b9af5ad62ae136b94073c9cca244c466d57b52c74790f00dce87a839",
+                    "execution-evidence:sha256:198beeb56e6ab67f03f4fa7c716a4e14546f58fed58a921936b92a99e44e2dab",
+                    "execution-evidence:sha256:f639253f1ed934fdd69fa5b9e4c9d58772ed2c9ff01f39e73d0f5b46ddec1056",
+                    "execution-evidence:sha256:15b075b8b60c21aa5e9995403cd9aaae0cd29920a8b4327c7502a2ca707c4de3",
+                    "execution-evidence:sha256:1113cf9d514fbe21e358f1783a06d65a70bcfa509a802227e11cb1b5ad12cbec"
+                ],
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:083a6059e7af599a542aabde8baae16cc5faa933",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "from_stage": "blindspot-review",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "schema_version": "1.0",
+                "task_id": "AW-6025280392601335061",
+                "to_stage": "build",
+                "validation_references": []
+            },
+            "result": {
+                "artifact_references": [
+                    "execution-evidence:sha256:eb714709b670d8819ee0ee7fe9067ba9b0f5c64718cb0e087d608793396269c1",
+                    "execution-evidence:sha256:f9cced2209a4967e0f1a91ad82d36f67f076e80f1ac99aa29c4f24d4d782c68c",
+                    "execution-evidence:sha256:97cb1eb025a106d14f794af2fb9ce32ab5a831ce5cc3ce2ce511e22972436a4e",
+                    "execution-evidence:sha256:f3747832210563f83130f7917917c6f99d1c95a158b46673e3cdb3c9a9e8fda8",
+                    "execution-evidence:sha256:5ffbffd1ecfc2c59ef5ccc0e0a93cf37d66165d5e2ddcc2822d74a241890c3ee",
+                    "execution-evidence:sha256:fabfde38155f2fd6f5f99c0e25b21d73b22ac729cf1349f43d8a1184d02dcde7",
+                    "execution-evidence:sha256:817589bb2232def16b6f730699aab6bcfd4502e9f6379066a2b912a058bd333b",
+                    "execution-evidence:sha256:a0bff44e2b17841140b0718cf9d111d119df0934fca8ec7cec24a4cb7542454f",
+                    "execution-evidence:sha256:244d201b6aacb341d69d7011772748934d71cac2016a4a1ee214053567813634",
+                    "execution-evidence:sha256:7abfed9c962d08fb6d7923988047232ff536358dff229af2dfd4841527877be5",
+                    "execution-evidence:sha256:4007f4f8815ce19d6360876eeaaed609b56405bc3cce3c1e3178e74ad1cad5ab",
+                    "execution-evidence:sha256:9d30869173018cba9d4656aaa81743dbf0c8e0b3d5bed7dcf007a548a5e2594e",
+                    "execution-evidence:sha256:e515ee533be68ab373512467ec65bee152b4c033f54608faa56bb5794d5f8a72",
+                    "execution-evidence:sha256:b1dee3d8b9af5ad62ae136b94073c9cca244c466d57b52c74790f00dce87a839",
+                    "execution-evidence:sha256:198beeb56e6ab67f03f4fa7c716a4e14546f58fed58a921936b92a99e44e2dab",
+                    "execution-evidence:sha256:f639253f1ed934fdd69fa5b9e4c9d58772ed2c9ff01f39e73d0f5b46ddec1056",
+                    "execution-evidence:sha256:15b075b8b60c21aa5e9995403cd9aaae0cd29920a8b4327c7502a2ca707c4de3",
+                    "execution-evidence:sha256:1113cf9d514fbe21e358f1783a06d65a70bcfa509a802227e11cb1b5ad12cbec"
+                ],
+                "attempt": 1,
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:083a6059e7af599a542aabde8baae16cc5faa933",
+                "context_id": "cursor-agent-review-blindspot-1",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "findings": [
+                    {
+                        "evidence": [
+                            "app/README.md:77"
+                        ],
+                        "id": "readme-refresh",
+                        "message": "README still says periodic refresh runs only while a Board or Workflow view is open. Include the overview.",
+                        "severity": "FAIL"
+                    },
+                    {
+                        "evidence": [
+                            "app/README.md:49"
+                        ],
+                        "id": "readme-both-views",
+                        "message": "README still says Both views for provenance and failures. Include the overview.",
+                        "severity": "FAIL"
+                    },
+                    {
+                        "evidence": [
+                            "tests/acceptance/run.sh:182"
+                        ],
+                        "id": "ac16-jq",
+                        "message": "AC-16 jq clause length >= 0 always passes. Drop it.",
+                        "severity": "WARN"
+                    }
+                ],
+                "outcome": "changes_required",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "stage_id": "blindspot-review",
+                "submission_id": "submission:blindspot-review:1:6356354d",
+                "summary": "Runtime risks look covered. README refresh and provenance wording still omit the overview, and AC-16 jq has a tautology.",
+                "task_id": "AW-6025280392601335061",
+                "validation_references": []
+            }
+        },
+        {
+            "accepted_at": "2026-12-29T12:00:24+00:00",
+            "handoff": {
+                "accepted_at": "2026-12-29T12:00:24+00:00",
+                "artifact_references": [
+                    "execution-evidence:sha256:95bb7027e92159c2e23cf729d65e872e680b16a1b5f8a988ab622b2787c9e8ca",
+                    "execution-evidence:sha256:df9eac52c1c4eb136697eb1b5c4b40b4e6c7f98039aec3378859cef69c56fe73",
+                    "execution-evidence:sha256:b5ab75c45224371d142ccdaaacfe03c401a1747790c63d4dfc7f301287efefd3",
+                    "execution-evidence:sha256:30b311743297411810328a718a561f658beaeabfbf1947fa63a34234d5c72ba8",
+                    "execution-evidence:sha256:9ea4b482066777f5c13bfbc46932d2102242f6d7011471f489e5c4b5429d7ada",
+                    "execution-evidence:sha256:75b60d951e3a5d9126baad6a1db58d17d1cdbac3e77414f94b4af8d271ed43fe",
+                    "execution-evidence:sha256:ca71826bb5c07d9ee19f39bf4274019d609415cc989dbac67914c15b950f23fe",
+                    "execution-evidence:sha256:f80d0b4de37dffd208369158e007969722480e66f1b6598d39f9373c240bae95",
+                    "execution-evidence:sha256:68e486b0af670381aa47deeeca932caed0cb7d2b5cc609585e863bef459ea6eb",
+                    "execution-evidence:sha256:6d2154c09597ab5ff61a757b679e6878a263d07c0f8a618ba74b3f8c7f821d39",
+                    "execution-evidence:sha256:bc2c3f521e9810feb7d9c7a1005375d9102faa6e6cf3bd32046da9bbf0e8d802",
+                    "execution-evidence:sha256:b08962dd9af4019bf672e75b011d8026c1245051ead43b2fa9104052ca68f98d",
+                    "execution-evidence:sha256:3bcd07233bf0b469a2e2052ce2ae2cc994e10bdb61af57d4d621b5463f564a48",
+                    "execution-evidence:sha256:c4251c5f9de86dbd96ca114f32c78af10e6dcfb4e663b73ac81d489c92900b52",
+                    "execution-evidence:sha256:6472111efda95412a6f3cecbf722b9038d83c77bc472ab4fce56497040557013",
+                    "execution-evidence:sha256:8f29823eb88fef7ddab8289557e8c37a0bb2cab4610dc1e021260ff77385fd7c",
+                    "execution-evidence:sha256:e85261d2efe113cddc5f66ff121861bfc325d56d58d63dd173c04896f08477cd",
+                    "execution-evidence:sha256:2bb633410e9aa189e7b57c9632d71fdc0cb2cdf7a1a1160b43f711b8979d078e"
+                ],
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "from_stage": "build",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "schema_version": "1.0",
+                "task_id": "AW-6025280392601335061",
+                "to_stage": "pre-review-validation",
+                "validation_references": []
+            },
+            "result": {
+                "artifact_references": [
+                    "execution-evidence:sha256:95bb7027e92159c2e23cf729d65e872e680b16a1b5f8a988ab622b2787c9e8ca",
+                    "execution-evidence:sha256:df9eac52c1c4eb136697eb1b5c4b40b4e6c7f98039aec3378859cef69c56fe73",
+                    "execution-evidence:sha256:b5ab75c45224371d142ccdaaacfe03c401a1747790c63d4dfc7f301287efefd3",
+                    "execution-evidence:sha256:30b311743297411810328a718a561f658beaeabfbf1947fa63a34234d5c72ba8",
+                    "execution-evidence:sha256:9ea4b482066777f5c13bfbc46932d2102242f6d7011471f489e5c4b5429d7ada",
+                    "execution-evidence:sha256:75b60d951e3a5d9126baad6a1db58d17d1cdbac3e77414f94b4af8d271ed43fe",
+                    "execution-evidence:sha256:ca71826bb5c07d9ee19f39bf4274019d609415cc989dbac67914c15b950f23fe",
+                    "execution-evidence:sha256:f80d0b4de37dffd208369158e007969722480e66f1b6598d39f9373c240bae95",
+                    "execution-evidence:sha256:68e486b0af670381aa47deeeca932caed0cb7d2b5cc609585e863bef459ea6eb",
+                    "execution-evidence:sha256:6d2154c09597ab5ff61a757b679e6878a263d07c0f8a618ba74b3f8c7f821d39",
+                    "execution-evidence:sha256:bc2c3f521e9810feb7d9c7a1005375d9102faa6e6cf3bd32046da9bbf0e8d802",
+                    "execution-evidence:sha256:b08962dd9af4019bf672e75b011d8026c1245051ead43b2fa9104052ca68f98d",
+                    "execution-evidence:sha256:3bcd07233bf0b469a2e2052ce2ae2cc994e10bdb61af57d4d621b5463f564a48",
+                    "execution-evidence:sha256:c4251c5f9de86dbd96ca114f32c78af10e6dcfb4e663b73ac81d489c92900b52",
+                    "execution-evidence:sha256:6472111efda95412a6f3cecbf722b9038d83c77bc472ab4fce56497040557013",
+                    "execution-evidence:sha256:8f29823eb88fef7ddab8289557e8c37a0bb2cab4610dc1e021260ff77385fd7c",
+                    "execution-evidence:sha256:e85261d2efe113cddc5f66ff121861bfc325d56d58d63dd173c04896f08477cd",
+                    "execution-evidence:sha256:2bb633410e9aa189e7b57c9632d71fdc0cb2cdf7a1a1160b43f711b8979d078e"
+                ],
+                "attempt": 2,
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+                "context_id": "cursor-agent-investigate-1",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "outcome": "completed",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "stage_id": "build",
+                "submission_id": "submission:build:2:bd6d38cf",
+                "summary": "Repaired README provenance and refresh wording so the overview is included, dropped the AC-16 jq tautology, and added a test that an open overview keeps periodic refresh alive. blood test app: 258 passed, failed=0, refused=0. Acceptance: 28 passed, 0 failed, 1 skipped.",
+                "task_id": "AW-6025280392601335061",
+                "validation_references": []
+            }
+        },
+        {
+            "accepted_at": "2026-12-29T12:01:06+00:00",
+            "handoff": {
+                "accepted_at": "2026-12-29T12:01:06+00:00",
+                "artifact_references": [],
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "from_stage": "pre-review-validation",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "schema_version": "1.0",
+                "task_id": "AW-6025280392601335061",
+                "to_stage": "correctness-review",
+                "validation_references": [
+                    "execution-evidence:sha256:1eb7dc2c4ddc2b806339e3985ee2f3f40c0561003f8ecc5db956cd2ec4920dc8",
+                    "execution-evidence:sha256:92e434bb29d6d2f6d332238ef7d1e0032655c998d6a615ba084e99ff8ce5b2a1",
+                    "execution-evidence:sha256:471f1fb9f7de86faf9e366c7ce77910de95565741cc1b2aadf992d2e5d9da0e4",
+                    "execution-evidence:sha256:e41d81b3617d01ca2beb8a768b5e7f8b5dc0a7ce54248d30f18c81b02fd7d2ff"
+                ]
+            },
+            "result": {
+                "artifact_references": [],
+                "attempt": 2,
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "outcome": "pass",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "stage_id": "pre-review-validation",
+                "submission_id": "deterministic:sha256:10155fd0fb8461f511eadff70631ee88c373db57546289d105ff955fc010b0ec",
+                "summary": "[OK] blood check app\n\n[OK] blood test app\n\n[OK] blood build --dev agent_workspace.main -o build/agent-workspace\n\n[OK] bash tests/acceptance/run.sh",
+                "task_id": "AW-6025280392601335061",
+                "validation_references": [
+                    "execution-evidence:sha256:1eb7dc2c4ddc2b806339e3985ee2f3f40c0561003f8ecc5db956cd2ec4920dc8",
+                    "execution-evidence:sha256:92e434bb29d6d2f6d332238ef7d1e0032655c998d6a615ba084e99ff8ce5b2a1",
+                    "execution-evidence:sha256:471f1fb9f7de86faf9e366c7ce77910de95565741cc1b2aadf992d2e5d9da0e4",
+                    "execution-evidence:sha256:e41d81b3617d01ca2beb8a768b5e7f8b5dc0a7ce54248d30f18c81b02fd7d2ff"
+                ]
+            }
+        },
+        {
+            "accepted_at": "2026-12-29T12:01:33+00:00",
+            "handoff": {
+                "accepted_at": "2026-12-29T12:01:33+00:00",
+                "artifact_references": [
+                    "execution-evidence:sha256:080ac0951093274f09b51153922d87806dd0680b6b7c1bc9332ebaae23409e3f",
+                    "execution-evidence:sha256:88011730ff846c8e39263181be2293292ac5fc4d2ec8a2914d5ea670012a478e",
+                    "execution-evidence:sha256:6b56303a6f7d3b3dcaf12fd447173c33cb76b42f98d67fa8f62690472f82536d",
+                    "execution-evidence:sha256:a1c27ebec0ad289bc6bf8122b476a04c7cd8c24a694ba2d4fc7ffb185294bdb7",
+                    "execution-evidence:sha256:580b31edd87d368cff0588d36b2ac48d410c442c2aadb4010a0b77f02fe8c4f1",
+                    "execution-evidence:sha256:5fea9e49ac8a3bacea1f23793938b8d69bd1c992de3d77664130a9a66eb979af",
+                    "execution-evidence:sha256:b3031ac7cb69e4304345e31349af12b5ab6aad93ee5cb77709f94b3c473de137",
+                    "execution-evidence:sha256:53f5f985e32ea9fb42083997fdae3b7e7679de3bec6a902368758cc589bdd65a",
+                    "execution-evidence:sha256:dec0d9efe542a7030e9e7cf70a4b610b4a9f422f3c3aa208d8d20abb286af532",
+                    "execution-evidence:sha256:67be36d3ee95de5b253165da3c2ffd0c686fb07d9f4eedde00e3a4405026ad10",
+                    "execution-evidence:sha256:bd6a47ee9f2ff9e5d7d78aea3304f8853a3747f96ff3f62ca0f85ec801fa8c15",
+                    "execution-evidence:sha256:b0e607b42216b6aee2db169972627285d9dba4346ace8729e3db71af6e2c317a",
+                    "execution-evidence:sha256:60fbabce2bd0338dbac507b3f4c596410a8af02f9c8c4d9261dc9e2dec797613",
+                    "execution-evidence:sha256:d772f3162c43d168c2b4d1267825666e6ef082c39e6b37ea94349beaa028e1fe",
+                    "execution-evidence:sha256:9eb112481ebca7e120a66270d97e640200f25fd56ef290aa1fb56957e4f75ffe",
+                    "execution-evidence:sha256:912be0213100e66efe0206cbde19c3914b6a59cfbd4eb4d8a724a7540e5e5234",
+                    "execution-evidence:sha256:f98fbdf53a18dde3f247c2925d42da2796dbe91b28d42f526e8899af83a10b4b",
+                    "execution-evidence:sha256:a5e0751d95f94c9c8fe126890e5dfbdeeac0955e70593d21ab4ff971221808b4"
+                ],
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "from_stage": "correctness-review",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "schema_version": "1.0",
+                "task_id": "AW-6025280392601335061",
+                "to_stage": "blindspot-review",
+                "validation_references": []
+            },
+            "result": {
+                "artifact_references": [
+                    "execution-evidence:sha256:080ac0951093274f09b51153922d87806dd0680b6b7c1bc9332ebaae23409e3f",
+                    "execution-evidence:sha256:88011730ff846c8e39263181be2293292ac5fc4d2ec8a2914d5ea670012a478e",
+                    "execution-evidence:sha256:6b56303a6f7d3b3dcaf12fd447173c33cb76b42f98d67fa8f62690472f82536d",
+                    "execution-evidence:sha256:a1c27ebec0ad289bc6bf8122b476a04c7cd8c24a694ba2d4fc7ffb185294bdb7",
+                    "execution-evidence:sha256:580b31edd87d368cff0588d36b2ac48d410c442c2aadb4010a0b77f02fe8c4f1",
+                    "execution-evidence:sha256:5fea9e49ac8a3bacea1f23793938b8d69bd1c992de3d77664130a9a66eb979af",
+                    "execution-evidence:sha256:b3031ac7cb69e4304345e31349af12b5ab6aad93ee5cb77709f94b3c473de137",
+                    "execution-evidence:sha256:53f5f985e32ea9fb42083997fdae3b7e7679de3bec6a902368758cc589bdd65a",
+                    "execution-evidence:sha256:dec0d9efe542a7030e9e7cf70a4b610b4a9f422f3c3aa208d8d20abb286af532",
+                    "execution-evidence:sha256:67be36d3ee95de5b253165da3c2ffd0c686fb07d9f4eedde00e3a4405026ad10",
+                    "execution-evidence:sha256:bd6a47ee9f2ff9e5d7d78aea3304f8853a3747f96ff3f62ca0f85ec801fa8c15",
+                    "execution-evidence:sha256:b0e607b42216b6aee2db169972627285d9dba4346ace8729e3db71af6e2c317a",
+                    "execution-evidence:sha256:60fbabce2bd0338dbac507b3f4c596410a8af02f9c8c4d9261dc9e2dec797613",
+                    "execution-evidence:sha256:d772f3162c43d168c2b4d1267825666e6ef082c39e6b37ea94349beaa028e1fe",
+                    "execution-evidence:sha256:9eb112481ebca7e120a66270d97e640200f25fd56ef290aa1fb56957e4f75ffe",
+                    "execution-evidence:sha256:912be0213100e66efe0206cbde19c3914b6a59cfbd4eb4d8a724a7540e5e5234",
+                    "execution-evidence:sha256:f98fbdf53a18dde3f247c2925d42da2796dbe91b28d42f526e8899af83a10b4b",
+                    "execution-evidence:sha256:a5e0751d95f94c9c8fe126890e5dfbdeeac0955e70593d21ab4ff971221808b4"
+                ],
+                "attempt": 2,
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+                "context_id": "cursor-agent-review-correctness-2",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "observations": [
+                    "app/README.md:49 says the Overview says where its data comes from. The panel shows source failures and the read-only note; Board and Workflow still own the age line. Contract does not require overview provenance.",
+                    "Click tests in app/loop_overview_tests.blood select the id through aw_apply_msg. Opening Board or Workflow is in app/loop_app.blood aw_handle_view_msg and has no dedicated app-level click test."
+                ],
+                "outcome": "pass",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "stage_id": "correctness-review",
+                "submission_id": "submission:correctness-review:2:8e0fc10e",
+                "summary": "Earlier findings are resolved: README refresh and provenance wording include the overview, and AC-16 no longer uses length >= 0. The candidate lists owner JSON groups, nested sessions and READY cards, toggles with Ctrl/Cmd+Shift+L, persists overview_open, docks or overlays by width, and click selects then opens Board or Workflow. Pre-review validation passed on this candidate.",
+                "task_id": "AW-6025280392601335061",
+                "validation_references": []
+            }
+        },
+        {
+            "accepted_at": "2026-12-29T12:02:21+00:00",
+            "handoff": {
+                "accepted_at": "2026-12-29T12:02:21+00:00",
+                "artifact_references": [
+                    "execution-evidence:sha256:3a0f0a1f67027a377388f7baf26e4d4d8024f2afcee70779ab0a66adf2c4bc76",
+                    "execution-evidence:sha256:bc8d2f03e0ebcd22b34606d11588a9421aceb92c6e1a724ffcce67966df26d57",
+                    "execution-evidence:sha256:a1fd7468038eea437c67df2c7bfbf2153da814cf784fd3e072acae64d3e30d8c",
+                    "execution-evidence:sha256:a43783146ce8e3c47bb4401c095491187ed1685788d7e392432d461c291240c6",
+                    "execution-evidence:sha256:744435680c77d078c62d62853cb3562c46a097244c350b9bfc0f0d57b6764153",
+                    "execution-evidence:sha256:e8235f76d96930c465ac37bd7dcdc23eada170e973482a7b1707a69d6cbee0cc",
+                    "execution-evidence:sha256:287e38da6905f9613a5824aa4322f4e3f631dbd149292331934c28448ef0154b",
+                    "execution-evidence:sha256:643d17da29529eacd2439b41326d57390572ba6892488cfc1058c66a19e99b1c",
+                    "execution-evidence:sha256:32b9b864b79986e353ba7d74a3ecb65328c1732822324e0b2f7511eb2f47e755",
+                    "execution-evidence:sha256:4e32216db0db29fbdece737c519c7d0a971ff88143c8e72083b4077b049585a2",
+                    "execution-evidence:sha256:27455e5855c79f81b5378078f9e4a2ad251ed426a261203c8edcc42ebab66965",
+                    "execution-evidence:sha256:d5f18237c6098ac5dbdcffa92d4f17b10de5972227cd4235fe067db9d31bac32",
+                    "execution-evidence:sha256:bb68f5052ec8a22375173e8d4fd81f1a700d585d5ae0d4c8b4fb5f98e9896a6f",
+                    "execution-evidence:sha256:edea381543eea3cb69579de1f044ce414bbd32d8fbd8d4b00ddc1568c198fce4",
+                    "execution-evidence:sha256:c32a981cc04936f457f326a5da37aab7766586af0d42b503a7222a652f67277f",
+                    "execution-evidence:sha256:61aeda06490f5241e79616a11d24688ae706abaccad915faa592035a41ccba08",
+                    "execution-evidence:sha256:73ed8d48403a2346f875696b698590425e9805d1a56945a36cd2d4e621a914ee",
+                    "execution-evidence:sha256:086fdbf5e36c8a44e23a1975f3edd8c0163471d16c547e2c32c66b543b299f82"
+                ],
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "from_stage": "blindspot-review",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "schema_version": "1.0",
+                "task_id": "AW-6025280392601335061",
+                "to_stage": "verify",
+                "validation_references": []
+            },
+            "result": {
+                "artifact_references": [
+                    "execution-evidence:sha256:3a0f0a1f67027a377388f7baf26e4d4d8024f2afcee70779ab0a66adf2c4bc76",
+                    "execution-evidence:sha256:bc8d2f03e0ebcd22b34606d11588a9421aceb92c6e1a724ffcce67966df26d57",
+                    "execution-evidence:sha256:a1fd7468038eea437c67df2c7bfbf2153da814cf784fd3e072acae64d3e30d8c",
+                    "execution-evidence:sha256:a43783146ce8e3c47bb4401c095491187ed1685788d7e392432d461c291240c6",
+                    "execution-evidence:sha256:744435680c77d078c62d62853cb3562c46a097244c350b9bfc0f0d57b6764153",
+                    "execution-evidence:sha256:e8235f76d96930c465ac37bd7dcdc23eada170e973482a7b1707a69d6cbee0cc",
+                    "execution-evidence:sha256:287e38da6905f9613a5824aa4322f4e3f631dbd149292331934c28448ef0154b",
+                    "execution-evidence:sha256:643d17da29529eacd2439b41326d57390572ba6892488cfc1058c66a19e99b1c",
+                    "execution-evidence:sha256:32b9b864b79986e353ba7d74a3ecb65328c1732822324e0b2f7511eb2f47e755",
+                    "execution-evidence:sha256:4e32216db0db29fbdece737c519c7d0a971ff88143c8e72083b4077b049585a2",
+                    "execution-evidence:sha256:27455e5855c79f81b5378078f9e4a2ad251ed426a261203c8edcc42ebab66965",
+                    "execution-evidence:sha256:d5f18237c6098ac5dbdcffa92d4f17b10de5972227cd4235fe067db9d31bac32",
+                    "execution-evidence:sha256:bb68f5052ec8a22375173e8d4fd81f1a700d585d5ae0d4c8b4fb5f98e9896a6f",
+                    "execution-evidence:sha256:edea381543eea3cb69579de1f044ce414bbd32d8fbd8d4b00ddc1568c198fce4",
+                    "execution-evidence:sha256:c32a981cc04936f457f326a5da37aab7766586af0d42b503a7222a652f67277f",
+                    "execution-evidence:sha256:61aeda06490f5241e79616a11d24688ae706abaccad915faa592035a41ccba08",
+                    "execution-evidence:sha256:73ed8d48403a2346f875696b698590425e9805d1a56945a36cd2d4e621a914ee",
+                    "execution-evidence:sha256:086fdbf5e36c8a44e23a1975f3edd8c0163471d16c547e2c32c66b543b299f82"
+                ],
+                "attempt": 2,
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+                "context_id": "cursor-agent-review-blindspot-2",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "observations": [
+                    "app/README.md:49 says the Overview says where its data comes from. Failures are drawn; age stays on Board and Workflow.",
+                    "Sessions listed are only those nested on human_decision, blocked and runnable_or_repairable tasks. session list still has no JSON, recorded in the gap log.",
+                    "Unknown workflow groups are shown on the Workflow view and omitted from the overview. The Contract names human feedback, agent-continuable work, blocked items and next tasks.",
+                    "Narrow overlay uses a fill row without overlay/blocks_input. Terminal clicks outside aw_overview_hit still reach the pane; Board clicks rely on UI pass-through of a non-backdrop row."
+                ],
+                "outcome": "pass",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "stage_id": "blindspot-review",
+                "submission_id": "submission:blindspot-review:2:9ac60229",
+                "summary": "Earlier README and AC-16 findings are resolved. Remaining risks are documented or outside the Contract: sessions come only from nested workflow JSON, unknown groups stay on the Workflow view, and overlay pass-through relies on the panel hit box rather than a modal backdrop.",
+                "task_id": "AW-6025280392601335061",
+                "validation_references": []
+            }
+        },
+        {
+            "accepted_at": "2026-12-29T12:02:23+00:00",
+            "handoff": {
+                "accepted_at": "2026-12-29T12:02:23+00:00",
+                "artifact_references": [],
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "from_stage": "verify",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "schema_version": "1.0",
+                "task_id": "AW-6025280392601335061",
+                "to_stage": null,
+                "validation_references": [
+                    "execution-evidence:sha256:7738d0f5669205d0328f8c78b727b91244c1aaf2c4d397c54dd2e6c06ca3b21e",
+                    "execution-evidence:sha256:c30b53a57b45b1a11940f5264498c0b01e9cce2eccb45d78e67281c014f75931",
+                    "execution-evidence:sha256:df5fb212c3096ab58e75674a82b47d1e609cd894e73105859f4045bde8bfa0da",
+                    "execution-evidence:sha256:0c9b205c82bdf98f047c5a1cbfe798e8caecba0f2cc1deb07c40527592760e1f"
+                ]
+            },
+            "result": {
+                "artifact_references": [],
+                "attempt": 1,
+                "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:f3519778e392124b73ada1b48f48ba54d4d88f05",
+                "consistency_references": [
+                    "execution-evidence:sha256:5ffca884dbe46e4cc4ff9c1cfb726caffebfea8a78657caea9f181b33482c98e"
+                ],
+                "contract_revision": 4,
+                "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+                "outcome": "pass",
+                "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+                "stage_id": "verify",
+                "submission_id": "deterministic:sha256:8844ca509c5434ff43c3aa250ccfcc2cc5cef4343a6e6ee02b3c76edd715bc37",
+                "summary": "agent-loop verify - cross-package consistency check\n\nScoped to task AW-6025280392601335061: unrelated task-local drift will not fail this run.\n\n[OK] package delegates: board, learn, map, recall, review, session, workflow commands all resolve to an installed package\n[SKIP] tasks: /agent/repos/agent-workspace/.agent-loop/tasks has no *.md task files\n[OK] board: task AW-6025280392601335061 and board-wide policy verified (delegated to voku/agent-kanban)\n[OK] governed run: run:AW-6025280392601335061:5fe3c7b742077f2b binds active Session 2026-12-29-aw-6025280392601335061-r4-4838fbf6 to approved Contract revision 4\n[OK] sessions: 2 session(s) parsed, 1 active and consistent\n[OK] learning root: validated /agent/repos/agent-workspace/.agent-loop/learning (0 finding(s), 0 proposal(s), outcome/decision history parsed)\n[OK] task scope: AW-6025280392601335061 has an exact task Markdown or durable Contract\n\n[OK] agent-loop verify: no drift detected.\n\n[REUSED] blood check app (pre-review-validation attempt 2 passed it on this candidate; execution-evidence:sha256:a24264a101b5226312f38e76bb140c0ad4a5bcc0a5b2cb1c863aa0e31989ae9a)\n\n[REUSED] blood test app (pre-review-validation attempt 2 passed it on this candidate; execution-evidence:sha256:aa28e8878080d3492e1f286950044bde9ce734dd95b3072cfee2841d4058e6b4)\n\n[REUSED] blood build --dev agent_workspace.main -o build/agent-workspace (pre-review-validation attempt 2 passed it on this candidate; execution-evidence:sha256:7cc6cab136f9e594ce0a9360ecd8a1667db6671cf2c5112c01f4d21717623c51)\n\n[REUSED] bash tests/acceptance/run.sh (pre-review-validation attempt 2 passed it on this candidate; execution-evidence:sha256:dbae7f7050da597bbed842567796dc5e8021b3e8b60c394baea9a18db0866e59)",
+                "task_id": "AW-6025280392601335061",
+                "validation_references": [
+                    "execution-evidence:sha256:7738d0f5669205d0328f8c78b727b91244c1aaf2c4d397c54dd2e6c06ca3b21e",
+                    "execution-evidence:sha256:c30b53a57b45b1a11940f5264498c0b01e9cce2eccb45d78e67281c014f75931",
+                    "execution-evidence:sha256:df5fb212c3096ab58e75674a82b47d1e609cd894e73105859f4045bde8bfa0da",
+                    "execution-evidence:sha256:0c9b205c82bdf98f047c5a1cbfe798e8caecba0f2cc1deb07c40527592760e1f"
+                ]
+            }
+        }
+    ],
+    "kind": "governed_execution_state",
+    "last_attention_id": null,
+    "recovery_history": [],
+    "routed_review_attention_ids": [],
+    "routed_validation_attention_ids": [],
+    "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+    "schema_version": "1.0",
+    "task_id": "AW-6025280392601335061"
+}

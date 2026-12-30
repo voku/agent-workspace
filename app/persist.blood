@@ -50,6 +50,8 @@ priv struct AwpWindow {
     height_pt: f32,
     /// "terminal", "board" or "workflow".
     view: str,
+    /// Whether the left overview was open. Missing in older files means closed.
+    overview_open: bool = false,
     active_tab: u64,
     tabs: Vec<AwpTab>,
 }
@@ -122,6 +124,7 @@ priv fn awp_view_name(view: AwView) -> str {
         .Terminal => "terminal",
         .Board => "board",
         .Workflow => "workflow",
+        .Evidence => "evidence",
     }
 }
 
@@ -131,6 +134,8 @@ priv fn awp_view_parse(name: str) -> AwView {
         AwView.Board
     } else if name == "workflow" {
         AwView.Workflow
+    } else if name == "evidence" {
+        AwView.Evidence
     } else {
         AwView.Terminal
     }
@@ -351,18 +356,55 @@ priv fn awp_lock_layout(state_path: str) -> Result<std.os.Fd, str> needs { std.s
 
 // --- tmux command lines -------------------------------------------------------------------------------------------
 
-/// Quotes one word for `$SHELL -c`. Single quotes with `'\''` for an embedded quote read the same in sh,
-/// bash, zsh, dash, ksh and fish.
+/// Quotes one word for `/bin/sh -c`. Only for that: fish, csh and others read a quoted `\` differently, which
+/// is why the attach line never goes through the user's `$SHELL`.
 priv fn awp_sh_quote(word: str) -> str {
     "'${word.replace("'", "'\\''")}'"
+}
+
+/// A word for tmux to take as it is. One that ends in `;` would end the tmux command there; `\;` is a plain `;`.
+priv fn awp_tmux_word(word: str) -> str {
+    if word.ends_with(";") { "${word[0u64..word.len() - 1u64]}\\;" } else { word.clone() }
+}
+
+/// A directory as the argument of `new-session -c`. tmux expands that argument as a format, so `#(cmd)` in a
+/// directory name would run `cmd`: `##` is a plain `#`. Only a run of `#` before `[` is taken as it is, because
+/// there it could start a style.
+priv fn awp_tmux_dir(cwd: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < cwd.len() {
+        let start: u64 = i
+        while i < cwd.len() && cwd.byte(i) == '#' { i += 1u64 }
+        let run: str = cwd[start..i].clone()
+        out.push(run)
+        if i < cwd.len() && cwd.byte(i) == '[' { out.push("[") } else {
+            out.push(run)
+            if i < cwd.len() {
+                let from: u64 = i
+                while i < cwd.len() && cwd.byte(i) != '#' { i += 1u64 }
+                out.push(cwd[from..i])
+                continue
+            }
+        }
+        i += 1u64
+    }
+    awp_tmux_word(out)
 }
 
 /// The title a pane reports to the app: what the program set, or the program's name while the title is still
 /// tmux's default, the host name, which would label every tab alike.
 priv const AWP_TITLE_FORMAT: str = "#{?#{==:#{pane_title},#{host}},#{pane_current_command},#{pane_title}}"
 
+/// Far above the entries tmux itself puts into its array options.
+priv const AWP_OPTION_INDEX: u64 = 90u64
+
 /// The server options, as `set-option` argument lists. They are given on every attach, before the session is
 /// created: `history-limit` only applies to panes created after it is set.
+///
+/// True colour is `terminal-features` from tmux 3.2 on and a `Tc` override before. `-q` lets the tmux that
+/// does not know the first go on. Both are arrays, so a fixed index is written: appending would add an entry
+/// with every attach for as long as the server lives.
 priv fn awp_server_options() -> Vec<Vec<str>> {
     [
         ["-g", "history-limit", "${AWP_HISTORY_LIMIT}"],
@@ -373,24 +415,33 @@ priv fn awp_server_options() -> Vec<Vec<str>> {
         ["-g", "set-titles", "on"],
         ["-g", "set-titles-string", AWP_TITLE_FORMAT.clone()],
         ["-s", "escape-time", "0"],
-        ["-as", "terminal-features", ",xterm-256color:RGB"],
+        ["-qs", "terminal-features[${AWP_OPTION_INDEX}]", "xterm-256color:RGB"],
+        ["-qs", "terminal-overrides[${AWP_OPTION_INDEX}]", "xterm-256color:Tc"],
     ]
 }
 
 /// The command a pane runs: a tmux client that creates the session or attaches to it.
 ///
-/// It goes through `$SHELL -c`, so every word is quoted. `env -u` drops `TMUX` (tmux refuses to nest when it
-/// is set) and the agent markers that interactive shells are started without; the first client's environment
-/// becomes the server's. `cwd` and `inner` only matter when the session is created. `-f /dev/null` keeps the
-/// user's tmux.conf out of the private server.
-priv fn awp_attach_command(tmux: str, socket: str, session: str, cwd: str, inner: str) -> str {
-    let words: Vec<str> = ["exec", "env", "-u", "TMUX", "-u", "TMUX_PANE"]
+/// It is run by `/bin/sh -c`, so every word is quoted. `TMUX` is unset (tmux refuses to nest when it is set),
+/// and `scrub` holds what an interactive shell of this app is started without: the first client's environment
+/// becomes the server's and so that of every session. `cwd` and `inner` only matter when the session is
+/// created. `-f /dev/null` keeps the user's tmux.conf out of the private server.
+priv fn awp_attach_command(tmux: str, socket: str, session: str, cwd: str, inner: str, scrub: BtEnvScrub) -> str {
+    let words: Vec<str> = ["unset", "TMUX", "TMUX_PANE"]
     let ki: u64 = 0u64
-    while ki < BT_AGENT_ENV_KEYS.len() {
-        words.push("-u")
-        words.push(BT_AGENT_ENV_KEYS[ki].clone())
+    while ki < scrub.unset.len() {
+        words.push(scrub.unset[ki].clone())
         ki += 1u64
     }
+    words.push(";")
+    ki = 0u64
+    while ki < scrub.pin.len() {
+        words.push("export")
+        words.push("${scrub.pin[ki].0}=${awp_sh_quote(scrub.pin[ki].1)}")
+        words.push(";")
+        ki += 1u64
+    }
+    words.push("exec")
     words.push(awp_sh_quote(tmux))
     words.push("-L")
     words.push(awp_sh_quote(socket))
@@ -416,10 +467,10 @@ priv fn awp_attach_command(tmux: str, socket: str, session: str, cwd: str, inner
     words.push(awp_sh_quote(session))
     if !cwd.is_empty() {
         words.push("-c")
-        words.push(awp_sh_quote(cwd))
+        words.push(awp_sh_quote(awp_tmux_dir(cwd)))
     }
     if !inner.is_empty() {
-        words.push(awp_sh_quote(inner))
+        words.push(awp_sh_quote(awp_tmux_word(inner)))
     }
     std.text.join(words, " ")
 }
@@ -539,6 +590,18 @@ priv fn awp_live_sessions(ps: AwpRuntime) -> Result<Vec<str>, str> needs { std.s
 
 priv fn awp_has_session(ps: AwpRuntime, session: str) -> bool needs { std.sys.Process } {
     awp_tmux(ps, ["has-session", "-t", "=${session}"]) is .Ok(_)
+}
+
+/// Moves the next id past every session of this project that is on the server. Sessions can be left over from
+/// a state file that was lost or rejected, and tmux may not answer when an id is checked later.
+priv fn awp_skip_live(mut ps: AwpRuntime, live: [str]) {
+    let prefix: str = awp_session_prefix(ps.root, ps.is_project)
+    for name in live {
+        if name.starts_with(prefix) {
+            let n: u64 = dm_parse_u64(name[prefix.len()..name.len()]) ?? 0u64
+            if n >= ps.next_session { ps.next_session = n.saturating_add(1u64) }
+        }
+    }
 }
 
 /// An id for a new pane that no session on the server has. Sessions can be left over from a state file that

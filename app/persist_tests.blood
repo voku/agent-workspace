@@ -226,7 +226,7 @@ priv fn awpt_through_shell(shell: str, words: Vec<str>) -> Option<Vec<str>> need
     }
 }
 
-test "persist: quoted words come back unchanged from sh, and from bash, zsh and fish where installed" {
+test "persist: quoted words come back unchanged from sh, and from bash and dash, which are sh on other systems" {
     provide { std.sys.SystemProcess } {
         let words: Vec<str> = [
             "plain",
@@ -235,6 +235,7 @@ test "persist: quoted words come back unchanged from sh, and from bash, zsh and 
             "$$HOME $$(id) `id` $${PATH}",
             "a;b&c|d>e<f(g)h{i}j*k?l~m!n#o",
             "back\\slash\\",
+            "\\'(id)\\'",
             "'",
             "''",
             "line one\nline two",
@@ -244,7 +245,7 @@ test "persist: quoted words come back unchanged from sh, and from bash, zsh and 
         ]
         assert awpt_through_shell("/bin/sh", words) == .Some(words.clone())
         let tested: u64 = 1u64
-        let others: Vec<str> = ["/bin/bash", "/usr/bin/bash", "/bin/zsh", "/usr/bin/zsh", "/usr/bin/fish", "/bin/dash"]
+        let others: Vec<str> = ["/bin/bash", "/usr/bin/bash", "/bin/dash"]
         let oi: u64 = 0u64
         while oi < others.len() {
             if awpt_through_shell(others[oi], ["probe"]) == .Some(["probe"]) {
@@ -258,8 +259,8 @@ test "persist: quoted words come back unchanged from sh, and from bash, zsh and 
 }
 
 test "persist: the pane command attaches to its own session on the private server" {
-    let line: str = awp_attach_command("/usr/bin/tmux", "agent-workspace", "aw-0a1b2c3d-1", "/home/dev/it's here", "")
-    assert line.starts_with("exec env -u TMUX -u TMUX_PANE -u CLAUDECODE ")
+    let line: str = awp_attach_command("/usr/bin/tmux", "agent-workspace", "aw-0a1b2c3d-1", "/home/dev/it's here", "", BtEnvScrub { unset: ["CLAUDECODE", "NO_COLOR"], pin: [("BLOOD_AGENT", "0")] })
+    assert line.starts_with("unset TMUX TMUX_PANE CLAUDECODE NO_COLOR ; export BLOOD_AGENT='0' ; exec '/usr/bin/tmux' -L ")
     assert line.contains(" '/usr/bin/tmux' -L 'agent-workspace' -f /dev/null start-server ';' set-option '-g' 'history-limit' '50000' ';' ")
     assert line.contains(" ';' set-option '-g' 'status' 'off' ';' ")
     assert line.contains(" ';' set-option '-g' 'prefix' 'None' ';' ")
@@ -270,10 +271,32 @@ test "persist: the pane command attaches to its own session on the private serve
     assert line.find("history-limit")? < line.find("new-session")?
 
     // No directory: tmux starts in the app's own. A command: it becomes the session's program.
-    let bare: str = awp_attach_command("tmux", "s", "aw-1", "", "")
+    let clean: BtEnvScrub = BtEnvScrub { unset: [], pin: [] }
+    let bare: str = awp_attach_command("tmux", "s", "aw-1", "", "", clean)
+    assert bare.starts_with("unset TMUX TMUX_PANE ; exec 'tmux' -L 's' ")
     assert bare.ends_with(" new-session -A -s 'aw-1'") && !bare.contains(" -c ")
-    let with_cmd: str = awp_attach_command("tmux", "s", "aw-1", "/w", "php bin/agent-loop 'x'")
+    let with_cmd: str = awp_attach_command("tmux", "s", "aw-1", "/w", "php bin/agent-loop 'x'", clean)
     assert with_cmd.ends_with(" new-session -A -s 'aw-1' -c '/w' 'php bin/agent-loop '\\''x'\\'''")
+}
+
+test "persist: a directory name is not a tmux format and does not end the tmux command" {
+    assert awp_tmux_dir("/home/dev/shop") == "/home/dev/shop"
+    assert awp_tmux_dir("/w/#(touch x) ##b #{y}") == "/w/##(touch x) ####b ##{y}"
+    assert awp_tmux_dir("/w/a#[b]") == "/w/a#[b]"
+    assert awp_tmux_dir("/w/#a##[b]#") == "/w/##a##[b]##"
+    assert awp_tmux_dir("/w/semi;") == "/w/semi\\;"
+    assert awp_tmux_dir("/w/a;b") == "/w/a;b"
+    assert awp_tmux_word("make; make test;") == "make; make test\\;"
+}
+
+test "persist: new ids start after every session the project still has on the server" {
+    let ps: AwpRuntime = AwpRuntime { root: "/w", next_session: 2u64 }
+    let mine: str = awp_session_prefix("/w", false)
+    let live: Vec<str> = ["${mine}1", "${mine}7", "${mine}x", "aw-other-99", "mine"]
+    awp_skip_live(mut ps, live.view_of())
+    assert ps.next_session == 8u64
+    awp_skip_live(mut ps, ["${mine}3"])
+    assert ps.next_session == 8u64
 }
 
 test "persist: the directory of each session is read from the tmux listing" {
@@ -520,6 +543,23 @@ test "persist: board and workflow view names round-trip, and an unknown name ope
     assert awp_view_parse("") == AwView.Terminal
     assert awp_view_parse("Board") == AwView.Terminal
     assert awp_view_parse("kanban") == AwView.Terminal
+}
+
+test "persist: overview_open round-trips, and a layout file without the field opens with the panel closed" {
+    let state: AwpState = awpt_state()
+    state.windows[0].overview_open = true
+    let text: str = awp_encode(state)
+    assert text.contains("\"overview_open\":true")
+    match awp_decode(text) {
+        .Ok(back) => assert back.windows[0].overview_open && !back.windows[1].overview_open,
+        .Err(why) => std.test.assert_msg(false, why),
+    }
+    let older: str = awp_encode(awpt_state()).replace(",\"overview_open\":false", "")
+    assert !older.contains("overview_open")
+    match awp_decode(older) {
+        .Ok(back) => assert !back.windows[0].overview_open && !back.windows[1].overview_open,
+        .Err(why) => std.test.assert_msg(false, why),
+    }
 }
 
 test "persist: persist_sessions is off by default and goes through parse, render and clone" {

@@ -1,0 +1,208 @@
+{
+    "disagreements": [],
+    "mode": "governed",
+    "next_action": "agent-loop pipeline stage AW-6025280392601335061",
+    "next_action_invocation": {
+        "arguments": [
+            "pipeline",
+            "stage",
+            "AW-6025280392601335061"
+        ],
+        "executable": "agent-loop",
+        "template": false
+    },
+    "next_action_kind": "command",
+    "references": {
+        "approval": {
+            "approval_carried_from_revision": null,
+            "approved_at": "2026-12-29T11:45:18+00:00",
+            "approved_by": "Lars Moelleken",
+            "authority_evidence": {
+                "status": "self_asserted"
+            },
+            "content_binding": {
+                "contract_sha256": "sha256:945e9bdaa6fde4e0d99ec4697af196abe00094ed8e5ad004cfc1d4f368092da9",
+                "status": "verified"
+            },
+            "contract_revision": 3,
+            "observation_mode": "checked",
+            "owner": "agent-loop",
+            "recorded_by": "cursor-agent",
+            "source": {
+                "path": ".agent-loop/contracts/AW-6025280392601335061/contract.json",
+                "sha256": "sha256:a9674a79bb3c6f09d44ef8e09fef2a612a3540043253146116f0c0ae53a4f57f"
+            },
+            "state": "current"
+        },
+        "board": {
+            "card_id": "AW-6025280392601335061",
+            "configuration": {
+                "mode": "json",
+                "source": {
+                    "path": ".agent-loop/todo/kanban.config.json",
+                    "sha256": "sha256:122fb5678871f1bc46762062d90a51afa9508a5fdd16b15b18e14659675e95b2"
+                }
+            },
+            "lane": "DOING",
+            "observation_mode": "checked",
+            "owner": "agent-kanban",
+            "revision": "fd3efff2e70bb94afab85532643374c9bd269e1a5243e5272136daab269945c6",
+            "source": {
+                "path": ".agent-loop/todo/cards/AW-6025280392601335061.md",
+                "sha256": "sha256:fd3efff2e70bb94afab85532643374c9bd269e1a5243e5272136daab269945c6"
+            },
+            "state": "linked",
+            "status": ""
+        },
+        "contract": {
+            "acceptance_criteria": [
+                "blood test app ends with failed=0 and refused=0, including tests that the overview lists human_decision, blocked and runnable_or_repairable tasks from a decoded workflow snapshot and READY cards from board render.",
+                "A click on an overview item selects that card or task id and opens the existing Board or Workflow detail; the panel does not execute the owner's next_action text.",
+                "Ctrl+Shift+L (Cmd+Shift+L on macOS) and a View palette entry toggle the panel; the open or closed state is stored in the persistent layout file when persistence is on.",
+                "When the window is narrower than the panel plus a usable main area, the panel overlays or collapses instead of shrinking the terminal below a usable width.",
+                "tests/acceptance/run.sh records a new AC that writes a headless overview screenshot and checks the snapshot still matches the three owner JSON documents.",
+                "docs/dogfood/agent-loop-blood-gaps.md lists each observed Blood/language gap with the command, the result, and the language-agnostic interface it needs."
+            ],
+            "content_sha256": "sha256:945e9bdaa6fde4e0d99ec4697af196abe00094ed8e5ad004cfc1d4f368092da9",
+            "goal": "Add a toggleable left overview panel to the native Blood app that lists, from the existing owner JSON only, tasks and sessions that need human feedback, work the agent can continue, blocked items, and next tasks, with click-through to the existing Board or Workflow detail.",
+            "observation_mode": "checked",
+            "owner": "agent-loop",
+            "rejected_at": null,
+            "rejected_by": null,
+            "rejection_kind": null,
+            "rejection_reason": null,
+            "revision": 3,
+            "run_revision": 3,
+            "source": {
+                "path": ".agent-loop/contracts/AW-6025280392601335061/contract.json",
+                "sha256": "sha256:a9674a79bb3c6f09d44ef8e09fef2a612a3540043253146116f0c0ae53a4f57f"
+            },
+            "state": "approved"
+        },
+        "edit": {
+            "observation_mode": "checked",
+            "owner": "agent-loop",
+            "state": "none"
+        },
+        "execution_contract": {
+            "contract_revision": 3,
+            "contract_source": {
+                "path": ".agent-loop/contracts/AW-6025280392601335061/contract.json",
+                "sha256": "sha256:a9674a79bb3c6f09d44ef8e09fef2a612a3540043253146116f0c0ae53a4f57f"
+            },
+            "observation_mode": "checked",
+            "owner": "agent-loop",
+            "required": false,
+            "state": "not_required"
+        },
+        "execution_plan": {
+            "digest": "sha256:0d4afe6c65aea057306246d5b04af21c618c54b8e0a1ed070dc97e869daecbdc",
+            "observation_mode": "checked",
+            "owner": "agent-loop",
+            "path": ".agent-loop/runs/AW-6025280392601335061/execution-plan.json",
+            "pipeline": {
+                "current_stage": "investigate",
+                "state": "in_progress"
+            },
+            "profile": "standard",
+            "source": "execution_plan",
+            "stages": [
+                "investigate",
+                "build",
+                "pre-review-validation",
+                "correctness-review",
+                "blindspot-review",
+                "verify"
+            ],
+            "state": "prepared"
+        },
+        "learning": {
+            "observation_mode": "checked",
+            "owner": "agent-learning",
+            "review_observations": [],
+            "run_id": "run:AW-6025280392601335061:4c464a66d7494616",
+            "state": "missing"
+        },
+        "map": {
+            "observation_mode": "checked",
+            "owner": "agent-map",
+            "path": ".agent-loop/map/php-symbols.json",
+            "snapshot": "sha256:4938ec537dd3b64b9ef39c10caca4f8a6879df3144980684ef2f1982abe8b7c1",
+            "source": {
+                "path": ".agent-loop/map/php-symbols.json",
+                "sha256": "sha256:6a3c6c3075aaf0a252a100feb0a755d8490b8b26f955370426bf53028175eb5e"
+            },
+            "state": "ready"
+        },
+        "outcome_lineage": {
+            "observation_mode": "checked",
+            "owner": "agent-learning",
+            "run_id": "run:AW-6025280392601335061:4c464a66d7494616",
+            "state": "run_bound"
+        },
+        "recall": {
+            "bundle_sha256": "2eed5608c93dedc14e55295016490bd0212c6dfb4a13b641852f564d2fbd337a",
+            "compilation_id": "compilation.AW-6025280392601335061.2026-12-29-114518.e6f8b997",
+            "observation_mode": "checked",
+            "owner": "agent-recall-compiler",
+            "snapshot_sha256": "f1084cc6357b72ad8019bbe731c259516bfd6c5508200303877f34d20c05aeea",
+            "source": {
+                "path": ".agent-loop/recall/AW-6025280392601335061/meta.json",
+                "sha256": "sha256:10ee13490bb8e5e287c6bf8c707f8d039e478920188001bded3d73127c6aa579"
+            },
+            "state": "compiled"
+        },
+        "review": {
+            "observation_mode": "checked",
+            "owner": "agent-recall-compiler",
+            "path": ".agent-loop/recall/AW-6025280392601335061/reviews/AW-6025280392601335061.blindspots.json",
+            "state": "missing"
+        },
+        "search_index": {
+            "observation_mode": "checked",
+            "owner": "agent-map",
+            "path": ".agent-loop/map/search.sqlite",
+            "state": "missing"
+        },
+        "session": {
+            "base_commit": "393c340527b3a921e9d5e10955ac6a20dd846975",
+            "ephemeral": false,
+            "observation_mode": "checked",
+            "owner": "agent-session",
+            "session_id": "2026-12-29-aw-6025280392601335061-r3-ad133004",
+            "source": {
+                "path": ".agent-loop/sessions/2026-12-29-aw-6025280392601335061-r3-ad133004/session.json",
+                "sha256": "sha256:4736dbd2ae7cfd60031231e658bfdf502ad7d931976d84307216f91ec5494c02"
+            },
+            "state": "active",
+            "task_id": "AW-6025280392601335061"
+        },
+        "verification": {
+            "action": "agent-loop pipeline stage AW-6025280392601335061",
+            "action_invocation": {
+                "arguments": [
+                    "pipeline",
+                    "stage",
+                    "AW-6025280392601335061"
+                ],
+                "executable": "agent-loop",
+                "template": false
+            },
+            "failure_detail": null,
+            "gate": "execution_review",
+            "implementation_snapshot": null,
+            "observation_mode": "checked",
+            "owner": "agent-loop",
+            "reason": "independent review pipeline is incomplete at stage investigate",
+            "recall_outcome_draft": null,
+            "repair_action": null,
+            "repair_invocation": null,
+            "state": "blocked",
+            "validation_failed": false
+        }
+    },
+    "run_id": "run:AW-6025280392601335061:4c464a66d7494616",
+    "schema_version": "1.0",
+    "state": "incomplete",
+    "task_id": "AW-6025280392601335061"
+}

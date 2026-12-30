@@ -1,0 +1,17 @@
+{
+    "schema_version": "1.0",
+    "kind": "run_learning_decision",
+    "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+    "decision": "findings_recorded",
+    "decided_by": "cursor-agent",
+    "decided_at": "2026-12-29T12:02:51+00:00",
+    "reason": null,
+    "finding_ids": [
+        "finding.2026-12-29.c32b19"
+    ],
+    "follow_up_ref": null,
+    "contract_revision": 4,
+    "implementation_snapshot": "sha256:7466b4a3416a42693ab2cfd033ae865522412fdd989ba5f9c9e68ab4b07bd2b2",
+    "validation_evidence_sha256": "sha256:4f474007a5f9e0eeee631037fefe509620955d2c2504e28a1f42942900e0f84d",
+    "review_evidence_sha256": "sha256:2f634b3e37c1a920a5c8b35f6e22b94dea54abc250a63bc184d415588ac2991a"
+}

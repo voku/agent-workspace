@@ -155,9 +155,9 @@ priv struct AwSnapshot {
     vendored_unused: Option<str> = .None,
 }
 
-/// A board column. `cards` are indexes into the card list. `configured` is false for a lane the summary did
+/// A board column. `cards` are indexes into the card list. `in_summary` is false for a lane the summary did
 /// not list; `owner_count` is the summary's count for the lane.
-priv struct AwColumn { lane: str, configured: bool, owner_count: Option<u64>, cards: Vec<u64> }
+priv struct AwColumn { lane: str, in_summary: bool, owner_count: Option<u64>, cards: Vec<u64> }
 
 /// Position of a task: index of its group, then its index inside the group.
 @derive(Copy, Eq, Show)
@@ -338,7 +338,7 @@ priv fn aw_board_columns(summary: Option<AwBoardSummary>, cards: Option<AwCardLi
             if aw_column_index(cols, s.lanes[i].lane) is .None {
                 cols.push(AwColumn {
                     lane: s.lanes[i].lane.clone(),
-                    configured: true,
+                    in_summary: true,
                     owner_count: .Some(s.lanes[i].count),
                     cards: [],
                 })
@@ -354,7 +354,7 @@ priv fn aw_board_columns(summary: Option<AwBoardSummary>, cards: Option<AwCardLi
                 .None => {
                     cols.push(AwColumn {
                         lane: list.cards[ci].lane.clone(),
-                        configured: false,
+                        in_summary: false,
                         owner_count: .None,
                         cards: [],
                     })
@@ -366,6 +366,20 @@ priv fn aw_board_columns(summary: Option<AwBoardSummary>, cards: Option<AwCardLi
         }
     }
     cols
+}
+
+/// How many workflow tasks have a card that the board did not list. `workflow status` covers every configured
+/// board and `board render` only the default one. 0 while either source failed: then nothing is known.
+priv fn aw_cards_elsewhere(snap: AwSnapshot) -> u64 {
+    let .Some(list) = aw_cards_data(snap) else { return 0u64 }
+    let .Some(wf) = aw_workflow_data(snap) else { return 0u64 }
+    let n: u64 = 0u64
+    for group in wf.groups {
+        for task in group.tasks {
+            if task.board is .Some(ref_) && aw_card_index(list, ref_.card_id) is .None { n += 1u64 }
+        }
+    }
+    n
 }
 
 /// Columns of a snapshot; see `aw_board_columns`.
@@ -706,7 +720,7 @@ priv fn awj_task(mut out: std.bytes.Bytes, task: AwTask) {
 ///     "project_prefix": str | null,
 ///     "total_cards": int | null, "done_count": int | null,
 ///     "lanes": [                       // owner lane order, then lanes only cards name
-///       { "lane": str, "configured": bool, "count": int | null,   // count = owner's laneCounts value
+///       { "lane": str, "in_summary": bool, "count": int | null,   // count = owner's laneCounts value
 ///         "cards": [ { "id", "title", "lane", "status": str, "priority": int | null,
 ///                      "assignee": str | null, "claim_actor": str | null, "revision": str,
 ///                      "workflow_group": str | null } ] }           // group key of the task with the same id
@@ -799,8 +813,8 @@ priv fn aw_snapshot_json(snap: AwSnapshot) -> str {
         awj_key(mut out, "lane")
         awj_str(mut out, cols[li].lane)
         out.push_str(",")
-        awj_key(mut out, "configured")
-        awj_bool(mut out, cols[li].configured)
+        awj_key(mut out, "in_summary")
+        awj_bool(mut out, cols[li].in_summary)
         out.push_str(",")
         awj_key(mut out, "count")
         awj_opt_u64(mut out, cols[li].owner_count)

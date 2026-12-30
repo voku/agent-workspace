@@ -1,0 +1,16 @@
+{
+    "attempt": 1,
+    "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:083a6059e7af599a542aabde8baae16cc5faa933",
+    "contract_revision": 4,
+    "evidence_kind": "artifact",
+    "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+    "kind": "execution_evidence",
+    "recorded_at": "2026-12-29T11:56:55+00:00",
+    "reference": "execution-evidence:sha256:1b77a41867d1e0356ad0da548d2af060d6cc6b4974317df6e7a646e64a7c2c98",
+    "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+    "schema_version": "1.0",
+    "source_digest": "sha256:9420133a1fe8fad1253343f44a02b41279253ea6c35c5e2db7297ceb5bba9f4d",
+    "source_reference": "workspace-file:app/args.blood",
+    "stage_id": "correctness-review",
+    "task_id": "AW-6025280392601335061"
+}

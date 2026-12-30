@@ -88,6 +88,45 @@ chmod +x "$WORK/noextension/php"
 env PATH="$WORK/noextension:$WORK/tools" "$RT/agent-loop" --workspace-runtime-info > "$OUT/missing-extension-runtime.json"
 jq -e '.source == "bundled"' "$OUT/missing-extension-runtime.json"
 
+# Version, extension names and proc_open availability can all look compatible,
+# while the actual runtime cannot perform an operation. Pin that precondition
+# and test the same installed launcher that the native app invokes.
+mkdir -p "$WORK/broken-system" "$WORK/broken-bundle"
+printf '#!/bin/sh\nexec "%s" -d disable_functions=mb_strlen "$@"\n' "$system_php" > "$WORK/broken-system/php"
+chmod +x "$WORK/broken-system/php"
+platform="$RT/workflow/vendor/composer/platform_check.php"
+"$WORK/broken-system/php" -r '
+    if (PHP_SAPI !== "cli" || PHP_VERSION_ID < 80300 || PHP_VERSION_ID >= 90000
+        || !extension_loaded("mbstring") || !function_exists("proc_open") || function_exists("mb_strlen")) {
+        exit(1);
+    }
+    require $argv[1];
+' -- "$platform"
+if "$WORK/broken-system/php" "$RT/probe.php" "$platform" > "$OUT/broken-system-probe.txt" 2>&1; then
+    echo "capability probe accepted an unusable mbstring function" >&2
+    exit 1
+fi
+grep -Fq 'PHP capability failed: JSON and UTF-8' "$OUT/broken-system-probe.txt"
+env PATH="$WORK/broken-system:$WORK/tools" "$RT/agent-loop" --workspace-runtime-info > "$OUT/broken-system-runtime.json"
+jq -e --arg bin "$RT/php" '.source == "bundled" and .php_binary == $bin' "$OUT/broken-system-runtime.json"
+
+# Fail closed when neither candidate is functional, without touching the actual
+# staged installation. The replacement is a real PHP CLI with proc_close disabled.
+cp "$RT/agent-loop" "$RT/probe.php" "$WORK/broken-bundle/"
+ln -s "$RT/workflow" "$WORK/broken-bundle/workflow"
+printf '#!/bin/sh\nexec "%s" -d disable_functions=proc_close "$@"\n' "$RT/php" > "$WORK/broken-bundle/php"
+chmod +x "$WORK/broken-bundle/php"
+"$WORK/broken-bundle/php" -n -r '
+    if (!function_exists("proc_open") || function_exists("proc_close")) { exit(1); }
+    require $argv[1];
+' -- "$platform"
+if env PATH="$WORK/broken-system:$WORK/tools" "$WORK/broken-bundle/agent-loop" --workspace-runtime-info > "$OUT/broken-both-runtime.txt" 2>&1; then
+    echo "launcher accepted two incapable runtimes" >&2
+    exit 1
+fi
+grep -Fq 'PHP capability failed: subprocess execution' "$OUT/broken-both-runtime.txt"
+grep -Fq 'no compatible PHP (system or bundled)' "$OUT/broken-both-runtime.txt"
+
 # Execute the rest in the real no-network namespace, as the original (non-root) user.
 # No runtime PATH changes are made by our app; project commands see exactly this restricted PATH.
 sudo -n unshare -n -- sudo -n -u "#$(id -u)" /usr/bin/env -i \

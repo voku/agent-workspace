@@ -10,6 +10,7 @@
 #   AW_ACCEPTANCE_REQUIRE_BLOOD=1 fail, instead of skip, when `blood` is not on PATH for the PTY tests
 #   AW_ACCEPTANCE_REQUIRE_DISPLAY=1 fail, instead of skip, when the persistence checks cannot open a window
 #                                 (they need Xvfb, xdotool, tmux and ImageMagick's import and convert)
+#   AW_BLOOD_TEST_LOG             output of a full `blood test app`, which AC-03 is checked against
 #
 # Prints one PASS, FAIL or SKIP line per check and exits 1 when any check failed. Screenshots, the JSON that
 # was compared, tree manifests and logs are written to the output directory; results.tsv has the table.
@@ -76,14 +77,17 @@ config_for() { printf 'agent_loop_bin = "%s"\n' "$2" > "$1"; }
 # snapshot <project> <config> <out.json>: one read of the project through the app.
 snapshot() { "$AW" --project "$1" --config "$2" --snapshot-json "$3"; }
 
-# shot <project> <config> <board|workflow> <out.png>
-shot() { "$AW" --demo --project "$1" --config "$2" --headless-mode "$3" --screenshot "$4"; }
+# shot <project> <config> <board|workflow|evidence|overview> <out.png> [task]
+shot() { "$AW" --demo --project "$1" --config "$2" --headless-mode "$3" --screenshot "$4" ${5:+--task "$5"}; }
 
 is_png() {
   [ -f "$1" ] || { echo "$1 is missing"; return 1; }
   [ "$(head -c 8 "$1" | od -An -tx1 | tr -d ' \n')" = "89504e470d0a1a0a" ] || { echo "$1 is not a PNG"; return 1; }
   [ "$(stat -c %s "$1")" -gt 20000 ] || { echo "$1 is smaller than 20 kB"; return 1; }
 }
+
+# How many pixels have the background colour of an error block in the dark theme.
+error_pixels() { PS_FUZZ="6%" colour_pixels "$1" "rgb(76,50,56)"; }
 
 # The owner's own answers, straight from the CLI, for the comparison.
 owner_json() {
@@ -156,6 +160,40 @@ check AC-02 "split panes render (screenshots/ac02-splits.png)" ac02
 # ---- AC-07: the native board and workflow are the owner's projection --------------------------------------
 
 check AC-07 "lanes, lane order, cards per lane and workflow groups equal the owner's JSON" compare_with_owner ac07 "$P"
+# The comparison itself: one wrong value in the snapshot has to be reported, or a PASS above would mean little.
+ac07_comparison_notices() {
+  local edit status missed=0
+  while IFS= read -r edit; do
+    jq "$edit" "$OUT/json/ac07-snapshot.json" > "$WORK/mutated.json" || return 1
+    ! cmp -s <(jq -S . "$OUT/json/ac07-snapshot.json") <(jq -S . "$WORK/mutated.json") || { echo "changes nothing: $edit"; missed=1; continue; }
+    # A comparison that breaks has noticed nothing: it has to end with 1 and name the difference.
+    status=0
+    php "$HERE/compare.php" "$WORK/mutated.json" "$OUT/json/ac07-owner-board-summary.json" \
+      "$OUT/json/ac07-owner-board-render.json" "$OUT/json/ac07-owner-workflow-status.json" > "$WORK/mutated.txt" 2>&1 || status=$?
+    cat "$WORK/mutated.txt"
+    if [ "$status" -ne 1 ] || ! grep -q '^DIFF' "$WORK/mutated.txt"; then
+      echo "not noticed (exit $status): $edit"; missed=1
+    fi
+  done <<'EDITS'
+.board.lanes |= reverse
+.board.lanes[0].count += 1
+.board.lanes[0].in_summary = false
+.board.lanes[0].cards = []
+.board.lanes[0].cards[0].title = "x"
+(.workflow.groups[] | select(.key == "human_decision").label) = "Done"
+.workflow.groups[0].tasks[0].run_id = "x"
+.workflow.groups[0].tasks[0].contract_revision = 99
+.workflow.groups[0].tasks[0].lane = "x"
+.workflow.groups[0].tasks[0].human_decision.action = "x"
+(.workflow.groups[].tasks[] | select(.blockers != []).blockers) = []
+(.workflow.groups[].tasks[] | select(.disagreements != []).disagreements[0].message) = "x"
+(.workflow.groups[].tasks[] | select(.claim_actor != null).claim_actor) = "x"
+.workflow.groups[0].tasks[0].sessions = [{"session_id": "x", "status": "open"}]
+.workflow.unreadable_sources = [{"source": "x", "error": "x"}]
+EDITS
+  return "$missed"
+}
+check AC-07 "the comparison reports each of 15 single wrong values in the snapshot" ac07_comparison_notices
 ac07_shots() {
   shot "$P" "$WORK/real.toml" board "$OUT/screenshots/ac07-board.png" && is_png "$OUT/screenshots/ac07-board.png" \
     && shot "$P" "$WORK/real.toml" workflow "$OUT/screenshots/ac07-workflow.png" && is_png "$OUT/screenshots/ac07-workflow.png"
@@ -169,6 +207,37 @@ ac07_decision() {
 }
 check AC-07 "the Contract waiting for approval is listed under 'Needs you'" ac07_decision
 
+# ---- AC-16: the left overview is the same owner JSON, drawn beside the terminal ---------------------------
+
+ac16_overview() {
+  shot "$P" "$WORK/real.toml" overview "$OUT/screenshots/ac16-overview.png" && is_png "$OUT/screenshots/ac16-overview.png" \
+    && compare_with_owner ac16 "$P"
+}
+check AC-16 "overview renders from the real project and the snapshot still matches the three owner JSON documents (screenshots/ac16-overview.png)" ac16_overview
+ac16_attention() {
+  jq -e '
+    (.workflow.groups[] | select(.key == "human_decision") | [.tasks[].task_id] | index("DEMO-2") != null)' \
+    "$OUT/json/ac16-snapshot.json"
+}
+check AC-16 "the snapshot the overview reads still lists the Contract waiting for approval" ac16_attention
+
+# ---- AC-17: the Evidence view of a task, drawn from the owner's two per-task reads ------------------------
+
+ac17_evidence() {
+  local task pixels
+  for task in DEMO-2 DEMO-3; do
+    shot "$P" "$WORK/real.toml" evidence "$OUT/screenshots/ac17-evidence-$task.png" "$task" && is_png "$OUT/screenshots/ac17-evidence-$task.png" || return 1
+    # Neither task has a finding or a failed check, so the red of an error text can only be a failed read.
+    pixels="$(PS_FUZZ="4%" colour_pixels "$OUT/screenshots/ac17-evidence-$task.png" "rgb(255,164,172)")" || return 1
+    [ "$pixels" -eq 0 ] || { echo "$task: an owner read failed ($pixels pixels of an error text)"; return 1; }
+  done
+}
+if command -v convert > /dev/null; then
+  check AC-17 "the evidence of a waiting and of an approved task renders without a failed read (screenshots/ac17-evidence-*.png)" ac17_evidence
+else
+  skip AC-17 "not installed: convert"
+fi
+
 # ---- AC-10 (first half): everything read so far left the project untouched --------------------------------
 
 ac10_reads() {
@@ -177,7 +246,7 @@ ac10_reads() {
   tree_manifest "$P" "$OUT/trees/2-after-reading.txt"
   same_tree "$OUT/trees/1-before-reading.txt" "$OUT/trees/2-after-reading.txt"
 }
-check AC-10 "5 fetches and 2 screenshots changed no path, mode, size, mtime or content, .git included" ac10_reads
+check AC-10 "fetches and screenshots so far changed no path, mode, size, mtime or content, .git included" ac10_reads
 
 # ---- AC-14: a successful exit is not a passed gate --------------------------------------------------------
 
@@ -317,10 +386,16 @@ ac09_shots() {
   shot "$P" "$WORK/schema2.toml" workflow "$OUT/screenshots/ac09-schema2-workflow.png" || return 1
   shot "$WORK/bad-config" "$WORK/real.toml" board "$OUT/screenshots/ac09-corrupted-kanban-config-board.png" || return 1
   shot "$WORK/bad-config" "$WORK/real.toml" workflow "$OUT/screenshots/ac09-corrupted-kanban-config-workflow.png" || return 1
-  # A failed read must not look like the healthy board.
-  local good; good="$(sha256sum < "$OUT/screenshots/ac08-board-after-external-change.png")"
+  # A failed read must not look like the healthy board: the red error block fills far more of the picture than
+  # the few red details a healthy board has.
+  command -v convert > /dev/null || { echo "ImageMagick (convert) is needed to look at the screenshots"; return 1; }
+  local good red
+  good="$(error_pixels "$OUT/screenshots/ac08-board-after-external-change.png")"
+  echo "healthy board: $good pixels in the colour of an error block"
   for name in garbage schema2 missing one-bad corrupted-kanban-config; do
-    [ "$(sha256sum < "$OUT/screenshots/ac09-$name-board.png")" != "$good" ] || { echo "ac09-$name-board.png equals the healthy board"; return 1; }
+    red="$(error_pixels "$OUT/screenshots/ac09-$name-board.png")"
+    echo "ac09-$name-board.png: $red"
+    [ "$red" -gt 50000 ] && [ "$red" -gt $((good * 3)) ] || { echo "ac09-$name-board.png shows no error block"; return 1; }
   done
 }
 check AC-09 "each failure renders its own error state (screenshots/ac09-*.png)" ac09_shots
@@ -349,7 +424,7 @@ ac15_sources() {
   [ -s "$sources" ] || { echo "no app sources found"; return 1; }
   local files=()
   mapfile -t files < "$sources"
-  none_match -En 'tcp_listen|unix_listen|Libc\.listen|Libc\.accept|std\.os\.accept|<html|<!DOCTYPE|text/html|WebView|webview' \
+  none_match -En 'tcp_listen|unix_listen|\.listen\(|\.accept(_[a-z]+)?\(|serve_handler|std\.os\.accept|<html|<!DOCTYPE|text/html|WebView|webview' \
     "${files[@]}" \
     && none_match -En 'http\.|std\.sys\.Net|WebSocket' \
       "$ROOT/app/loop_model.blood" "$ROOT/app/loop_decode.blood" "$ROOT/app/loop_fetch.blood" "$ROOT/app/loop_view.blood"
@@ -421,7 +496,52 @@ elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
 else
   skip AC-04 "AC-04, AC-05, AC-06: blood is not on PATH; run: blood test app -k 'pty acceptance'"
 fi
-skip AC-03 "not run here: the upstream terminal tests are part of 'blood test app' (all tests, 0 failed, 0 refused)"
+
+# ---- AC-18: a decision from the app is recorded by agent-loop, and a stale one is not ----------------------
+
+# The Blood test sends the app's own commands. What counts here is what agent-loop reports afterwards.
+ac18_decision() {
+  local dir="$WORK/decision"
+  cp -a "$P" "$dir"
+  (cd "$dir" && "$AL" workflow report DEMO-2 --format json) | jq -e '.contract.status != "approved"' || return 1
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_PROJECT="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner acceptance") 2>&1 \
+    | tee "$OUT/logs/blood-owner-acceptance.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-acceptance.txt" || return 1
+  (cd "$dir" && "$AL" workflow report DEMO-2 --format json) > "$OUT/json/ac18-owner-report.json" || return 1
+  jq -e '.contract.status == "approved" and .contract.approval.by == "Acceptance Person"' "$OUT/json/ac18-owner-report.json"
+}
+if command -v blood > /dev/null; then
+  check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
+elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
+  fail AC-18 "blood is not on PATH, so the decision commands were not run"
+else
+  skip AC-18 "blood is not on PATH"
+fi
+
+# ---- AC-01 and AC-03: the build and the whole test suite, which run before this script -------------------------
+
+# AW_BLOOD_TEST_LOG names the output of a full `blood test app` of the same checkout, as CI has it.
+ac03_all_tests() { tail -n 1 "$AW_BLOOD_TEST_LOG" | tee /dev/stderr | grep -Eq '^ok .* picked=[1-9][0-9]{2,} .* failed=0 skipped=0 refused=0$'; }
+if [ -n "${AW_BLOOD_TEST_LOG:-}" ]; then
+  check AC-03 "every test of the app passed, the upstream terminal tests included, and none was skipped ($AW_BLOOD_TEST_LOG)" ac03_all_tests
+else
+  skip AC-03 "the upstream terminal tests are part of 'blood test app'; name its output in AW_BLOOD_TEST_LOG to check it here"
+fi
+ac01_pins() {
+  . "$ROOT/blood-pins.env"
+  [ "$(cat "$HOME/.blood/toolchains/v$BLOOD_VERSION/.archive-sha256")" = "$BLOOD_TARBALL_SHA256" ] || { echo "the compiler is not the pinned one"; return 1; }
+  [ "$(cat "$ROOT/pkg/.blood-commit")" = "$BLOOD_COMMIT" ] || { echo "pkg/ is not the pinned commit"; return 1; }
+  # The toolchain directory can be right while another `blood` comes first on PATH.
+  local found
+  found="$(cd "$ROOT" && blood --version)" || return 1
+  echo "$found" | grep -Eq "(^|[^0-9.])${BLOOD_VERSION//./\\.}([^0-9.]|$)" || { echo "blood on PATH is not $BLOOD_VERSION: $found"; return 1; }
+  "$AW" --version
+}
+if command -v blood > /dev/null && [ -f "$ROOT/pkg/.blood-commit" ]; then
+  check AC-01 "the binary runs here, and compiler and packages are the ones pinned in blood-pins.env" ac01_pins
+else
+  skip AC-01 "no Blood toolchain and pkg/ next to this script; see bin/blood-setup"
+fi
 
 # ---- summary ---------------------------------------------------------------------------------------------
 

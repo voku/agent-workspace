@@ -1,0 +1,156 @@
+namespace agent_workspace
+
+// The overview panel from decoded owner snapshots, without a window or GPU.
+
+priv fn awo_demo() -> AwSnapshot {
+    awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_approval_workflow())
+}
+
+priv fn awo_session_demo() -> AwSnapshot {
+    awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_invalid_card_workflow())
+}
+
+priv fn awo_ids(items: Vec<AwOverviewItem>) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < items.len() {
+        if i > 0u64 { out.push(" ") }
+        out.push(items[i].id)
+        i += 1u64
+    }
+    out
+}
+
+priv fn awo_section(sections: Vec<AwOverviewSection>, key: str) -> Option<AwOverviewSection> {
+    let i: u64 = 0u64
+    while i < sections.len() {
+        if sections[i].key == key { return .Some(sections[i].clone()) }
+        i += 1u64
+    }
+    .None
+}
+
+priv fn awo_model(w: f32, h: f32) -> BtWinModel {
+    let m = cht_model()
+    m.win_w = w
+    m.win_h = h
+    m.loop_now_ns = 13_000_000_001u64
+    aw_set_snapshot(mut m, .Some(awo_demo()))
+    m.overview_open = true
+    m
+}
+
+priv fn awo_draw(m: BtWinModel, mut v: ui.View<BtMsg>) {
+    bt_draw_window(m, mut v)
+}
+
+priv fn awo_spoken(m: BtWinModel) -> str {
+    let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, awo_draw)
+    let nodes = Vec.new<ui.engine.A11yNode>()
+    let removed = Vec.new<u64>()
+    let bytes = Vec.new<u8>()
+    let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    std.text.from_utf8_slice(bytes.view_of()) ?? ""
+}
+
+test "aw overview: human_decision, blocked and runnable tasks, nested sessions and READY cards come from the snapshot" {
+    let sections: Vec<AwOverviewSection> = aw_overview_sections(awo_demo())
+    let .Some(needs) = awo_section(sections, "needs") else { assert false; return }
+    let .Some(blocked) = awo_section(sections, "blocked") else { assert false; return }
+    let .Some(cont) = awo_section(sections, "continue") else { assert false; return }
+    let .Some(sessions) = awo_section(sections, "sessions") else { assert false; return }
+    let .Some(next) = awo_section(sections, "next") else { assert false; return }
+    assert needs.label == "Needs you" && awo_ids(needs.items) == "DEMO-2 DEMO-4"
+    assert needs.items[0u64].detail == "contract approval · revision 1"
+    assert blocked.label == "Blocked" && awo_ids(blocked.items) == "DEMO-3"
+    assert cont.label == "Agent can continue" && awo_ids(cont.items) == "DEMO-1 DEMO-5"
+    assert sessions.items.is_empty()
+    assert next.label == "Next tasks" && awo_ids(next.items) == "DEMO-2"
+    assert next.items[0].kind == AwOverviewKind.Card
+
+    let with_session: Vec<AwOverviewSection> = aw_overview_sections(awo_session_demo())
+    let .Some(session_sec) = awo_section(with_session, "sessions") else { assert false; return }
+    assert session_sec.items.len() == 1u64
+    assert session_sec.items[0].kind == AwOverviewKind.Session
+    assert session_sec.items[0].id == "DEMO-3"
+    assert session_sec.items[0].title == "2026-12-28-demo-3-r1-cd6609b8"
+}
+
+test "aw overview: the drawn panel names the owner groups and does not invent a session list" {
+    let m = awo_model(876.0, 516.0)
+    aw_set_snapshot(mut m, .Some(awo_session_demo()))
+    let spoken: str = awo_spoken(m)
+    assert spoken.contains("Overview")
+    assert spoken.contains("Needs you") && spoken.contains("DEMO-2") && spoken.contains("DEMO-4")
+    assert spoken.contains("Blocked")
+    assert spoken.contains("Agent can continue") && spoken.contains("DEMO-1") && spoken.contains("DEMO-3") && spoken.contains("DEMO-5")
+    assert spoken.contains("Sessions") && spoken.contains("2026-12-28-demo-3-r1-cd6609b8")
+    assert spoken.contains("Next tasks")
+    assert spoken.contains(AW_READ_ONLY_NOTE)
+    assert !spoken.contains("session list")
+}
+
+test "aw overview: a wide window docks the panel and a narrow window overlays it" {
+    let wide = awo_model(876.0, 516.0)
+    assert aw_overview_docked(wide) && aw_overview_dock_inset(wide) == AW_OVERVIEW_W
+    assert aw_overview_hit(wide, 20.0, 80.0) && !aw_overview_hit(wide, 400.0, 80.0)
+
+    let narrow = awo_model(400.0, 516.0)
+    assert !aw_overview_docked(narrow) && aw_overview_dock_inset(narrow) == 0.0
+    assert aw_overview_width(narrow) == AW_OVERVIEW_W
+    assert aw_overview_hit(narrow, 20.0, 80.0)
+
+    let closed = awo_model(876.0, 516.0)
+    closed.overview_open = false
+    assert aw_overview_width(closed) == 0.0 && !aw_overview_hit(closed, 20.0, 80.0)
+}
+
+test "aw overview: a click on a task or READY card names that id, and applying it selects the id" {
+    let m = awo_model(876.0, 1400.0)
+    let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let text = ui.OutlineText {}
+    let _ = scene.step_with(m, mut shell, text, awo_draw)
+    let needs = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("aw_overview").child("panel").child("body").child("needs")
+    let .Some(row) = scene.rect_of(needs.index(0u64)) else { assert false; return }
+    scene.input_with(mut m, .Down { x: row.x + 8.0, y: row.y + 8.0 }, awo_draw, bt_on_msg)
+    scene.input_with(mut m, .Up { x: row.x + 8.0, y: row.y + 8.0 }, awo_draw, bt_on_msg)
+    assert m.pending_msgs.len() == 1u64
+    let .Some(demo2) = aw_item_key(m, "DEMO-2") else { assert false; return }
+    assert m.pending_msgs[0u64] == BtMsg.AwSelectTask(demo2)
+    aw_apply_msg(mut m, m.pending_msgs[0u64])
+    assert m.loop_selected == .Some("DEMO-2")
+
+    m.pending_msgs.clear()
+    scene.invalidate()
+    let _ = scene.step_with(m, mut shell, text, awo_draw)
+    let next = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("aw_overview").child("panel").child("body").child("next")
+    let .Some(card) = scene.rect_of(next.index(0u64)) else { assert false; return }
+    scene.input_with(mut m, .Down { x: card.x + 8.0, y: card.y + 8.0 }, awo_draw, bt_on_msg)
+    scene.input_with(mut m, .Up { x: card.x + 8.0, y: card.y + 8.0 }, awo_draw, bt_on_msg)
+    assert m.pending_msgs.len() == 1u64
+    assert m.pending_msgs[0u64] == BtMsg.AwSelectCard(demo2)
+    aw_apply_msg(mut m, m.pending_msgs[0u64])
+    assert m.loop_selected == .Some("DEMO-2")
+}
+
+test "aw overview: sections of a source that could not be read are not known, never none" {
+    let m = awo_model(1100.0, 720.0)
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), "not json")))
+    let .Some(snap) = m.loop_snap else { assert false; return }
+    let sections = aw_overview_sections(snap)
+    for key in ["needs", "blocked", "continue", "sessions"] {
+        let .Some(section) = awo_section(sections, key) else { assert false; return }
+        assert !section.known && section.items.is_empty()
+    }
+    let .Some(next) = awo_section(sections, "next") else { assert false; return }
+    assert next.known && next.items.len() == 1u64
+    let spoken = awo_spoken(m)
+    assert spoken.contains("Not known") && !spoken.contains("None reported")
+}

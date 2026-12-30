@@ -164,6 +164,8 @@ priv enum BtOverlay {
     Palette { query: str, selected: u64 },
     Settings { tab: BtSettingsTab, theme_filter: Option<bool> = .None },
     Confirm { kind: BtConfirmKind, running_count: u64, title: str },
+    /// The answer sheet; what is written so far is in `BtWinModel.loop_answer`.
+    Answer,
 }
 
 @derive(Copy, Eq, Show)
@@ -209,6 +211,12 @@ priv enum BtMsg {
     AwRefresh,
     /// Trust this project and use its `vendor/bin/agent-loop` from now on.
     AwTrustVendored,
+    /// Open the sheet for one answer to the pending decision of the task in the Evidence view.
+    AwAnswerOpen(AwAnswer),
+    /// Put the caret in the name (true) or the text field of the sheet.
+    AwAnswerField(bool),
+    AwAnswerSend,
+    AwAnswerCancel,
 }
 
 /// Active `OSC 9;4` progress bar state retained per pane.
@@ -287,6 +295,11 @@ priv struct BtWinModel {
     priv loop_now_ns: u64 = 0u64,
     /// No background worker in this run, so nothing can be read without blocking the window.
     priv loop_refresh_off: bool = false,
+    /// Left overview of tasks, sessions and READY cards. Closed until the user opens it.
+    priv overview_open: bool = false,
+    /// The task last read for the Evidence view. Drawn only while it is the selected one.
+    priv loop_task: Option<AwTaskData> = .None,
+    priv loop_answer: Option<AwAnswerForm> = .None,
 }
 
 /// Compact theme snapshot carried across chrome draw helpers.
@@ -328,7 +341,7 @@ priv fn bt_chrome_bar_height(m: BtWinModel) -> f32 {
 }
 
 /// Bar height of a standard (non-quick) window. The bar is always there, because it holds the
-/// Terminal | Board | Workflow switcher.
+/// Terminal | Board | Workflow | Evidence switcher.
 priv fn bt_standard_bar_height(right_caption: bool) -> f32 {
     if right_caption { BT_WIN_TABBAR_H_PT } else { BT_TABBAR_H_PT }
 }
@@ -371,12 +384,12 @@ priv fn bt_win_titlebar_hit_rects(m: BtWinModel, scene: ui.Scene<BtMsg>) -> (f32
             }
             (bar_h, move rects)
         }
-        .Palette { .. } | .Settings { .. } | .Confirm { .. } => {
+        .Palette { .. } | .Settings { .. } | .Confirm { .. } | .Answer => {
             let drag_h = BT_WIN_CAPTION_H_PT
             let ov_key: str = match m.overlay {
                 .Palette { .. } => "bt_pal_overlay",
                 .Settings { .. } => "bt_set_overlay",
-                .Confirm { .. } => "bt_cfm_overlay",
+                .Confirm { .. } | .Answer => "bt_cfm_overlay",
                 .None => "",
             }
             let card_id = root.child(ov_key).child("anchor").child("shadow").child("card")
@@ -1089,7 +1102,7 @@ priv struct BarMetrics {
     priv compact: bool,
 }
 
-priv const AW_VIEWS_W_PT: f32 = 222.0
+priv const AW_VIEWS_W_PT: f32 = 264.0
 
 /// Quick-terminal windows have no switcher: their bar only appears with a second tab. A bar too narrow
 /// for it drops it, so the action buttons stay on screen; the view commands still work from the keyboard.
@@ -1173,7 +1186,7 @@ priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette, bar: BarMetri
     }
 }
 
-/// Terminal | Board | Workflow. A fixed width keeps the title and tab strip maths simple.
+/// Terminal | Board | Workflow | Evidence. A fixed width keeps the title and tab strip maths simple.
 priv fn aw_draw_view_switcher(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     v.row("aw_views", ui.Box { w: .Fixed { pt: AW_VIEWS_W_PT }, h: .Hug, align: .Center }) { mut v =>
         v.describe_label("View")
@@ -1181,6 +1194,7 @@ priv fn aw_draw_view_switcher(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMs
             SegOption { label: "Terminal", selected: m.view == .Terminal, msg: .SetView(.Terminal) },
             SegOption { label: "Board", selected: m.view == .Board, msg: .SetView(.Board) },
             SegOption { label: "Workflow", selected: m.view == .Workflow, msg: .SetView(.Workflow) },
+            SegOption { label: "Evidence", selected: m.view == .Evidence, msg: .SetView(.Evidence) },
         ], .Fill)
     }
     v.spacer("aw_views_gap", .Fixed { pt: BAR_GAP_PT }, .Fixed { pt: 1.0 })
@@ -1896,7 +1910,9 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .ShowTerminal => "terminal",
         .ShowBoard => "rectangle.split.2x1",
         .ShowWorkflow => "rectangle.stack",
+        .ShowEvidence => "doc.text",
         .RefreshLoopData => "arrow.clockwise",
+        .ToggleOverview => "sidebar.left",
         .FontIncrease => "textformat.size.larger",
         .FontDecrease => "textformat.size.smaller",
         .FontReset => "textformat.size",
@@ -3578,11 +3594,30 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             if bar_h > 0.0 {
                 bt_draw_tab_bar(m, pal, bar_h, mut v)
             }
+            let docked: bool = aw_overview_docked(m)
+            let overlay: bool = m.overview_open && !m.is_quick && !docked
+            let panel_w: f32 = aw_overview_width(m)
+            let main_w: f32 = if docked { std.f32.max(0.0, avail_w - panel_w) } else { avail_w }
             v.stack("bt_ws_stack", ui.Box.fill()) { mut v =>
-                match m.view {
-                    .Terminal => bt_draw_workspace(m, pal, avail_w, avail_h, mut v),
-                    .Board => aw_draw_board(m, pal, avail_w, avail_h, mut v),
-                    .Workflow => aw_draw_workflow(m, pal, avail_w, avail_h, mut v),
+                if docked {
+                    v.row("bt_body", ui.Box.fill()) { mut v =>
+                        aw_draw_overview(m, pal, panel_w, avail_h, mut v)
+                        v.stack("bt_main_stack", ui.Box.fill()) { mut v =>
+                            match m.view {
+                                .Terminal => bt_draw_workspace(m, pal, main_w, avail_h, mut v),
+                                .Board => aw_draw_board(m, pal, main_w, avail_h, mut v),
+                                .Workflow => aw_draw_workflow(m, pal, main_w, avail_h, mut v),
+                                .Evidence => aw_draw_evidence(m, pal, main_w, avail_h, mut v),
+                            }
+                        }
+                    }
+                } else {
+                    match m.view {
+                        .Terminal => bt_draw_workspace(m, pal, avail_w, avail_h, mut v),
+                        .Board => aw_draw_board(m, pal, avail_w, avail_h, mut v),
+                        .Workflow => aw_draw_workflow(m, pal, avail_w, avail_h, mut v),
+                        .Evidence => aw_draw_evidence(m, pal, avail_w, avail_h, mut v),
+                    }
                 }
                 if bar_h <= 0.0 && m.ws.tabs.len() == 1 {
                     if tab_progress(m, m.ws.tabs[0]) is .Some(prog) {
@@ -3599,6 +3634,11 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
                     })
                     v.decorative()
                 }
+                if overlay {
+                    v.row("aw_overview_overlay", ui.Box.fill()) { mut v =>
+                        aw_draw_overview(m, pal, panel_w, avail_h, mut v)
+                    }
+                }
             }
         }
         bt_draw_toasts(m, pal, bar_h, mut v)
@@ -3606,6 +3646,7 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             .None => {}
             .Palette { query, selected } => bt_draw_palette(m, pal, query, selected, mut v),
             .Settings { tab, .. } => bt_draw_settings(m, pal, tab, mut v),
+            .Answer => aw_draw_answer(m, pal, mut v),
             .Confirm { kind, running_count, title } => {
                 bt_draw_confirm(m, pal, kind, running_count, title, mut v)
             }

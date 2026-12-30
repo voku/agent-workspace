@@ -1,15 +1,16 @@
 # agent-workspace (the native app)
 
-A native terminal workspace with tabs and split panes, plus two read-only views of the Agent Loop project
-you are working in: the **Board** (cards in lanes) and the **Workflow** status (what needs you, what the
-agent can continue). It is written in [Blood](https://github.com/anomalyco/blood), entry point
+A native terminal workspace with tabs and split panes, plus views of the Agent Loop project
+you are working in: the **Board** (cards in lanes), the **Workflow** status (what needs you, what the
+agent can continue), the **Evidence** of one task, where you also answer a pending decision, and a left
+**Overview** of those items. It is written in [Blood](https://github.com/anomalyco/blood), entry point
 `agent_workspace.main`, and is adapted from Blood's `apps/bterm` (see
 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)). The terminal, tabs, splits, themes, settings and
 command palette are bterm's.
 
-Agent Loop owns the workflow. The app only shows what the `agent-loop` CLI prints as JSON. It never reads
-cards or `kanban.config.json` itself, never decides what a human has to do or which lane change is allowed,
-and never runs a next action.
+Agent Loop owns the workflow. The app shows what the `agent-loop` CLI prints as JSON. It never reads cards or
+`kanban.config.json` itself, never decides what a human has to do or which lane change is allowed, and never
+runs a next action. It writes only when you confirm an answer, and then through one `agent-loop` command.
 
 ## Building and running
 
@@ -21,13 +22,16 @@ and never runs a next action.
     build/agent-workspace --project ~/code/shop    # name the project; the shell starts there too
     build/agent-workspace --project ~/code/shop --snapshot-json -          # what the views would show, as JSON
     build/agent-workspace --demo --project ~/code/shop --headless-mode board --screenshot board.png
+    build/agent-workspace --demo --project ~/code/shop --headless-mode evidence --task SHOP-12 --screenshot evidence.png
+    build/agent-workspace --demo --project ~/code/shop --headless-mode overview --screenshot overview.png
 
 The toolchain setup is in the [repository README](../README.md).
 
 ## The views
 
-The bar at the top of every window has a switch: **Terminal | Board | Workflow**. Each window has its own
-view; the terminal sessions keep running while another view is shown.
+The bar at the top of every window has a switch: **Terminal | Board | Workflow | Evidence**. Each window has its own
+view; the terminal sessions keep running while another view is shown. **Ctrl+Shift+L** (Cmd+Shift+L on
+macOS) opens a left overview beside whichever view is shown.
 
 - **Board:** one column per lane, in the owner's lane order, with the owner's counts. A card shows its id,
   title, priority, claim owner and the workflow group Agent Loop put it in. Click a card for the detail
@@ -37,12 +41,22 @@ view; the terminal sessions keep running while another view is shown.
 - **Workflow:** the tasks in the owner's groups, in the order Agent Loop declares them (needs you, agent can
   continue, blocked, completed, unknown), each with run, revision, lane and next action. A group the app
   does not know is listed after these under the owner's name for it.
+- **Evidence:** one task in depth: its Contract, the pipeline stages with their outcomes, validation results,
+  review findings, changed files, the accepted change as a diff, learning, recall and sessions. When the task
+  waits for a decision, it is on top and can be answered there (below).
+- **Overview:** a toggleable left panel. It lists, from the same three JSON documents, tasks in
+  `human_decision`, `blocked` and `runnable_or_repairable`, sessions nested on those tasks, and cards whose
+  lane is `READY`. A click selects that card or task and opens the existing Board or Workflow detail. The
+  panel shows the owner's next-action text and never runs it. When the window is too narrow for the panel
+  plus a usable main area, the panel overlays the left of the window instead of shrinking the terminal.
+  The open or closed state is stored with the rest of the layout when persistence is on.
 
-Both views say where their data comes from and how old it is, and both show failures instead of hiding
-them: a command that could not be started, timed out, printed something that is not JSON, or printed a
-schema version or shape the app does not know. The exit code is shown with the source. A zero exit code
-alone is never treated as success, and a non-zero exit with valid owner JSON is still shown as that JSON.
-Values the app does not know are shown as they are, as unknown.
+The Board, the Workflow and the Overview say where their data comes from, and they show failures instead of
+hiding them: a command that could not be started, timed out, printed something that is not JSON, or printed
+a schema version or shape the app does not know. The Board and Workflow also show how old the data is. The
+exit code is shown with the source. A zero exit code alone is never treated as success, and a non-zero exit
+with valid owner JSON is still shown as that JSON. Values the app does not know are shown as they are, as
+unknown.
 
 ### Where the data comes from
 
@@ -56,6 +70,32 @@ The executable is `agent_loop_bin` from the config if set, else `<project>/vendo
 file exists and the project is trusted (below), else a bundled owner launcher beside the Linux executable
 (if present), else `agent-loop` from `PATH`. Each command has 20 seconds.
 
+The Evidence view adds, for the selected task only:
+
+    agent-loop workflow status <task> --details --format=json
+    agent-loop workflow report <task> --format json
+    git diff <base commit> <accepted tree>          # only when the report names an accepted state
+    git config --get user.name                      # only when there is something to answer
+
+### Answering a decision
+
+In the Evidence view, a choice that the app can send has a button. It opens a sheet with the question, the
+effect, what the answer is bound to, a field for the reason or answer when one is needed, and the name to
+record. Nothing is sent before you press the button of the sheet or `Ctrl+Enter`; Enter alone does nothing.
+
+| Decision | Choices with a button |
+|---|---|
+| Contract approval | Approve, Request changes, Reject |
+| Contract question | Answer, Waive, Request changes, Reject |
+| Execution attention | Answer and resolve, Resolve, Authorize repair |
+| Review report | Acknowledge, with the findings of the report above it |
+
+Every other choice is shown with its text and taken in a terminal, as is any decision type the app does not
+know. The app builds the command from the fields Agent Loop reports (revision, digest, HEAD commit, question
+or attention id), never from the command text shown for a choice. Agent Loop refuses an answer when one of
+those changed in the meantime; its message appears in the sheet. After every answer the task is read again,
+and only that shows whether it counted.
+
 ### Trusting a project's own agent-loop
 
 A project's `vendor/bin/agent-loop` is code that came with the project: opening a cloned repository must not
@@ -67,9 +107,10 @@ because setting it is itself the explicit choice. `--snapshot-json` and `--headl
 rule and never prompt; the snapshot JSON names the unused vendored executable in `vendored_unused`.
 
 A background thread runs them, so the window never waits for a subprocess. Data is read when a view is
-opened, when you ask for a refresh, and every `loop_refresh_secs` seconds while a Board or Workflow view is
-open in any window. The periodic refresh does not run while every window shows its terminal. Refresh still
-reads then, and a read that is already running finishes.
+opened, when the overview is opened, when you ask for a refresh, and every `loop_refresh_secs` seconds while
+any view but the terminal, or the overview, is open in any window. The periodic refresh does not run while
+every window shows its terminal with the overview closed. Refresh still reads then, and a read that is
+already running finishes.
 
 ## Flags
 
@@ -77,7 +118,8 @@ reads then, and a read that is already running finishes.
 |---|---|
 | `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
-| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board` or `workflow`. `board` and `workflow` read the project once before drawing. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `workflow`, `evidence` or `overview`. The last four read the project once before drawing. |
+| `--task <id>` | The task or card selected in the view of `--headless-mode`. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
 | `--demo` | A static terminal showcase instead of a shell. |
 | `--dir <path>` | Start the shell in this directory. Without `--project`, the views also look for a project at or above this directory. |
@@ -99,13 +141,15 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+Y` | Show Terminal | `show_terminal` |
 | `Ctrl+Shift+B` | Show Board | `show_board` |
 | `Ctrl+Shift+G` | Show Workflow | `show_workflow` |
+| `Ctrl+Shift+J` | Show Evidence | `show_evidence` |
 | `Ctrl+Shift+R` | Refresh Agent Loop Data | `refresh_agent_loop` |
+| `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
 | `Esc` (in Board or Workflow) | Close the detail panel, then go back to the terminal | |
-| `Ctrl+Shift+P` | Command palette (has all four actions under "View") | `toggle_command_palette` |
+| `Ctrl+Shift+P` | Command palette (has the View actions, including Toggle Overview) | `toggle_command_palette` |
 | `Ctrl+Shift+T`, `Ctrl+Shift+O`, `Ctrl+Shift+E` | New tab, split right, split down | |
 | `Ctrl+,` | Settings | |
 
-While the Board or Workflow view is shown, nothing you type or click reaches the terminal behind it.
+While another view than the terminal is shown, nothing you type or click reaches the terminal behind it.
 Shortcuts that act on a pane (copy, paste, find, close pane, focus, resize, clear) do nothing there;
 shortcuts that act on tabs and splits switch back to the terminal first; window and app shortcuts work as
 usual. The palette lists every action with its current shortcut.
@@ -118,7 +162,7 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 | Key | Default | Meaning |
 |---|---|---|
 | `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else the installed bundle or `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
-| `loop_refresh_secs` | `5` | Seconds between refreshes while a view is open. `0` turns the periodic refresh off (opening a view and Refresh still read). At most 3600. |
+| `loop_refresh_secs` | `5` | Seconds between refreshes while a view or the overview is open. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |
 | `persist_sessions` | `false` | Keep sessions running when the app closes and restore the layout at the next start. Needs tmux. Read at start only. See [Persistent sessions](#persistent-sessions). |
 
 Shortcuts are set in a `[keys]` table, for example `"ctrl+shift+b" = "show_board"`. All other keys (theme,
@@ -130,9 +174,9 @@ be changed in Settings.
 Off by default. With `persist_sessions = true` in the config, or `--persist` on the command line, closing
 the app does not end what runs in its panes, and the next start in the same project brings back the same
 windows, tabs and splits with every pane attached to its work again. A window that was showing Board or
-Workflow opens on that view again and reads the project, still without changing it. It needs `tmux` on
-`PATH` (tested with 3.4). If tmux is missing the app starts as usual, without persistence, and says so in a
-toast.
+Workflow opens on that view again and reads the project, still without changing it. It needs `tmux` 3.0 or
+newer on `PATH` (tested with 3.0a, 3.1c and 3.4). If tmux is missing the app starts as usual, without
+persistence, and says so in a toast.
 
 ### How it works
 
@@ -140,7 +184,8 @@ Every pane runs a tmux client attached to a session of its own on a private tmux
 
     tmux -L agent-workspace -f /dev/null ... new-session -A -s aw-<project>-<n> -c <directory>
 
-The app is only a client. The programs belong to the tmux server, which keeps running when the app is
+That line is run by `/bin/sh`, whatever your shell is; the program in the session is your `$SHELL`. The app
+is only a client. The programs belong to the tmux server, which keeps running when the app is
 gone. Your own tmux (the default server) is not touched and is not needed.
 
 The layout is written to one JSON file per project root, or per start directory when there is no project:
@@ -159,7 +204,8 @@ killed) is started again under the same id in its last directory, and a toast sa
 happened to. A state file that is not valid JSON, has another `format_version`, belongs to another project
 or tmux socket, or describes a layout that cannot be rebuilt completely is not used at all: the app starts
 fresh, says why in a toast, and keeps the file as `<name>.rejected`. Sessions that file referred to are
-left running; see "Leftover sessions". The first window still fails when `--dir` is not a directory.
+left running; see "Leftover sessions". When tmux does not answer within two seconds at start, the file is
+left alone and this run is not persistent. The first window still fails when `--dir` is not a directory.
 
 ### What closing does
 
@@ -178,8 +224,8 @@ everything, close the tabs first, or end the server afterwards (below).
 
 Survives: the running programs, their screen and tmux's scrollback (50,000 lines per pane), each pane's
 directory, the windows' sizes in cells, tabs, tab names set by the app, splits with their ratios, the
-focused pane and selected tab, and which view each window showed. A restored Board or Workflow view reads
-the project again through the same three owner commands.
+focused pane and selected tab, and which view each window showed. A restored view reads the
+project again through the same owner commands. An answer that was not sent is not kept.
 
 Does not survive: a restart of the machine (tmux sessions live in memory; the layout comes back and the
 panes start fresh shells in their last directories), the window positions, a zoomed pane, the app's own
@@ -233,8 +279,11 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_model.blood` | The data the views show: snapshot, sources, failures |
 | `loop_decode.blood` | Strict decoding of the three JSON documents (schema version and shape) |
 | `loop_fetch.blood` | Project discovery, the three read commands, the snapshot JSON |
+| `loop_task.blood` | One task: its two reads, the diff, and the fixed commands for answers |
+| `loop_evidence.blood` | Drawing of the Evidence view and the answer sheet |
 | `loop_trust.blood` | Which project roots may run their own `vendor/bin/agent-loop` |
 | `loop_view.blood` | Drawing of the Board and Workflow views |
+| `loop_overview.blood` | The left overview: sections from the owner JSON, drawing, dock versus overlay |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
 | `persist.blood` | Persistent sessions: the state file format and its checks, the tmux command lines and calls |
 | `persist_app.blood` | Persistent sessions in the app: what closing does, saving the layout, restoring it |
@@ -242,8 +291,12 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 
 ## Limits
 
-- Read-only. There is no way to move a card, approve a contract or run a next action from the app; use the
-  terminal for that.
+- The Board view shows the default board. `workflow status` covers every configured board, so with several
+  boards the Workflow view can list tasks whose cards the Board view does not have; its header then says how
+  many. Agent Loop's `board render` prints one board, and the app does not read `kanban.config.json`.
+- There is no way to move a card, record a learning decision or run a next action from
+  the app; use the terminal for that.
+- A diff is drawn up to 400 lines, and only when the Git repository here still has the accepted state.
 - One project per app run, chosen at start. It does not follow the shell's working directory.
 - Tested on Linux x86_64 only. The macOS and Windows code paths of bterm are still there but are not built
   or tested here.
@@ -251,10 +304,11 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
   drop-down quick terminal. The shortcuts and the palette still work.
 - If the platform gives the app no second thread, the views say "Refresh is unavailable" instead of
   blocking the window; `--snapshot-json` still works there.
-- Quitting while an `agent-loop` command hangs waits for that one command, at most 20 seconds.
+- Quitting ends an `agent-loop` command that is still running, together with its process group. An
+  answer that is being recorded is not interrupted: the app waits for it.
 - `--ws` sessions and `--cmd` with `--screenshot` use bterm's single-pane runner and have no views.
 - Supported owner output: board summary and card list with `schemaVersion` 1, workflow status with
-  `schema_version` "1.0". Anything else is shown as an unsupported-schema error.
+  `schema_version` "1.0" and workflow report with `schema_version` "2.0". Anything else is shown as an unsupported-schema error.
 
 ## Portable runtime proof (Linux x86_64)
 
@@ -265,8 +319,11 @@ StaticPHP CLI and a Composer installation of the pinned Agent Loop release and a
 over HTTPS only, rejects an unexpected checksum, PHP version or non-regular archive member, and
 checks the lock against `composer.json` before install. The app runs the owner's
 launcher by absolute path. It selects a compatible system PHP first, otherwise the portable PHP with
-`-n` (no ambient php.ini). It checks the Composer platform requirements and mbstring, without adding
-PHP or Agent Loop to the project shell's PATH. `PHPRC`, `PHP_INI_SCAN_DIR` and `COMPOSER_*` are
+`-n` (no ambient php.ini). The same executable capability probe qualifies either candidate and the
+exact bundled binary during staging: locked Composer platform requirements, a JSON/UTF-8 round trip,
+PDO SQLite in-memory write/read, PHP tokenization, and a real child-process exit/output check. A
+compatible version with a broken capability is rejected. If neither candidate works, the launcher
+fails without starting Agent Loop. No PHP or Agent Loop is added to the project shell's PATH. `PHPRC`, `PHP_INI_SCAN_DIR` and `COMPOSER_*` are
 cleared before PHP runs. A PHP candidate from within the project (including a symlink resolving into
 it) or a relative PATH entry is not executed implicitly. Inspect the selection using
 `/tmp/workspace-portable/agent-workspace-runtime/agent-loop --workspace-runtime-info`.
@@ -277,7 +334,9 @@ still need their own tools. The portable owner is not a PHP runtime for arbitrar
 
 CI stages the runtime and tests a real owner-created project with no PHP, Composer or Agent Loop on PATH
 and no network. It compares all three native snapshot sources to the owner's answers, renders board and
-workflow PNGs, and checks that an untrusted vendored program was not run. It uploads logs, checksums,
+workflow PNGs, and checks that an untrusted vendored program was not run. CI also disables a real operation on an
+otherwise compatible PHP to prove fallback, and proves that two incapable runtimes fail closed.
+It uploads logs, checksums,
 metadata, the dependency lock and screenshots, **not the binary or vendor tree**. This is a feasibility
 proof, not a release. The distribution policy is MIT. Staging copies the licence texts and
 notices in [`licenses/`](../licenses/), including Apache-2.0 texts and any NOTICE files, beside

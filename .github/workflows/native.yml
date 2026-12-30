@@ -44,7 +44,8 @@ jobs:
           mkdir -p "$OUT/screenshots" "$OUT/acceptance" build
 
       - name: Cache Blood compiler and Blood source
-        # bin/blood-setup checks what the cache restores against the pins before it trusts it.
+        # bin/blood-setup compares the recorded archive digest and the reported version with the pins. It does
+        # not hash the restored files again; the cache key changes with the pins.
         # Blood's build cache (~/.cache/blood/v1) is left out: it grows by gigabytes and a cold build takes about a minute.
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
@@ -125,8 +126,9 @@ jobs:
           set -euo pipefail
           # Spawns real PTYs (/bin/sh, stty). No display is needed.
           blood test app 2>&1 | tee "$OUT/blood-test.log"
-          # `refused` counts tests that did not compile.
-          grep -Eq '^ok .* failed=0 .* refused=0$' "$OUT/blood-test.log"
+          # `refused` counts tests that did not compile. Everything a test needs is installed here, so a
+          # skipped one means that the tmux, owner CLI or worker thread part was silently not tested.
+          grep -Eq '^ok .* failed=0 skipped=0 refused=0$' "$OUT/blood-test.log"
 
       - name: Build
         run: |
@@ -148,7 +150,7 @@ jobs:
       - name: Render screenshots (headless, software Vulkan)
         run: |
           set -euo pipefail
-          for mode in terminal splits settings palette; do
+          for mode in terminal splits settings palette overview; do
             png="$OUT/screenshots/demo-$mode.png"
             "$APP_BIN" --demo --headless-mode "$mode" --screenshot "$png"
             # PNG signature and a plausible size. Pixels differ between font and Mesa versions, so no golden image.
@@ -165,6 +167,7 @@ jobs:
           export AW_ACCEPTANCE_OUT="$OUT/acceptance"
           # In CI a check that cannot run is a failure, not a skip: the no-network run, the PTY tests and
           # the persistence checks, which open a window on Xvfb.
+          export AW_BLOOD_TEST_LOG="$OUT/blood-test.log"
           export AW_ACCEPTANCE_REQUIRE_NETNS=1
           export AW_ACCEPTANCE_REQUIRE_BLOOD=1
           export AW_ACCEPTANCE_REQUIRE_DISPLAY=1

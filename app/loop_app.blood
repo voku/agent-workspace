@@ -1,14 +1,15 @@
 namespace agent_workspace
 
 // Glue between the app and the Agent Loop data: which project is shown, the background worker that runs the
-// owner's read commands, handing its results to every window, view switching and input for the two views.
+// owner's commands, handing its results to every window, view switching and input for the three views.
 //
 // The window thread never runs a subprocess in the event loop. It asks the worker and goes back to polling;
 // the worker posts a wake event when a snapshot is ready. Only the one-shot headless paths
-// (`--headless-mode board|workflow`, `--snapshot-json`) fetch synchronously, and they have no event loop.
+// (`--headless-mode board|workflow|evidence`, `--snapshot-json`) fetch synchronously, and they have no event loop.
 
 priv const AW_AGE_TICK_NS: u64 = 1_000_000_000u64
-priv const AW_FETCH_GIVE_UP_NS: u64 = (3u64 * AW_FETCH_TIMEOUT_MS + 10_000u64) * 1_000_000u64
+/// Three project commands, three per task shown, and an answer that was sent just before.
+priv const AW_FETCH_GIVE_UP_NS: u64 = (6u64 * AW_FETCH_TIMEOUT_MS + AW_ANSWER_TIMEOUT_MS + 10_000u64) * 1_000_000u64
 
 @derive(Copy, Eq, Show)
 priv enum AwWorker {
@@ -34,6 +35,10 @@ priv struct AwAppState {
     priv trust_path: str = "",
     /// Roots whose `vendor/bin/agent-loop` may run, read at start and after a trust action.
     priv trusted_roots: Vec<str> = [],
+    /// Confirmed answers the worker has not been given yet.
+    priv answers: Vec<AwAnswerReq> = [],
+    /// The name the last answer was recorded under, offered for the next one.
+    priv actor: str = "",
     /// Persistent sessions; see `persist.blood`.
     priv ps: AwpRuntime = AwpRuntime {},
 }
@@ -43,6 +48,8 @@ priv struct AwFetchReq {
     executable: str,
     /// A vendored executable that exists but is not trusted, so `executable` is the installed bundle or PATH's instead.
     vendored_unused: Option<str>,
+    /// Tasks shown in an Evidence view. They are read first, because someone is looking at them.
+    tasks: Vec<str>,
     /// Windows to wake when the snapshot is ready.
     hosts: Vec<u64>,
 }
@@ -50,6 +57,10 @@ priv struct AwFetchReq {
 priv struct AwShared {
     request: Option<AwFetchReq>,
     results: Vec<AwSnapshot>,
+    tasks: Vec<AwTaskData>,
+    /// Answers to run, oldest first. Unlike a fetch request they are never replaced by a newer one.
+    answers: Vec<AwAnswerReq>,
+    answered: Vec<AwAnswerDone>,
     shutdown: bool,
     inline_fallback: bool,
 }
@@ -67,7 +78,9 @@ priv enum AwLink {
 
 priv fn aw_new_shared() -> std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> {
     let boxed: Vec<AwShared> = Vec.with_capacity<AwShared>(1u64)
-    boxed.push(AwShared { request: .None, results: Vec.new<AwSnapshot>(), shutdown: false, inline_fallback: false })
+    boxed.push(AwShared {
+        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], shutdown: false, inline_fallback: false,
+    })
     std.sync.Shared.new_mutex<Vec<AwShared>>(move boxed)
 }
 
@@ -93,11 +106,17 @@ priv fn aw_worker_is_inline(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwSh
     std.sync.Shared.with_mutex<Vec<AwShared>, bool>(shared, |mut stb: Vec<AwShared>| -> bool { stb[0u64].inline_fallback })
 }
 
-/// Tells the worker to stop. A command that is running finishes or times out first; the ones after it are
-/// skipped.
-priv fn aw_signal_shutdown(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, wake: std.sync.Channel<u64>) {
+/// Stops the worker when the app quits. Cancelling its scope ends a read that is still running, so a slow or
+/// hung agent-loop keeps neither the process nor its layout lock alive. An answer that is being recorded runs
+/// to its end. The scope that forked the worker waits for it.
+priv fn aw_stop_worker(
+    shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>,
+    wake: std.sync.Channel<u64>,
+    move worker: std.tasks.Task<(), std.tasks.NoError>,
+) needs { std.tasks.Tasks } {
     std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].shutdown = true })
     std.sync.Channel.close(wake)
+    std.tasks.Task.cancel(move worker)
 }
 
 priv fn aw_take_results(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>) -> Vec<AwSnapshot> {
@@ -120,8 +139,24 @@ priv fn aw_send_request(link: view AwLink, move req: AwFetchReq) -> bool {
     }
 }
 
-/// Body of the worker thread: waits for a request, runs the three owner read commands, stores the snapshot
-/// and wakes the windows. It returns at once when `fork` ran it on the caller's thread, because the caller is
+/// Queues a confirmed answer.
+priv fn aw_send_answer(link: view AwLink, move req: AwAnswerReq) -> bool {
+    match link {
+        .Active { shared, wake } => {
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].answers.push(move req) })
+            let _ = std.sync.Sink.send(wake, 1u64)
+            true
+        }
+        .None => false,
+    }
+}
+
+priv fn aw_wake_hosts(hosts: Vec<u64>) needs { DmHostPostSys } {
+    for i in 0..hosts.len() { let _ = dm_wake_ui(hosts[i]) }
+}
+
+/// Body of the worker thread: waits for a request, runs confirmed answers and the owner's read commands, stores
+/// the results and wakes the windows. It returns at once when `fork` ran it on the caller's thread, because the caller is
 /// the window thread and must never wait for a subprocess.
 priv fn aw_worker_main(
     parent_tid: u64,
@@ -135,11 +170,25 @@ priv fn aw_worker_main(
         return
     }
     while !aw_worker_stopping(shared) {
+        let answers: Vec<AwAnswerReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwAnswerReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwAnswerReq> {
+            std.mem.replace(mut stb[0u64].answers, Vec.new<AwAnswerReq>())
+        })
+        for i in 0..answers.len() {
+            let done: AwAnswerDone = aw_run_answer(answers[i], AW_ANSWER_TIMEOUT_MS)
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].answered.push(move done) })
+            aw_wake_hosts(answers[i].hosts)
+        }
         let req: Option<AwFetchReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Option<AwFetchReq>>(shared, |mut stb: Vec<AwShared>| -> Option<AwFetchReq> {
             std.mem.replace(mut stb[0u64].request, .None)
         })
         match move req {
             .Some(r) => {
+                for i in 0..r.tasks.len() {
+                    if aw_worker_stopping(shared) { break }
+                    let task: AwTaskData = aw_fetch_task(r.project_root, r.executable, r.tasks[i], timeout_ms)
+                    std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].tasks.push(move task) })
+                    aw_wake_hosts(r.hosts)
+                }
                 let summary: AwSource<AwBoardSummary> = aw_fetch_summary(r.project_root, r.executable, timeout_ms)
                 let cards: AwSource<AwCardList> = if aw_worker_stopping(shared) {
                     aw_not_run<AwCardList>()
@@ -164,11 +213,7 @@ priv fn aw_worker_main(
                 std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
                     stb[0u64].results.push(move snap)
                 })
-                let hi: u64 = 0u64
-                while hi < r.hosts.len() {
-                    let _ = dm_wake_ui(r.hosts[hi])
-                    hi += 1u64
-                }
+                aw_wake_hosts(r.hosts)
             }
             .None => {
                 let _ = std.sync.Channel.recv(wake) catch { std.sync.ChannelClosed { .. } => break }
@@ -183,7 +228,7 @@ priv fn aw_worker_main(
 priv fn aw_any_view_open(app: BtApp) -> bool {
     let wi: u64 = 0u64
     while wi < app.wins.len() {
-        if !(app.wins[wi].model.view is AwView.Terminal) { return true }
+        if !(app.wins[wi].model.view is AwView.Terminal) || app.wins[wi].model.overview_open { return true }
         wi += 1u64
     }
     false
@@ -261,7 +306,7 @@ priv fn aw_periodic_due(app: BtApp, now_ns: u64) -> bool {
 /// When the event loop has to wake for Agent Loop work even without input: a waiting request, the next
 /// periodic refresh, or the next change of the "fetched … ago" text.
 priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
-    if app.aw.want_fetch && !app.aw.in_flight { return .Some(now_ns) }
+    if (app.aw.want_fetch && !app.aw.in_flight) || !app.aw.answers.is_empty() { return .Some(now_ns) }
     if !aw_any_view_open(app) { return .None }
     let next: Option<u64> = .None
     let period: u64 = aw_refresh_period_ns(app.cfg)
@@ -270,7 +315,7 @@ priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
     }
     let wi: u64 = 0u64
     while wi < app.wins.len() {
-        if !(app.wins[wi].model.view is AwView.Terminal) && aw_model_has_age(app.wins[wi].model) {
+        if (!(app.wins[wi].model.view is AwView.Terminal) || app.wins[wi].model.overview_open) && aw_model_has_age(app.wins[wi].model) {
             let tick: u64 = app.wins[wi].model.loop_now_ns.saturating_add(AW_AGE_TICK_NS)
             next = match next {
                 .Some(n) => .Some(if tick < n { tick } else { n }),
@@ -319,10 +364,107 @@ priv fn aw_drain_results(mut app: BtApp, link: view AwLink, now_ns: u64) -> bool
     }
 }
 
+/// The tasks shown in an Evidence view, each once.
+priv fn aw_shown_tasks(app: BtApp) -> Vec<str> {
+    let out: Vec<str> = []
+    for wi in 0..app.wins.len() {
+        if app.wins[wi].model.view is AwView.Evidence {
+            if app.wins[wi].model.loop_selected is .Some(id) {
+                if !out.contains(id) { out.push(id.clone()) }
+            }
+        }
+    }
+    out
+}
+
+/// Hands a task that was read to the windows that show it, and closes a sheet that agent-loop has answered: an
+/// answer can be recorded although the command ended with another code than 0.
+priv fn aw_apply_task(mut app: BtApp, task: AwTaskData, now_ns: u64) {
+    for wi in 0..app.wins.len() {
+        if app.wins[wi].model.loop_selected == .Some(task.task_id.clone()) {
+            app.wins[wi].model.loop_task = .Some(task.clone())
+            app.wins[wi].model.dirty = true
+        }
+        let settled: Option<str> = match app.wins[wi].model.loop_answer {
+            .Some(form) => match task.status.result {
+                .Ok(status) => if form.task_id == task.task_id && !form.sending && !form.error.is_empty() && !aw_answer_still_open(form, status) {
+                    .Some(form.error.clone())
+                } else {
+                    .None
+                },
+                .Err(_) => .None,
+            },
+            .None => .None,
+        }
+        if settled is .Some(said) {
+            app.wins[wi].model.loop_answer = .None
+            if app.wins[wi].model.overlay is BtOverlay.Answer { app.wins[wi].model.overlay = BtOverlay.None }
+            bt_set_toast(mut app, app.wins[wi].model.win_id, "This decision is no longer open. ${said}", now_ns)
+        }
+    }
+}
+
+/// Shows how an answer ended, in agent-loop's words. Accepted or refused, the task is read again: what counts
+/// is the state agent-loop reports next.
+priv fn aw_apply_answer(mut app: BtApp, done: AwAnswerDone, now_ns: u64) {
+    for wi in 0..app.wins.len() {
+        let shown: bool = match app.wins[wi].model.loop_task {
+            .Some(t) => t.task_id == done.task_id,
+            .None => false,
+        }
+        if shown && done.accepted {
+            app.wins[wi].model.loop_task = .None
+            app.wins[wi].model.dirty = true
+        }
+    }
+    let _ = aw_request_refresh(mut app)
+    let in_sheet: bool = false
+    if bt_find_win_idx(app.wins.view_of(), done.win_id) is .Some(wi) {
+        let form: Option<AwAnswerForm> = std.mem.replace(mut app.wins[wi].model.loop_answer, .None)
+        let open: bool = app.wins[wi].model.overlay is BtOverlay.Answer
+        if move form is .Some(f) {
+            if done.accepted {
+                app.aw.actor = f.actor.trim().clone()
+                if open { app.wins[wi].model.overlay = BtOverlay.None }
+            } else if open {
+                f.sending = false
+                f.error = done.message.clone()
+                app.wins[wi].model.loop_answer = .Some(move f)
+                in_sheet = true
+            }
+        }
+        app.wins[wi].model.dirty = true
+    }
+    if !in_sheet { bt_set_toast(mut app, done.win_id, done.message, now_ns) }
+}
+
+/// Takes finished task reads and answers from the worker.
+priv fn aw_drain_tasks(mut app: BtApp, link: view AwLink, now_ns: u64) {
+    let (tasks, answered): (Vec<AwTaskData>, Vec<AwAnswerDone>) = match link {
+        .Active { shared, .. } => std.sync.Shared.with_mutex<Vec<AwShared>, (Vec<AwTaskData>, Vec<AwAnswerDone>)>(shared, |mut stb: Vec<AwShared>| -> (Vec<AwTaskData>, Vec<AwAnswerDone>) {
+            (std.mem.replace(mut stb[0u64].tasks, Vec.new<AwTaskData>()), std.mem.replace(mut stb[0u64].answered, Vec.new<AwAnswerDone>()))
+        }),
+        .None => ([], []),
+    }
+    for i in 0..tasks.len() { aw_apply_task(mut app, tasks[i], now_ns) }
+    for i in 0..answered.len() { aw_apply_answer(mut app, answered[i], now_ns) }
+}
+
 /// One step of Agent Loop work on the window thread; nothing here blocks. Applies finished snapshots, starts
 /// a fetch when one was asked for or the refresh interval has passed, and keeps the age text current.
 priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.WindowHost, std.sys.Fs } {
     let _ = aw_drain_results(mut app, link, now_ns)
+    aw_drain_tasks(mut app, link, now_ns)
+    let answers: Vec<AwAnswerReq> = std.mem.replace(mut app.aw.answers, Vec.new<AwAnswerReq>())
+    for i in 0..answers.len() {
+        let req: AwAnswerReq = answers[i].clone()
+        req.hosts = aw_host_handles(app)
+        if !aw_send_answer(link, move req) {
+            aw_apply_answer(mut app, AwAnswerDone {
+                win_id: answers[i].win_id, task_id: answers[i].task_id.clone(), accepted: false, message: AW_ANSWER_OFF,
+            }, now_ns)
+        }
+    }
     // Three commands with a timeout each bound a fetch. A request that is still open long after that will
     // never be answered, so stop showing it as in progress.
     if app.aw.in_flight && dm_elapsed_ns(app.aw.last_fetch_ns, now_ns) > AW_FETCH_GIVE_UP_NS {
@@ -341,6 +483,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
                 project_root: root.clone(),
                 executable: aw_resolve_executable(app.cfg.agent_loop_bin, root, trusted),
                 vendored_unused: aw_unused_vendored(app.cfg.agent_loop_bin, root, trusted),
+                tasks: aw_shown_tasks(app),
                 hosts: aw_host_handles(app),
             }
             if aw_send_request(link, move req) {
@@ -354,7 +497,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
     }
     let wi: u64 = 0u64
     while wi < app.wins.len() {
-        if !(app.wins[wi].model.view is AwView.Terminal) && aw_model_has_age(app.wins[wi].model)
+        if (!(app.wins[wi].model.view is AwView.Terminal) || app.wins[wi].model.overview_open) && aw_model_has_age(app.wins[wi].model)
             && dm_elapsed_ns(app.wins[wi].model.loop_now_ns, now_ns) >= AW_AGE_TICK_NS
         {
             app.wins[wi].model.loop_now_ns = now_ns
@@ -366,7 +509,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
 
 // --- views -------------------------------------------------------------------------------------------------------
 
-/// How an action behaves while a Board or Workflow view covers the terminal.
+/// How an action behaves while another view covers the terminal.
 @derive(Copy, Eq, Show)
 priv enum AwActionScope {
     /// Works the same in every view.
@@ -381,7 +524,7 @@ priv fn aw_action_scope(action: BtAction) -> AwActionScope {
     match action {
         .Unbound | .CloseWindow | .QuitApp | .NewWindow | .ToggleQuickTerminal | .OpenSettings | .OpenPalette
         | .FontIncrease | .FontDecrease | .FontReset | .ReloadConfig
-        | .ShowTerminal | .ShowBoard | .ShowWorkflow | .RefreshLoopData => .Global,
+        | .ShowTerminal | .ShowBoard | .ShowWorkflow | .ShowEvidence | .RefreshLoopData | .ToggleOverview => .Global,
         .NewTab | .NextTab | .PrevTab | .SelectTab(_) | .MoveTabLeft | .MoveTabRight | .SplitRight | .SplitDown => .ShowsTerminal,
         .CloseTab | .ClosePane | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .EqualizeSplits | .ToggleZoom
         | .ResizeLeft | .ResizeRight | .ResizeUp | .ResizeDown | .OpenFind | .Copy | .Paste
@@ -389,7 +532,7 @@ priv fn aw_action_scope(action: BtAction) -> AwActionScope {
     }
 }
 
-/// Switches what a window shows under the bar. Opening a Board or Workflow view asks for fresh data.
+/// Switches what a window shows under the bar. Opening any view but the terminal asks for fresh data.
 priv fn aw_show_view(
     mut app: BtApp,
     win_id: u64,
@@ -408,6 +551,69 @@ priv fn aw_show_view(
     if !(view is AwView.Terminal) {
         let _ = aw_request_refresh(mut app)
     }
+}
+
+/// Opens or closes the left overview. Opening asks for fresh owner JSON, the same as a Board or Workflow view.
+priv fn aw_toggle_overview(
+    mut app: BtApp,
+    win_id: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if app.wins[wi].model.is_quick { return }
+    bt_clear_win_pointer_state(mut app.wins[wi])
+    app.wins[wi].model.overview_open = !app.wins[wi].model.overview_open
+    app.wins[wi].model.loop_now_ns = now_ns
+    app.wins[wi].model.dirty = true
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+    awp_mark_dirty(mut app.aw.ps, now_ns)
+    if app.wins[wi].model.overview_open {
+        let _ = aw_request_refresh(mut app)
+    }
+}
+
+/// Pointer and scroll on the open overview while the terminal is shown. Returns true when the event was
+/// consumed so it does not reach the pane under the panel.
+priv fn aw_overview_pointer(
+    mut app: BtApp,
+    win_id: u64,
+    ev: ui.engine.HostEvent,
+    px: f32,
+    py: f32,
+    mux: view BtMux,
+    now_ns: u64,
+) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
+    if app.wins[wi].model.view is AwView.Terminal {
+        // An existing terminal or scene gesture owns its release, even when
+        // the cursor crosses into the overview. The regular host routing below
+        // already delivers captured events and clears the capture on EV_UP.
+        if app.wins[wi].pane_buttons_down != 0u8 || app.wins[wi].bar_press_active {
+            return false
+        }
+        if !aw_overview_hit(app.wins[wi].model, px, py) { return false }
+        // The overview is part of the same UI scene as the tab bar. Reuse its
+        // capture so a left press also receives motion/release outside the panel.
+        if ev.kind == ui.engine.EV_DOWN {
+            let btn_bit: u8 = bt_button_bit(ev.mods)
+            if !bt_is_left_button(ev.mods) {
+                app.wins[wi].chrome_buttons_down = app.wins[wi].chrome_buttons_down | btn_bit
+                return true
+            }
+            app.wins[wi].chrome_buttons_down = app.wins[wi].chrome_buttons_down & (255u8 ^ btn_bit)
+            app.wins[wi].bar_press_active = true
+        } else if ev.kind == ui.engine.EV_UP {
+            let btn_bit: u8 = bt_button_bit(ev.mods)
+            app.wins[wi].chrome_buttons_down = app.wins[wi].chrome_buttons_down & (255u8 ^ btn_bit)
+        }
+        app.wins[wi].last_ptr_in_bar = true
+        let _ = bt_scene_input(mut app.wins[wi], ev, px, py)
+        app.wins[wi].model.dirty = true
+        bt_drain_win_msgs(mut app, win_id, mux, now_ns)
+        return true
+    }
+    false
 }
 
 /// Reads the trust record at start. Nothing is written here; a missing or broken record only means that no
@@ -445,6 +651,97 @@ priv fn aw_exec_refresh(mut app: BtApp, win_id: u64, now_ns: u64) {
     }
 }
 
+priv const AW_ANSWER_OFF: str = "The background reader could not start in this run, so nothing was sent to agent-loop."
+
+/// Opens the answer sheet. It stays closed when the task no longer offers this answer.
+priv fn aw_open_answer(mut app: BtApp, win_id: u64, answer: AwAnswer) needs { ui.WindowHost } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(data) = aw_loaded_task(app.wins[wi].model) else { return }
+    let form: Option<AwAnswerForm> = aw_answer_open(data, answer, app.aw.actor)
+    if form is .None { return }
+    bt_clear_win_pointer_state(mut app.wins[wi])
+    app.wins[wi].model.loop_answer = move form
+    app.wins[wi].model.overlay = BtOverlay.Answer
+    app.wins[wi].model.dirty = true
+}
+
+/// Closes the sheet without sending. While agent-loop is at work there is nothing left to cancel.
+priv fn aw_cancel_answer(mut win: BtWin) {
+    if win.model.loop_answer is .Some(f) {
+        if f.sending { return }
+    }
+    win.model.loop_answer = .None
+    win.model.overlay = BtOverlay.None
+    win.model.dirty = true
+}
+
+/// Sends the answer as it is written in the sheet, once.
+priv fn aw_send_from_sheet(mut app: BtApp, win_id: u64) needs { std.sys.Fs } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(taken) = std.mem.replace(mut app.wins[wi].model.loop_answer, .None) else { return }
+    let form: AwAnswerForm = move taken
+    app.wins[wi].model.dirty = true
+    if !form.sending {
+        form.error = aw_answer_missing(form)
+        if form.error.is_empty() && !(app.aw.worker is AwWorker.Running) { form.error = AW_ANSWER_OFF.clone() }
+        if form.error.is_empty() {
+            if app.aw.project is .Some(root) {
+                let actor: str = form.actor.trim().clone()
+                let text: str = form.text.trim().clone()
+                match aw_answer_args(form.task_id, form.bound, form.answer, actor, text) {
+                    .Some(args) => {
+                        let trusted: bool = awtr_is_trusted(app.aw.trusted_roots.view_of(), root)
+                        app.aw.answers.push(AwAnswerReq {
+                            win_id, task_id: form.task_id.clone(), project_root: root.clone(),
+                            executable: aw_resolve_executable(app.cfg.agent_loop_bin, root, trusted), args, hosts: [],
+                        })
+                        form.sending = true
+                    },
+                    .None => form.error = "agent-loop did not report what this answer must be bound to.",
+                }
+            }
+        }
+    }
+    app.wins[wi].model.loop_answer = .Some(move form)
+}
+
+/// Adds typed or pasted text to the field with the caret.
+priv fn aw_answer_append(mut win: BtWin, extra: str) {
+    let .Some(taken) = std.mem.replace(mut win.model.loop_answer, .None) else { return }
+    let form: AwAnswerForm = move taken
+    aw_answer_type(mut form, extra)
+    win.model.loop_answer = .Some(move form)
+    win.model.dirty = true
+}
+
+/// Keys of the answer sheet. Enter alone never sends: a decision needs its button or Ctrl+Enter.
+priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) needs { std.sys.Fs } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
+    let again: bool = (ev.mods & ui.engine.MOD_REPEAT) != 0u32
+    if ev.a == ui.engine.HOST_KEY_ESCAPE {
+        if !again { aw_cancel_answer(mut app.wins[wi]) }
+        return
+    }
+    if ev.a == ui.engine.HOST_KEY_ENTER && (mods.ctrl || mods.super_key) {
+        if !again { aw_send_from_sheet(mut app, win_id) }
+        return
+    }
+    if ev.a == ui.engine.HOST_KEY_SPACE && !mods.ctrl && !mods.alt && !mods.super_key {
+        aw_answer_append(mut app.wins[wi], " ")
+        return
+    }
+    let .Some(taken) = std.mem.replace(mut app.wins[wi].model.loop_answer, .None) else { return }
+    let form: AwAnswerForm = move taken
+    if ev.a == ui.engine.HOST_KEY_BACKSPACE {
+        aw_answer_backspace(mut form)
+    } else if ev.a == ui.engine.HOST_KEY_TAB || ev.a == ui.engine.HOST_KEY_ENTER {
+        if !aw_answer_text_label(form.answer).is_empty() { form.on_actor = !form.on_actor }
+    }
+    app.wins[wi].model.loop_answer = .Some(move form)
+    app.wins[wi].model.dirty = true
+}
+
 /// Applies one of the view messages from the scene.
 priv fn aw_handle_view_msg(
     mut app: BtApp,
@@ -458,7 +755,32 @@ priv fn aw_handle_view_msg(
         return
     }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    match msg {
+        .AwAnswerOpen(answer) => {
+            aw_open_answer(mut app, win_id, answer)
+            return
+        },
+        .AwAnswerSend => {
+            aw_send_from_sheet(mut app, win_id)
+            return
+        },
+        .AwAnswerCancel => {
+            aw_cancel_answer(mut app.wins[wi])
+            return
+        },
+        _ => {},
+    }
     aw_apply_msg(mut app.wins[wi].model, msg)
+    if msg is .AwSelectCard(_) {
+        aw_show_view(mut app, win_id, AwView.Board, mux, now_ns)
+    }
+    if msg is .AwSelectTask(_) {
+        if app.wins[wi].model.view is AwView.Evidence {
+            let _ = aw_request_refresh(mut app)
+        } else {
+            aw_show_view(mut app, win_id, AwView.Workflow, mux, now_ns)
+        }
+    }
     if app.wins[wi].model.loop_refresh_requested {
         app.wins[wi].model.loop_refresh_requested = false
         aw_exec_refresh(mut app, win_id, now_ns)
@@ -469,7 +791,7 @@ priv fn aw_handle_view_msg(
     }
 }
 
-/// Input while a Board or Workflow view is shown, after the keymap had its turn. Pointer and scroll go to the
+/// Input while a view covers the terminal, after the keymap had its turn. Pointer and scroll go to the
 /// scene. Esc closes the detail panel, then returns to the terminal. Every other key ends here: the terminal
 /// pane behind the view must not receive what is typed over a board.
 priv fn aw_handle_view_event(
@@ -508,7 +830,8 @@ priv fn aw_handle_view_event(
     if ev.kind == ui.engine.EV_KEY {
         if ev.a == ui.engine.HOST_KEY_ESCAPE {
             if (ev.mods & ui.engine.MOD_REPEAT) != 0u32 { return true }
-            if app.wins[wi].model.loop_selected is .Some(_) {
+            // The Evidence view is about the selected task and has no panel to close.
+            if (app.wins[wi].model.loop_selected is .Some(_)) && !(app.wins[wi].model.view is AwView.Evidence) {
                 aw_handle_view_msg(mut app, win_id, BtMsg.AwCloseDetail, mux, now_ns)
             } else {
                 aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns)
@@ -529,12 +852,13 @@ priv fn aw_handle_view_event(
 
 // --- one-shot runs -----------------------------------------------------------------------------------------------
 
-/// `--headless-mode board|workflow`: one synchronous read, then the view is drawn. There is no event loop on
-/// this path, so nothing else can be kept waiting.
+/// `--headless-mode board|workflow|evidence|overview`: one synchronous read, then the view is drawn with `task`
+/// selected. There is no event loop on this path, so nothing else can be kept waiting.
 priv fn aw_headless_show(
     mut app: BtApp,
     win_id: u64,
     view: AwView,
+    task: Option<str>,
     now_ns: u64,
 ) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     if app.aw.project is .Some(root) {
@@ -544,6 +868,10 @@ priv fn aw_headless_show(
         let snap: AwSnapshot = aw_fetch_snapshot(root, exe, unused, AW_FETCH_TIMEOUT_MS)
         let at: u64 = snap.fetched_at_ns
         aw_apply_snapshot(mut app, move snap, at)
+        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].model.loop_selected = task.clone() }
+        if (view is AwView.Evidence) && (task is .Some(_)) {
+            aw_apply_task(mut app, aw_fetch_task(root, exe, task ?? "", AW_FETCH_TIMEOUT_MS), now_ns)
+        }
     }
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         // The picture is of a project's board or workflow, so the bar names the project, not the demo pane.
@@ -552,6 +880,19 @@ priv fn aw_headless_show(
             let _ = ly_rename_tab(mut app.wins[wi].model.ws, active, .Some(aw_project_title(root)))
         }
         app.wins[wi].model.view = view
+        app.wins[wi].model.dirty = true
+    }
+}
+
+/// `--headless-mode overview`: the terminal stays, the left panel opens, and the project is read once.
+priv fn aw_headless_overview(
+    mut app: BtApp,
+    win_id: u64,
+    now_ns: u64,
+) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    aw_headless_show(mut app, win_id, AwView.Terminal, .None, now_ns)
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
+        app.wins[wi].model.overview_open = true
         app.wins[wi].model.dirty = true
     }
 }

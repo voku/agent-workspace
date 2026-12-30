@@ -62,9 +62,9 @@ foreach ($status['groups'] as $key => $tasks) {
 
 foreach ($board['lanes'] ?? [] as $lane) {
     $name = $lane['lane'];
-    $configured = array_key_exists($name, $summary['laneCounts']);
-    $same("lane $name configured", $configured, $lane['configured']);
-    $same("lane $name count", $configured ? $summary['laneCounts'][$name] : null, $lane['count']);
+    $inSummary = array_key_exists($name, $summary['laneCounts']);
+    $same("lane $name in summary", $inSummary, $lane['in_summary']);
+    $same("lane $name count", $inSummary ? $summary['laneCounts'][$name] : null, $lane['count']);
     $expected = [];
     foreach ($render['cards'] as $card) {
         if ($card['lane'] === $name) {
@@ -102,10 +102,23 @@ if (!is_array($workflow)) {
         $key = $group['key'];
         $tasks = $status['groups'][$key] ?? [];
         $same("group $key count", $status['counts'][$key] ?? null, $group['count']);
+        // Findings are compared by what is shown of them; the owner may add keys of its own.
+        $findings = fn (array $list): array => array_map(
+            fn (array $f): array => ['code' => $f['code'], 'message' => $f['message'], 'owner' => $f['owner'] ?? ''],
+            $list,
+        );
         $expected = [];
         foreach ($tasks as $task) {
             $decision = $task['human_decision'] ?? null;
             $expected[] = [
+                'run_id' => $task['run_id'] ?? null,
+                'contract_revision' => $task['contract_revision'] ?? null,
+                'lane' => $task['board']['lane'] ?? null,
+                'claim_actor' => $task['claim']['actor'] ?? null,
+                'sessions' => array_map(fn (array $s): array => ['session_id' => $s['session_id'], 'status' => $s['status']], $task['sessions'] ?? []),
+                'blockers' => $findings($task['blockers'] ?? []),
+                'disagreements' => $findings($task['disagreements'] ?? []),
+                'decision_action' => $decision['action'] ?? null,
                 'task_id' => $task['task_id'],
                 'state' => $task['state'],
                 'next_action_kind' => $task['next_action_kind'] ?? null,
@@ -122,6 +135,14 @@ if (!is_array($workflow)) {
         foreach ($group['tasks'] as $task) {
             $decision = $task['human_decision'] ?? null;
             $actual[] = [
+                'run_id' => $task['run_id'] ?? null,
+                'contract_revision' => $task['contract_revision'] ?? null,
+                'lane' => $task['lane'] ?? null,
+                'claim_actor' => $task['claim_actor'] ?? null,
+                'sessions' => $task['sessions'] ?? null,
+                'blockers' => $findings($task['blockers'] ?? []),
+                'disagreements' => $findings($task['disagreements'] ?? []),
+                'decision_action' => $decision['action'] ?? null,
                 'task_id' => $task['task_id'],
                 'state' => $task['state'],
                 'next_action_kind' => $task['next_action_kind'] ?? null,
@@ -136,7 +157,27 @@ if (!is_array($workflow)) {
     }
     // The two reads are separate runs of the owner, so the time is only checked for being the owner's kind of value.
     $same('observed at an owner time', is_string($status['observed_at'] ?? null), is_string($workflow['observed_at'] ?? null));
-    $same('unreadable sources', count($status['unreadable_sources'] ?? []), count($workflow['unreadable_sources'] ?? []));
+    // What the views call the groups they know; a key outside this list is shown as it is.
+    $labels = [
+        'human_decision' => 'Needs you',
+        'runnable_or_repairable' => 'Agent can continue',
+        'blocked' => 'Blocked',
+        'completed' => 'Completed',
+        'unknown' => 'Unknown',
+    ];
+    foreach ($workflow['groups'] ?? [] as $group) {
+        if (isset($labels[$group['key']])) {
+            $same("group {$group['key']} label", $labels[$group['key']], $group['label']);
+        }
+    }
+    // Two objects with the same members are the same source, whatever order the members were written in.
+    $sorted = static fn (array $sources): array => array_map(static function (mixed $source): mixed {
+        if (is_array($source)) {
+            ksort($source);
+        }
+        return $source;
+    }, $sources);
+    $same('unreadable sources', $sorted($status['unreadable_sources'] ?? []), $sorted($workflow['unreadable_sources'] ?? []));
 }
 
 // The snapshot must not carry the commands of the decision choices: they are never shown or run.

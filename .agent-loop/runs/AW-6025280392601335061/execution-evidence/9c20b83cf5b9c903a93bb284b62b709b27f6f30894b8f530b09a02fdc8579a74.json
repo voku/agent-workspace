@@ -1,0 +1,16 @@
+{
+    "attempt": 1,
+    "candidate_revision": "git-tree-v1:393c340527b3a921e9d5e10955ac6a20dd846975:083a6059e7af599a542aabde8baae16cc5faa933",
+    "contract_revision": 4,
+    "evidence_kind": "validation_identity",
+    "execution_plan_digest": "sha256:6df3cb4c874562fe52ae9c07ac05eccbc7a34b1e964a2bffc4bbb2f08e7fb9d7",
+    "kind": "execution_evidence",
+    "recorded_at": "2026-12-29T11:55:00+00:00",
+    "reference": "execution-evidence:sha256:9c20b83cf5b9c903a93bb284b62b709b27f6f30894b8f530b09a02fdc8579a74",
+    "run_id": "run:AW-6025280392601335061:5fe3c7b742077f2b",
+    "schema_version": "1.0",
+    "source_digest": "sha256:18095b8e46c851a619804871c7d787703f773a4e470a302adf3b0f9cadc0e290",
+    "source_reference": "blood build --dev agent_workspace.main -o build/agent-workspace",
+    "stage_id": "pre-review-validation",
+    "task_id": "AW-6025280392601335061"
+}

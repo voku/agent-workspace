@@ -1,0 +1,648 @@
+namespace agent_workspace
+
+// One task in depth: its evidence report and its pending decision, each from one owner read command, and the
+// answers a human can give to that decision from the app.
+//
+// An answer is one of the fixed owner commands in `aw_answer_args`. It is built from the owner's structured
+// fields, never from the command text the owner prints for a choice, and bound to the revision, digest, HEAD
+// commit or question the person was shown, so that agent-loop refuses it when any of them moved. A choice this
+// table does not know is shown and left to the terminal. Whether an answer was recorded is agent-loop's to
+// say: the app shows its message and reads the task again.
+
+priv const AW_REPORT_SCHEMA: str = "2.0"
+priv const AW_SRC_TASK: str = "workflow status --details"
+priv const AW_SRC_REPORT: str = "workflow report"
+/// An answer writes a few files under the owner's lock. The limit only ends a command that hangs, because one
+/// that is cut off leaves nobody knowing what it recorded.
+priv const AW_ANSWER_TIMEOUT_MS: u64 = 300_000u64
+priv const AW_FIELD_MAX_BYTES: u64 = 4_000u64
+
+priv struct AwCheck { command: str, status: str, exit_code: Option<i64>, executed_at: str, note: str }
+
+priv struct AwReviewFinding { id: str, severity: str, message: str }
+
+priv struct AwStage { stage_id: str, kind: str }
+
+priv struct AwStageResult {
+    stage_id: str,
+    attempt: Option<u64>,
+    outcome: str,
+    current_round: bool,
+    summary: str,
+    findings: Vec<AwReviewFinding>,
+    observations: Vec<str>,
+}
+
+/// `workflow report <task> --format json`, the parts the Evidence view shows.
+priv struct AwTaskReport {
+    run_id: Option<str>,
+    contract_status: str,
+    contract_revision: Option<i64>,
+    goal: str,
+    acceptance: Vec<str>,
+    scope: Vec<str>,
+    non_goals: Vec<str>,
+    approved_by: Option<str>,
+    approved_at: str,
+    checks: Vec<AwCheck>,
+    verification: str,
+    pipeline: str,
+    current_stage: Option<str>,
+    stages: Vec<AwStage>,
+    results: Vec<AwStageResult>,
+    files: Vec<str>,
+    /// Base commit and tree of the last accepted state, as agent-loop names them in `accepted_state`.
+    accepted: Option<(str, str)>,
+    outside_scope: Vec<str>,
+    review_status: Option<str>,
+    acknowledged_by: Option<str>,
+    learning_decision: Option<str>,
+    learning_findings: Option<u64>,
+    recall_status: str,
+    recall_files: Vec<str>,
+    accepted_risk: bool,
+}
+
+/// `workflow status <task> --details --format=json`: the decision and what an answer to it is bound to.
+priv struct AwTaskStatus {
+    state: str,
+    decision: Option<AwDecision>,
+    revision: Option<i64>,
+    contract_sha256: Option<str>,
+    head: Option<str>,
+    question_id: Option<str>,
+    attention_id: Option<str>,
+    review_sha256: Option<str>,
+    /// The findings of the report an acknowledgement is about.
+    review_findings: Vec<AwReviewFinding>,
+}
+
+priv struct AwTaskData {
+    task_id: str,
+    status: AwSource<AwTaskStatus>,
+    report: AwSource<AwTaskReport>,
+    /// The accepted change as `git diff` prints it, or why it cannot be shown. `.None` without an accepted state.
+    diff: Option<Result<str, str>>,
+    /// `git config user.name` of the project, offered as the name to record. Empty when git has none.
+    git_user: str,
+}
+
+/// The answers this app can send. Everything else a decision offers stays in the terminal.
+@derive(Copy, Eq, Show)
+priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge }
+
+/// An answer being written. `bound` is the decision as it was shown when the sheet opened.
+priv struct AwAnswerForm {
+    task_id: str,
+    answer: AwAnswer,
+    label: str,
+    effect: str,
+    question: str,
+    bound: AwTaskStatus,
+    text: str,
+    actor: str,
+    on_actor: bool,
+    sending: bool,
+    error: str,
+}
+
+priv struct AwAnswerReq {
+    win_id: u64,
+    task_id: str,
+    project_root: str,
+    executable: str,
+    args: Vec<str>,
+    hosts: Vec<u64>,
+}
+
+/// How the owner command ended, in its own words. `accepted` is only its exit code, and `finish` also ends with
+/// another one when it recorded the answer and the next step is open: the task is read again.
+priv struct AwAnswerDone { win_id: u64, task_id: str, accepted: bool, message: str }
+
+// --- answers -----------------------------------------------------------------------------------------------------
+
+/// The answer behind a choice, by the owner's decision type and choice id.
+priv fn aw_answer_for(kind: str, choice: str) -> Option<AwAnswer> {
+    match kind {
+        "contract_approval" => match choice {
+            "approve" => .Some(.Approve),
+            "request_changes" => .Some(.RequestChanges),
+            "reject" => .Some(.Reject),
+            _ => .None,
+        },
+        "contract_interview" => match choice {
+            "answer_question" => .Some(.AnswerQuestion),
+            "waive_question" => .Some(.WaiveQuestion),
+            "request_changes" => .Some(.RequestChanges),
+            "reject" => .Some(.Reject),
+            _ => .None,
+        },
+        "execution_attention" => match choice {
+            "answer_then_resolve" => .Some(.AnswerStage),
+            "resolve" | "resolve_to_rework" | "fix_then_resolve" => .Some(.Resolve),
+            "authorize_repair" => .Some(.Repair),
+            _ => .None,
+        },
+        "review_acknowledgement" => if choice == "acknowledge" { .Some(.Acknowledge) } else { .None },
+        _ => .None,
+    }
+}
+
+/// What the person has to write for an answer, or empty when only a name is needed.
+priv fn aw_answer_text_label(answer: AwAnswer) -> str {
+    match answer {
+        .RequestChanges => "What must change",
+        .Reject | .WaiveQuestion => "Reason",
+        .AnswerQuestion | .AnswerStage => "Your answer",
+        .Approve | .Resolve | .Repair | .Acknowledge => "",
+    }
+}
+
+priv fn aw_push_pair(mut out: Vec<str>, flag: str, value: str) {
+    out.push(flag.clone())
+    out.push(value.clone())
+}
+
+/// The owner command of an answer. `.None` when the owner did not report what the answer must be bound to:
+/// then the app offers no button rather than an unbound answer.
+priv fn aw_answer_args(task_id: str, bound: AwTaskStatus, answer: AwAnswer, actor: str, text: str) -> Option<Vec<str>> {
+    if answer == .Acknowledge {
+        let .Some(digest) = bound.review_sha256 else { return .None }
+        return .Some(["finish", task_id.clone(), "--reviewed-report-sha256", digest.clone(), "--by", actor.clone()])
+    }
+    let out: Vec<str> = ["workflow"]
+    match answer {
+        .Approve | .RequestChanges | .Reject => {
+            let .Some(revision) = bound.revision else { return .None }
+            out.push(match answer {
+                .Approve => "approve",
+                .Reject => "reject",
+                _ => "request-changes",
+            })
+            out.push(task_id.clone())
+            aw_push_pair(mut out, "--revision", "${revision}")
+            aw_push_pair(mut out, "--by", actor)
+            if answer == .Approve {
+                let .Some(digest) = bound.contract_sha256 else { return .None }
+                aw_push_pair(mut out, "--contract-sha256", digest)
+            } else {
+                aw_push_pair(mut out, "--reason", text)
+            }
+            if bound.head is .Some(head) { aw_push_pair(mut out, "--head", head) }
+        },
+        .AnswerQuestion | .WaiveQuestion => {
+            let .Some(question) = bound.question_id else { return .None }
+            out.push("interview")
+            out.push(task_id.clone())
+            if answer == .AnswerQuestion {
+                aw_push_pair(mut out, "--answer", question)
+                aw_push_pair(mut out, "--text", text)
+            } else {
+                aw_push_pair(mut out, "--waive", question)
+                aw_push_pair(mut out, "--reason", text)
+            }
+            aw_push_pair(mut out, "--by", actor)
+        },
+        .AnswerStage | .Resolve | .Repair => {
+            let .Some(attention) = bound.attention_id else { return .None }
+            out.push("attention")
+            out.push(task_id.clone())
+            aw_push_pair(mut out, "--resolve", attention)
+            aw_push_pair(mut out, "--by", actor)
+            if answer == .AnswerStage { aw_push_pair(mut out, "--response", text) }
+            if answer == .Repair { out.push("--repair") }
+        },
+        .Acknowledge => return .None,
+    }
+    .Some(out)
+}
+
+/// The choice of the pending decision that `answer` stands for, when the app can send it.
+priv fn aw_answer_choice(status: AwTaskStatus, task_id: str, answer: AwAnswer) -> Option<AwChoice> {
+    let .Some(decision) = status.decision else { return .None }
+    if decision.unreadable is .Some(_) { return .None }
+    if aw_answer_args(task_id, status, answer, "name", "text") is .None { return .None }
+    for i in 0..decision.choices.len() {
+        if aw_answer_for(decision.kind, decision.choices[i].id) == .Some(answer) { return .Some(decision.choices[i].clone()) }
+    }
+    .None
+}
+
+priv fn aw_answer_open(data: AwTaskData, answer: AwAnswer, actor: str) -> Option<AwAnswerForm> {
+    let status: AwTaskStatus = match data.status.result {
+        .Ok(s) => s.clone(),
+        .Err(_) => return .None,
+    }
+    let .Some(choice) = aw_answer_choice(status, data.task_id, answer) else { return .None }
+    let question: str = match status.decision {
+        .Some(d) => if d.lines.is_empty() { "" } else { d.lines[0u64].clone() },
+        .None => "",
+    }
+    .Some(AwAnswerForm {
+        task_id: data.task_id.clone(),
+        answer,
+        label: choice.label.clone(),
+        effect: choice.effect.clone(),
+        question,
+        bound: status,
+        text: "",
+        actor: if actor.is_empty() { data.git_user.clone() } else { actor.clone() },
+        on_actor: aw_answer_text_label(answer).is_empty(),
+        sending: false,
+        error: "",
+    })
+}
+
+/// Whether the decision an answer was written for is still the open one. A newer revision of the same question
+/// counts as open: the person has to see that this answer does not fit it.
+priv fn aw_answer_still_open(form: AwAnswerForm, now: AwTaskStatus) -> bool {
+    (aw_answer_choice(now, form.task_id, form.answer) is .Some(_)) && now.question_id == form.bound.question_id
+        && now.attention_id == form.bound.attention_id
+}
+
+/// What is still missing before an answer can be sent, or empty.
+priv fn aw_answer_missing(form: AwAnswerForm) -> str {
+    let label: str = aw_answer_text_label(form.answer)
+    if !label.is_empty() && form.text.trim().is_empty() { return "Fill in “${label}” first." }
+    if form.actor.trim().is_empty() { return "Say who decides first." }
+    ""
+}
+
+priv fn aw_answer_type(mut form: AwAnswerForm, extra: str) {
+    if form.sending { return }
+    // One line, because the terminal reports are; a pasted text keeps all of its words.
+    let line: str = extra.replace("\r\n", " ").replace("\n", " ")
+    let used: u64 = if form.on_actor { form.actor.len() } else { form.text.len() }
+    let room: u64 = if used < AW_FIELD_MAX_BYTES { AW_FIELD_MAX_BYTES - used } else { 0u64 }
+    let clean: str = bt_sanitize_single_line(line, room)
+    if form.on_actor {
+        form.actor = std.text.concat(form.actor, clean)
+    } else {
+        form.text = std.text.concat(form.text, clean)
+    }
+    form.error = if line.len() > room { "The text is too long; the rest was left out." } else { "" }
+}
+
+priv fn aw_answer_backspace(mut form: AwAnswerForm) {
+    if form.sending { return }
+    if form.on_actor {
+        form.actor = bt_pop_utf8_scalar(form.actor)
+    } else {
+        form.text = bt_pop_utf8_scalar(form.text)
+    }
+}
+
+// --- decoding ----------------------------------------------------------------------------------------------------
+
+priv fn awd_strings(n: std.json.DocNode, ctx: str, key: str) -> Vec<str> fails { AwShape } {
+    let out: Vec<str> = []
+    if !awd_has_array(n, ctx, key)? { return out }
+    if n.get(key) is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(item) {
+            match item.as_str() {
+                .Some(s) => out.push(s),
+                .None => fail awd_bad(ctx, "${key}[]", "a string", item),
+            }
+        }
+    }
+    out
+}
+
+priv fn awd_object(n: std.json.DocNode, ctx: str, key: str) -> std.json.DocNode fails { AwShape } {
+    match n.get(key) {
+        .None => fail awd_missing(ctx, key, "an object"),
+        .Some(v) => {
+            if !v.is_object() { fail awd_bad(ctx, key, "an object", v) }
+            v
+        },
+    }
+}
+
+priv fn awd_report_checks(root: std.json.DocNode) -> Vec<AwCheck> fails { AwShape } {
+    let out: Vec<AwCheck> = []
+    if !awd_has_array(root, "report", "validation")? { return out }
+    if root.get("validation") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(c) {
+            let ctx: str = "report.validation[]"
+            out.push(AwCheck {
+                command: awd_req_str(c, ctx, "command")?,
+                status: awd_req_str(c, ctx, "status")?,
+                exit_code: awd_opt_i64(c, ctx, "exit_code")?,
+                executed_at: awd_str_or_empty(c, ctx, "executed_at")?,
+                note: awd_str_or_empty(c, ctx, "note")?,
+            })
+        }
+    }
+    out
+}
+
+priv fn awd_review_findings(n: std.json.DocNode, ctx: str) -> Vec<AwReviewFinding> fails { AwShape } {
+    let out: Vec<AwReviewFinding> = []
+    if !awd_has_array(n, ctx, "findings")? { return out }
+    if n.get("findings") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(f) {
+            out.push(AwReviewFinding {
+                id: awd_str_or_empty(f, "${ctx}.findings[]", "id")?,
+                severity: awd_str_or_empty(f, "${ctx}.findings[]", "severity")?,
+                message: awd_req_str(f, "${ctx}.findings[]", "message")?,
+            })
+        }
+    }
+    out
+}
+
+priv fn awd_report_results(pipe: std.json.DocNode) -> Vec<AwStageResult> fails { AwShape } {
+    let out: Vec<AwStageResult> = []
+    if !awd_has_array(pipe, "report.pipeline", "results")? { return out }
+    if pipe.get("results") is .Some(list) {
+        let it = list.elems()
+        while it.next(list) is .Some(r) {
+            let ctx: str = "report.pipeline.results[]"
+            out.push(AwStageResult {
+                stage_id: awd_req_str(r, ctx, "stage_id")?,
+                attempt: awd_opt_u64(r, ctx, "attempt")?,
+                outcome: awd_req_str(r, ctx, "outcome")?,
+                current_round: awd_opt_bool(r, ctx, "current_round")? ?? false,
+                summary: awd_str_or_empty(r, ctx, "summary")?,
+                findings: awd_review_findings(r, ctx)?,
+                observations: awd_strings(r, ctx, "observations")?,
+            })
+        }
+    }
+    out
+}
+
+priv fn aw_is_object_id(text: str) -> bool {
+    if text.len() != 40u64 && text.len() != 64u64 { return false }
+    for i in 0..text.len() {
+        let b: u8 = text.byte(i)
+        if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false }
+    }
+    true
+}
+
+/// The base commit and tree in agent-loop's `git-tree-v1:<base>:<tree>`. Another form is no diff, not a guess.
+priv fn aw_accepted_trees(state: str) -> Option<(str, str)> {
+    let parts = state.split(":")
+    if parts.len() != 3u64 || parts[0u64] != "git-tree-v1" || !aw_is_object_id(parts[1u64]) || !aw_is_object_id(parts[2u64]) {
+        return .None
+    }
+    .Some((parts[1u64].clone(), parts[2u64].clone()))
+}
+
+priv fn awd_report_body(root: std.json.DocNode) -> AwTaskReport fails { AwShape } {
+    let contract = awd_object(root, "report", "contract")?
+    let pipe = awd_object(root, "report", "pipeline")?
+    let verification = awd_object(root, "report", "verification")?
+    let learning = awd_object(root, "report", "learning")?
+    let recall = awd_object(root, "report", "recall")?
+    let review = awd_object(root, "report", "review")?
+    let approved_by: Option<str> = .None
+    let approved_at: str = ""
+    if awd_has_object(contract, "report.contract", "approval")? {
+        if contract.get("approval") is .Some(a) {
+            approved_by = awd_opt_str(a, "report.contract.approval", "by")?
+            approved_at = awd_str_or_empty(a, "report.contract.approval", "at")?
+        }
+    }
+    let stages: Vec<AwStage> = []
+    if awd_has_array(pipe, "report.pipeline", "stages")? {
+        if pipe.get("stages") is .Some(list) {
+            let it = list.elems()
+            while it.next(list) is .Some(s) {
+                stages.push(AwStage {
+                    stage_id: awd_req_str(s, "report.pipeline.stages[]", "stage_id")?,
+                    kind: awd_str_or_empty(s, "report.pipeline.stages[]", "kind")?,
+                })
+            }
+        }
+    }
+    let outside: Vec<str> = []
+    if awd_has_object(root, "report", "scope")? {
+        if root.get("scope") is .Some(sc) { outside = awd_strings(sc, "report.scope", "outside_approved_scope")? }
+    }
+    let risk: bool = false
+    if awd_has_object(root, "report", "accepted_risk")? {
+        if root.get("accepted_risk") is .Some(r) { risk = awd_opt_bool(r, "report.accepted_risk", "recorded")? ?? false }
+    }
+    AwTaskReport {
+        run_id: awd_opt_str(root, "report", "run_id")?,
+        contract_status: awd_req_str(contract, "report.contract", "status")?,
+        contract_revision: awd_opt_i64(contract, "report.contract", "revision")?,
+        goal: awd_str_or_empty(contract, "report.contract", "goal")?,
+        acceptance: awd_strings(contract, "report.contract", "acceptance_criteria")?,
+        scope: awd_strings(contract, "report.contract", "scope")?,
+        non_goals: awd_strings(contract, "report.contract", "non_goals")?,
+        approved_by,
+        approved_at,
+        checks: awd_report_checks(root)?,
+        verification: awd_req_str(verification, "report.verification", "status")?,
+        pipeline: awd_req_str(pipe, "report.pipeline", "status")?,
+        current_stage: awd_opt_str(pipe, "report.pipeline", "current_stage")?,
+        stages,
+        results: awd_report_results(pipe)?,
+        files: awd_strings(pipe, "report.pipeline", "files")?,
+        accepted: aw_accepted_trees(awd_opt_str(pipe, "report.pipeline", "accepted_state")? ?? ""),
+        outside_scope: outside,
+        review_status: awd_opt_str(review, "report.review", "status")?,
+        acknowledged_by: awd_opt_str(review, "report.review", "acknowledged_by")?,
+        learning_decision: awd_opt_str(learning, "report.learning", "decision")?,
+        learning_findings: awd_opt_u64(learning, "report.learning", "findings")?,
+        recall_status: awd_str_or_empty(recall, "report.recall", "status")?,
+        recall_files: awd_strings(recall, "report.recall", "task_files")?,
+        accepted_risk: risk,
+    }
+}
+
+priv fn awd_task_status_body(root: std.json.DocNode) -> AwTaskStatus fails { AwShape } {
+    let out: AwTaskStatus = AwTaskStatus {
+        state: awd_req_str(root, "status", "state")?,
+        decision: .None,
+        revision: .None,
+        contract_sha256: .None,
+        head: .None,
+        question_id: .None,
+        attention_id: .None,
+        review_sha256: .None,
+        review_findings: [],
+    }
+    if awd_has_object(root, "status", "manifest")? {
+        if root.get("manifest") is .Some(manifest) {
+            if awd_has_object(manifest, "status.manifest", "references")? {
+                if manifest.get("references") is .Some(refs) {
+                    if awd_has_object(refs, "status.manifest.references", "contract")? {
+                        if refs.get("contract") is .Some(c) {
+                            out.revision = awd_opt_i64(c, "status.contract", "revision")?
+                            out.contract_sha256 = awd_opt_str(c, "status.contract", "content_sha256")?
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let .Some(d) = root.get("human_decision") else { return out }
+    if d.is_null() { return out }
+    out.decision = .Some(awd_decision(d))
+    if d.is_object() && awd_has_object(d, "human_decision", "subject")? {
+        if d.get("subject") is .Some(s) {
+            let shown: Option<i64> = awd_opt_i64(s, "human_decision.subject", "contract_revision")?
+            // The brief and the digest must name one revision, or an answer would bind to text nobody saw.
+            if shown is .Some(_) && shown != out.revision { out.revision = .None }
+            out.head = awd_opt_str(s, "human_decision.subject", "head_commit")?
+            out.question_id = awd_opt_str(s, "human_decision.subject", "question_id")?
+            out.attention_id = awd_opt_str(s, "human_decision.subject", "attention_id")?
+            out.review_sha256 = awd_opt_str(s, "human_decision.subject", "review_sha256")?
+            if out.review_sha256 is .Some(_) { out.review_findings = awd_review_findings(s, "human_decision.subject")? }
+        }
+    }
+    out
+}
+
+/// Parses owner stdout and checks its `schema_version` and `task_id`.
+priv fn awd_task_doc(source: str, stdout: str, schema: str, task_id: str) -> Result<std.json.Doc, AwFailure> {
+    let doc: std.json.Doc = match awd_parse(source, stdout) {
+        .Ok(d) => d,
+        .Err(f) => return .Err(f),
+    }
+    let root = doc.root()
+    if !root.is_object() {
+        return .Err(aw_failure(.UnexpectedShape, "${source} printed ${awd_kind_name(root)}, not a JSON object."))
+    }
+    let version: str = match root.get("schema_version") {
+        .Some(v) => v.as_str() ?? awd_raw(v),
+        .None => "none",
+    }
+    if version != schema {
+        return .Err(aw_failure(.UnsupportedSchema, "${source} reports schema_version ${version}; this app reads schema_version \"${schema}\"."))
+    }
+    let named: str = match root.get("task_id") {
+        .Some(v) => v.as_str() ?? awd_raw(v),
+        .None => "none",
+    }
+    if named != task_id {
+        return .Err(aw_failure(.UnexpectedShape, "${source} answered for task ${named}, not ${task_id}."))
+    }
+    .Ok(doc)
+}
+
+priv fn aw_decode_report(stdout: str, task_id: str) -> Result<AwTaskReport, AwFailure> {
+    let doc: std.json.Doc = match awd_task_doc(AW_SRC_REPORT, stdout, AW_REPORT_SCHEMA, task_id) {
+        .Ok(d) => d,
+        .Err(f) => return .Err(f),
+    }
+    try { .Ok(awd_report_body(doc.root())?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "workflow report has an unexpected shape: ${message}.")),
+    }
+}
+
+priv fn aw_decode_task_status(stdout: str, task_id: str) -> Result<AwTaskStatus, AwFailure> {
+    let doc: std.json.Doc = match awd_task_doc(AW_SRC_TASK, stdout, AW_WORKFLOW_SCHEMA, task_id) {
+        .Ok(d) => d,
+        .Err(f) => return .Err(f),
+    }
+    try { .Ok(awd_task_status_body(doc.root())?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "workflow status has an unexpected shape: ${message}.")),
+    }
+}
+
+/// A command that failed says why on stderr and prints no JSON; its words are worth more than "no JSON".
+priv fn aw_said_on_stderr<T>(obs: AwRunObs, move result: Result<T, AwFailure>) -> AwSource<T> {
+    let failed: bool = obs.stdout.trim().is_empty() && !obs.stderr.trim().is_empty()
+    AwSource {
+        exit: obs.exit,
+        elapsed_ms: obs.elapsed_ms,
+        stderr: if failed { "" } else { awd_keep_stderr(obs.stderr) },
+        result: if failed { .Err(aw_failure(.OwnerError, awd_keep_stderr(obs.stderr))) } else { move result },
+    }
+}
+
+// --- commands ----------------------------------------------------------------------------------------------------
+
+priv fn aw_task_args(task_id: str) -> Vec<str> { ["workflow", "status", task_id.clone(), "--details", "--format=json"] }
+
+priv fn aw_report_args(task_id: str) -> Vec<str> { ["workflow", "report", task_id.clone(), "--format", "json"] }
+
+/// Compares two objects of the repository. Neither the working tree nor a program that the repository's
+/// configuration names takes part.
+priv fn aw_diff_args(base: str, tree: str) -> Vec<str> {
+    ["-c", "core.fsmonitor=false", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--stat", "--patch", base.clone(), tree.clone(), "--"]
+}
+
+priv fn aw_fetch_diff(project_root: str, base: str, tree: str, timeout_ms: u64) -> Result<str, str> needs { std.sys.Process } {
+    match aw_run_read("git", project_root, aw_diff_args(base, tree), timeout_ms) {
+        .Ok(obs) => if obs.exit is .Code(code) {
+            if code == 0u8 { .Ok(obs.stdout.clone()) } else { .Err("git cannot compare the accepted state here: ${aw_first_line(obs.stderr)}") }
+        } else {
+            .Err("git did not finish: ${aw_exit_text(obs.exit)}")
+        },
+        .Err(f) => .Err(f.message.clone()),
+    }
+}
+
+/// Reads one task with the owner's two commands, its accepted change and git's `user.name` when there is something to answer.
+priv fn aw_fetch_task(project_root: str, executable: str, task_id: str, timeout_ms: u64) -> AwTaskData needs { std.sys.Process } {
+    let status: AwSource<AwTaskStatus> = match aw_run_read(executable, project_root, aw_task_args(task_id), timeout_ms) {
+        .Ok(obs) => aw_said_on_stderr<AwTaskStatus>(obs, aw_decode_task_status(obs.stdout, task_id)),
+        .Err(f) => aw_failed_source<AwTaskStatus>(f),
+    }
+    let report: AwSource<AwTaskReport> = match aw_run_read(executable, project_root, aw_report_args(task_id), timeout_ms) {
+        .Ok(obs) => aw_said_on_stderr<AwTaskReport>(obs, aw_decode_report(obs.stdout, task_id)),
+        .Err(f) => aw_failed_source<AwTaskReport>(f),
+    }
+    let asks: bool = match status.result {
+        .Ok(s) => s.decision is .Some(_),
+        .Err(_) => false,
+    }
+    let git_user: str = if asks {
+        match aw_run_read("git", project_root, ["config", "--get", "user.name"], timeout_ms) {
+            .Ok(obs) => aw_line(obs.stdout.trim()),
+            .Err(_) => "",
+        }
+    } else {
+        ""
+    }
+    let diff: Option<Result<str, str>> = match report.result {
+        .Ok(r) => match r.accepted {
+            .Some((base, tree)) => .Some(aw_fetch_diff(project_root, base, tree, timeout_ms)),
+            .None => .None,
+        },
+        .Err(_) => .None,
+    }
+    AwTaskData { task_id: task_id.clone(), status, report, diff, git_user }
+}
+
+priv fn aw_first_line(text: str) -> str {
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        if !lines[i].trim().is_empty() { return aw_line(lines[i].trim()) }
+    }
+    ""
+}
+
+/// Runs the owner command of an answer to its end, also while the app is closing: a write must not be cut off.
+priv fn aw_run_answer(req: AwAnswerReq, timeout_ms: u64) -> AwAnswerDone needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command(req.executable)
+    for i in 0..req.args.len() { std.sys.arg(mut cmd, req.args[i]) }
+    std.sys.in_dir(mut cmd, req.project_root)
+    std.sys.timeout(mut cmd, timeout_ms * 1_000_000u64)
+    let late: str = "agent-loop did not finish in time. Look at the task before you answer again."
+    let (accepted, message): (bool, str) = match (try std.sys.Process.run_status(cmd)) {
+        .Ok(o) => {
+            if o.timed_out {
+                (false, late)
+            } else {
+                let ok: bool = match o.status {
+                    .Code(code) => code == 0u8,
+                    _ => false,
+                }
+                let said: str = aw_first_line(if ok { o.stdout } else { std.text.concat(o.stderr, o.stdout) })
+                (ok, if said.is_empty() { "agent-loop ended with ${aw_exit_text(aw_exit_of(o.status))} and said nothing." } else { said })
+            }
+        },
+        .Err(e) => (false, if e.kind is .TimedOut { late } else { "Could not run ${req.executable}: ${std.sys.IoKind.message(e.kind)}." }),
+    }
+    AwAnswerDone { win_id: req.win_id, task_id: req.task_id.clone(), accepted, message }
+}

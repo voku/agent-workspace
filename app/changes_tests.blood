@@ -265,6 +265,8 @@ git -C top config filter.probe.clean "$(mark clean)"
 git -C top config filter.probe.required true
 git -C top/inner config filter.probe.clean "$(mark inner)"
 git -C top config diff.external "$(mark external)"
+git -C top config diff.probe.textconv "$(mark textconv)"; printf '*.txt diff=probe\n' > top/.git/info/attributes
+git -C top config core.pager "$(mark pager)"; git -C top config submodule.recurse true
 git -C top config core.fsmonitor "$(mark monitor)"
 mkdir hooks && printf '#!/bin/sh\ntouch "%s/ran-hook"\n' "$root" > hooks/post-index-change && chmod +x hooks/post-index-change
 git -C top config core.hooksPath "$root/hooks"
@@ -279,6 +281,9 @@ rm -f ran-*
             let .Some(c) = aw_fetch_changes(AwChgReq { win_id: 1u64, dir: top.clone(), scope: .Uncommitted, known: 0u64, hosts: [] }, 20_000u64) else { assert false; return }
             // The list of files for the Code view, from the same checkout.
             assert aw_read_book(top, 20_000u64).paths.contains("a.txt")
+            // And the search in its files.
+            let found = aw_read_search(top, "t", 20_000u64)
+            assert found.error.is_empty() && found.files.contains("a.txt")
             assert awt_run("cksum", [".git/index"], top)?.stdout == before
             std.test.assert_msg(c.error.is_empty(), c.error)
             let ran = awt_run("/bin/sh", ["-c", "ls | grep ran- || true"], dir)?.stdout.clone()

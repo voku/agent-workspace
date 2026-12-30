@@ -19,7 +19,7 @@ priv const AW_CODE_PAST: u64 = 100u64
 priv const AW_CODE_MENTIONS: u64 = 5u64
 
 @derive(Copy, Eq, Show)
-priv enum AwFindMode { Files, Text }
+priv enum AwFindMode { Files, Text, Project }
 
 /// The list below the code: where a declaration is used, or the places a name can mean.
 priv struct AwCodePlaces { title: str, note: str, list: Vec<AwCodePlace> }
@@ -41,8 +41,10 @@ priv struct AwCodeView {
     priv ahead: Vec<AwPlace> = [],
     /// The view Esc goes back to.
     priv from: AwView = .Terminal,
-    /// One of the two fields has the caret.
+    /// One of the fields has the caret.
     priv typing: bool = false,
+    /// All of its text is marked: what is typed next replaces it.
+    priv whole: bool = false,
     priv mode: AwFindMode = .Files,
     priv files: AwField = AwField { label: "Go to file", value: "", required: false, is_name: false, many_lines: false, caret: 0u64, option: "", was: "" },
     priv text: AwField = AwField { label: "Find in file", value: "", required: false, is_name: false, many_lines: false, caret: 0u64, option: "", was: "" },
@@ -52,6 +54,8 @@ priv struct AwCodeView {
     /// `(row, from, to)` of each match in the file, and the current one.
     priv found: Vec<(u64, u64, u64)> = [],
     priv found_at: u64 = 0u64,
+    /// The search in all files (`code_search.blood`).
+    priv finder: AwFinder = AwFinder {},
     priv places: Option<AwCodePlaces> = .None,
     /// Files opened before, newest first.
     priv seen: Vec<AwPlace> = [],
@@ -208,6 +212,7 @@ priv fn aw_code_settle(mut m: BtWinModel) {
 /// Takes what a worker read, if it is still what this window shows.
 priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone) {
     if move done.book is .Some(book) { aw_code_take_book(mut m, move book) }
+    if move done.search is .Some(found) { aw_search_take(mut m, move found) }
     if done.path.is_empty() || done.root != m.code.at.root || done.path != m.code.at.path { return }
     if done.last {
         m.code.loading = false
@@ -223,6 +228,11 @@ priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone) {
         if !first { m.code.places = .None }
         m.code.name = .None
         aw_code_search(mut m)
+        if first && m.code.found_at < m.code.found.len() {
+            // Opened at a match, which can be far to the right.
+            let (row, from, to) = m.code.found[m.code.found_at]
+            if m.code.at.top < 0.0 && row + 1u64 == m.code.at.line { aw_code_reveal_cells(mut m, row, from, to) }
+        }
     }
     // Two workers read. A late answer for a text that is not shown any more must not replace the one that fits.
     if move done.links is .Some(links) {
@@ -293,7 +303,8 @@ priv fn aw_code_offer(mut m: BtWinModel) {
     m.code.pick = 0u64
 }
 
-/// Finds the text of the search field in the shown file and keeps the match nearest below the current line.
+/// Finds the text of the search field in the shown file. The current match is the first one from the current line on, or
+/// from the first visible line when that one is scrolled away.
 priv fn aw_code_search(mut m: BtWinModel) {
     let found: Vec<(u64, u64, u64)> = match m.code.file {
         .Some(f) => aw_find_text(f.rows, m.code.text.value, AW_CODE_FOUND),
@@ -301,6 +312,8 @@ priv fn aw_code_search(mut m: BtWinModel) {
     }
     m.code.found_at = 0u64
     let from: u64 = (m.code.top / AW_CHG_ROW_H).to_u64()
+    let seen: u64 = from + (aw_code_body_h(m) / AW_CHG_ROW_H).to_u64()
+    if m.code.at.line > from && m.code.at.line <= seen { from = m.code.at.line - 1u64 }
     for i in 0..found.len() {
         let (row, _, _) = found[i]
         if row >= from {
@@ -339,24 +352,69 @@ priv fn aw_code_reveal_cells(mut m: BtWinModel, row: u64, from: u64, to: u64) {
     m.dirty = true
 }
 
-/// Gives one of the two fields the caret.
+/// The name the keys have chosen in the code, as a text to look for.
+priv fn aw_code_name_text(m: BtWinModel) -> str {
+    let .Some((row, from)) = m.code.name else { return "" }
+    let .Some(links) = aw_code_links(m) else { return "" }
+    let .Some(f) = m.code.file else { return "" }
+    for i in aw_spots_from(links.spots, row)..links.spots.len() {
+        let s = links.spots[i]
+        if s.row != row { break }
+        if s.from == from && row < f.rows.len() { return f.rows[row].text[s.from..s.to].clone() }
+    }
+    ""
+}
+
+/// Gives one of the fields the caret. A search starts with the name that is chosen in the code, or else with the text
+/// before, marked as a whole.
 priv fn aw_code_focus(mut m: BtWinModel, mode: AwFindMode) {
     m.code.typing = true
     m.code.mode = mode
     if mode is .Files {
         m.code.files.value = ""
         m.code.files.caret = 0u64
+        m.code.whole = false
         aw_code_offer(mut m)
     } else {
-        m.code.text.caret = m.code.text.value.len()
+        let name: str = aw_code_name_text(m)
+        if mode is .Text {
+            if !name.is_empty() { m.code.text.value = name }
+            m.code.text.caret = m.code.text.value.len()
+            m.code.whole = !m.code.text.value.is_empty()
+            aw_code_search(mut m)
+        } else {
+            if !name.is_empty() { m.code.finder.field.value = name }
+            m.code.finder.field.caret = m.code.finder.field.value.len()
+            m.code.whole = !m.code.finder.field.value.is_empty()
+            m.code.finder.ask = true
+        }
     }
+    m.code.help = false
     m.dirty = true
 }
 
+/// Clears a text that is marked as a whole, before something is typed.
+priv fn aw_code_unmark(mut m: BtWinModel, clear: bool) {
+    if m.code.whole && clear {
+        if m.code.mode is .Project {
+            m.code.finder.field.value = ""
+            m.code.finder.field.caret = 0u64
+        } else if m.code.mode is .Text {
+            m.code.text.value = ""
+            m.code.text.caret = 0u64
+        }
+    }
+    m.code.whole = false
+}
+
 priv fn aw_code_type(mut m: BtWinModel, extra: str) {
+    aw_code_unmark(mut m, true)
     if m.code.mode is .Files {
         let _ = aw_field_type(mut m.code.files, extra)
         aw_code_offer(mut m)
+    } else if m.code.mode is .Project {
+        let _ = aw_field_type(mut m.code.finder.field, extra)
+        m.code.finder.ask = true
     } else {
         let _ = aw_field_type(mut m.code.text, extra)
         aw_code_search(mut m)
@@ -371,7 +429,7 @@ priv fn aw_code_field_key(mut m: BtWinModel, key: i32, far: bool, back: bool) ->
     let files: bool = m.code.mode is .Files
     if key == ui.engine.HOST_KEY_ESCAPE {
         m.code.typing = false
-        if !files {
+        if m.code.mode is .Text {
             m.code.text.value = ""
             m.code.found = []
         }
@@ -383,6 +441,8 @@ priv fn aw_code_field_key(mut m: BtWinModel, key: i32, far: bool, back: bool) ->
         return .None
     }
     if key == ui.engine.HOST_KEY_ENTER {
+        // The search in all files opens its line itself.
+        if m.code.mode is .Project { return .None }
         if !files {
             aw_code_step(mut m, if back { -1i64 } else { 1i64 })
             return .None
@@ -400,8 +460,17 @@ priv fn aw_code_field_key(mut m: BtWinModel, key: i32, far: bool, back: bool) ->
         aw_code_type(mut m, " ")
         return .None
     }
+    if aw_searching(m) && aw_search_key(mut m, key) { return .None }
+    if m.code.whole && (key == ui.engine.HOST_KEY_BACKSPACE || key == ui.engine.HOST_KEY_DELETE) {
+        aw_code_unmark(mut m, true)
+        if m.code.mode is .Text { aw_code_search(mut m) } else { m.code.finder.ask = true }
+        return .None
+    }
+    aw_code_unmark(mut m, false)
     if files {
         if aw_field_key(mut m.code.files, key, far) { aw_code_offer(mut m) }
+    } else if m.code.mode is .Project {
+        if aw_field_key(mut m.code.finder.field, key, far) { m.code.finder.ask = true }
     } else if aw_field_key(mut m.code.text, key, far) {
         aw_code_search(mut m)
     }
@@ -445,7 +514,12 @@ priv fn aw_code_show_uses(mut m: BtWinModel, ix: u64) {
 
 /// Applies a message that only changes what is shown. False when it is not one.
 priv fn aw_code_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
-    m.code.typing = msg is .CodeFind(_)
+    if msg is .CodeSeek(dy) {
+        aw_search_scroll(mut m, dy)
+        return true
+    }
+    // To look around in the tree does not end what is typed.
+    m.code.typing = (msg is .CodeFind(_)) || (m.code.typing && (msg is .CodeRail(_, _)))
     match msg {
         .CodeFind(mode) => aw_code_focus(mut m, mode),
         .CodeStep(forward) => aw_code_step(mut m, if forward { 1i64 } else { -1i64 }),
@@ -591,7 +665,7 @@ priv fn aw_draw_code(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
         if aw_code_asking(m) {
             v.row("ask", ui.Box { w: .Fill, h: .Fixed { pt: body } }) { mut v =>
                 if side > 0.0 { aw_draw_side(m, pal, body, mut v) }
-                if m.code.help { aw_draw_code_keys(m, pal, mut v) } else { aw_draw_code_files(m, pal, width - side, mut v) }
+                if m.code.help { aw_draw_code_keys(m, pal, mut v) } else if aw_searching(m) { aw_draw_search(m, pal, width - side, mut v) } else { aw_draw_code_files(m, pal, width - side, mut v) }
             }
             return
         }
@@ -652,7 +726,7 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
     }
 }
 
-priv fn aw_draw_code_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, field: AwField, on: bool, hint: str, w: f32, msg: BtMsg) {
+priv fn aw_draw_code_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, field: AwField, on: bool, hint: str, w: f32, msg: BtMsg, whole: bool = false) {
     v.row(key, ui.Box {
         w: .Fixed { pt: w }, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(9.0, 0.0),
         style: v.style(ui.Style {
@@ -664,18 +738,28 @@ priv fn aw_draw_code_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, fiel
         v.describe_label(field.label)
         let empty: bool = field.value.is_empty() && !on
         let text: str = if empty { aw_fit(mut v, hint, 12.0, ui.FACE_REGULAR, w - 20.0) } else { aw_filter_shown(mut v, field, on, w - 20.0) }
+        if on && whole && !field.value.is_empty() {
+            let wide: f32 = std.f32.min(v.measure_text(text, ui.Font.sized(12.0, ui.FACE_REGULAR)), w - 18.0)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0, 4.0, wide, 18.0), fill: ch_accent(pal, 1.0).with_alpha(0.28), radius: 3.0 })
+        }
         v.text("t", text, ch_text_style(mut v, if empty { ch_muted(pal) } else { ch_ink(pal) }, 12.0, ui.FACE_REGULAR))
     }
 }
 
 priv fn aw_draw_code_bar(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
-    let chord: str = if m.platform is .MacOs { "Cmd+Shift+S" } else { "Ctrl+Shift+S" }
+    let main: str = if m.platform is .MacOs { "Cmd" } else { "Ctrl" }
     v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: AW_CODE_BAR_H }, gap: 6.0, align: .Center, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_GAP } }) { mut v =>
         let files: bool = m.code.typing && (m.code.mode is .Files)
-        aw_draw_code_field(mut v, pal, "files", m.code.files, files, "Go to file, ${chord}", ch_clamp_f32(width * 0.34, 150.0, 340.0), .CodeFind(.Files))
+        aw_draw_code_field(mut v, pal, "files", m.code.files, files, "Go to file, ${main}+Shift+S", ch_clamp_f32(width * 0.28, 130.0, 300.0), .CodeFind(.Files))
+        let every: bool = aw_searching(m)
+        let narrow: bool = width < 520.0
+        if !narrow || every {
+            aw_draw_code_field(mut v, pal, "every", m.code.finder.field, every, "Search all files, ${main}+Shift+F", ch_clamp_f32(width * 0.24, 130.0, 260.0), .CodeFind(.Project), m.code.whole)
+        }
+        if narrow && every { return }
         if m.code.at.path.is_empty() { return }
         let text: bool = m.code.typing && (m.code.mode is .Text)
-        aw_draw_code_field(mut v, pal, "text", m.code.text, text, "Find in file, press /", ch_clamp_f32(width * 0.24, 120.0, 230.0), .CodeFind(.Text))
+        aw_draw_code_field(mut v, pal, "text", m.code.text, text, "Find in file, press /", ch_clamp_f32(width * 0.2, 110.0, 200.0), .CodeFind(.Text), m.code.whole)
         if !m.code.text.value.is_empty() {
             let n: u64 = m.code.found.len()
             v.text("found", if n == 0u64 { "No match" } else { "${m.code.found_at + 1u64} of ${n}${if n >= AW_CODE_FOUND { "+" } else { "" }}" }, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))

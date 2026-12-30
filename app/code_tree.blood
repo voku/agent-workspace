@@ -240,7 +240,7 @@ priv fn aw_code_pane(m: BtWinModel) -> AwCodePane {
     if there { m.code.pane } else { .Code }
 }
 
-/// Alt+1 and Alt+7: gives the tree or the declarations the keys. Asked again, the tree is hidden.
+/// Gives the tree or the declarations the keys. Asked again, the tree is hidden.
 priv fn aw_code_show_pane(mut m: BtWinModel, pane: AwCodePane) {
     m.dirty = true
     if pane is .Tree {
@@ -262,17 +262,6 @@ priv fn aw_code_show_pane(mut m: BtWinModel, pane: AwCodePane) {
     m.code.pane = pane
     aw_code_clamp(mut m)
     aw_outline_follow(mut m)
-}
-
-/// The tab shortcuts PhpStorm uses for its project and structure windows do the same here, while the Code view is shown.
-/// They are found by what they are bound to, so a person's own shortcuts stay as they are.
-priv fn aw_code_takes(m: BtWinModel, action: BtAction) -> Option<AwCodePane> {
-    if !(m.view is AwView.Code) { return .None }
-    match action {
-        .SelectTab(0u64) => .Some(.Tree),
-        .SelectTab(6u64) => .Some(.Outline),
-        _ => .None,
-    }
 }
 
 priv fn aw_code_decls_len(m: BtWinModel) -> u64 {
@@ -305,7 +294,7 @@ priv fn aw_outline_follow(mut m: BtWinModel) {
     if aw_decl_here(m) is .Some(at) { m.code.outline = aw_rail_to(m.code.outline, at, aw_code_decls_len(m), AW_SIDE_ROW_H, aw_outline_h(m)) }
 }
 
-/// Alt+Up and Alt+Down: to the declaration before or after the current line.
+/// To the declaration before or after the current line.
 priv fn aw_decl_step(mut m: BtWinModel, forward: bool) {
     let to: u64 = 0u64
     for i in 0..aw_code_decls_len(m) {
@@ -577,37 +566,32 @@ priv fn aw_draw_outline(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
 
 /// The shortcuts of the view, where the code was. F1 or `?` shows and hides them.
 priv fn aw_draw_code_keys(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let ctrl: str = if m.platform is .MacOs { "Cmd" } else { "Ctrl" }
-    let tab: str = if m.platform is .MacOs { "Cmd" } else { "Alt" }
-    let keys: [(str, str); 18] = [
-        ("${tab}+1", "Files: go to the tree, again to hide it. Arrows, Enter; typing looks for a file"),
-        ("${tab}+7, ${ctrl}+F12", "Structure: the declarations of this file"),
-        ("${ctrl}+N, ${ctrl}+Shift+S", "Go to file"),
-        ("${ctrl}+E", "Files opened before"),
-        ("${ctrl}+G", "Go to line"),
-        ("${ctrl}+F, /", "Find in this file; F3 and Shift+F3 go on and back"),
-        ("${ctrl}+Shift+F", "Search all files, first for the chosen name. Up, Down and Enter in the list"),
-        ("Shift, Shift", "Search everywhere: classes, methods, files, tasks and actions, from any view"),
+    let km: BtKeymap = km_build(m.platform, m.cfg.keys.view_of(), m.cfg.key_preset)
+    let fixed: [(str, str); 7] = [
+        ("Shift, Shift", "Search everywhere, from any view"),
+        ("/", "Find in this file"),
         ("Tab, Shift+Tab", "Next and previous name that leads somewhere"),
         ("Left, Right", "The same on the current line"),
-        ("Enter, ${ctrl}+B", "Go to the declaration of the name; on a declaration, list its uses"),
-        ("Alt+F7", "List the uses of the declaration the current line is in"),
-        ("Alt+Up, Alt+Down", "Previous and next declaration"),
-        ("Alt+Left, Alt+Right", "Back and forward"),
-        ("Alt+F1", "Show this file in the tree"),
-        ("F4", "Open in the editor at the current line"),
-        ("${ctrl}+Shift+C", "Copy the path with the line"),
+        ("Enter", "Go to the declaration of the name; on a declaration, list its uses"),
+        (km_find_action_shortcut(km.bindings, .Copy, m.platform), "Copy the path with the line"),
         ("Esc", "Close a list, back to the code, then to the view before"),
     ]
     v.scroll("keys", ui.Box { w: .Fill, h: .Fill, gap: 7.0, pad: ui.Insets { left: 18.0, top: 6.0, right: AW_PAD, bottom: AW_PAD } }) { mut v =>
-        v.text("title", "Shortcuts of the Code view", ch_text_style(mut v, ch_ink(pal), 13.0, ui.FACE_SEMIBOLD))
+        v.text("title", "Shortcuts as in", ch_text_style(mut v, ch_ink(pal), 13.0, ui.FACE_SEMIBOLD))
         v.describe_heading()
-        for i in 0..keys.len() {
-            let (chord, what) = keys[i]
-            v.row_ix(i, ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
-                v.text_box("k", chord, .Fixed { pt: 150.0 }, .Hug, ch_text_style(mut v, ch_ink(pal), 11.5, ui.FACE_MONO))
-                v.text_box("t", what, .Fill, .Hug, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
-            }
+        aw_draw_presets(m, pal, mut v)
+        for i in 0..AW_PRESET_ROWS.len() {
+            let keys: str = aw_keys_of(km, AW_PRESET_ROWS[i].action, m.platform)
+            if !keys.is_empty() { aw_draw_key(i, keys, AW_PRESET_ROWS[i].what, pal, mut v) }
         }
+        for i in 0..fixed.len() { aw_draw_key(AW_PRESET_ROWS.len() + i, fixed[i].0, fixed[i].1, pal, mut v) }
+        v.text_box("more", "They count in the views, not in the terminal. Your own keys go into [keys] of the configuration, and Settings lists every action.", .Fill, .Hug, aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+    }
+}
+
+priv fn aw_draw_key(ix: u64, keys: str, what: str, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    v.row_ix(ix, ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+        v.text_box("k", keys, .Fixed { pt: 190.0 }, .Hug, ch_text_style(mut v, ch_ink(pal), 11.5, ui.FACE_MONO))
+        v.text_box("t", what, .Fill, .Hug, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
     }
 }

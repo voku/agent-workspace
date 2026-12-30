@@ -195,6 +195,7 @@ priv enum BtMsg {
     SetOptionAsAlt(vt.OptionAsAlt),
     ToggleCopyOnSelect,
     SetClipboardWrite(BtClipboardPolicy),
+    SetKeyPreset(AwKeyPreset),
     ToggleConfirmClose,
     ToggleBellVisual,
     ToggleBellHaptic,
@@ -2060,6 +2061,7 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .FontIncrease => "textformat.size.larger",
         .FontDecrease => "textformat.size.smaller",
         .FontReset => "textformat.size",
+        .Go(_) => "chevron.left.forwardslash.chevron.right",
         .Unbound | .OpenPalette | .SendText(_) => "command",
     }
 }
@@ -3235,9 +3237,24 @@ priv fn bt_settings_behavior(m: BtWinModel, pal: ChPalette, width: f32, mut v: u
     }
 }
 
+/// The presets to choose from.
+priv fn aw_draw_presets(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let options: Vec<SegOption> = []
+    for i in 0..AW_KEY_PRESETS.len() {
+        let preset: AwKeyPreset = AW_KEY_PRESETS[i].0
+        options.push(SegOption { label: AW_KEY_PRESETS[i].2.clone(), selected: m.cfg.key_preset == preset, msg: .SetKeyPreset(preset) })
+    }
+    draw_segments(mut v, "seg", pal, options, .Hug)
+}
+
 /// Palette entries already follow the command groups and reflect any
 /// user overrides. Skip unbound entries without leaving empty headings.
 priv fn bt_settings_keybindings(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    v.col("preset", ui.Box.col(6.0)) { mut v =>
+        ch_section_label(mut v, pal, "Shortcuts as in")
+        aw_draw_presets(m, pal, mut v)
+        v.text("hint", "These keys count in the views, not in the terminal. Keys in the Code view lists them.", ch_text_style(mut v, ch_muted(pal), 12.0, ui.FACE_REGULAR))
+    }
     let entries: [BtPaletteEntry] = m.palette_entries.view_of()
     let start: u64 = 0
     let has_bindings = false

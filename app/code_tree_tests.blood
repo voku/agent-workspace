@@ -15,6 +15,8 @@ priv fn ctt_app() -> Option<BtApp> needs { std.sys.Fs, std.sys.Env, std.sys.Cloc
     let app = dmtm_bt_app() ?? return .None
     app.wins[0].model = cdt_model()
     app.wins[0].model.platform = .Other
+    app.platform = .Other
+    app.keymap = km_build(.Other, [])
     .Some(move app)
 }
 
@@ -143,6 +145,16 @@ test "code keys: the declarations are stepped through, and the line keys stay in
     assert !aw_code_line_key(mut m, 120i32)
 }
 
+/// A key as the window gets it: first what the preset has for it, then what the view does with it.
+priv fn ctt_press(mut app: BtApp, win_id: u64, key: i32, mods: vt.KeyMods, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let held: u32 = (if mods.ctrl { KMT_MOD_PRIMARY } else { 0u32 }) | (if mods.alt { KMT_MOD_OPT } else { 0u32 }) | (if mods.shift { KMT_MOD_SHIFT } else { 0u32 })
+    if aw_match_key(app.keymap, kmt_key_ev(held, key), app.wins[0].model) is .Matched(action) {
+        bt_exec_action(mut app, win_id, action, mux, now_ns)
+        return true
+    }
+    aw_code_key(mut app, win_id, key, mods, mux, now_ns)
+}
+
 test "code keys: each shortcut does what the sheet says, and Esc leaves step by step" {
     provide { MultiPaneLayers } {
         let mux: BtMux = BtMux.None
@@ -153,33 +165,31 @@ test "code keys: each shortcut does what the sheet says, and Esc leaves step by 
         let alt = vt.KeyMods { alt: true }
         let none = vt.KeyMods {}
         // Ctrl with a letter arrives as the letter or as its control character.
-        assert aw_code_key(mut app, 1u64, 110i32, ctrl, mux, 1u64) && app.wins[0].model.code.typing && (app.wins[0].model.code.mode is .Files)
-        assert aw_code_key(mut app, 1u64, 6i32, ctrl, mux, 1u64) && app.wins[0].model.code.typing && (app.wins[0].model.code.mode is .Text)
-        assert aw_code_key(mut app, 1u64, 103i32, ctrl, mux, 1u64) && app.wins[0].model.code.files.value == ":"
+        assert ctt_press(mut app, 1u64, 110i32, ctrl, mux, 1u64) && app.wins[0].model.code.typing && (app.wins[0].model.code.mode is .Files)
+        assert ctt_press(mut app, 1u64, 6i32, ctrl, mux, 1u64) && app.wins[0].model.code.typing && (app.wins[0].model.code.mode is .Text)
+        assert ctt_press(mut app, 1u64, 103i32, ctrl, mux, 1u64) && app.wins[0].model.code.files.value == ":"
         aw_code_type(mut app.wins[0].model, "2")
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ENTER, none, mux, 1u64) && app.wins[0].model.code.at.line == 2u64 && !app.wins[0].model.code.typing
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_F7, alt, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Places
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, none, mux, 1u64) && (app.wins[0].model.code.places is .None) && aw_code_pane(app.wins[0].model) == .Code
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_F1, alt, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Tree
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_F12, ctrl, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Outline
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_DOWN, none, mux, 1u64) && app.wins[0].model.code.at.line == 4u64
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_F1, none, mux, 1u64) && app.wins[0].model.code.help
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, none, mux, 1u64) && !app.wins[0].model.code.help
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, none, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Code && (app.wins[0].model.view is AwView.Code)
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_ENTER, none, mux, 1u64) && app.wins[0].model.code.at.line == 2u64 && !app.wins[0].model.code.typing
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_F7, alt, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Places
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, none, mux, 1u64) && (app.wins[0].model.code.places is .None) && aw_code_pane(app.wins[0].model) == .Code
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_F1, alt, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Tree
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_F12, ctrl, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Outline
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_DOWN, none, mux, 1u64) && app.wins[0].model.code.at.line == 4u64
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_F1, none, mux, 1u64) && app.wins[0].model.code.help
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, none, mux, 1u64) && !app.wins[0].model.code.help
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, none, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Code && (app.wins[0].model.view is AwView.Code)
         // A list of uses is walked and followed with the keys.
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_UP, alt, mux, 1u64) && app.wins[0].model.code.at.line == 2u64
-        assert aw_code_key(mut app, 1u64, 98i32, ctrl, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Places
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ENTER, none, mux, 1u64) && app.wins[0].model.code.at.path == "src/Q.php"
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_LEFT, alt, mux, 1u64) && app.wins[0].model.code.at.path == "src/P.php"
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_UP, alt, mux, 1u64) && app.wins[0].model.code.at.line == 2u64
+        assert ctt_press(mut app, 1u64, 98i32, ctrl, mux, 1u64) && aw_code_pane(app.wins[0].model) == .Places
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_ENTER, none, mux, 1u64) && app.wins[0].model.code.at.path == "src/Q.php"
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_LEFT, alt, mux, 1u64) && app.wins[0].model.code.at.path == "src/P.php"
         // A chord nobody has is left alone.
-        assert !aw_code_key(mut app, 1u64, 120i32, ctrl, mux, 1u64)
+        assert !ctt_press(mut app, 1u64, 120i32, ctrl, mux, 1u64)
     }
 }
 
-test "code keys: Alt+1 and Alt+7 belong to the view only while it is shown" {
+test "code keys: the tree takes the keys, hides when asked again, and needs room" {
     let m = cdt_model()
-    assert aw_code_takes(m, .SelectTab(0u64)) == .Some(.Tree) && aw_code_takes(m, .SelectTab(6u64)) == .Some(.Outline)
-    assert (aw_code_takes(m, .SelectTab(1u64)) is .None) && (aw_code_takes(m, .ShowBoard) is .None)
     aw_code_show_pane(mut m, .Tree)
     assert aw_code_pane(m) == .Tree
     aw_code_show_pane(mut m, .Tree)
@@ -190,6 +200,4 @@ test "code keys: Alt+1 and Alt+7 belong to the view only while it is shown" {
     assert aw_code_pane(m) == .Code
     aw_code_show_pane(mut m, .Tree)
     assert m.code.typing
-    m.view = .Board
-    assert aw_code_takes(m, .SelectTab(0u64)) is .None
 }

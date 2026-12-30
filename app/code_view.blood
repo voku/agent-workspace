@@ -752,14 +752,13 @@ priv fn aw_draw_code_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, fiel
 }
 
 priv fn aw_draw_code_bar(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
-    let main: str = if m.platform is .MacOs { "Cmd" } else { "Ctrl" }
     v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: AW_CODE_BAR_H }, gap: 6.0, align: .Center, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_GAP } }) { mut v =>
         let files: bool = m.code.typing && (m.code.mode is .Files)
-        aw_draw_code_field(mut v, pal, "files", m.code.files, files, "Go to file, ${main}+Shift+S", ch_clamp_f32(width * 0.28, 130.0, 300.0), .CodeFind(.Files))
+        aw_draw_code_field(mut v, pal, "files", m.code.files, files, aw_with_key(m, "Go to file", .Go(.File)), ch_clamp_f32(width * 0.28, 130.0, 300.0), .CodeFind(.Files))
         let every: bool = aw_searching(m)
         let narrow: bool = width < 520.0
         if !narrow || every {
-            aw_draw_code_field(mut v, pal, "every", m.code.finder.field, every, "Search all files, ${main}+Shift+F", ch_clamp_f32(width * 0.24, 130.0, 260.0), .CodeFind(.Project), m.code.whole)
+            aw_draw_code_field(mut v, pal, "every", m.code.finder.field, every, aw_with_key(m, "Search all files", .Go(.AllFiles)), ch_clamp_f32(width * 0.24, 130.0, 260.0), .CodeFind(.Project), m.code.whole)
         }
         if narrow && every { return }
         if m.code.at.path.is_empty() { return }

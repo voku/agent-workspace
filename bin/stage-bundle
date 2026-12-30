@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Stage an installation that needs no PHP: the app, and beside it the standalone archive that agent-loop releases.
+# The archive has the launcher, agent-loop.phar and its own PHP. The app finds the launcher next to its executable.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+[ "$#" -eq 2 ] || { echo "usage: $0 <native-binary> <new-install-dir>" >&2; exit 2; }
+APP="$(realpath "$1")"
+DEST="$(realpath -m "$2")"
+[ -x "$APP" ] || { echo "no executable at $1" >&2; exit 2; }
+[ ! -e "$DEST" ] || { echo "$DEST exists already" >&2; exit 2; }
+[ "$(uname -s):$(uname -m)" = Linux:x86_64 ] || { echo "Linux x86_64 only" >&2; exit 2; }
+for tool in curl tar sha256sum realpath python3; do
+    command -v "$tool" > /dev/null || { echo "missing tool: $tool" >&2; exit 2; }
+done
+# shellcheck source=../blood-pins.env
+. "$ROOT/blood-pins.env"
+
+python3 "$ROOT/bin/check-licences"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+archive="agent-loop-$AGENT_LOOP_BUNDLE_VERSION-linux-x86_64.tar.gz"
+curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 -o "$TMP/$archive" \
+    "https://github.com/voku/agent-loop/releases/download/$AGENT_LOOP_BUNDLE_VERSION/$archive"
+# Nothing of the archive is used before it is the pinned one.
+printf '%s  %s\n' "$AGENT_LOOP_BUNDLE_SHA256" "$TMP/$archive" | sha256sum --check --quiet || { echo "$archive is not the pinned archive" >&2; exit 1; }
+
+mkdir "$TMP/bundle"
+tar -xzf "$TMP/$archive" -C "$TMP/bundle" --strip-components=1 --no-same-owner
+for file in agent-loop agent-loop.phar runtime/php runtime/php.ini LICENSE THIRD_PARTY_NOTICES.md; do
+    [ -f "$TMP/bundle/$file" ] || { echo "$archive has no $file" >&2; exit 1; }
+done
+got="$("$TMP/bundle/agent-loop" --version)"
+[ "$got" = "agent-loop $AGENT_LOOP_BUNDLE_VERSION" ] || { echo "the bundled launcher says '$got'" >&2; exit 1; }
+
+mkdir -p "$DEST"
+mv "$TMP/bundle" "$DEST/agent-workspace-runtime"
+install -m 0755 "$APP" "$DEST/agent-workspace"
+cp -a "$ROOT/licenses" "$DEST/licenses"
+cp "$ROOT/LICENSE" "$ROOT/THIRD-PARTY-NOTICES.md" "$DEST/licenses/"
+du -sh "$DEST/agent-workspace" "$DEST/agent-workspace-runtime"

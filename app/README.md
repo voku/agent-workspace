@@ -557,34 +557,26 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 - Supported owner output: board summary and card list with `schemaVersion` 1, workflow status and
   workflow history with `schema_version` "1.0" and workflow report with `schema_version` "2.0", and file links with `schema_version` "1.0". Anything else is shown as an unsupported-schema error.
 
-## Portable runtime proof (Linux x86_64)
+## The bundle (Linux x86_64)
 
-`bin/build-runtime-poc build/agent-workspace /tmp/workspace-portable /tmp/runtime-evidence`
-stages the native executable and its sibling `agent-workspace-runtime/` directory, which holds a
-StaticPHP CLI and a Composer installation of the pinned Agent Loop release and all dependencies from
-`runtime/composer.lock`. The archive digest lives in `runtime/php-pins.env`; the build downloads
-over HTTPS only, rejects an unexpected checksum, PHP version or non-regular archive member, and
-checks the lock against `composer.json` before install. The app runs the owner's
-launcher by absolute path. It selects a compatible system PHP first, otherwise the portable PHP with
-`-n` (no ambient php.ini). The same executable capability probe qualifies either candidate and the
-exact bundled binary during staging: locked Composer platform requirements, a JSON/UTF-8 round trip,
-PDO SQLite in-memory write/read, PHP tokenization, and a real child-process exit/output check. A
-compatible version with a broken capability is rejected. If neither candidate works, the launcher
-fails without starting Agent Loop. No PHP or Agent Loop is added to the project shell's PATH. `PHPRC`, `PHP_INI_SCAN_DIR` and `COMPOSER_*` are
-cleared before PHP runs. A PHP candidate from within the project (including a symlink resolving into
-it) or a relative PATH entry is not executed implicitly. Inspect the selection using
-`/tmp/workspace-portable/agent-workspace-runtime/agent-loop --workspace-runtime-info`.
+`bin/stage-bundle build/agent-workspace /tmp/agent-workspace` makes a directory you can start the app from on a machine
+without PHP and Composer:
 
-An explicit `agent_loop_bin` or a trusted project-local executable remains an override: the app does not
-try alternative executables after executing a project program. Project tests, Git, and agent providers
-still need their own tools. The portable owner is not a PHP runtime for arbitrary projects.
+| Path | What it is |
+| --- | --- |
+| `agent-workspace` | the app |
+| `agent-workspace-runtime/` | the [standalone archive](https://github.com/voku/agent-loop/blob/main/docs/standalone.md) of agent-loop as it was released: launcher, `agent-loop.phar`, its own PHP and its notices |
+| `licenses/` | the licences of the app |
 
-CI stages the runtime and tests a real owner-created project with no PHP, Composer or Agent Loop on PATH
-and no network. It compares all three native snapshot sources to the owner's answers, renders board and
-workflow PNGs, and checks that an untrusted vendored program was not run. CI also disables a real operation on an
-otherwise compatible PHP to prove fallback, and proves that two incapable runtimes fail closed.
-It uploads logs, checksums,
-metadata, the dependency lock and screenshots, **not the binary or vendor tree**. This is a feasibility
-proof, not a release. The distribution policy is MIT. Staging copies the licence texts and
-notices in [`licenses/`](../licenses/), including Apache-2.0 texts and any NOTICE files, beside
-the runtime.
+The release and its checksum are pinned in `blood-pins.env`, and another archive is refused. The app runs the launcher by
+its absolute path, unless `agent_loop_bin` or the project's own trusted `vendor/bin/agent-loop` comes first. The bundled PHP
+is used for nothing else: it is not on the PATH of the shell in the app.
+
+PHPStan, slop checks, tests and the like are not in the bundle. They have to run in the version and with the configuration
+of the project, and Agent Loop runs them through the commands the project names (`make`, Composer scripts, a shell script).
+One thing depends on it: names of methods and properties in the Code view are links only when the project has PHPStan in its
+`vendor/`, because agent-map builds that part of the map with it. Names of classes work without.
+
+CI stages the bundle and uses it in a project with no PHP, Composer or Agent Loop on PATH and no network: it compares the
+Board and the Workflow with the bundled owner's own answers, follows a name between two files, renders the views, and checks
+that no program of the project was run. No binary is uploaded.

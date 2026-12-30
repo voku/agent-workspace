@@ -31,6 +31,8 @@ priv struct AwSearch {
     error: str,
     /// Set by the window, so a click on an older list is not taken for one on this one.
     gen: u64,
+    /// The request this answers.
+    turn: u64 = 0u64,
 }
 
 /// A line of the list in a click message.
@@ -47,6 +49,8 @@ priv struct AwFinder {
     priv at: u64 = 0u64,
     priv rail: AwRail = AwRail {},
     priv gen: u64 = 0u64,
+    /// The last request sent.
+    priv turn: u64 = 0u64,
 }
 
 // --- reading -----------------------------------------------------------------------------------------------------
@@ -107,12 +111,16 @@ priv fn aw_search_hit(file: u64, path: str, line: u64, raw: str, wanted: str) ->
     AwHit { file, line, row: AwChgRow { kind: .Same, old_line: 0u64, new_line: line, text, spans, hot_from: 0u64, hot_to: 0u64 } }
 }
 
-/// Adds the lines of one answer.
+/// Adds the lines of one answer. A path ends at its zero byte and may have a line break in it.
 priv fn aw_search_add(mut found: AwSearch, printed: str) {
     let wanted: str = aw_fold(found.query)
-    let lines = printed.split("\n")
-    for i in 0..lines.len() {
-        let .Some((path, line, text)) = aw_search_line(lines[i]) else { continue }
+    let from: u64 = 0u64
+    while from < printed.len() {
+        let named: u64 = std.text.find_byte_in(printed, from, printed.len(), 0u8)
+        let end: u64 = std.text.find_byte_in(printed, named, printed.len(), '\n')
+        let read: Option<(str, u64, str)> = aw_search_line(printed[from..end])
+        from = end + 1u64
+        let .Some((path, line, text)) = read else { continue }
         if found.hits.len() >= AW_SEARCH_LINES {
             found.more = true
             return
@@ -132,9 +140,10 @@ priv fn aw_read_search(root: str, query: str, timeout_ms: u64) -> AwSearch needs
     for records in [false, true] {
         if found.more { break }
         match aw_git_some(root, aw_search_args(query, records), timeout_ms, AW_SEARCH_BYTES, AW_SEARCH_LINE) {
-            .Ok((printed, cut)) => {
+            .Ok((printed, cut, said)) => {
                 aw_search_add(mut found, printed)
                 if cut { found.more = true }
+                if found.error.is_empty() { found.error = said }
             },
             .Err(why) => {
                 found.error = why
@@ -151,7 +160,7 @@ priv fn aw_read_search(root: str, query: str, timeout_ms: u64) -> AwSearch needs
 priv fn aw_searching(m: BtWinModel) -> bool { m.code.typing && (m.code.mode is .Project) }
 
 /// Whether the text is long enough to be looked for.
-priv fn aw_search_ready(m: BtWinModel) -> bool { m.code.finder.field.value.trim().char_count() >= AW_SEARCH_LEAST }
+priv fn aw_search_ready(m: BtWinModel) -> bool { m.code.finder.field.value.char_count() >= AW_SEARCH_LEAST && !m.code.finder.field.value.trim().is_empty() }
 
 /// Whether the list is the answer for the text in the field.
 priv fn aw_search_now(m: BtWinModel) -> bool {
@@ -185,6 +194,8 @@ priv fn aw_search_same(found: AwSearch, path: str, line: u64, text: str) -> Opti
 /// files may have changed around it.
 priv fn aw_search_take(mut m: BtWinModel, move found: AwSearch) {
     if found.query != m.code.finder.field.value || found.root != aw_code_root(m) { return }
+    // Two requests for one text can end in the other order.
+    if m.code.finder.got is .Some(s) { if found.turn < s.turn { return } }
     let again: Option<u64> = match m.code.finder.got {
         .Some(s) => if s.query == found.query && s.root == found.root && m.code.finder.at < s.hits.len() {
             let was = s.hits[m.code.finder.at]
@@ -238,10 +249,10 @@ priv fn aw_search_scroll(mut m: BtWinModel, dy: f32) {
     m.dirty = true
 }
 
-/// The place of a line of the list, if that list is still the current one.
+/// The place of a line of the list, if that list is still the current one and belongs to the text in the field.
 priv fn aw_search_place(m: BtWinModel, at: AwHitAt) -> Option<AwPlace> {
     let .Some(s) = m.code.finder.got else { return .None }
-    if s.gen != at.gen || at.hit >= s.hits.len() { return .None }
+    if !aw_search_now(m) || s.gen != at.gen || at.hit >= s.hits.len() { return .None }
     .Some(AwPlace { root: s.root.clone(), path: s.files[s.hits[at.hit].file].clone(), line: s.hits[at.hit].line })
 }
 
@@ -267,7 +278,7 @@ priv fn aw_search_said(m: BtWinModel) -> (str, AwTone) {
     let waiting: str = if m.loop_refresh_off { "Files cannot be read in this run." } else { "Searching…" }
     if !aw_search_now(m) { return (waiting, .Neutral) }
     let .Some(s) = m.code.finder.got else { return (waiting, .Neutral) }
-    if !s.error.is_empty() { return ("The files cannot be searched: ${s.error}", .Attention) }
+    if !s.error.is_empty() { return ("${if s.hits.is_empty() { "The files cannot be searched" } else { "Not everything could be searched" }}: ${s.error}", .Attention) }
     if s.hits.is_empty() { return ("No file has this text.", .Neutral) }
     if s.more { return ("The first ${s.hits.len()} lines. Type more to narrow it down.", .Attention) }
     ("${if s.hits.len() == 1u64 { "1 line" } else { "${s.hits.len()} lines" }} in ${if s.files.len() == 1u64 { "1 file" } else { "${s.files.len()} files" }}", .Neutral)

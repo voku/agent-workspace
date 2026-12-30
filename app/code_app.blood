@@ -19,7 +19,9 @@ priv fn aw_read_code(req: AwCodeReq, timeout_ms: u64, post: |AwCodeDone| -> ()) 
     }
     if !req.find.is_empty() {
         let done: AwCodeDone = empty.clone()
-        done.search = .Some(aw_read_search(req.root, req.find, timeout_ms))
+        let found: AwSearch = aw_read_search(req.root, req.find, timeout_ms)
+        found.turn = req.turn
+        done.search = .Some(move found)
         post(done)
         return
     }
@@ -148,7 +150,8 @@ priv fn aw_ask_search(mut app: BtApp, wi: u64) {
     app.wins[wi].model.code.finder.ask = false
     let root: str = aw_code_root(app.wins[wi].model)
     if root.is_empty() || !aw_search_ready(app.wins[wi].model) { return }
-    app.aw.code = aw_code_join(app.aw.code, AwCodeReq { win_id: app.wins[wi].model.win_id, root, path: "", executable: "", known: 0u64, links: false, books: [], find: app.wins[wi].model.code.finder.field.value.clone(), hosts: [] })
+    app.wins[wi].model.code.finder.turn += 1u64
+    app.aw.code = aw_code_join(app.aw.code, AwCodeReq { win_id: app.wins[wi].model.win_id, root, path: "", executable: "", known: 0u64, links: false, books: [], find: app.wins[wi].model.code.finder.field.value.clone(), turn: app.wins[wi].model.code.finder.turn, hosts: [] })
 }
 
 /// The lists of files change when an agent works. The owner is asked for the links again only on the person's own

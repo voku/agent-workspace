@@ -510,7 +510,11 @@ priv fn aw_go(
     let .Some(from) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if !(app.wins[from].model.view is AwView.Code) { aw_show_view(mut app, win_id, AwView.Code, mux, now_ns) }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    if !aw_go_fits(app.wins[wi].model, .Go(go)) { return }
+    if !aw_go_fits(app.wins[wi].model, .Go(go)) {
+        // A key does not come this far while a field has the caret. The palette does, and means the code.
+        app.wins[wi].model.code.typing = false
+        if !aw_go_fits(app.wins[wi].model, .Go(go)) { return }
+    }
     match go {
         .File | .Recent => aw_handle_code_msg(mut app, win_id, .CodeFind(.Files), mux, now_ns),
         .AllFiles => aw_handle_code_msg(mut app, win_id, .CodeFind(.Project), mux, now_ns),

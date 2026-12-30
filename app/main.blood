@@ -2829,7 +2829,8 @@ priv fn bt_refresh_palette_entries_win(
     platform: ui.terminal.HostPlatform,
     km: BtKeymap,
 ) {
-    win.model.palette_entries = km_palette_entries_for(platform, km)
+    win.model.platform = platform
+    win.model.palette_entries = aw_palette_for(km, win.model)
     let query: str = match win.model.overlay {
         .Palette { query: q, .. } => q.clone(),
         _ => "",
@@ -4412,7 +4413,7 @@ priv fn bt_open_palette(mut win: BtWin, km: BtKeymap) needs { ui.WindowHost } {
         win.model.overlay = BtOverlay.None
     } else {
         bt_clear_win_pointer_state(mut win)
-        win.model.palette_entries = km_palette_entries_for(win.model.platform, km)
+        win.model.palette_entries = aw_palette_for(km, win.model)
         win.model.palette_filtered = km_filter_palette(win.model.palette_entries.view_of(), "")
         win.model.overlay = BtOverlay.Palette { query: "", selected: 0u64 }
     }
@@ -4800,6 +4801,7 @@ priv fn bt_exec_action(
         .OpenSettings => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 bt_clear_pending_clipboard_if_overlay(mut app, wi)
+                app.wins[wi].model.palette_entries = aw_palette_for(app.keymap, app.wins[wi].model)
                 bt_open_settings(mut app.wins[wi])
             }
         }

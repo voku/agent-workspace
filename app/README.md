@@ -209,7 +209,9 @@ The keys of a preset count in the views and come before those of the table in [K
 "open type" there and still a new tab in the terminal. The terminal itself keeps every key for the program that runs in it.
 Go to file, the files opened before, search everywhere, the palette and refresh work from every view, the others only in the
 Code view; there, `Alt+1` is the tree, and in every other view it is the first tab. On macOS it is `Cmd` in place of `Ctrl`,
-with `Cmd+O`, `Cmd+Shift+O`, `Cmd+Alt+O` and `Cmd+L` for PhpStorm's file, type and line. A key of your own in `[keys]`,
+except: PhpStorm has `Cmd+O` and `Cmd+Shift+O` for files, `Cmd+Alt+O` for search everywhere and `Cmd+L` for the line; the tree is
+`Cmd+1` instead of `Alt+1`, and PhpStorm's structure `Cmd+7`; and VS Code's `Ctrl+Alt+-` and `Ctrl+Shift+-`, and `Ctrl+G` of VS Code,
+NetBeans and Sublime keep `Ctrl`. A key of your own in `[keys]`,
 for example `"ctrl+j" = "go_to_declaration"`, comes before all of them.
 
 The line at the bottom says when something is missing: no project map yet, a file the map does not have, or one that

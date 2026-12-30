@@ -143,13 +143,39 @@ priv fn aw_match_key(km: BtKeymap, ev: ui.engine.HostEvent, m: BtWinModel) -> Bt
     km_match_event_full(km, ev, m.platform)
 }
 
-/// All keys of an action as they are shown, with a comma between them.
+/// The bindings that count over a view: those of the preset, then the ones of the whole app that none of them covers. With
+/// a model only the keys of the preset that have a meaning there.
+priv fn aw_bindings_over(km: BtKeymap, m: Option<BtWinModel> = .None) -> Vec<BtBinding> {
+    let out: Vec<BtBinding> = []
+    for i in 0..km.views.len() {
+        let fits: bool = match m {
+            .Some(here) => aw_go_fits(here, km.views[i].action),
+            .None => true,
+        }
+        if fits { out.push(km.views[i].clone()) }
+    }
+    let own: u64 = out.len()
+    for i in 0..km.bindings.len() {
+        let covered: bool = false
+        for k in 0..own { if out[k].chord == km.bindings[i].chord { covered = true } }
+        if !covered { out.push(km.bindings[i].clone()) }
+    }
+    out
+}
+
+/// The palette with the keys that work where the person is.
+priv fn aw_palette_for(km: BtKeymap, m: BtWinModel) -> Vec<BtPaletteEntry> {
+    km_palette_entries_for(m.platform, km, if m.view is AwView.Terminal { .None } else { .Some(aw_bindings_over(km, .Some(m.clone()))) })
+}
+
+/// All keys of an action over a view as they are shown, with a comma between them.
 priv fn aw_keys_of(km: BtKeymap, action: BtAction, platform: ui.terminal.HostPlatform) -> str {
     let out: str = ""
-    for i in 0..km.views.len() {
-        if km.views[i].action != action { continue }
+    let all: Vec<BtBinding> = aw_bindings_over(km)
+    for i in 0..all.len() {
+        if all[i].action != action { continue }
         if !out.is_empty() { out = std.text.concat(out, ", ") }
-        out = std.text.concat(out, km_format_chord_display(km.views[i].chord, platform))
+        out = std.text.concat(out, km_format_chord_display(all[i].chord, platform))
     }
     out
 }

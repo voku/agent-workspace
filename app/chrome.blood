@@ -3237,23 +3237,29 @@ priv fn bt_settings_behavior(m: BtWinModel, pal: ChPalette, width: f32, mut v: u
     }
 }
 
-/// The presets to choose from.
-priv fn aw_draw_presets(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let options: Vec<SegOption> = []
-    for i in 0..AW_KEY_PRESETS.len() {
-        let preset: AwKeyPreset = AW_KEY_PRESETS[i].0
-        options.push(SegOption { label: AW_KEY_PRESETS[i].2.clone(), selected: m.cfg.key_preset == preset, msg: .SetKeyPreset(preset) })
+/// The presets to choose from, in two rows where `width` has no room for one.
+priv fn aw_draw_presets(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    let narrow: bool = width < 420.0
+    let per_row: u64 = if narrow { 3u64 } else { AW_KEY_PRESETS.len() }
+    let from: u64 = 0u64
+    while from < AW_KEY_PRESETS.len() {
+        let options: Vec<SegOption> = []
+        for i in from..std.num.min<u64>(from + per_row, AW_KEY_PRESETS.len()) {
+            let preset: AwKeyPreset = AW_KEY_PRESETS[i].0
+            options.push(SegOption { label: AW_KEY_PRESETS[i].2.clone(), selected: m.cfg.key_preset == preset, msg: .SetKeyPreset(preset) })
+        }
+        draw_segments(mut v, "seg${from}", pal, options, if narrow { .Fill } else { .Hug })
+        from += per_row
     }
-    draw_segments(mut v, "seg", pal, options, .Hug)
 }
 
 /// Palette entries already follow the command groups and reflect any
 /// user overrides. Skip unbound entries without leaving empty headings.
-priv fn bt_settings_keybindings(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+priv fn bt_settings_keybindings(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
     v.col("preset", ui.Box.col(6.0)) { mut v =>
         ch_section_label(mut v, pal, "Shortcuts as in")
-        aw_draw_presets(m, pal, mut v)
-        v.text("hint", "These keys count in the views, not in the terminal. Keys in the Code view lists them.", ch_text_style(mut v, ch_muted(pal), 12.0, ui.FACE_REGULAR))
+        aw_draw_presets(m, pal, width, mut v)
+        v.text_box("hint", "These keys count in the views, not in the terminal. Keys in the Code view lists them.", .Fill, .Hug, aw_para(mut v, ch_muted(pal), 12.0, ui.FACE_REGULAR))
     }
     let entries: [BtPaletteEntry] = m.palette_entries.view_of()
     let start: u64 = 0
@@ -3528,7 +3534,7 @@ priv fn ch_settings_body(
                 .Typography => bt_settings_typography(m, pal, width, mut v),
                 .Terminal => bt_settings_terminal(m, pal, width, mut v),
                 .Behavior => bt_settings_behavior(m, pal, width, mut v),
-                .Keybindings => bt_settings_keybindings(m, pal, mut v),
+                .Keybindings => bt_settings_keybindings(m, pal, width, mut v),
             }
         }
         draw_scroll_fade(mut v, surface)

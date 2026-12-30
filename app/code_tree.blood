@@ -565,7 +565,7 @@ priv fn aw_draw_outline(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
 }
 
 /// The shortcuts of the view, where the code was. F1 or `?` shows and hides them.
-priv fn aw_draw_code_keys(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+priv fn aw_draw_code_keys(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
     let km: BtKeymap = km_build(m.platform, m.cfg.keys.view_of(), m.cfg.key_preset)
     let fixed: [(str, str); 7] = [
         ("Shift, Shift", "Search everywhere, from any view"),
@@ -579,7 +579,7 @@ priv fn aw_draw_code_keys(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) 
     v.scroll("keys", ui.Box { w: .Fill, h: .Fill, gap: 7.0, pad: ui.Insets { left: 18.0, top: 6.0, right: AW_PAD, bottom: AW_PAD } }) { mut v =>
         v.text("title", "Shortcuts as in", ch_text_style(mut v, ch_ink(pal), 13.0, ui.FACE_SEMIBOLD))
         v.describe_heading()
-        aw_draw_presets(m, pal, mut v)
+        aw_draw_presets(m, pal, width - 18.0 - AW_PAD, mut v)
         for i in 0..AW_PRESET_ROWS.len() {
             let keys: str = aw_keys_of(km, AW_PRESET_ROWS[i].action, m.platform)
             if !keys.is_empty() { aw_draw_key(i, keys, AW_PRESET_ROWS[i].what, pal, mut v) }

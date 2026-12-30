@@ -1002,12 +1002,17 @@ priv fn km_find_action_shortcut(
 
 /// Returns the core command-palette items for `platform` — each command's `shortcut` derived from
 /// the first matching binding in `km` (or `""` when unbound) — followed by all built-in themes
-/// from `BT_THEME_NAMES`.
+/// from `BT_THEME_NAMES`. `here` replaces the bindings of the whole app where others count.
 priv fn km_palette_entries_for(
     platform: ui.terminal.HostPlatform,
     km: BtKeymap,
+    here: Option<Vec<BtBinding>> = .None,
 ) -> Vec<BtPaletteEntry> {
-    let bindings = km.bindings.view_of()
+    let chosen: Vec<BtBinding> = match here {
+        .Some(list) => list.clone(),
+        .None => km.bindings.clone(),
+    }
+    let bindings = chosen.view_of()
     let out: Vec<BtPaletteEntry> = Vec.with_capacity(62 + BT_THEME_NAMES.len())
 
     km_push_palette_cmd(mut out, bindings, platform, "New Tab", "Tabs", .NewTab)

@@ -670,14 +670,14 @@ priv fn aw_draw_code(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
         if aw_code_asking(m) {
             v.row("ask", ui.Box { w: .Fill, h: .Fixed { pt: body } }) { mut v =>
                 if side > 0.0 { aw_draw_side(m, pal, body, mut v) }
-                if m.code.help { aw_draw_code_keys(m, pal, mut v) } else if aw_searching(m) { aw_draw_search(m, pal, width - side, mut v) } else { aw_draw_code_files(m, pal, width - side, mut v) }
+                if m.code.help { aw_draw_code_keys(m, pal, width - side, mut v) } else if aw_searching(m) { aw_draw_search(m, pal, width - side, mut v) } else { aw_draw_code_files(m, pal, width - side, mut v) }
             }
             return
         }
         v.row("body", ui.Box { w: .Fill, h: .Fixed { pt: body } }) { mut v =>
             if side > 0.0 { aw_draw_side(m, pal, body, mut v) }
             if m.code.help {
-                aw_draw_code_keys(m, pal, mut v)
+                aw_draw_code_keys(m, pal, width - side, mut v)
                 return
             }
             match m.code.file {

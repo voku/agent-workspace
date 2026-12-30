@@ -182,6 +182,8 @@ priv fn awp_window_state(app: BtApp, wi: u64) -> Option<AwpWindow> needs { ui.Wi
         height_pt: app.wins[wi].model.win_h,
         view: awp_view_name(app.wins[wi].model.view),
         overview_open: app.wins[wi].model.overview_open,
+        changes_open: app.wins[wi].model.chg.open,
+        changes_width: app.wins[wi].model.chg.width,
         active_tab: if active < tabs.len() { active } else { 0u64 },
         tabs,
     })
@@ -488,6 +490,9 @@ priv fn awp_restore(
         aw_show_view(mut app, win_id, awp_view_parse(state.windows[wi].view), mux, now_ns)
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(rwi) {
             app.wins[rwi].model.overview_open = state.windows[wi].overview_open
+            // The next pump sees that no pane was read yet and asks for the changes.
+            app.wins[rwi].model.chg.open = state.windows[wi].changes_open
+            app.wins[rwi].model.chg.width = ch_clamp_f32(state.windows[wi].changes_width, 0.0, AW_CHG_MAX_W)
             app.wins[rwi].model.dirty = true
             if state.windows[wi].overview_open {
                 let _ = aw_request_refresh(mut app)

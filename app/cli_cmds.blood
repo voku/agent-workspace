@@ -244,6 +244,9 @@ priv fn bt_action_name(action: BtAction) -> Option<str> {
         .ShowEvidence => BtAction.ShowEvidence,
         .RefreshLoopData => BtAction.RefreshLoopData,
         .ToggleOverview => BtAction.ToggleOverview,
+        .ToggleChanges => BtAction.ToggleChanges,
+        .NextChange => BtAction.NextChange,
+        .PrevChange => BtAction.PrevChange,
         .SendText(_) => BtAction.SendText(0u64),
     }
     match cli_lookup_action_idx(canonical) {

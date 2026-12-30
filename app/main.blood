@@ -3062,8 +3062,9 @@ priv fn bt_apply_config_all(
 priv fn bt_ws_bounds(m: BtWinModel) -> ui.Rect {
     let bar_h: f32 = bt_chrome_bar_height(m)
     let inset: f32 = aw_overview_dock_inset(m)
+    let right: f32 = aw_chg_dock_inset(m)
     let full_w: f32 = std.f32.max(1.0, if std.f32.is_finite(m.win_w) { m.win_w } else { 1.0 })
-    let w: f32 = std.f32.max(1.0, full_w - inset)
+    let w: f32 = std.f32.max(1.0, full_w - inset - right)
     let h: f32 = std.f32.max(1.0, (if std.f32.is_finite(m.win_h) { m.win_h } else { 1.0 }) - bar_h)
     ui.Rect { x: inset, y: bar_h, w, h }
 }
@@ -4507,27 +4508,40 @@ priv fn bt_palette_append(mut win: BtWin, extra: str) {
     }
 }
 
+/// Opens a tab with `cmd` in `cwd`, or a shell when `cmd` is empty. False when it did not start.
+priv fn bt_open_tab(
+    mut app: BtApp,
+    win_id: u64,
+    cwd: str,
+    cmd: str,
+    mux: view BtMux,
+    now_ns: u64,
+) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
+    let .Some(new_pane) = ly_new_tab(mut app.wins[wi].model.ws) else { return false }
+    let bounds: ui.Rect = bt_ws_bounds(app.wins[wi].model)
+    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
+    let size: vt.GridSize = metrics.grid_for(bounds.w, bounds.h)
+    if bt_spawn_pane(mut app, win_id, new_pane, size, cwd, cmd, true, mux, now_ns) is .Err(msg) {
+        std.Log.log(.Warn, "agent-workspace", msg, [])
+        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
+            let _ = ly_close_pane(mut app.wins[wi2].model.ws, new_pane)
+        }
+        bt_set_toast(mut app, win_id, if cmd.is_empty() { "Failed to start shell" } else { "Failed to start the program" }, now_ns)
+        return false
+    }
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+    true
+}
+
 priv fn bt_exec_new_tab(
     mut app: BtApp,
     win_id: u64,
     mux: view BtMux,
     now_ns: u64,
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
-    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let cwd: str = awp_focused_cwd(app, win_id)
-    let .Some(new_pane) = ly_new_tab(mut app.wins[wi].model.ws) else { return }
-    let bounds: ui.Rect = bt_ws_bounds(app.wins[wi].model)
-    let metrics: ui.terminal.CellMetrics = bt_measure_metrics(app.wins[wi].sh, app.cfg, app.wins[wi].reg_face, app.is_headless)
-    let size: vt.GridSize = metrics.grid_for(bounds.w, bounds.h)
-    if bt_spawn_pane(mut app, win_id, new_pane, size, cwd, "", true, mux, now_ns) is .Err(msg) {
-        std.Log.log(.Warn, "agent-workspace", msg, [])
-        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
-            let _ = ly_close_pane(mut app.wins[wi2].model.ws, new_pane)
-        }
-        bt_set_toast(mut app, win_id, "Failed to start shell", now_ns)
-        return
-    }
-    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+    let _ = bt_open_tab(mut app, win_id, cwd, "", mux, now_ns)
 }
 
 priv fn bt_exec_split(
@@ -4609,6 +4623,9 @@ priv fn bt_exec_action(
         .ShowEvidence => aw_show_view(mut app, win_id, AwView.Evidence, mux, now_ns),
         .RefreshLoopData => aw_exec_refresh(mut app, win_id, now_ns),
         .ToggleOverview => aw_toggle_overview(mut app, win_id, mux, now_ns),
+        .ToggleChanges => aw_toggle_changes(mut app, win_id, mux, now_ns),
+        .NextChange => aw_step_change(mut app, win_id, true),
+        .PrevChange => aw_step_change(mut app, win_id, false),
         .NewTab => bt_exec_new_tab(mut app, win_id, mux, now_ns),
         .CloseTab => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
@@ -4840,6 +4857,9 @@ priv fn bt_handle_msg(
         .SetView(_) | .AwSelectCard(_) | .AwSelectTask(_) | .AwCloseDetail | .AwRefresh | .AwTrustVendored
         | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerSend | .AwAnswerCancel => {
             aw_handle_view_msg(mut app, win_id, msg, mux, now_ns)
+        }
+        .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgEdge(_) | .ChgOpen(_) => {
+            aw_handle_changes_msg(mut app, win_id, msg, mux, now_ns)
         }
         .SelectTab(idx) => bt_exec_action(mut app, win_id, BtAction.SelectTab(idx), mux, now_ns),
         .CloseTab(idx) => bt_request_close_tab(mut app, win_id, idx, mux, now_ns),
@@ -5766,7 +5786,7 @@ priv fn bt_handle_host_event(
         app.wins[wi].has_ptr = true
         app.wins[wi].pointer_x = px
         app.wins[wi].pointer_y = py
-        if aw_overview_pointer(mut app, win_id, ev, px, py, mux, now_ns) {
+        if aw_panel_pointer(mut app, win_id, ev, px, py, mux, now_ns) {
             return true
         }
         let is_left: bool = bt_is_left_button(ev.mods)
@@ -5849,7 +5869,7 @@ priv fn bt_handle_host_event(
         app.wins[wi].has_ptr = true
         app.wins[wi].pointer_x = px
         app.wins[wi].pointer_y = py
-        if aw_overview_pointer(mut app, win_id, ev, px, py, mux, now_ns) {
+        if aw_panel_pointer(mut app, win_id, ev, px, py, mux, now_ns) {
             return true
         }
         if app.wins[wi].pane_buttons_down != 0u8 {
@@ -5898,7 +5918,7 @@ priv fn bt_handle_host_event(
         app.wins[wi].has_ptr = true
         app.wins[wi].pointer_x = px
         app.wins[wi].pointer_y = py
-        if aw_overview_pointer(mut app, win_id, ev, px, py, mux, now_ns) {
+        if aw_panel_pointer(mut app, win_id, ev, px, py, mux, now_ns) {
             return true
         }
         let is_left: bool = bt_is_left_button(ev.mods)
@@ -5957,7 +5977,7 @@ priv fn bt_handle_host_event(
     if ev.kind == ui.engine.EV_SCROLL {
         let px: f32 = app.wins[wi].pointer_x
         let py: f32 = app.wins[wi].pointer_y
-        if aw_overview_pointer(mut app, win_id, ev, px, py, mux, now_ns) {
+        if aw_panel_pointer(mut app, win_id, ev, px, py, mux, now_ns) {
             return true
         }
         if !app.wins[wi].has_ptr || py >= bar_h {
@@ -5993,7 +6013,9 @@ priv fn bt_desired_cursor(win: BtWin) -> ui.PointerCursor {
         want_cursor = if win.drag_dir == .Horizontal { .ResizeEW } else { .ResizeNS }
     } else if (win.model.overlay is BtOverlay.None) && (win.model.view is AwView.Terminal) {
         let bar_h: f32 = bt_chrome_bar_height(win.model)
-        if !(win.pane_buttons_down == 0u8 && win.has_ptr && bar_h > 0.0 && win.pointer_y < bar_h) {
+        if win.has_ptr && win.pane_buttons_down == 0u8 && aw_chg_hit(win.model, win.pointer_x, win.pointer_y) {
+            if aw_chg_on_edge(win.model, win.pointer_x, win.pointer_y) { want_cursor = .ResizeEW }
+        } else if !(win.pane_buttons_down == 0u8 && win.has_ptr && bar_h > 0.0 && win.pointer_y < bar_h) {
             let bounds: ui.Rect = bt_ws_bounds(win.model)
             let res: LyLayoutResult = ly_compute_rects(win.model.ws, bounds, BT_DIVIDER_PT)
             let hit_div: Option<LyDivider> = if win.pane_buttons_down == 0u8 && win.has_ptr {
@@ -6559,6 +6581,7 @@ priv fn bt_run_headless_demo(
         .Workflow => aw_headless_show(mut app, win_id, AwView.Workflow, parsed.task, now0),
         .Evidence => aw_headless_show(mut app, win_id, AwView.Evidence, parsed.task, now0),
         .Overview => aw_headless_overview(mut app, win_id, now0),
+        .Changes => aw_headless_changes(mut app, win_id, parsed.cwd ?? "", now0),
         .Splits => {
             bt_exec_new_tab(mut app, win_id, mux, now0)
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
@@ -6852,11 +6875,17 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
     }
     let rc: u8 = 0u8
     // The worker is only for the event loop. Headless runs read once, synchronously, or not at all.
-    if !is_headless && (app.aw.project is .Some(_)) && std.tasks.Tasks.width() > 1u64 {
+    if !is_headless && std.tasks.Tasks.width() > 1u64 {
         let shared: std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> = aw_new_shared()
         let wake: std.sync.Channel<u64> = std.sync.Channel.new(0u64)
         let parent_tid: u64 = std.perf.thread_id()
+        // The changes get a worker of their own when that leaves a thread for the terminal.
+        let own_reader: bool = std.tasks.Tasks.width() > 3u64
+        let chg_wake: std.sync.Channel<u64> = std.sync.Channel.new(0u64)
         scope {
+            let reader = fork {
+                aw_changes_worker(parent_tid, shared.share(), chg_wake, own_reader)
+            }
             let worker = fork {
                 aw_worker_main(parent_tid, shared.share(), wake, AW_FETCH_TIMEOUT_MS)
             }
@@ -6867,16 +6896,19 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
                 aw_release_link(move off)
             } else {
                 app.aw.worker = .Running
-                let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake) }
+                let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake), chg_wake: if own_reader { std.sync.Channel.sink(chg_wake) } else { std.sync.Channel.sink(wake) } }
                 rc = bt_run_app_muxed(mut app, parsed, link)
                 aw_release_link(move link)
             }
             aw_stop_worker(shared, wake, move worker)
+            std.sync.Channel.close(chg_wake)
+            std.tasks.Task.cancel(move reader)
         }
         aw_release_shared(move shared)
         std.sync.Channel.release(move wake)
+        std.sync.Channel.release(move chg_wake)
     } else {
-        if !is_headless && (app.aw.project is .Some(_)) {
+        if !is_headless {
             app.aw.worker = .Unavailable
         }
         let off: AwLink = AwLink.None

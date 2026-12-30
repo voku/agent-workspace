@@ -1,0 +1,241 @@
+namespace agent_workspace
+
+// The Changes panel: what git's patch becomes, what is read from a real checkout, and what a person can do with it.
+
+priv const CHGT_PATCH: str = r#"diff --git a/src/Price.php b/src/Price.php
+index 111..222 100644
+--- a/src/Price.php
++++ b/src/Price.php
+@@ -8,5 +8,6 @@ final class Price
+      * Net price in cents.
+      */
+-    return round($this->net * 1.19);
++    return round($this->net * $rate);
++    // done
+ }
+ foreach ($a as $b) {
+diff --git a/a b.txt b/c d.txt
+similarity index 100%
+rename from a b.txt
+rename to c d.txt
+diff --git a/logo.png b/logo.png
+index 1..2 100644
+Binary files a/logo.png and b/logo.png differ
+diff --git a/gone.txt b/gone.txt
+deleted file mode 100644
+index 3367afd..0000000
+--- a/gone.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-old
+\ No newline at end of file
+diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+"#
+
+priv fn chgt_model() -> BtWinModel {
+    let m = cht_model()
+    m.win_w = 1400.0
+    m.win_h = 800.0
+    m.chg.open = true
+    m.chg.data = .Some(AwChanges { root: "/work/shop", branch: "feature", base: "last commit", files: aw_patch_files(CHGT_PATCH), error: "", digest: 7u64 })
+    m
+}
+
+test "changes: a patch becomes files with their state, counts and numbered rows" {
+    let files = aw_patch_files(CHGT_PATCH)
+    assert files.len() == 5u64
+    assert files[0].path == "src/Price.php" && files[0].status == "M" && files[0].added == 2u64 && files[0].removed == 1u64
+    assert files[1].path == "c d.txt" && files[1].status == "R" && files[1].rows[0].text == "Renamed from a b.txt"
+    assert files[2].path == "logo.png" && files[2].rows[0].text.starts_with("A binary file")
+    assert files[3].path == "gone.txt" && files[3].status == "D" && files[3].removed == 1u64
+    assert files[4].path == "run.sh" && files[4].rows.len() == 2u64
+
+    let rows = files[0].rows.clone()
+    assert rows[0].kind == AwChgKind.Hunk && rows[0].text == "final class Price"
+    assert rows[1].kind == AwChgKind.Same && rows[1].old_line == 8u64 && rows[1].new_line == 8u64
+    assert rows[3].kind == AwChgKind.Del && rows[3].old_line == 10u64
+    // A deleted line leads to the line that took its place.
+    assert rows[3].new_line == 10u64 && rows[4].kind == AwChgKind.Add && rows[4].new_line == 10u64
+    assert rows[7].text == "foreach ($$a as $$b) {" && rows[7].old_line == 12u64 && rows[7].new_line == 13u64
+}
+
+test "changes: PHP words, comments without their opening, and variables get their tones" {
+    let rows = aw_patch_files(CHGT_PATCH)[0].rows.clone()
+    assert rows[1].spans.len() == 1u64 && rows[1].spans[0].tone is .Comment
+    assert rows[7].text[rows[7].spans[0].start..rows[7].spans[0].end] == "foreach" && rows[7].spans[0].tone is .Keyword
+    let lexer: syntax.Lexer = syntax.start("generic")
+    let line: str = "$$class->list($$new);"
+    let spans = aw_lex_row(mut lexer, "php", line)
+    for i in 0..spans.len() { assert !(spans[i].tone is .Keyword) }
+}
+
+test "changes: paired lines mark only what differs, at character boundaries" {
+    let rows = aw_patch_files("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-total = net * 1.19\n+total = net * rate\n")[0].rows.clone()
+    assert rows[1].text[rows[1].hot_from..rows[1].hot_to] == "1.19" && rows[2].text[rows[2].hot_from..rows[2].hot_to] == "rate"
+    let .Some((from, old_to, new_to)) = aw_line_difference("grün a", "grÜn a") else { assert false; return }
+    assert "grün a"[from..old_to] == "ü" && "grÜn a"[from..new_to] == "Ü"
+    assert aw_line_difference("    alpha", "    omega9") is .None
+    // One deleted and two added lines have no clear pairing.
+    let uneven = aw_patch_files(CHGT_PATCH)[0].rows.clone()
+    assert uneven[3].hot_to == 0u64 && uneven[4].hot_to == 0u64
+}
+
+test "changes: hidden and reordering characters are shown, not applied" {
+    assert aw_code_line("\tif (a) { // \u{202E}x") == "    if (a) { // ‹8238›x"
+    assert aw_code_line("a\u{200B}b\u{1B}[31m") == "a‹8203›b‹27›[31m"
+    assert aw_code_line("line\r") == "line"
+    assert aw_code_line("a\tb") == "a   b"
+}
+
+test "changes: a real checkout, its untracked files and its branch are read without writing to it" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("changes")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let git = "git init -qb main . && git config user.name T && git config user.email t@example.org && git config diff.noprefix true && git config color.ui always"
+            assert awt_ok(awt_run("/bin/sh", ["-c", "${git} && mkdir -p 'sub dir' && printf 'one\\ntwo\\n' > 'sub dir/a b.txt' && printf 'x\\n' > gone.txt && git add -A && git commit -qm start"], dir)?)
+            let req: AwChgReq = AwChgReq { win_id: 1u64, dir: std.path.join(dir, "sub dir"), scope: .Uncommitted, known: 0u64, hosts: [] }
+            let .Some(clean) = aw_fetch_changes(req, 20_000u64) else { assert false; return }
+            assert clean.error == "" && clean.files.is_empty() && clean.branch == "main"
+
+            assert awt_ok(awt_run("/bin/sh", ["-c", "printf 'one\\nTWO\\n' > 'sub dir/a b.txt' && rm gone.txt && printf 'new\\n' > '-odd name.txt' && ln -s /etc/hostname link"], dir)?)
+            let before = awt_run("/bin/sh", ["-c", "cksum .git/index"], dir)?.stdout.clone()
+            let .Some(c) = aw_fetch_changes(req, 20_000u64) else { assert false; return }
+            assert c.files.len() == 4u64
+            assert c.files[0].path == "gone.txt" && c.files[0].status == "D"
+            assert c.files[1].path == "sub dir/a b.txt" && c.files[1].added == 1u64 && c.files[1].removed == 1u64
+            assert c.files[2].path == "-odd name.txt" && c.files[2].status == "A" && c.files[2].rows[1].text == "new"
+            // A link is shown as a link; its target is not read.
+            assert c.files[3].path == "link" && c.files[3].rows[1].text == "/etc/hostname"
+            assert awt_run("/bin/sh", ["-c", "cksum .git/index"], dir)?.stdout == before
+
+            // Nothing new since then: nothing is sent.
+            let again = req.clone()
+            again.known = c.digest
+            assert aw_fetch_changes(again, 20_000u64) is .None
+
+            assert awt_ok(awt_run("/bin/sh", ["-c", "git checkout -qb topic && git add -A && git commit -qm topic"], dir)?)
+            let whole = req.clone()
+            whole.scope = .Branch
+            let .Some(b) = aw_fetch_changes(whole, 20_000u64) else { assert false; return }
+            assert b.base == "main" && b.branch == "topic" && b.files.len() == 4u64
+            let .Some(nothing) = aw_fetch_changes(req, 20_000u64) else { assert false; return }
+            assert nothing.files.is_empty()
+
+            let outside = req.clone()
+            outside.dir = "/"
+            let .Some(none) = aw_fetch_changes(outside, 20_000u64) else { assert false; return }
+            assert none.error == "/ is not in a git checkout." && none.files.is_empty()
+        } catch { _ => assert false }
+    }
+}
+
+test "changes: the panel takes its room from the terminal, or covers it in a narrow window" {
+    let m = chgt_model()
+    assert aw_chg_docked(m) && aw_chg_width(m) == 1400.0 * AW_CHG_SHARE
+    assert bt_ws_bounds(m).w == 1400.0 - aw_chg_width(m)
+    assert aw_chg_hit(m, 1399.0, 400.0) && !aw_chg_hit(m, 100.0, 400.0) && !aw_chg_hit(m, 1399.0, 2.0)
+    assert aw_chg_apply(mut m, .ChgEdge(900.0)) && aw_chg_width(m) == 500.0
+    let _ = aw_chg_apply(mut m, .ChgEdge(10.0))
+    assert aw_chg_width(m) == 1400.0 - AW_CHG_MIN_MAIN
+    let _ = aw_chg_apply(mut m, .ChgEdge(1390.0))
+    assert aw_chg_width(m) == AW_CHG_MIN_W
+    m.win_w = 600.0
+    assert !aw_chg_docked(m) && bt_ws_bounds(m).w == 600.0 && aw_chg_width(m) == AW_CHG_MIN_W
+    m.is_quick = true
+    assert aw_chg_width(m) == 0.0
+}
+
+test "changes: next and previous walk through the changes and on to the next file" {
+    let m = chgt_model()
+    // A short window, so that the file has to scroll.
+    m.win_h = 330.0
+    assert aw_chg_index(m) == 0u64 && aw_chg_starts(aw_patch_files(CHGT_PATCH)[0].rows) == [3u64]
+    let _ = aw_chg_apply(mut m, .ChgStep(true))
+    assert aw_chg_index(m) == 1u64
+    let _ = aw_chg_apply(mut m, .ChgStep(false))
+    assert aw_chg_index(m) == 0u64 && m.chg.top == aw_chg_max_top(m)
+    let _ = aw_chg_apply(mut m, .ChgScroll(-9000.0, 0.0))
+    assert m.chg.top == 0.0
+    let _ = aw_chg_apply(mut m, .ChgScroll(9000.0, 0.0))
+    assert m.chg.top == aw_chg_max_top(m)
+    let _ = aw_chg_apply(mut m, .ChgFile(4u64))
+    assert aw_chg_index(m) == 4u64 && m.chg.top == 0.0 && m.chg.files_top > 0.0
+    let _ = aw_chg_apply(mut m, .ChgStep(true))
+    assert aw_chg_index(m) == 4u64
+
+    // The selection is the path: a file that comes before it does not move it, and one that goes away resets it.
+    let fresh = aw_patch_files(CHGT_PATCH)
+    let _ = fresh.remove(0)?
+    aw_chg_take(mut m, AwChgDone { win_id: 1u64, dir: "", scope: .Uncommitted, changes: .Some(AwChanges { root: "/work/shop", branch: "", base: "", files: fresh, error: "", digest: 9u64 }) })
+    assert aw_chg_index(m) == 3u64 && m.chg.file == "run.sh"
+    // An answer for another directory or comparison is dropped.
+    aw_chg_take(mut m, AwChgDone { win_id: 1u64, dir: "", scope: .Branch, changes: .Some(aw_no_changes("", "", "", "late")) })
+    assert aw_chg_files_len(m) == 4u64
+}
+
+test "changes: a click on a line asks for that row, a click on a file selects it" {
+    let m = chgt_model()
+    let scene = ui.Scene.open<BtMsg>(2048u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+    let content = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("aw_changes").child("content")
+    let .Some(line) = scene.rect_of(content.child("patch").index(4u64)) else { assert false; return }
+    let .Some(file) = scene.rect_of(content.child("files").index(3u64)) else { assert false; return }
+    scene.input_with(mut m, .Down { x: line.x + 90.0, y: line.y + 8.0 }, bt_draw_window, bt_on_msg)
+    scene.input_with(mut m, .Up { x: line.x + 90.0, y: line.y + 8.0 }, bt_draw_window, bt_on_msg)
+    scene.input_with(mut m, .Down { x: file.x + 30.0, y: file.y + 8.0 }, bt_draw_window, bt_on_msg)
+    scene.input_with(mut m, .Up { x: file.x + 30.0, y: file.y + 8.0 }, bt_draw_window, bt_on_msg)
+    scene.invalidate()
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+    scene.input_with(mut m, .Wheel { x: line.x + 90.0, y: line.y + 8.0, dy: 40.0, dx: 0.0 }, bt_draw_window, bt_on_msg)
+    assert m.pending_msgs == [BtMsg.ChgOpen(4u64), BtMsg.ChgFile(3u64), BtMsg.ChgScroll(40.0, 0.0)]
+}
+
+test "changes: a line leads to its place in the working tree" {
+    let f = aw_patch_files(CHGT_PATCH)[0].clone()
+    assert aw_chg_target(f, 3u64) == 10u64 && aw_chg_target(f, 5u64) == 11u64
+    assert aw_chg_target(f, std.u64.MAX) == 10u64
+}
+
+test "changes: every editor gets the line in its own form, and a file name is never shell code" {
+    let evil: str = "/w/it's $$(touch x);`id` \"q\".php"
+    assert aw_editor_call("", evil.clone(), 0u64).words == ["vi", "+1", evil.clone()]
+    assert aw_editor_call("nvim -p", "/w/a.php", 7u64).words == ["nvim", "-p", "+7", "/w/a.php"]
+    assert aw_editor_call("/usr/bin/hx", "/w/a.php", 7u64).words == ["/usr/bin/hx", "/w/a.php:7"]
+    let code = aw_editor_call("code --reuse-window", "/w/a.php", 7u64)
+    assert code.windowed && code.words == ["code", "--reuse-window", "--goto", "/w/a.php:7"]
+    let storm = aw_editor_call("/opt/phpstorm/bin/phpstorm.sh", "/w/a.php", 7u64)
+    assert storm.windowed && storm.words == ["/opt/phpstorm/bin/phpstorm.sh", "--line", "7", "/w/a.php"]
+    provide { std.sys.SystemProcess } {
+        try {
+            let echoed = awt_run("/bin/sh", ["-c", aw_shell_words(["printf", "%s|", evil.clone(), "+1"])], "/")?
+            assert echoed.stdout == "${evil}|+1|"
+        } catch { _ => assert false }
+    }
+}
+
+test "changes: opening asks for one read, and the open panel is read again later" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        assert aw_chg_deadline_ns(app) is .None
+        bt_exec_action(mut app, 1u64, BtAction.ToggleChanges, mux, 5u64)
+        assert app.wins[0].model.chg.open && app.wins[0].model.chg.loading && app.aw.changes.len() == 1u64
+        assert aw_chg_deadline_ns(app) == .Some(5u64 + AW_CHG_GIVE_UP_NS)
+        // Another comparison replaces the waiting read instead of adding one.
+        bt_handle_msg(mut app, 1u64, .ChgScope(.Branch), mux, 6u64)
+        assert app.aw.changes.len() == 1u64 && app.aw.changes[0].scope == AwChgScope.Branch && app.aw.changes[0].known == 0u64
+        app.wins[0].model.chg.loading = false
+        assert aw_chg_deadline_ns(app) == .Some(6u64 + AW_CHG_PERIOD_NS)
+        bt_handle_msg(mut app, 1u64, .ChgToggle, mux, 7u64)
+        assert !app.wins[0].model.chg.open && (aw_chg_deadline_ns(app) is .None)
+    }
+}

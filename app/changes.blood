@@ -1,0 +1,511 @@
+namespace agent_workspace
+
+// The Changes panel, reading side: which files of a git checkout changed, and their patches as rows that can be
+// painted. git computes the patch, `pkg/diff` parses it and `pkg/syntax` finds the tokens. Everything here runs on a
+// worker and only reads: no command takes git's index lock, so an agent that commits at the same time is not disturbed.
+
+/// What the working tree is compared with.
+@derive(Copy, Eq, Show)
+priv enum AwChgScope {
+    /// The last commit.
+    Uncommitted,
+    /// The commit where this branch left the default branch.
+    Branch,
+}
+
+@derive(Copy, Eq, Show)
+priv enum AwChgKind { Hunk, Same, Add, Del, Note }
+
+@derive(Copy)
+priv struct AwChgSpan { start: u64, end: u64, tone: syntax.Tone }
+
+priv struct AwChgRow {
+    kind: AwChgKind,
+    /// 1-based; 0 where the row has none. On a deleted row `new_line` is the line that took its place.
+    old_line: u64,
+    new_line: u64,
+    /// Sanitized: no control characters, tabs as spaces.
+    text: str,
+    spans: Vec<AwChgSpan>,
+    /// Byte range that differs from the paired line, empty when the whole line does.
+    hot_from: u64,
+    hot_to: u64,
+}
+
+priv struct AwChgFile {
+    path: str,
+    /// "A", "M", "D" or "R".
+    status: str,
+    added: u64,
+    removed: u64,
+    rows: Vec<AwChgRow>,
+}
+
+priv struct AwChanges {
+    /// Top of the checkout; empty when the directory is in none.
+    root: str,
+    branch: str,
+    /// What the working tree was compared with, in words.
+    base: str,
+    files: Vec<AwChgFile>,
+    /// Why there is no list. Empty means it was read.
+    error: str,
+    /// Changes when anything shown does.
+    digest: u64,
+}
+
+priv struct AwChgReq {
+    win_id: u64,
+    dir: str,
+    scope: AwChgScope,
+    /// Digest of what the window shows, so that an unchanged checkout is not sent again.
+    known: u64,
+    hosts: Vec<u64>,
+}
+
+priv struct AwChgDone { win_id: u64, dir: str, scope: AwChgScope, changes: Option<AwChanges> }
+
+/// Rows kept of one file, untracked files read, and the size up to which one is read.
+priv const AW_CHG_MAX_ROWS: u64 = 6000u64
+priv const AW_CHG_MAX_FILES: u64 = 600u64
+priv const AW_CHG_MAX_UNTRACKED: u64 = 80u64
+priv const AW_CHG_MAX_BYTES: i64 = 1_000_000i64
+priv const AW_CHG_MAX_PATCH: u64 = 12_000_000u64
+priv const AW_CHG_MAX_LINE: u64 = 4000u64
+/// The object id git gives an empty tree: what a repository without a commit is compared with.
+priv const AW_GIT_EMPTY_TREE: str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+// --- git ---------------------------------------------------------------------------------------------------------
+
+/// Settings a repository or user may have that would change the output, start a program or write the index.
+priv fn aw_git_args(rest: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"]
+    for i in 0..rest.len() { out.push(rest[i].clone()) }
+    out
+}
+
+priv fn aw_patch_args(rest: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = aw_git_args(["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", "--submodule=short", "-M", "-U3", "--patch"])
+    for i in 0..rest.len() { out.push(rest[i].clone()) }
+    out
+}
+
+/// What git printed. `Err` holds its first line on stderr. `git diff --no-index` answers 1 when files differ.
+priv fn aw_git(dir: str, args: Vec<str>, timeout_ms: u64, one_is_ok: bool = false) -> Result<str, str> needs { std.sys.Process } {
+    match aw_run_read("git", dir, args, timeout_ms) {
+        .Ok(obs) => if obs.exit is .Code(code) {
+            if code == 0u8 || (one_is_ok && code == 1u8) {
+                .Ok(obs.stdout.clone())
+            } else {
+                let said: str = aw_first_line(obs.stderr)
+                .Err(if said.is_empty() { "git ended with exit code ${code}." } else { said })
+            }
+        } else {
+            .Err("git did not finish: ${aw_exit_text(obs.exit)}")
+        },
+        .Err(f) => .Err(f.message.clone()),
+    }
+}
+
+priv fn aw_git_line(dir: str, args: Vec<str>, timeout_ms: u64) -> str needs { std.sys.Process } {
+    match aw_git(dir, aw_git_args(args), timeout_ms) {
+        .Ok(text) => text.trim().clone(),
+        .Err(_) => "",
+    }
+}
+
+/// The branch this one is compared with: what the remote calls its default, else a usual name.
+priv fn aw_base_branch(root: str, timeout_ms: u64) -> str needs { std.sys.Process } {
+    let named: str = aw_git_line(root, ["symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], timeout_ms)
+    let names: Vec<str> = ["origin/main", "origin/master", "main", "master"]
+    if !named.is_empty() { return named }
+    for i in 0..names.len() {
+        if !aw_git_line(root, ["rev-parse", "--verify", "-q", "${names[i]}^{commit}"], timeout_ms).is_empty() { return names[i].clone() }
+    }
+    ""
+}
+
+priv fn aw_no_changes(root: str, branch: str, base: str, error: str) -> AwChanges {
+    AwChanges { root: root.clone(), branch: branch.clone(), base: base.clone(), files: [], error: error.clone(), digest: std.hash.fnv1a("${root}\n${branch}\n${base}\n${error}") | 1u64 }
+}
+
+/// Reads the changes of the checkout `req.dir` is in. `None` means: as `req.known` says, nothing changed.
+priv fn aw_fetch_changes(req: AwChgReq, timeout_ms: u64) -> Option<AwChanges> needs { std.sys.Process, std.sys.Fs } {
+    let done: AwChanges = aw_read_changes(req, timeout_ms)
+    if done.digest == req.known { .None } else { .Some(move done) }
+}
+
+priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std.sys.Process, std.sys.Fs } {
+    if !aw_is_dir(req.dir) { return aw_no_changes("", "", "", "The directory ${aw_line(req.dir)} does not exist.") }
+    let root: str = match aw_git(req.dir, aw_git_args(["rev-parse", "--show-toplevel"]), timeout_ms) {
+        .Ok(text) => aw_strip_newline(text),
+        .Err(why) => return aw_no_changes("", "", "", if why.contains("not a git repository") { "${aw_line(req.dir)} is not in a git checkout." } else { why }),
+    }
+    if root.is_empty() { return aw_no_changes("", "", "", "This git repository has no working tree.") }
+    let head: str = aw_git_line(root, ["rev-parse", "--verify", "-q", "HEAD"], timeout_ms)
+    let named: str = aw_git_line(root, ["symbolic-ref", "-q", "--short", "HEAD"], timeout_ms)
+    let branch: str = if !named.is_empty() { named } else if head.len() >= 8u64 { head[0u64..8u64].clone() } else { "" }
+
+    let from: str = if head.is_empty() { AW_GIT_EMPTY_TREE.clone() } else { head.clone() }
+    let base: str = if head.is_empty() { "an empty repository" } else { "last commit" }
+    if req.scope is .Branch {
+        let against: str = aw_base_branch(root, timeout_ms)
+        if against.is_empty() || head.is_empty() {
+            return aw_no_changes(root, branch, "", "There is no main or master branch to compare with.")
+        }
+        from = aw_git_line(root, ["merge-base", "HEAD", against.clone()], timeout_ms)
+        base = against.clone()
+        if from.is_empty() { return aw_no_changes(root, branch, base, "This branch shares no commit with ${aw_line(against)}.") }
+    }
+    let patch: str = match aw_git(root, aw_patch_args([from.clone(), "--"]), timeout_ms) {
+        .Ok(text) => text,
+        .Err(why) => return aw_no_changes(root, branch, base, why),
+    }
+    let untracked: Vec<str> = match aw_git(root, aw_git_args(["ls-files", "--others", "--exclude-standard", "-z"]), timeout_ms) {
+        .Ok(text) => aw_nul_list(text),
+        .Err(_) => [],
+    }
+    let new_patches: str = ""
+    let unread: Vec<AwChgFile> = []
+    for i in 0..untracked.len() {
+        let why: str = if untracked[i].ends_with("/") {
+            "Another git checkout. Open a terminal in it to see its changes."
+        } else if i >= AW_CHG_MAX_UNTRACKED {
+            "Not read: more than ${AW_CHG_MAX_UNTRACKED} files are not in git yet."
+        } else {
+            aw_untracked_problem(std.path.join(root, untracked[i]))
+        }
+        if why.is_empty() {
+            if aw_git(root, aw_patch_args(["--no-index", "--", "/dev/null", "./${untracked[i]}"]), timeout_ms, true) is .Ok(text) {
+                new_patches.push(text)
+                if !text.is_empty() && !text.ends_with("\n") { new_patches.push("\n") }
+            }
+        } else if i < AW_CHG_MAX_FILES {
+            unread.push(AwChgFile { path: untracked[i].clone(), status: "A", added: 0u64, removed: 0u64, rows: [aw_note_row(why)] })
+        }
+    }
+    let digest: u64 = std.hash.fnv1a("${root}\n${branch}\n${base}\n${from}\n${std.text.join(untracked, "\n")}\n${patch}${new_patches}") | 1u64
+    if digest == req.known { return AwChanges { root, branch, base, files: [], error: "", digest } }
+    let files: Vec<AwChgFile> = aw_patch_files(patch)
+    let added: Vec<AwChgFile> = aw_patch_files(new_patches)
+    for i in 0..added.len() {
+        let f: AwChgFile = added[i].clone()
+        if f.path.starts_with("./") { f.path = f.path[2u64..f.path.len()].clone() }
+        files.push(move f)
+    }
+    for i in 0..unread.len() { files.push(unread[i].clone()) }
+    AwChanges { root, branch, base, files, error: "", digest }
+}
+
+priv fn aw_strip_newline(text: str) -> str {
+    if text.ends_with("\n") { text[0u64..text.len() - 1u64].clone() } else { text.clone() }
+}
+
+priv fn aw_nul_list(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = text.split("\0")
+    for i in 0..parts.len() { if !parts[i].is_empty() { out.push(parts[i].clone()) } }
+    out
+}
+
+/// Why an untracked file is only named, or "" when it can be read.
+priv fn aw_untracked_problem(path: str) -> str needs { std.sys.Fs } {
+    let size: Option<i64> = try { .Some(std.sys.Fs.lstat(path)?.len.to_i64()) } catch { _ => .None }
+    match size {
+        .Some(n) => if n > AW_CHG_MAX_BYTES { "Not read: larger than 1 MB." } else { "" },
+        .None => "This file cannot be read.",
+    }
+}
+
+// --- the patch ---------------------------------------------------------------------------------------------------
+
+priv fn aw_note_row(text: str) -> AwChgRow {
+    AwChgRow { kind: .Note, old_line: 0u64, new_line: 0u64, text: aw_line(text), spans: [], hot_from: 0u64, hot_to: 0u64 }
+}
+
+/// A line of a file as it can be painted. A character that would reorder or hide text is shown by its number, because
+/// a review has to see it.
+priv fn aw_code_line(raw: str) -> str {
+    let out: str = std.text.with_capacity(raw.len())
+    let i: u64 = 0u64
+    let col: u64 = 0u64
+    while i < raw.len() && out.len() < AW_CHG_MAX_LINE {
+        let d = std.text.decode_char(raw, i)
+        if d.len == 0u64 { break }
+        i += d.len
+        if d.c == 0x09u32 {
+            let pad: u64 = 4u64 - col % 4u64
+            for _ in 0..pad { out.push(" ") }
+            col += pad
+        } else if d.c == 0x0Du32 && i >= raw.len() {
+            // The line ends in CR LF.
+        } else if dm_is_bidi_control(d.c) || dm_is_line_control(d.c) || d.c == 0x200Bu32 || d.c == 0xFEFFu32 {
+            let code: u32 = d.c
+            let mark: str = "‹${code}›"
+            out.push(mark)
+            col += mark.len()
+        } else {
+            std.text.push_char(mut out, d.c)
+            col += 1u64
+        }
+    }
+    if i < raw.len() { out.push(" …") }
+    out
+}
+
+/// A path as a patch header has it: without the prefix, and unquoted when git quoted it.
+priv fn aw_patch_path(label: str) -> str {
+    let raw: str = if label.ends_with("\t") { label[0u64..label.len() - 1u64].clone() } else { label.clone() }
+    if raw.len() >= 2u64 && raw.starts_with("\"") && raw.ends_with("\"") {
+        raw = raw[1u64..raw.len() - 1u64].clone().replace("\\\"", "\"").replace("\\t", "\t").replace("\\\\", "\\")
+    }
+    if raw == "/dev/null" { return "" }
+    if raw.starts_with("a/") || raw.starts_with("b/") { raw[2u64..raw.len()].clone() } else { raw }
+}
+
+/// The path in `diff --git a/X b/X`, which is all a file without content changes has.
+priv fn aw_git_header_path(rest: str) -> str {
+    if rest.len() < 5u64 { return "" }
+    let half: u64 = (rest.len() - 1u64) / 2u64
+    if half <= 2u64 || !std.text.is_char_boundary(rest, half) { return "" }
+    let first: str = rest[0u64..half].clone()
+    aw_patch_path(first)
+}
+
+/// The name of the language for `pkg/syntax`. A file type it does not know gets the rules that most languages share.
+priv fn aw_code_language(path: str) -> str {
+    let name: str = std.text.ascii_lower_str(aw_base_name(path))
+    let parts = name.split(".")
+    let ext: str = if parts.len() > 1u64 { parts[parts.len() - 1u64].clone() } else { "" }
+    match ext {
+        "php" | "phtml" => "php",
+        "blood" => "blood",
+        "rs" => "rust",
+        "swift" => "swift",
+        "kt" | "kts" | "java" => "kotlin",
+        "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" => "typescript",
+        "py" => "python",
+        "sh" | "bash" | "zsh" | "env" => "sh",
+        "json" | "jsonl" | "lock" => "json",
+        "c" | "h" | "cc" | "cpp" | "hpp" => "c",
+        "sql" => "sql",
+        "yml" | "yaml" | "neon" => "yaml",
+        "toml" | "ini" => "toml",
+        "diff" | "patch" => "diff",
+        "md" | "txt" | "log" | "csv" | "" => if name == "dockerfile" || name == "makefile" { "sh" } else { "text" },
+        _ => "generic",
+    }
+}
+
+priv fn aw_base_name(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1u64].clone()
+}
+
+priv fn aw_c_like(language: str) -> bool {
+    language == "php" || language == "generic" || language == "typescript" || language == "kotlin" || language == "c" || language == "swift" || language == "rust" || language == "blood"
+}
+
+/// `pkg/syntax` has no PHP. Its general rules find the tokens, and `aw_php_tone` names the words they do not know.
+priv fn aw_lexer_name(language: str) -> str { if language == "php" { "generic" } else { language.clone() } }
+
+priv fn aw_php_tone(word: str, tone: syntax.Tone) -> syntax.Tone {
+    match std.text.ascii_lower_str(word) {
+        "abstract" | "and" | "array" | "as" | "callable" | "catch" | "class" | "clone" | "const" | "declare" | "do" | "echo"
+            | "else" | "elseif" | "empty" | "enum" | "extends" | "final" | "finally" | "fn" | "for" | "foreach" | "function"
+            | "global" | "implements" | "include" | "include_once" | "instanceof" | "insteadof" | "interface" | "isset" | "list"
+            | "match" | "namespace" | "new" | "or" | "print" | "private" | "protected" | "public" | "readonly" | "require"
+            | "require_once" | "return" | "static" | "switch" | "throw" | "trait" | "try" | "unset" | "use" | "while" | "xor"
+            | "yield" | "parent" | "self" | "goto" | "default" | "case" | "break" | "continue" | "if" => .Keyword,
+        "int" | "string" | "bool" | "float" | "void" | "mixed" | "never" | "iterable" | "object" => .Type,
+        "true" | "false" | "null" => .Constant,
+        _ => tone,
+    }
+}
+
+priv fn aw_lex_row(mut lexer: syntax.Lexer, language: str, text: str) -> Vec<AwChgSpan> {
+    let out: Vec<AwChgSpan> = []
+    let found: Vec<syntax.Span> = []
+    syntax.lex_line(mut lexer, text, mut found)
+    // A hunk that begins inside a `/** … */` block has no opening for the lexer to see.
+    let lead: str = text.trim()
+    if aw_c_like(language) && (lead == "*" || lead.starts_with("* ") || lead.starts_with("*/")) {
+        out.push(AwChgSpan { start: 0u64, end: text.len(), tone: .Comment })
+        return out
+    }
+    for i in 0..found.len() {
+        let s: syntax.Span = found[i]
+        if s.tone is .Space || s.end <= s.start { continue }
+        if language == "php" && !(s.tone is .Comment | .StringLit) {
+            let before: u8 = if s.start > 0u64 { text.byte(s.start - 1u64) } else { 0u8 }
+            // `$class` and `->list` are names, whatever the word.
+            if before == 0x24u8 {
+                s.tone = .Variable
+            } else if before == 0x3Eu8 {
+                if s.tone is .Keyword { s.tone = .Function }
+            } else {
+                s.tone = aw_php_tone(text[s.start..s.end].clone(), s.tone)
+            }
+        }
+        if out.len() > 0u64 && out[out.len() - 1u64].tone == s.tone && out[out.len() - 1u64].end == s.start {
+            out[out.len() - 1u64].end = s.end
+        } else {
+            out.push(AwChgSpan { start: s.start, end: s.end, tone: s.tone })
+        }
+    }
+    out
+}
+
+/// The files of a patch in git's order.
+priv fn aw_patch_files(patch: str) -> Vec<AwChgFile> {
+    let out: Vec<AwChgFile> = []
+    if patch.len() > AW_CHG_MAX_PATCH {
+        out.push(AwChgFile { path: "All files", status: "M", added: 0u64, removed: 0u64, rows: [aw_note_row("The change is too large to show here (${patch.len() / 1_000_000u64} MB). Use git diff in a terminal.")] })
+        return out
+    }
+    let owned: Vec<u8> = std.bytes.of_str(patch)
+    let data = owned.view_of()
+    let rows = diff.patch_rows(data)
+    let file: Option<AwChgFile> = .None
+    let language: str = "text"
+    let old_lexer: syntax.Lexer = syntax.start("text")
+    let new_lexer: syntax.Lexer = syntax.start("text")
+    let next_new: u64 = 0u64
+    let dropped: u64 = 0u64
+    while true {
+        let .Some(row) = rows.next() else { break }
+        if row is .Meta { text, .. } {
+            let line: str = std.text.from_utf8_lossy(text.slice(data))
+            if line.starts_with("diff --git ") {
+                if move file is .Some(f) { aw_finish_file(mut out, move f, dropped) }
+                dropped = 0u64
+                let path: str = aw_git_header_path(line[11u64..line.len()])
+                language = aw_code_language(path)
+                file = .Some(AwChgFile { path, status: "M", added: 0u64, removed: 0u64, rows: [] })
+                continue
+            }
+            if move file is .Some(f) {
+                if line.starts_with("new file") { f.status = "A" }
+                if line.starts_with("deleted file") { f.status = "D" }
+                if line.starts_with("old mode ") { f.rows.push(aw_note_row(line)) }
+                if line.starts_with("new mode ") { f.rows.push(aw_note_row(line)) }
+                if line.starts_with("rename from ") {
+                    f.status = "R"
+                    f.rows.push(aw_note_row("Renamed from ${aw_patch_path(line[12u64..line.len()].clone())}"))
+                }
+                if line.starts_with("rename to ") { f.path = aw_patch_path(line[10u64..line.len()].clone()) }
+                if line.starts_with("Binary files ") { f.rows.push(aw_note_row("A binary file. git shows no lines of it.")) }
+                file = .Some(move f)
+            } else {
+                file = .None
+            }
+            continue
+        }
+        let .Some(f) = move file else {
+            file = .None
+            continue
+        }
+        match row {
+            .OldFile { label, .. } => {
+                let path: str = aw_patch_path(std.text.from_utf8_lossy(label.slice(data)))
+                if !path.is_empty() && f.path.is_empty() { f.path = path }
+            },
+            .NewFile { label, .. } => {
+                let path: str = aw_patch_path(std.text.from_utf8_lossy(label.slice(data)))
+                if !path.is_empty() { f.path = path }
+                language = aw_code_language(f.path)
+            },
+            .HunkHeader { header, section, .. } => {
+                old_lexer = syntax.start(aw_lexer_name(language))
+                new_lexer = syntax.start(aw_lexer_name(language))
+                next_new = header.b_start
+                f.rows.push(AwChgRow {
+                    kind: .Hunk, old_line: header.a_start, new_line: header.b_start,
+                    text: aw_code_line(std.text.from_utf8_lossy(section.slice(data))), spans: [], hot_from: 0u64, hot_to: 0u64,
+                })
+            },
+            .Context { old_line, new_line, text, .. } => {
+                next_new = new_line + 1u64
+                if f.rows.len() < AW_CHG_MAX_ROWS {
+                    let line: str = aw_code_line(std.text.from_utf8_lossy(text.slice(data)))
+                    let _ = aw_lex_row(mut old_lexer, language, line)
+                    let spans = aw_lex_row(mut new_lexer, language, line)
+                    f.rows.push(AwChgRow { kind: .Same, old_line, new_line, text: line, spans, hot_from: 0u64, hot_to: 0u64 })
+                } else { dropped += 1u64 }
+            },
+            .Add { new_line, text, .. } => {
+                f.added += 1u64
+                next_new = new_line + 1u64
+                if f.rows.len() < AW_CHG_MAX_ROWS {
+                    let line: str = aw_code_line(std.text.from_utf8_lossy(text.slice(data)))
+                    let spans = aw_lex_row(mut new_lexer, language, line)
+                    f.rows.push(AwChgRow { kind: .Add, old_line: 0u64, new_line, text: line, spans, hot_from: 0u64, hot_to: 0u64 })
+                } else { dropped += 1u64 }
+            },
+            .Delete { old_line, text, .. } => {
+                f.removed += 1u64
+                if f.rows.len() < AW_CHG_MAX_ROWS {
+                    let line: str = aw_code_line(std.text.from_utf8_lossy(text.slice(data)))
+                    let spans = aw_lex_row(mut old_lexer, language, line)
+                    f.rows.push(AwChgRow { kind: .Del, old_line, new_line: next_new, text: line, spans, hot_from: 0u64, hot_to: 0u64 })
+                } else { dropped += 1u64 }
+            },
+            .NoNewline { .. } => f.rows.push(aw_note_row("No newline at the end of the file")),
+            _ => {},
+        }
+        file = .Some(move f)
+    }
+    if move file is .Some(f) { aw_finish_file(mut out, move f, dropped) }
+    out
+}
+
+priv fn aw_finish_file(mut out: Vec<AwChgFile>, move f: AwChgFile, dropped: u64) {
+    aw_mark_hot(mut f.rows)
+    if dropped > 0u64 { f.rows.push(aw_note_row("${dropped} more lines are not shown.")) }
+    if f.rows.is_empty() { f.rows.push(aw_note_row(if f.status == "A" { "An empty file." } else { "No line changed." })) }
+    if out.len() < AW_CHG_MAX_FILES { out.push(move f) }
+}
+
+/// Pairs the deleted lines of a change with the added ones in order, and marks what differs in each pair.
+priv fn aw_mark_hot(mut rows: Vec<AwChgRow>) {
+    let i: u64 = 0u64
+    while i < rows.len() {
+        if !(rows[i].kind is .Del) {
+            i += 1u64
+            continue
+        }
+        let del_from: u64 = i
+        while i < rows.len() && rows[i].kind is .Del { i += 1u64 }
+        let add_from: u64 = i
+        while i < rows.len() && rows[i].kind is .Add { i += 1u64 }
+        let dels: u64 = add_from - del_from
+        let adds: u64 = i - add_from
+        // Without a clear pairing the marks would mislead.
+        if dels != adds { continue }
+        for k in 0..dels {
+            if aw_line_difference(rows[del_from + k].text, rows[add_from + k].text) is .Some((from, old_to, new_to)) {
+                rows[del_from + k].hot_from = from
+                rows[del_from + k].hot_to = old_to
+                rows[add_from + k].hot_from = from
+                rows[add_from + k].hot_to = new_to
+            }
+        }
+    }
+}
+
+/// Where two lines differ: the start they share, and the end of the differing part in each. `None` when they have too
+/// little in common for that to help.
+priv fn aw_line_difference(a: str, b: str) -> Option<(u64, u64, u64)> {
+    let least: u64 = if a.len() < b.len() { a.len() } else { b.len() }
+    let most: u64 = if a.len() < b.len() { b.len() } else { a.len() }
+    let from: u64 = 0u64
+    while from < least && a.byte(from) == b.byte(from) { from += 1u64 }
+    while from > 0u64 && !(std.text.is_char_boundary(a, from) && std.text.is_char_boundary(b, from)) { from -= 1u64 }
+    let tail: u64 = 0u64
+    while tail < least - from && a.byte(a.len() - 1u64 - tail) == b.byte(b.len() - 1u64 - tail) { tail += 1u64 }
+    while tail > 0u64 && !(std.text.is_char_boundary(a, a.len() - tail) && std.text.is_char_boundary(b, b.len() - tail)) { tail -= 1u64 }
+    let blank: u64 = 0u64
+    while blank < from && a.byte(blank) == 0x20u8 { blank += 1u64 }
+    if most == 0u64 || (from - blank + tail) * 3u64 < most - blank { return .None }
+    .Some((from, a.len() - tail, b.len() - tail))
+}

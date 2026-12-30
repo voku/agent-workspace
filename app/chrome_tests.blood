@@ -857,7 +857,7 @@ test "command palette button shows once in a wide bar and hides below the compac
         assert count_buttons(scene, "Open Settings") == (if wide { 1u64 } else { 0u64 })
 
         let .Some(actions) = scene.rect_of(actions_id) else { assert false; return }
-        assert actions.w == (if wide { 96.0 } else { 32.0 })
+        assert actions.w == (if wide { 128.0 } else { 32.0 })
         assert actions.x + actions.w == m.win_w - CH_BAR_PAD_PT
         let button = scene.rect_of(actions_id.child("command_palette"))
         if !wide {
@@ -1083,7 +1083,7 @@ test "a translucent split paints the ground on both sides when both of its nodes
     assert ly_split(mut m.ws, .Horizontal) is .Some(_)
     m.ws.tabs[0].nodes.truncate(1)
     let .Split { id, .. } = m.ws.tabs[0].nodes[0] else { assert false; return }
-    let split_id = ui.key("bt_root").child("bt_main").child("bt_ws_stack").index(ly_split_raw(id) + CH_SPLIT_KEY_OFFSET)
+    let split_id = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").index(ly_split_raw(id) + CH_SPLIT_KEY_OFFSET)
     let scene = ui.Scene.open<BtMsg>(128u64, m.win_w, m.win_h)
     defer scene.close()
     scene.prefer(.Instant)

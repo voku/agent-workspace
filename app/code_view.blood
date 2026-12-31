@@ -852,13 +852,14 @@ priv const AW_CODE_PAGE_W: f32 = 74.0
 /// Whether a header has room for the buttons that a narrower one leaves to their shortcuts.
 priv fn aw_code_head_wide(width: f32, page: bool) -> bool { width >= 740.0 + (if page { AW_CODE_PAGE_W } else { 0.0 }) }
 
-/// What the buttons of a header take, and whether they have to leave out their words, so that the name of the file stays readable.
-priv fn aw_code_head_room(width: f32, reads: bool, page: bool) -> (f32, bool) {
-    if !reads { return (280.0, false) }
+/// What the buttons of a header take, and whether it is so tight that they have to leave out their words, so that the name
+/// of the file stays readable. `turns` is how many of the two arrows lead somewhere: a tight header shows only these.
+priv fn aw_code_head_room(width: f32, reads: bool, page: bool, dirty: bool, turns: u64) -> (f32, bool) {
     let small: bool = width < AW_CODE_SMALL_W
-    let words: f32 = (if aw_code_head_wide(width, page) { 620.0 } else if small { 320.0 } else { 400.0 }) + (if page { AW_CODE_PAGE_W } else { 0.0 })
-    if width - words >= 90.0 { return (words, false) }
-    (210.0 + 36.0 * ((if small { 2.0 } else { 3.0 }) + (if page { 1.0 } else { 0.0 })), true)
+    let words: f32 = if !reads { 280.0 } else { (if aw_code_head_wide(width, page) { 620.0 } else if small { 320.0 } else { 400.0 }) + (if page { AW_CODE_PAGE_W } else { 0.0 }) }
+    if width - words >= (if reads { 90.0 } else { 160.0 }) { return (words, false) }
+    let signs: f32 = if reads { 36.0 * ((if small { 2.0 } else { 3.0 }) + (if page { 1.0 } else { 0.0 })) } else if dirty { 64.0 } else { 8.0 }
+    (108.0 + 32.0 * (1.0 + turns.to_f32()) + signs, true)
 }
 
 priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
@@ -866,8 +867,14 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
         let face: ui.Color = ch_bg(pal, 1.0)
         let off: ui.Color = ch_muted(pal).with_alpha(0.45)
         ch_bar_button(mut v, "tree", pal, "sidebar.left", if aw_tree_on(m) { "Go to the files, or hide them" } else { "Show the files" }, .CodePane(.Tree), 26.0, 13.0, face, if m.code.tree.rows.is_empty() { off } else { ch_ink(pal) })
-        ch_bar_button(mut v, "back", pal, "chevron.left", "Back to the place before", .CodeTurn(false), 26.0, 13.0, face, if m.code.back.is_empty() { off } else { ch_ink(pal) })
-        ch_bar_button(mut v, "ahead", pal, "chevron.right", "Forward again", .CodeTurn(true), 26.0, 13.0, face, if m.code.ahead.is_empty() { off } else { ch_ink(pal) })
+        // A text that is written needs only the way out of it. A narrow view leaves the rest to the shortcuts.
+        let reads: bool = !aw_editing(m)
+        let page: bool = reads && aw_page_fits(m)
+        let wide: bool = aw_code_head_wide(width, page)
+        let turns: u64 = (if m.code.back.is_empty() { 0u64 } else { 1u64 }) + (if m.code.ahead.is_empty() { 0u64 } else { 1u64 })
+        let (room, bare): (f32, bool) = aw_code_head_room(width, reads, page, aw_code_dirty(m), turns)
+        if !bare || !m.code.back.is_empty() { ch_bar_button(mut v, "back", pal, "chevron.left", "Back to the place before", .CodeTurn(false), 26.0, 13.0, face, if m.code.back.is_empty() { off } else { ch_ink(pal) }) }
+        if !bare || !m.code.ahead.is_empty() { ch_bar_button(mut v, "ahead", pal, "chevron.right", "Forward again", .CodeTurn(true), 26.0, 13.0, face, if m.code.ahead.is_empty() { off } else { ch_ink(pal) }) }
         if m.code.at.path.is_empty() {
             v.text("title", "Code", ch_text_style(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
             v.describe_heading()
@@ -875,11 +882,6 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
             return
         }
         let path: str = aw_line(m.code.at.path)
-        // A text that is written needs only the way out of it. A narrow view leaves the rest to the shortcuts.
-        let reads: bool = !aw_editing(m)
-        let page: bool = reads && aw_page_fits(m)
-        let wide: bool = aw_code_head_wide(width, page)
-        let (room, bare): (f32, bool) = aw_code_head_room(width, reads, page)
         let name: str = aw_fit(mut v, if aw_code_dirty(m) { "${aw_base_name(path)} •" } else { aw_base_name(path) }, 15.0, ui.FACE_SEMIBOLD, std.f32.max(60.0, width - room))
         let quiet: ui.StyleId = v.style(ui.Style { corners: .Squircle, radius: 6.5, ..press_fills(pal, card_fill(pal), .Idle) })
         v.row("name", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: quiet }) { mut v =>
@@ -894,7 +896,7 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
             .None => false,
         }
         if other { here = if here.is_empty() { aw_base_name(m.code.at.root) } else { "${aw_base_name(m.code.at.root)}/${here}" } }
-        let left: f32 = width - room - v.measure_text(name, ui.Font.sized(15.0, ui.FACE_SEMIBOLD))
+        let left: f32 = width - room - v.measure_text(name, ui.Font.sized(15.0, ui.FACE_SEMIBOLD)) - (if bare { 18.0 } else { 0.0 })
         if !here.is_empty() && left > 50.0 {
             v.row("dir", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: quiet }) { mut v =>
                 v.on_click(.CodeCopy)

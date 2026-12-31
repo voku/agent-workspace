@@ -260,6 +260,8 @@ priv enum BtMsg {
     AwLearnTask(AwItemKey),
     /// Open the sheet for this one of the decisions the shown record allows.
     AwLearnDecide(u64),
+    /// Shows the evidence of a Learning record as a whole, or its beginning again.
+    AwLearnWhole,
     // The Setup view (`setup_view.blood`). A number is the place of a setting in the owner's list.
     SetupPick(AwSetupAt),
     /// Open the sheet that writes a value.

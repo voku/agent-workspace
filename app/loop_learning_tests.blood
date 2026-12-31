@@ -252,3 +252,24 @@ test "aw owner learning: a Finding is confirmed under the given name, and only a
         assert awct_ok<AwLearnRecord>(aw_fetch_record(root, exe, id, 60_000u64).result.clone())?.status == "validated"
     }
 }
+
+test "aw learning: long evidence starts folded, says how much there is, and opens for this record only" {
+    let proof: str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight"
+    assert aw_first_lines(proof, 2u64) == "one\ntwo" && aw_first_lines("one", 6u64) == "one"
+    let m = awlt_model(AWL_LIST, AWL_FINDING, AWL_FINDING_ID)
+    match m.learn.record {
+        .Some((id, source)) => {
+            let record = awct_ok<AwLearnRecord>(source.result.clone())?
+            record.says = [("Evidence", proof)]
+            let read = source.clone()
+            read.result = .Ok(record)
+            m.learn.record = .Some((id.clone(), read))
+        },
+        .None => { assert false },
+    }
+    let folded = awv_spoken(m)
+    std.test.assert_msg(folded.contains("six") && !folded.contains("seven") && folded.contains("Show all evidence (8 lines)"), folded)
+    m.learn.whole = m.learn.chosen.clone()
+    let whole = awv_spoken(m)
+    std.test.assert_msg(whole.contains("eight") && whole.contains("Show less evidence"), whole)
+}

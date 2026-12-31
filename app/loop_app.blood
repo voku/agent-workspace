@@ -1200,6 +1200,11 @@ priv fn aw_handle_view_msg(
             }
             return
         },
+        .AwLearnWhole => {
+            let l = app.wins[wi].model.learn
+            app.wins[wi].model.learn.whole = if l.whole == l.chosen { .None } else { l.chosen.clone() }
+            app.wins[wi].model.dirty = true
+        },
         .AwLearnDecide(ix) => {
             aw_open_learn(mut app, win_id, ix)
             return

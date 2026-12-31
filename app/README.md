@@ -405,7 +405,7 @@ those that need you, with what for ("permission prompt", "input needed"), then t
 newest finished ones. It works outside an Agent Loop project too.
 
 - While an agent needs you and its pane is not on the screen, the bar says **1 agent needs you**, or only the number
-  where the tabs need the room. A click, or `Ctrl+Shift+I`,
+  where the tabs need the room. A click, or `Ctrl+Shift+I` (`Cmd+Shift+I` on macOS),
   goes to it, and once more to the next one. The tab it runs in has a dot in the same colour. With several windows, an
   agent that one of them shows is not counted, and going to one brings its tab to the front in its own window. For an
   agent in another terminal program the app says where it runs.

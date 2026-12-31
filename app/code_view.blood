@@ -541,10 +541,46 @@ priv fn aw_code_follow(mut m: BtWinModel, ix: u64) -> Option<AwPlace> {
     }
     aw_code_list(mut m, AwCodePlaces {
         title: "${aw_line(l.text)}: ${if l.targets.len() == 1u64 { "one possible place" } else { "${l.targets.len()} possible places" }}",
-        note: if l.certain { "" } else { "The map does not know the type here, so these were found by name only." },
+        note: if l.certain { "" } else if aw_loads(l.kind) { "The address alone does not say which file it is." } else { "The map does not know the type here, so these were found by name only." },
         list: l.targets.clone(),
     })
     .None
+}
+
+priv fn aw_loads(kind: str) -> bool { kind == "script" || kind == "stylesheet" || kind == "import" || kind == "asset" }
+
+/// The files that load the shown one, where the owner knows of any.
+priv fn aw_loaders_len(m: BtWinModel) -> u64 {
+    let .Some(links) = aw_code_links(m) else { return 0u64 }
+    match links.loaders {
+        .Some(l) => l.len(),
+        .None => 0u64,
+    }
+}
+
+/// Lists the files that load the shown one.
+priv fn aw_code_show_loaders(mut m: BtWinModel) {
+    let .Some(links) = aw_code_links(m) else { return }
+    let .Some(list) = links.loaders else { return }
+    let n: u64 = list.len()
+    aw_code_list(mut m, AwCodePlaces {
+        title: "${aw_line(aw_base_name(m.code.at.path))}: ${if n == 0u64 { "no file is known that loads it" } else if n == 1u64 { "loaded by one file" } else { "loaded by ${n} files" }}",
+        note: if n == 0u64 { "An expression can load it, or a file in another language." } else { "" }, list: list.clone(),
+    })
+}
+
+/// What the shown file loads without saying which file it is, in words.
+priv fn aw_open_said(open: Vec<AwCodePlace>) -> str {
+    if open.is_empty() { return "" }
+    let first = open[0]
+    let why: str = match first.note {
+        "dynamic" => "an expression",
+        "no_such_file" => "no such file",
+        "unknown_name" => "not a path and no known package",
+        "too_many_files" => "too many files fit",
+        _ => aw_line(first.note),
+    }
+    " Not found: ${aw_line(first.path)} in line ${first.line} (${why})${if open.len() > 1u64 { " and ${open.len() - 1u64} more" } else { "" }}."
 }
 
 /// Lists where a declaration of the shown file is used.
@@ -570,6 +606,7 @@ priv fn aw_code_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
     }
     match msg {
         .PastShow => aw_past_toggle(mut m),
+        .CodeLoaders => aw_code_show_loaders(mut m),
         .PastPick(gen, ix) => if gen == m.code.past.gen { aw_past_choose(mut m, ix) },
         .PastScroll(dy, dx) => aw_past_scroll(mut m, dy, dx),
         .PastSeek(dy) => aw_past_seek(mut m, dy),
@@ -577,7 +614,7 @@ priv fn aw_code_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
         .AuthorOpen(line) => aw_authors_open(mut m, line),
         _ => {},
     }
-    if (msg is .PastShow) || (msg is .PastPick(_, _)) || (msg is .PastScroll(_, _)) || (msg is .PastSeek(_)) || (msg is .AuthorShow) || (msg is .AuthorOpen(_)) { return true }
+    if (msg is .PastShow) || (msg is .CodeLoaders) || (msg is .PastPick(_, _)) || (msg is .PastScroll(_, _)) || (msg is .PastSeek(_)) || (msg is .AuthorShow) || (msg is .AuthorOpen(_)) { return true }
     // To look around in the tree does not end what is typed.
     m.code.typing = (msg is .CodeFind(_)) || (m.code.typing && (msg is .CodeRail(_, _)))
     match msg {
@@ -1104,13 +1141,15 @@ priv fn aw_code_said(m: BtWinModel) -> (str, AwTone) {
     if aw_code_dirty(m) { return ("Unsaved. Notes, problems and names come back after saving.", .Neutral) }
     if aw_authors_said(m) is .Some(said) { return said }
     if aw_editing(m) { return ("Esc reads again. Ctrl+click follows a name.", .Neutral) }
-    if !aw_has_links(f.path) { return ("Names are followed in PHP files only.", .Neutral) }
+    if !aw_has_links(f.path) { return ("agent-map does not follow names in this file.", .Neutral) }
     let .Some((digest, source)) = m.code.links else { return (if m.code.loading { "Asking agent-map where the names lead…" } else { "" }, .Neutral) }
     if digest != f.digest { return ("Asking agent-map where the names lead…", .Neutral) }
     match source.result {
         .Err(why) => ("Names are not linked: ${aw_line(aw_first_line(why.message))}", .Attention),
         .Ok(l) => if l.status == "complete" {
-            ("Click a name to go to its declaration, a declaration to see where it is used.", .Neutral)
+            ("Click a name to go to its declaration, a declaration to see where it is used.${aw_open_said(l.open)}", .Neutral)
+        } else if l.reason == "loaded_files_only" {
+            ("${if l.links.is_empty() { "" } else { aw_links_reason(l.reason) }}${aw_open_said(l.open)}".trim().clone(), .Neutral)
         } else {
             (if l.reason.is_empty() { aw_line(l.status) } else { aw_links_reason(l.reason) }, .Attention)
         },
@@ -1128,7 +1167,11 @@ priv fn aw_draw_code_status(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui
             let more: str = if m.code.kept.len() > 1u64 { " and ${m.code.kept.len() - 1u64} more" } else { "" }
             draw_small_button(mut v, pal, "Unsaved: ${aw_line(aw_base_name(e.path))}${more}", "Go to ${aw_line(e.path)}, which has unsaved changes", .CodeKept)
         }
+        let loaders: u64 = aw_loaders_len(m)
+        if loaders > 0u64 {
+            draw_small_button(mut v, pal, if loaders == 1u64 { "Loaded by 1 file" } else { "Loaded by ${loaders} files" }, aw_with_key(m, "List the files that load this one", .Go(.Uses)), .CodeLoaders)
+        }
         let (said, tone): (str, AwTone) = aw_code_said(m)
-        if !said.is_empty() { v.text("said", aw_fit(mut v, said, 11.0, ui.FACE_REGULAR, width - 150.0), ch_text_style(mut v, if tone == .Neutral { ch_muted(pal) } else { aw_tone_ink(pal, tone) }, 11.0, ui.FACE_REGULAR)) }
+        if !said.is_empty() { v.text("said", aw_fit(mut v, said, 11.0, ui.FACE_REGULAR, width - (if loaders > 0u64 { 270.0 } else { 150.0 })), ch_text_style(mut v, if tone == .Neutral { ch_muted(pal) } else { aw_tone_ink(pal, tone) }, 11.0, ui.FACE_REGULAR)) }
     }
 }

@@ -358,6 +358,8 @@ priv enum BtMsg {
     CodeCopy,
     /// Show the history of the file, or its code again.
     PastShow,
+    /// The files that load the shown one.
+    CodeLoaders,
     /// Choose this commit of the list with this number.
     PastPick(u64, u64),
     PastScroll(f32, f32),

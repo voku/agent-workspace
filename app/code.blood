@@ -57,6 +57,8 @@ priv struct AwCodeDecl {
 
 priv struct AwCodeLink {
     text: str,
+    /// "type", "calls" and the like for a name, "script", "stylesheet", "import" or "asset" for a file that is loaded.
+    kind: str,
     /// False when the owner found the member by its name only.
     certain: bool,
     targets: Vec<AwCodePlace>,
@@ -77,6 +79,10 @@ priv struct AwCodeLinks {
     reason: str,
     decls: Vec<AwCodeDecl>,
     links: Vec<AwCodeLink>,
+    /// The files that load this one. `.None` where the owner does not look for them.
+    loaders: Option<Vec<AwCodePlace>>,
+    /// What this file loads too, but the owner could not say which file it is: the address, its line and why.
+    open: Vec<AwCodePlace>,
     /// In the order of the text, without overlaps.
     spots: Vec<AwCodeSpot>,
 }
@@ -473,8 +479,16 @@ priv fn aw_read_text(root: str, path: str) -> Result<(str, str), str> needs { st
 
 priv fn aw_links_args(path: str) -> Vec<str> { ["map", "file-links", path.clone(), "--format=json"] }
 
-/// agent-map follows names in PHP files.
-priv fn aw_has_links(path: str) -> bool { std.text.ascii_lower_str(path).ends_with(".php") }
+/// The files agent-map answers for: it follows the names in PHP, and in the others the files that they load.
+priv const AW_LINKED_ENDINGS: [str; 20] = [
+    ".php", ".phtml", ".html", ".htm", ".xhtml", ".twig", ".tpl", ".vue", ".svelte", ".css", ".scss", ".less", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts",
+]
+
+priv fn aw_has_links(path: str) -> bool {
+    let name: str = std.text.ascii_lower_str(path)
+    for ending in AW_LINKED_ENDINGS { if name.ends_with(ending) { return true } }
+    false
+}
 
 /// The part of the shown row that stands for `text` at a column of the line on disk, which counts bytes from 1. `None`
 /// when the line does not have that text there, as after an edit, or when the row is cut off before its end.
@@ -537,9 +551,39 @@ priv fn awd_code_links(root: std.json.DocNode, lines: Vec<str>) -> AwCodeLinks f
         let ctx: str = "links.links[${links.len()}]"
         let text: str = awd_req_str(l, ctx, "text")?
         aw_push_spot(mut spots, lines, awd_req_u64(l, ctx, "line")?, awd_req_u64(l, ctx, "column")?, text, .Link(links.len()))
-        links.push(AwCodeLink { text, certain: awd_req_bool(l, ctx, "certain")?, targets: awd_code_targets(l, ctx)? })
+        links.push(AwCodeLink { text, kind: awd_req_str(l, ctx, "kind")?, certain: awd_req_bool(l, ctx, "certain")?, targets: awd_code_targets(l, ctx)? })
     }
-    AwCodeLinks { sha256: awd_req_str(root, "links", "sha256")?, status: awd_req_str(root, "links", "status")?, reason: awd_str_or_empty(root, "links", "reason")?, decls, links, spots: aw_order_spots(spots) }
+    AwCodeLinks { sha256: awd_req_str(root, "links", "sha256")?, status: awd_req_str(root, "links", "status")?, reason: awd_str_or_empty(root, "links", "reason")?, decls, links, loaders: awd_code_loaders(root)?, open: awd_code_open(root)?, spots: aw_order_spots(spots) }
+}
+
+/// Missing from an owner that follows names in PHP files only, and null for a PHP file.
+priv fn awd_code_loaders(root: std.json.DocNode) -> Option<Vec<AwCodePlace>> fails { AwShape } {
+    let .Some(node) = root.get("loaded_by") else { return .None }
+    if node.is_null() { return .None }
+    let out: Vec<AwCodePlace> = []
+    let list = awd_req_list(root, "links", "loaded_by")?
+    let it = list.elems()
+    while it.next(list) is .Some(l) {
+        let at: str = "links.loaded_by[${out.len()}]"
+        let kind: str = awd_req_str(l, at, "kind")?
+        out.push(AwCodePlace {
+            path: awd_req_str(l, at, "file")?, line: awd_req_u64(l, at, "line")?, note: awd_str_or_empty(l, at, "code")?,
+            kind: if awd_req_bool(l, at, "certain")? { kind } else { "possible ${kind}" },
+        })
+    }
+    .Some(out)
+}
+
+priv fn awd_code_open(root: std.json.DocNode) -> Vec<AwCodePlace> fails { AwShape } {
+    let out: Vec<AwCodePlace> = []
+    if root.get("unresolved") is .None { return out }
+    let list = awd_req_list(root, "links", "unresolved")?
+    let it = list.elems()
+    while it.next(list) is .Some(u) {
+        let at: str = "links.unresolved[${out.len()}]"
+        out.push(AwCodePlace { path: awd_req_str(u, at, "text")?, line: awd_req_u64(u, at, "line")?, note: awd_req_str(u, at, "reason")?, kind: awd_req_str(u, at, "kind")? })
+    }
+    out
 }
 
 priv fn aw_push_spot(mut spots: Vec<AwCodeSpot>, lines: Vec<str>, line: u64, column: u64, text: str, what: AwSpotKind) {
@@ -591,15 +635,18 @@ priv fn aw_decode_links(stdout: str, path: str, lines: Vec<str>) -> Result<AwCod
     }
 }
 
-/// An agent-map from before this command says that it does not know it and prints its help.
-priv fn aw_links_too_old(obs: AwRunObs) -> bool { obs.stdout.trim().is_empty() && obs.stderr.contains("nknown command") }
+/// An agent-map from before this command says that it does not know it and prints its help. One from before 0.26.29 knows
+/// it for PHP files only.
+priv fn aw_links_too_old(obs: AwRunObs) -> bool {
+    obs.stdout.trim().is_empty() && (obs.stderr.contains("nknown command") || obs.stderr.contains("reads PHP files only"))
+}
 
 priv fn aw_fetch_links(root: str, executable: str, path: str, lines: Vec<str>, timeout_ms: u64) -> AwSource<AwCodeLinks> needs { std.sys.Process } {
     match aw_run_read(executable, root, aw_links_args(path), timeout_ms) {
         .Ok(obs) => if aw_links_too_old(obs) {
             AwSource {
                 exit: obs.exit, elapsed_ms: obs.elapsed_ms, stderr: awd_keep_stderr(obs.stderr),
-                result: .Err(aw_failure(.UnsupportedSchema, "This agent-loop is too old to follow names. Update voku/agent-map, or voku/agent-loop, which brings it.")),
+                result: .Err(aw_failure(.UnsupportedSchema, "This agent-loop is too old for this file. Update voku/agent-map, or voku/agent-loop, which brings it.")),
             }
         } else {
             aw_said_on_stderr<AwCodeLinks>(obs, aw_decode_links(obs.stdout, path, lines))
@@ -616,6 +663,7 @@ priv fn aw_links_reason(reason: str) -> str {
         "file_not_in_map" => "The map does not have this file yet: calls in it are not linked, and its usages are not known.",
         "file_changed_since_map" => "This file changed after the map was built, so some names may be missing.",
         "map_of_other_builder" => "Another version of agent-map built the map, so names and uses may be missing. `agent-loop map refresh` renews it.",
+        "loaded_files_only" => "Click a file name to open the file.",
         "structural_only_map" => "The map was built without types, so methods and properties are not linked.",
         _ => aw_line(reason),
     }

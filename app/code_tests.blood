@@ -402,3 +402,29 @@ test "aw owner code: a name in a PHP file leads to its declaration" {
         }
     }
 }
+
+priv const CDT_PAGE: str = r#"{"type":"file_links","schema_version":"1.0","file":"web/app.js","sha256":"sha256:0","status":"partial","reason":"loaded_files_only","declarations":[],
+"links":[{"text":"./part","line":1,"column":9,"kind":"import","certain":true,"targets":[{"id":"file:web/part.ts","file":"web/part.ts","line":1}]},
+{"text":"./both","line":2,"column":9,"kind":"import","certain":false,"targets":[{"id":"file:web/both.js","file":"web/both.js","line":1},{"id":"file:web/both.ts","file":"web/both.ts","line":1}]}],
+"links_outside_map":0,"unresolved":[{"text":"@/x","line":3,"column":9,"kind":"import","reason":"unknown_name"},{"text":"import","line":4,"column":1,"kind":"import","reason":"new"}],
+"loaded_by":[{"kind":"script","file":"web/index.html","line":2,"certain":true,"code":"<script src=app.js>"},{"kind":"script","file":"view/head.php","line":5,"certain":false,"code":""}]}"#
+
+test "code: a script links the files it loads, and says who loads it and what is open" {
+    let lines = aw_raw_lines("import './part'\nimport './both'\nimport '@/x'\nimport(name)\n")
+    let .Ok(l) = aw_decode_links(CDT_PAGE, "web/app.js", lines) else { assert false; return }
+    assert l.spots.len() == 2u64 && l.spots[0].from == 8u64 && l.links[1].kind == "import" && l.links[1].targets.len() == 2u64
+    let .Some(by) = l.loaders else { assert false; return }
+    assert by.len() == 2u64 && by[0].path == "web/index.html" && by[0].line == 2u64 && by[0].kind == "script" && by[1].kind == "possible script"
+    assert aw_open_said(l.open) == " Not found: @/x in line 3 (not a path and no known package) and 1 more."
+    assert aw_open_said([]).is_empty()
+    // An owner from before these fields, and a PHP file.
+    let .Ok(old) = aw_decode_links(CDT_LINKS, "src/P.php", aw_raw_lines(CDT_PHP)) else { assert false; return }
+    assert old.loaders is .None && old.open.is_empty()
+    assert aw_decode_links(CDT_PAGE.replace("\"certain\":false,\"code\"", "\"code\""), "web/app.js", lines) is .Err(_)
+}
+
+test "code: the owner is asked for every file it can answer for" {
+    for path in ["a.php", "A.HTML", "x/b.html.twig", "c.d.ts", "d.scss", "e.vue"] { assert aw_has_links(path) }
+    for path in ["README.md", "Makefile", "a.json", "a.blood", "js"] { assert !aw_has_links(path) }
+    assert aw_links_too_old(AwRunObs { exit: .Code { code: 1u8 }, stdout: "", stderr: "file-links reads PHP files only: a.js\n", elapsed_ms: 1u64 })
+}

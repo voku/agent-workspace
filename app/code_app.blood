@@ -634,7 +634,7 @@ priv fn aw_go(
             if aw_editing(app.wins[wi].model) { aw_edit_name(mut app.wins[wi].model) }
             if aw_name_press(mut app.wins[wi].model) is .Some(place) { aw_open_place(mut app, win_id, place, mux, now_ns) }
         },
-        .Uses => if aw_decl_here(app.wins[wi].model) is .Some(ix) { aw_code_show_uses(mut app.wins[wi].model, ix) },
+        .Uses => if aw_decl_here(app.wins[wi].model) is .Some(ix) { aw_code_show_uses(mut app.wins[wi].model, ix) } else { aw_code_show_loaders(mut app.wins[wi].model) },
         .NextDeclaration => aw_decl_step(mut app.wins[wi].model, true),
         .PrevDeclaration => aw_decl_step(mut app.wins[wi].model, false),
         .Back => aw_handle_code_msg(mut app, win_id, .CodeTurn(false), mux, now_ns),

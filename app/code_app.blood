@@ -225,6 +225,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
     for wi in 0..app.wins.len() {
         aw_any_arrive(mut app.wins[wi].model)
         if app.wins[wi].model.view is AwView.Code { aw_page_make(mut app.wins[wi]) }
+        aw_told_make(mut app.wins[wi])
     }
     for wi in 0..app.wins.len() {
         if app.wins[wi].model.code.finder.ask { aw_ask_search(mut app, wi) }
@@ -501,7 +502,7 @@ priv fn aw_handle_code_msg(
                 return
             },
             .File(path, line, head) => {
-                let root: str = app.wins[wi].model.code.at.root.clone()
+                let root: str = aw_page_root(app.wins[wi].model)
                 aw_open_place(mut app, win_id, AwPlace { root, path, line }, mux, now_ns)
                 if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(now) { if aw_page_on(app.wins[now].model) { app.wins[now].model.code.page.want = head } }
                 return

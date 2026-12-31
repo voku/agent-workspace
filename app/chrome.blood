@@ -521,6 +521,8 @@ priv struct BtWinModel {
     priv agents_out: Vec<AwAgentOut> = [],
     /// The task last read for the Evidence view. Drawn only while it is the selected one.
     priv loop_task: Option<AwTaskData> = .None,
+    /// What the agent explains about that task, laid out as a page (`loop_explain.blood`).
+    priv told: AwPageView = AwPageView {},
     priv loop_history_all: bool = false,
     priv loop_reach_all: bool = false,
     priv loop_why_all: bool = false,

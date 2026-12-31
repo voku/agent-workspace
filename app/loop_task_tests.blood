@@ -36,7 +36,7 @@ priv fn awtt_no_contract() -> AwContractData {
 priv fn awtt_data(status: AwTaskStatus) -> AwTaskData fails { AwFailure } {
     AwTaskData {
         task_id: "DEMO-2", status: awtt_source<AwTaskStatus>(.Ok(status.clone())),
-        report: awtt_source<AwTaskReport>(.Ok(awtt_report()?)), history: aw_failed_source<AwHistory>(aw_failure(.NotRun, "not read")), contract: awtt_no_contract(), diff: .None, git_user: "Demo Dev",
+        report: awtt_source<AwTaskReport>(.Ok(awtt_report()?)), history: aw_failed_source<AwHistory>(aw_failure(.NotRun, "not read")), explained: awtt_source<Option<AwExplained>>(.Ok(.None)), contract: awtt_no_contract(), diff: .None, git_user: "Demo Dev",
     }
 }
 

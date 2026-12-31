@@ -91,6 +91,7 @@ priv struct AwTaskData {
     status: AwSource<AwTaskStatus>,
     report: AwSource<AwTaskReport>,
     history: AwSource<AwHistory>,
+    explained: AwSource<Option<AwExplained>>,
     contract: AwContractData,
     /// The accepted change as `git diff` prints it, or why it cannot be shown. `.None` without an accepted state.
     diff: Option<Result<Vec<AwChgFile>, str>>,
@@ -1042,7 +1043,7 @@ priv fn aw_fetch_task(project_root: str, executable: str, task_id: str, timeout_
         },
         .Err(_) => .None,
     }
-    AwTaskData { task_id: task_id.clone(), status, report, history: aw_fetch_history(project_root, executable, task_id, timeout_ms), contract, diff, git_user }
+    AwTaskData { task_id: task_id.clone(), status, report, explained: aw_fetch_explained(project_root, executable, task_id, timeout_ms), history: aw_fetch_history(project_root, executable, task_id, timeout_ms), contract, diff, git_user }
 }
 
 priv fn aw_first_line(text: str) -> str {

@@ -102,7 +102,7 @@ test "aw app: --project, --snapshot-json and the board and workflow headless mod
 
     let help: str = dm_help_text()
     assert help.contains("--project <path>") && help.contains("--snapshot-json <path>")
-    assert help.contains("board, archive, workflow, evidence, learning, code, search, everywhere, overview,")
+    assert help.contains("board, archive, workflow, evidence, learning, setup, code, search, everywhere,")
     assert help.contains("Without --project") && help.contains("above --dir")
 }
 
@@ -215,7 +215,10 @@ test "aw app: the view actions have names, default chords on both platforms and 
     }
     assert found == 5u64
     let hits = km_filter_palette(entries.view_of(), "agent loop")
-    assert hits.len() == 1u64 && entries[hits[0]].action == BtAction.RefreshLoopData
+    assert hits.len() == 2u64
+    let first: BtAction = entries[hits[0]].action
+    let second: BtAction = entries[hits[1]].action
+    assert first != second && (first == BtAction.RefreshLoopData || first == BtAction.ShowSetup) && (second == BtAction.RefreshLoopData || second == BtAction.ShowSetup)
 }
 
 test "aw app: over a view, pane actions are ignored and tab actions bring the terminal back" {

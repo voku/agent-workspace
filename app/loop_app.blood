@@ -43,6 +43,8 @@ priv struct AwAppState {
     priv changes: Vec<AwChgReq> = [],
     /// Reads of the Learning view, at most one per window.
     priv learn: Vec<AwLearnReq> = [],
+    /// Reads and previews of the Setup view.
+    priv setup: Vec<AwSetupReq> = [],
     /// Reads of the Code view, at most one per window.
     priv code: Vec<AwCodeReq> = [],
     /// File names clicked in a terminal, until the end of the turn.
@@ -82,6 +84,9 @@ priv struct AwShared {
     /// Reads of the Learning view, at most one per window.
     learn: Vec<AwLearnReq>,
     learned: Vec<AwLearnDone>,
+    /// Reads and previews of the Setup view.
+    setup: Vec<AwSetupReq>,
+    set_up: Vec<AwSetupDone>,
     /// Reads of the Code view, at most one per window.
     code: Vec<AwCodeReq>,
     coded: Vec<AwCodeDone>,
@@ -105,7 +110,7 @@ priv enum AwLink {
 priv fn aw_new_shared() -> std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> {
     let boxed: Vec<AwShared> = Vec.with_capacity<AwShared>(1u64)
     boxed.push(AwShared {
-        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], code: [], coded: [], shutdown: false, inline_fallback: false,
+        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], setup: [], set_up: [], code: [], coded: [], shutdown: false, inline_fallback: false,
     })
     std.sync.Shared.new_mutex<Vec<AwShared>>(move boxed)
 }
@@ -200,6 +205,7 @@ priv fn aw_worker_main(
         aw_serve_code(shared, timeout_ms)
         aw_serve_changes(shared, timeout_ms)
         aw_serve_learning(shared, timeout_ms)
+        aw_serve_setup(shared, timeout_ms)
         let answers: Vec<AwAnswerReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwAnswerReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwAnswerReq> {
             std.mem.replace(mut stb[0u64].answers, Vec.new<AwAnswerReq>())
         })
@@ -475,7 +481,10 @@ priv fn aw_apply_task(mut app: BtApp, task: AwTaskData, now_ns: u64) {
 /// Shows how an answer ended, in agent-loop's words. Accepted or refused, the task is read again: what counts
 /// is the state agent-loop reports next.
 priv fn aw_apply_answer(mut app: BtApp, done: AwAnswerDone, now_ns: u64) {
-    if done.accepted { aw_after_commit(mut app, done, now_ns) }
+    if done.accepted {
+        aw_after_commit(mut app, done, now_ns)
+        aw_after_setup(mut app, done)
+    }
     for wi in 0..app.wins.len() {
         let shown: bool = match app.wins[wi].model.loop_task {
             .Some(t) => t.task_id == done.task_id,
@@ -538,6 +547,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
     aw_drain_tasks(mut app, link, now_ns)
     aw_pump_changes(mut app, link, now_ns)
     aw_pump_learning(mut app, link)
+    aw_pump_setup(mut app, link)
     aw_pump_code(mut app, link, now_ns)
     let answers: Vec<AwAnswerReq> = std.mem.replace(mut app.aw.answers, Vec.new<AwAnswerReq>())
     for i in 0..answers.len() {
@@ -613,7 +623,7 @@ priv fn aw_action_scope(action: BtAction) -> AwActionScope {
     match action {
         .Unbound | .CloseWindow | .QuitApp | .NewWindow | .ToggleQuickTerminal | .OpenSettings | .OpenPalette
         | .FontIncrease | .FontDecrease | .FontReset | .ReloadConfig
-        | .ShowTerminal | .ShowBoard | .ShowWorkflow | .ShowEvidence | .ShowLearning | .ShowCode | .SearchEverywhere | .RefreshLoopData | .ToggleOverview
+        | .ShowTerminal | .ShowBoard | .ShowWorkflow | .ShowEvidence | .ShowLearning | .ShowSetup | .ShowCode | .SearchEverywhere | .RefreshLoopData | .ToggleOverview
         | .ToggleChanges | .Commit | .Push | .NextChange | .PrevChange | .Go(_) => .Global,
         .NewTab | .NextTab | .PrevTab | .SelectTab(_) | .MoveTabLeft | .MoveTabRight | .SplitRight | .SplitDown => .ShowsTerminal,
         .CloseTab | .ClosePane | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .EqualizeSplits | .ToggleZoom
@@ -643,6 +653,7 @@ priv fn aw_show_view(
     app.wins[wi].model.dirty = true
     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
     if view is AwView.Learning { aw_ask_learning(mut app, wi, true) }
+    if view is AwView.Setup { aw_ask_setup(mut app.wins[wi].model) }
     if view is AwView.Code {
         aw_code_offer(mut app.wins[wi].model)
         aw_ask_code(mut app, wi, false, now_ns)
@@ -745,6 +756,10 @@ priv fn aw_exec_trust(mut app: BtApp, win_id: u64, now_ns: u64) needs { std.sys.
 priv fn aw_exec_refresh(mut app: BtApp, win_id: u64, now_ns: u64) {
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         if app.wins[wi].model.view is AwView.Code { aw_ask_code(mut app, wi, true, now_ns) }
+        if app.wins[wi].model.view is AwView.Setup {
+            aw_ask_setup(mut app.wins[wi].model)
+            if app.aw.project is .None { return }
+        }
     }
     if !aw_request_refresh(mut app) {
         bt_set_toast(mut app, win_id, "No Agent Loop project here", now_ns)
@@ -906,7 +921,15 @@ priv fn aw_send_from_sheet(mut app: BtApp, win_id: u64, then_push: bool = false)
     let .Some(taken) = std.mem.replace(mut app.wins[wi].model.loop_answer, .None) else { return }
     let form: AwAnswerForm = move taken
     app.wins[wi].model.dirty = true
-    if !form.sending {
+    if form.answer == .SetValue {
+        // Nothing is sent: the value joins the changes of the Setup view.
+        form.error = aw_answer_missing(form)
+        if form.error.is_empty() { form.error = aw_setup_take_value(mut app.wins[wi].model, form) }
+        if form.error.is_empty() {
+            app.wins[wi].model.overlay = BtOverlay.None
+            return
+        }
+    } else if !form.sending {
         form.error = aw_answer_missing(form)
         if form.error.is_empty() && !(app.aw.worker is AwWorker.Running) { form.error = AW_ANSWER_OFF.clone() }
         if form.error.is_empty() && (form.git is .Some(_)) {
@@ -914,6 +937,19 @@ priv fn aw_send_from_sheet(mut app: BtApp, win_id: u64, then_push: bool = false)
             job.message = aw_form_text(form)
             job.push_after = then_push && (job.push is .Some(_))
             app.aw.answers.push(AwAnswerReq { win_id, task_id: "", project_root: job.root.clone(), executable: "", args: [], hosts: [], git: .Some(job) })
+            form.sending = true
+        } else if form.error.is_empty() && (form.setup is .Some(_)) {
+            let .Some(job) = form.setup.clone() else { return }
+            if aw_setup_confirmed(form) {
+                app.aw.answers.push(AwAnswerReq {
+                    win_id, task_id: "", project_root: job.dir.clone(),
+                    executable: aw_resolve_executable(app.cfg.agent_loop_bin, job.dir, awtr_is_trusted(app.aw.trusted_roots.view_of(), job.dir)), args: [], hosts: [],
+                    setup: .Some(job),
+                })
+            } else {
+                job.word = aw_form_text(form)
+                aw_setup_send(mut app, wi, .Some(job.clone()), job.dir, false)
+            }
             form.sending = true
         } else if form.error.is_empty() {
             if app.aw.project is .Some(root) {
@@ -1171,8 +1207,8 @@ priv fn aw_handle_view_event(
     if ev.kind == ui.engine.EV_KEY {
         if ev.a == ui.engine.HOST_KEY_ESCAPE {
             if (ev.mods & ui.engine.MOD_REPEAT) != 0u32 { return true }
-            // The Evidence and Learning views have no panel to close.
-            if (app.wins[wi].model.loop_selected is .Some(_)) && !(app.wins[wi].model.view is AwView.Evidence) && !(app.wins[wi].model.view is AwView.Learning) {
+            // These views have no panel to close.
+            if (app.wins[wi].model.loop_selected is .Some(_)) && !(app.wins[wi].model.view is AwView.Evidence) && !(app.wins[wi].model.view is AwView.Learning) && !(app.wins[wi].model.view is AwView.Setup) {
                 aw_handle_view_msg(mut app, win_id, BtMsg.AwCloseDetail, mux, now_ns)
             } else if aw_has_filter(app.wins[wi].model, app.wins[wi].model.view) && aw_filter_on(app.wins[wi].model) {
                 aw_filter_clear(mut app.wins[wi].model)

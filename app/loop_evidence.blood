@@ -472,8 +472,7 @@ priv fn aw_draw_evidence(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: u
     v.col("aw_evidence", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
         aw_draw_header(m, pal, mut v, .Evidence, "")
         match m.loop_snap {
-            .None => aw_state(mut v, pal, "state", "No Agent Loop project here",
-                "No .agent-loop directory was found in the start directory or above it. Start the app inside a project, or pass --project <dir>. The terminal works as usual."),
+            .None => aw_no_project(mut v, pal),
             .Some(snap) => {
                 aw_draw_banner(snap, pal, width, mut v, .Evidence)
                 // The left overview lists the tasks too; one list is enough.
@@ -506,7 +505,11 @@ priv fn aw_answer_binding(form: AwAnswerForm) -> str {
             .Some(record) => "Revision ${aw_line(record.revision)}",
             .None => "",
         },
-        .NewCard | .EditCard => "",
+        .NewCard | .EditCard | .SetValue | .SetUpProject | .InstallAgent => "",
+        .SaveSetup => match form.setup {
+            .Some(job) => "Digest ${aw_line(job.digest)}",
+            .None => "",
+        },
         .Commit | .Push => match form.git {
             .Some(job) => if job.head.is_empty() { "" } else { "HEAD ${aw_line(job.head)}" },
             .None => "",
@@ -583,7 +586,7 @@ priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let .Some(form) = m.loop_answer else { return }
     let writing: bool = form.answer == .WriteContract || form.answer == .PlanAgain
     let git: bool = form.git is .Some(_)
-    let editing: bool = form.answer == .EditCard || writing || git
+    let editing: bool = form.answer == .EditCard || writing || git || (form.setup is .Some(_)) || form.answer == .SetValue
     let card_w: f32 = ch_clamp_dim(m.win_w, if editing { 640.0 } else { 480.0 })
     let top_pad: f32 = ch_overlay_top_pad(m)
     let body_h: f32 = std.f32.max(54.0, ch_clamp_dim(m.win_h - top_pad, if editing { 800.0 } else { 560.0 }) - 64.0 - 2.0 * SHEET_CONTOUR_PT)
@@ -601,7 +604,13 @@ priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                     v.scroll("body", ui.Box {
                         gap: 9.0, max_h: body_h, pad: ui.Insets { left: 20.0, top: 20.0, right: 20.0, bottom: 0.0 },
                     }) { mut v =>
-                        let heading: str = if form.answer == .EditCard { "Edit card" } else { aw_line(form.label) }
+                        let heading: str = match form.answer {
+                            .EditCard => "Edit card",
+                            .SetUpProject => "Set up Agent Loop",
+                            .InstallAgent => if form.label == "Install" { "Install the workflow files" } else { "Rules for the agent" },
+                            .SaveSetup => "Save the settings",
+                            _ => aw_line(form.label),
+                        }
                         v.text("heading", if form.task_id.is_empty() { heading } else { "${heading} · ${aw_line(form.task_id)}" }, aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
                         if !form.question.is_empty() { aw_lines(mut v, "question", form.question, aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_REGULAR)) }
                         aw_lines(mut v, "effect", form.effect, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))

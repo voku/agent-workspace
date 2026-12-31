@@ -680,6 +680,21 @@ ac22_boards() {
   snapshot "$dir" "$WORK/real.toml" "$OUT/json/ac22-none.json" nope || return 1
   jq -e '.sources.board_summary.failure.kind == "owner_error" and .sources.board_render.failure.kind == "owner_error" and .board.lanes == []' "$OUT/json/ac22-none.json"
 }
+# The view for a repository without a project comes first; then the app creates the project, sets it and installs an agent.
+ac29_setup() {
+  local dir="$WORK/setup"
+  mkdir -p "$dir" && git init -q -b main "$dir" && echo '{"name":"demo/setup","require":{"php":"^8.3"}}' > "$dir/composer.json" || return 1
+  "$AW" --demo --dir "$dir" --config "$WORK/real.toml" --headless-mode setup --screenshot "$OUT/screenshots/ac29-none.png" \
+    && is_png "$OUT/screenshots/ac29-none.png" && [ "$(ls -A "$dir" | paste -sd' ')" = ".git composer.json" ] || return 1
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_PROJECT="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner setup") 2>&1 \
+    | tee "$OUT/logs/blood-owner-setup.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-setup.txt" || return 1
+  jq -e '. == {version: 1, map: {languages: ["php"]}, git_actions: {commit: "denied"}}' "$dir/.agent-loop/init.json" || return 1
+  [ -f "$dir/.claude/skills/agent-loop-workflow/SKILL.md" ] && [ ! -e "$dir/answers.json" ] || return 1
+  shot "$dir" "$WORK/real.toml" setup "$OUT/screenshots/ac29-setup.png" && is_png "$OUT/screenshots/ac29-setup.png"
+}
+# agent-loop writes the answers of its wizard since the release that also prints what a setting does.
+ac29_known() { (cd "$P" && "$AL" setup wizard --format=json) | jq -e 'all(.questions[]; has("consequence"))' > /dev/null; }
 check AC-22 "with two boards the default and a chosen one equal the owner's JSON, and an unknown one is the owner's error" ac22_boards
 check AC-20 "the Changes panel shows a change of the checkout and changes nothing in it" ac20_changes
 if command -v blood > /dev/null; then
@@ -691,6 +706,11 @@ if command -v blood > /dev/null; then
   check AC-26 "the Learning view lists what agent-learning reports, and a Finding is confirmed only as it was shown" ac26_learning
   check AC-27 "the Code view shows a file and where its names lead, and reading it changes nothing" ac27_code
   check AC-28 "a commit from the Changes panel holds the chosen files only, and names the task for which agent-loop forbids it" ac28_commit
+  if ac29_known; then
+    check AC-29 "a project is created, set and prepared for an agent in the app, each only after its preview" ac29_setup
+  else
+    skip AC-29 "this agent-loop has no 'setup apply --answers'"
+  fi
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"
@@ -702,6 +722,7 @@ elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-26 "blood is not on PATH, so the Learning records were not read"
   fail AC-27 "blood is not on PATH, so the links of a file were not read"
   fail AC-28 "blood is not on PATH, so nothing was committed"
+  fail AC-29 "blood is not on PATH, so no project was set up"
 else
   skip AC-18 "blood is not on PATH"
   skip AC-19 "blood is not on PATH"
@@ -712,6 +733,7 @@ else
   skip AC-26 "blood is not on PATH"
   skip AC-27 "blood is not on PATH"
   skip AC-28 "blood is not on PATH"
+  skip AC-29 "blood is not on PATH"
 fi
 
 # ---- AC-01 and AC-03: the build and the whole test suite, which run before this script -------------------------

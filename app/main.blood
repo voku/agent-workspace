@@ -4638,6 +4638,7 @@ priv fn bt_exec_action(
         .ShowWorkflow => aw_show_view(mut app, win_id, AwView.Workflow, mux, now_ns),
         .ShowEvidence => aw_show_view(mut app, win_id, AwView.Evidence, mux, now_ns),
         .ShowLearning => aw_show_view(mut app, win_id, AwView.Learning, mux, now_ns),
+        .ShowSetup => aw_show_view(mut app, win_id, AwView.Setup, mux, now_ns),
         .ShowCode => aw_show_code(mut app, win_id, mux, now_ns),
         .SearchEverywhere => aw_toggle_everywhere(mut app, win_id, now_ns),
         .RefreshLoopData => aw_exec_refresh(mut app, win_id, now_ns),
@@ -4892,6 +4893,7 @@ priv fn bt_handle_msg(
         | .CodeClose | .CodeTree(_) | .CodeRail(_, _) | .CodePane(_) | .CodeKeys | .CodeCopy | .CodeEdit => {
             aw_handle_code_msg(mut app, win_id, msg, mux, now_ns)
         }
+        .SetupPick(_) | .SetupEdit(_) | .SetupAdvice(_) | .SetupUndo(_) | .SetupSave | .SetupDiscard | .SetupAgent(_) | .SetupRules(_) | .SetupHere => aw_handle_setup_msg(mut app, win_id, msg),
         .AnyPick(_) | .AnyTab(_) => aw_handle_any_msg(mut app, win_id, msg, mux, now_ns),
         .SelectTab(idx) => bt_exec_action(mut app, win_id, BtAction.SelectTab(idx), mux, now_ns),
         .CloseTab(idx) => bt_request_close_tab(mut app, win_id, idx, mux, now_ns),
@@ -6629,6 +6631,7 @@ priv fn bt_run_headless_demo(
         .Workflow => aw_headless_show(mut app, win_id, AwView.Workflow, parsed.task, now0),
         .Evidence => aw_headless_show(mut app, win_id, AwView.Evidence, parsed.task, now0),
         .Learning => aw_headless_learning(mut app, win_id, parsed.task, now0),
+        .Setup => aw_headless_setup(mut app, win_id, now0),
         .Code => aw_headless_code(mut app, win_id, parsed.task, now0),
         .Search => aw_headless_search(mut app, win_id, parsed.task ?? "", now0),
         .Everywhere => aw_headless_everywhere(mut app, win_id, parsed.task ?? "", now0),

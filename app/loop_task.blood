@@ -100,7 +100,7 @@ priv struct AwTaskData {
 
 /// The answers this app can send. Everything else a decision offers stays in the terminal.
 @derive(Copy, Eq, Show)
-priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge, Pause, Continue, AbandonRun, AbandonContract, MoveCard, NewCard, EditCard, ArchiveCard, RestoreCard, WriteContract, PlanAgain, ApproveProposal, RejectProposal, CloseProposal, ChangeFinding, Commit, Push }
+priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge, Pause, Continue, AbandonRun, AbandonContract, MoveCard, NewCard, EditCard, ArchiveCard, RestoreCard, WriteContract, PlanAgain, ApproveProposal, RejectProposal, CloseProposal, ChangeFinding, Commit, Push, SetValue, SaveSetup, SetUpProject, InstallAgent }
 
 /// One line of the sheet. The last field of a decision is the person's name.
 priv struct AwField {
@@ -142,6 +142,8 @@ priv struct AwAnswerForm {
     error: str,
     /// For a commit or a push: what git is to do.
     git: Option<AwGitJob> = .None,
+    /// For the Setup view: what agent-loop is to write.
+    setup: Option<AwSetupJob> = .None,
 }
 
 priv struct AwAnswerReq {
@@ -153,6 +155,7 @@ priv struct AwAnswerReq {
     hosts: Vec<u64>,
     /// Git runs instead of agent-loop.
     git: Option<AwGitJob> = .None,
+    setup: Option<AwSetupJob> = .None,
 }
 
 /// How the owner command ended, in its own words. `accepted` is only its exit code, and `finish` also ends with
@@ -290,7 +293,7 @@ priv fn aw_answer_args(task_id: str, bound: AwTaskStatus, answer: AwAnswer, acto
             if answer == .Repair { out.push("--repair") }
         },
         .Acknowledge | .Pause | .Continue | .MoveCard | .NewCard | .EditCard | .ArchiveCard | .RestoreCard | .WriteContract | .PlanAgain
-        | .ApproveProposal | .RejectProposal | .CloseProposal | .ChangeFinding | .Commit | .Push => return .None,
+        | .ApproveProposal | .RejectProposal | .CloseProposal | .ChangeFinding | .Commit | .Push | .SetValue | .SaveSetup | .SetUpProject | .InstallAgent => return .None,
     }
     .Some(out)
 }
@@ -1065,6 +1068,7 @@ priv fn aw_run_to_end(program: str, dir: str, args: Vec<str>, timeout_ms: u64) -
 /// Runs the owner command of an answer.
 priv fn aw_run_answer(req: AwAnswerReq, timeout_ms: u64) -> AwAnswerDone needs { std.sys.Process, std.sys.Fs } {
     if req.git is .Some(job) { return aw_run_git(req, job.clone(), timeout_ms) }
+    if req.setup is .Some(job) { return aw_run_setup(req, job, timeout_ms) }
     let (accepted, message): (bool, str) = match aw_run_to_end(req.executable, req.project_root, req.args, timeout_ms) {
         .Ok(end) => {
             let said: str = aw_first_line(if end.ok { end.stdout } else { std.text.concat(end.stderr, end.stdout) })

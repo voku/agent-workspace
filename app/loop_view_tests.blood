@@ -38,6 +38,7 @@ priv fn awv_draw(m: BtWinModel, mut v: ui.View<BtMsg>) {
         .Workflow => awv_draw_workflow(m, mut v),
         .Evidence => aw_draw_evidence(m, awv_pal(m), m.win_w, m.win_h, mut v),
         .Learning => aw_draw_learning(m, awv_pal(m), m.win_w, m.win_h, mut v),
+        .Setup => aw_draw_setup(m, awv_pal(m), m.win_w, mut v),
         _ => awv_draw_board(m, mut v),
     }
 }

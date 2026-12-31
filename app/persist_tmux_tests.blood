@@ -784,6 +784,7 @@ priv fn awpx_view_action(view: AwView) -> BtAction {
         .Workflow => BtAction.ShowWorkflow,
         .Evidence => BtAction.ShowEvidence,
         .Learning => BtAction.ShowLearning,
+        .Setup => BtAction.ShowSetup,
         .Code => BtAction.ShowCode,
         .Terminal => BtAction.ShowTerminal,
     }

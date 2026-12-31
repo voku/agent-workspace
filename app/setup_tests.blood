@@ -1,0 +1,254 @@
+namespace agent_workspace
+
+// The Setup view: what agent-loop says about the settings, what a click makes of them, and which command writes.
+
+/// Real output of `setup wizard`, one question of each kind and shortened.
+priv const AWS_LIST: str = r#"{"schema":"agent-loop.setup-wizard","version":14,"questions":[{"id":"map.languages","kind":"multi_choice","prompt":"Which languages should agent-map index?","consequence":"Sets map.languages.","options":["php","typescript"],"default":["php"],"current":null,"current_source":"not_configured"},{"id":"map.paths","kind":"path_list","prompt":"Which directories?","consequence":"Sets map.paths.","options":null,"default":["src"],"current":["lib"],"current_source":".agent-loop/init.json"},{"id":"personal.language","kind":"bcp47_or_inherit","prompt":"Which personal language?","consequence":"Stays outside the project.","options":null,"default":"inherit","current":"inherit"},{"id":"review.attention_every_changes_required","kind":"integer_range","prompt":"After how many rounds?","consequence":"Sets it.","options":null,"default":3,"current":null},{"id":"review.reviewers","kind":"reviewer_sequence","prompt":"Which reviewers, in which order?","consequence":"Sets them.","options":["correctness","security","simplicity"],"option_details":{"security":{"focus":"Trust and access"}},"default":"preset","current":null},{"id":"git_actions.commit","kind":"single_choice","prompt":"May agents commit?","consequence":"Sets git_actions.commit.","options":["denied","ask","permitted"],"default":"ask","current":null},{"id":"contract.validation","kind":"validation_json","prompt":"Which checks?","consequence":"Sets the checks.","options":null,"default":"{}","current":null}]}"#
+
+/// Real output of `setup apply --answers`, shortened.
+priv const AWS_PLAN: str = r#"{"status":"dry_run","field":"answers","target":".agent-loop/init.json","evidence_sha256":"f41528f5","changes":[{"id":"map.languages","before":null,"after":["php"]},{"id":"review.other","before":[1,2],"after":null,"takes_effect":"For new Contracts."}],"not_applied":[{"id":"personal.language"}],"instruction":"Commit it."}"#
+
+priv const AWS_HOST: str = r#"{"schema_version":1,"host":"claude","runtime":{"status":"available"},"integration":{"instructions":"ready","skills":"missing","subagents":"missing","policy":"missing","git_integration":"not_declared"}}"#
+
+priv fn awst_model() -> BtWinModel {
+    let m = awv_model(900.0, 2400.0)
+    aw_set_snapshot(mut m, .Some(awv_demo()))
+    m.view = .Setup
+    m.setup.list = .Some(awtt_source<Vec<AwSetupQuestion>>(aw_decode_setup(AWS_LIST)))
+    m
+}
+
+priv fn awst_question(id: str) -> AwSetupQuestion fails { AwFailure } {
+    for q in awct_ok<Vec<AwSetupQuestion>>(aw_decode_setup(AWS_LIST))? { if q.id == id { return q.clone() } }
+    awtt_some<AwSetupQuestion>(.None, id)?
+}
+
+test "aw setup: a missing fact, another schema and an agent-loop that cannot write are errors, not data" {
+    let list = awct_ok<Vec<AwSetupQuestion>>(aw_decode_setup(AWS_LIST))?
+    assert list.len() == 7u64 && (list[0].now is .None) && list[1].now == .Some(["lib"]) && list[3].advice == .Some(["3"])
+    assert list[2].kind == .Shown && list[4].about == ["", "Trust and access", ""]
+    // An empty object is no value.
+    assert list[6].advice is .None
+    for (from, to) in [("\"prompt\":\"May agents commit?\",", ""), ("\"kind\":\"single_choice\"", "\"kind\":5"), ("\"questions\":", "\"question\":")] {
+        std.test.assert_msg(awct_err<Vec<AwSetupQuestion>>(aw_decode_setup(AWS_LIST.replace(from, to))).kind == .UnexpectedShape, from)
+    }
+    assert awct_err<Vec<AwSetupQuestion>>(aw_decode_setup(AWS_LIST.replace("\"version\":14", "\"version\":15"))).message.contains("version 15")
+    assert awct_err<Vec<AwSetupQuestion>>(aw_decode_setup(AWS_LIST.replace("\"consequence\"", "\"other\""))).message.contains("Update voku/agent-loop")
+    assert awct_err<Vec<AwSetupQuestion>>(aw_decode_setup("Question 1 of 20")).kind == .InvalidJson
+    assert awct_err<AwSetupHost>(aw_decode_host(AWS_HOST, "codex")).message.contains("claude, not codex")
+    assert awct_err<AwSetupHost>(aw_decode_host(AWS_HOST.replace("\"schema_version\":1", "\"schema_version\":2"), "claude")).kind == .UnsupportedSchema
+}
+
+test "aw setup: a click changes a choice, a set and an order, and the value the project has is no change" {
+    let one = awst_question("git_actions.commit")?
+    assert aw_setup_clicked(one, .Some(["ask"]), "denied") == ["denied"]
+    let set = awst_question("map.languages")?
+    assert aw_setup_clicked(set, .Some(["typescript"]), "php") == ["php", "typescript"]
+    // A value the owner does not list any more stays until the person removes it.
+    assert aw_setup_clicked(set, .Some(["cobol"]), "php") == ["php", "cobol"]
+    assert aw_setup_clicked(set, .Some(["php"]), "php").is_empty()
+    let order = awst_question("review.reviewers")?
+    assert aw_setup_clicked(order, .None, "simplicity") == ["simplicity"]
+    assert aw_setup_clicked(order, .Some(["simplicity"]), "correctness") == ["simplicity", "correctness"]
+    assert aw_setup_clicked(order, .Some(["simplicity"]), "simplicity") == [AW_SETUP_PRESET]
+    assert aw_setup_clicked(order, .Some([AW_SETUP_PRESET]), "security") == ["security"]
+    assert aw_setup_clicked(order, .Some(["simplicity", "correctness"]), AW_SETUP_PRESET) == [AW_SETUP_PRESET]
+    let m = awst_model()
+    aw_setup_keep(mut m, set, ["php"])
+    assert aw_setup_draft(m, "map.languages") == .Some(["php"])
+    aw_setup_keep(mut m, set, [])
+    aw_setup_keep(mut m, order, [AW_SETUP_PRESET])
+    aw_setup_keep(mut m, awst_question("map.paths")?, ["lib"])
+    assert m.setup.drafts.is_empty()
+}
+
+test "aw setup: the answers name the changed settings only, each in the form agent-loop reads" {
+    let m = awst_model()
+    assert aw_setup_answers(m) == r#"{"version":14,"answers":{}}"#
+    aw_setup_keep(mut m, awst_question("contract.validation")?, ["{\"checks\":[\"composer ci\"]}"])
+    aw_setup_keep(mut m, awst_question("map.languages")?, ["php"])
+    aw_setup_keep(mut m, awst_question("map.paths")?, ["a \"b\"", "c"])
+    aw_setup_keep(mut m, awst_question("review.attention_every_changes_required")?, ["5"])
+    aw_setup_keep(mut m, awst_question("review.reviewers")?, ["security"])
+    aw_setup_keep(mut m, awst_question("git_actions.commit")?, ["denied"])
+    assert aw_setup_answers(m) == r#"{"version":14,"answers":{"map.languages":["php"],"map.paths":["a \"b\"","c"],"review.attention_every_changes_required":5,"review.reviewers":["security"],"git_actions.commit":"denied","contract.validation":{"action":"change","value":{"checks":["composer ci"]}}}}"#
+    // Text that is no number stays text, so that agent-loop can say what it wants.
+    aw_setup_keep(mut m, awst_question("review.attention_every_changes_required")?, ["5}, \"x\": {"])
+    assert aw_setup_answers(m).contains(r#""review.attention_every_changes_required":"5}, \"x\": {""#)
+}
+
+test "aw setup: a written value is a change, and one that is no JSON is refused in its sheet" {
+    let m = awst_model()
+    let form = awtt_some(aw_setup_value_form(awst_question("contract.validation")?, .None), "a sheet")?
+    assert form.answer == .SetValue && form.task_id == "contract.validation"
+    form.fields[0].value = "{\"checks\": ["
+    assert aw_setup_take_value(mut m, form) == "This is not valid JSON."
+    assert m.setup.drafts.is_empty()
+    let paths = awtt_some(aw_setup_value_form(awst_question("map.paths")?, .Some(["lib"])), "a sheet")?
+    assert paths.fields[0].value == "lib"
+    paths.fields[0].value = " src \n\ntests\n"
+    assert aw_setup_take_value(mut m, paths) == ""
+    assert aw_setup_draft(m, "map.paths") == .Some(["src", "tests"])
+    assert aw_setup_value_form(awst_question("git_actions.commit")?, .None) is .None
+}
+
+test "aw setup: a command without confirmation is the preview, and a word cannot become an option" {
+    let settings: AwSetupJob = AwSetupJob { write: .Settings, dir: "/p", word: "{}", file: "/s/a.json", digest: "abc" }
+    assert std.text.join(aw_setup_job_args(settings, false), "|") == "setup|apply|--answers=/s/a.json"
+    assert std.text.join(aw_setup_job_args(settings, true), "|") == "setup|apply|--answers=/s/a.json|--accept=answers|--evidence-sha256=abc|--yes"
+    let word: str = "--yes"
+    for (write, args) in [(AwSetupWrite.Project, "setup|scaffold|--prefix=--yes"), (AwSetupWrite.Agent, "setup|install-assets|--agent=--yes"), (AwSetupWrite.Rules, "setup|sync-policy|--agent=--yes")] {
+        let job: AwSetupJob = AwSetupJob { write, dir: "/p", word: word.clone() }
+        assert std.text.join(aw_setup_job_args(job, false), "|") == "${args}|--dry-run"
+        assert std.text.join(aw_setup_job_args(job, true), "|") == args
+    }
+}
+
+test "aw setup: a preview shows what would be written, also what goes, and never what already is" {
+    let doc: std.json.Doc = match awd_parse(AW_SRC_APPLY, AWS_PLAN) { .Ok(d) => d, .Err(_) => { assert false; return } }
+    try {
+        let plan = awd_plan_body(doc.root())?
+        assert plan.digest == "f41528f5"
+        assert plan.lines == ["map.languages: not set → php", "review.other: 1, 2 → not set"]
+        assert plan.notes == ["For new Contracts.", "Not part of it: personal.language", "Commit it."]
+    } catch { AwShape { message } => std.test.fail_msg(message) }
+    let dry = aw_dry_run_plan("[DRY-RUN] sync skills: unchanged a -> /p/a\n[DRY-RUN] sync skills: install b -> /p/b\n[OK] synced 2 files\n[IMPORTANT] Mind this.\n", "/p")
+    assert dry.lines == ["sync skills: install b -> b"] && dry.notes == ["Mind this."]
+}
+
+test "aw setup: the view names the settings, the state of an agent and what is not saved" {
+    let m = awst_model()
+    let host = awct_ok<AwSetupHost>(aw_decode_host(AWS_HOST, "claude"))?
+    assert !aw_host_installed(host) && !aw_host_settled(host, AW_HOST_RULES)
+    m.setup.agents = [AwSetupAgent { name: "claude", host: awtt_source<AwSetupHost>(.Ok(host.clone())) }]
+    let said: str = awv_spoken(m)
+    for part in ["found on this computer · missing: skills, subagents, policy", "installing the workflow files of claude", "May agents commit?", "Sets git_actions.commit.", "security: Trust and access", "map.paths · .agent-loop/init.json"] {
+        std.test.assert_msg(said.contains(part), part)
+    }
+    // "preset" is what the project has when nothing is set.
+    assert said.contains("the recommendation for git_actions.commit") && !said.contains("the recommendation for review.reviewers")
+    assert !said.contains("not declared") && !said.contains("Review and save") && !said.contains("keep claude from pushing")
+    let there = awct_ok<AwSetupHost>(aw_decode_host(AWS_HOST.replace("\"skills\":\"missing\",\"subagents\":\"missing\"", "\"skills\":\"ready\",\"subagents\":\"unsupported\""), "claude"))?
+    m.setup.agents = [AwSetupAgent { name: "claude", host: awtt_source<AwSetupHost>(.Ok(there)) }]
+    aw_setup_keep(mut m, awst_question("git_actions.commit")?, ["denied"])
+    let then: str = awv_spoken(m)
+    assert then.contains("keep claude from pushing") && !then.contains("installing the workflow files") && then.contains("1 setting changed and not saved")
+    m.setup.list = .Some(aw_failed_source<Vec<AwSetupQuestion>>(aw_failure(.UnsupportedSchema, AW_SETUP_OLD)))
+    assert awv_spoken(m).contains("Update voku/agent-loop")
+}
+
+test "aw setup: settings are written after their preview was confirmed, once, with its digest" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.worker = AwWorker.Running
+        app.aw.project = .Some("/work/shop")
+        app.aw.trust_path = "/state/trusted.json"
+        app.wins[0].model = awst_model()
+        app.wins[0].model.win_id = 1u64
+        // Nothing changed: there is nothing to preview.
+        bt_handle_msg(mut app, 1u64, .SetupSave, mux, 5u64)
+        assert app.aw.setup.is_empty()
+        bt_handle_msg(mut app, 1u64, .SetupPick(AwSetupAt { question: 0u64, option: 0u64 }), mux, 5u64)
+        bt_handle_msg(mut app, 1u64, .SetupAdvice(5u64), mux, 5u64)
+        assert app.wins[0].model.setup.drafts.len() == 2u64
+        bt_handle_msg(mut app, 1u64, .SetupSave, mux, 6u64)
+        bt_handle_msg(mut app, 1u64, .SetupSave, mux, 6u64)
+        assert app.aw.setup.len() == 1u64 && app.aw.answers.is_empty()
+        let .Some(job) = app.aw.setup[0].job.clone() else { assert false; return }
+        assert job.write == .Settings && job.word == r#"{"version":14,"answers":{"map.languages":["php"],"git_actions.commit":"ask"}}"#
+        // A refused preview leaves the changes and says why.
+        aw_setup_take(mut app, 0u64, AwSetupDone { win_id: 1u64, seq: 0u64, plan: .Some((job.clone(), .Err("not like this"))) })
+        assert app.wins[0].model.setup.problem == "not like this" && app.wins[0].model.setup.drafts.len() == 2u64 && (app.wins[0].model.loop_answer is .None)
+        bt_handle_msg(mut app, 1u64, .SetupSave, mux, 6u64)
+        let plan: AwSetupPlan = AwSetupPlan { lines: ["a: 1 → 2", "b: 1 → 2"], notes: [], digest: "d1" }
+        aw_setup_take(mut app, 0u64, AwSetupDone { win_id: 1u64, seq: 0u64, plan: .Some((job.clone(), .Ok(plan))) })
+        assert app.wins[0].model.overlay is BtOverlay.Answer
+        aw_send_from_sheet(mut app, 1u64)
+        aw_send_from_sheet(mut app, 1u64)
+        assert app.aw.answers.len() == 1u64 && app.aw.answers[0].args.is_empty()
+        let .Some(sent) = app.aw.answers[0].setup.clone() else { assert false; return }
+        assert sent.digest == "d1" && sent.count == 2u64 && sent.word == job.word
+        aw_apply_answer(mut app, AwAnswerDone { win_id: 1u64, task_id: "", accepted: true, message: "Saved" }, 10u64)
+        assert app.wins[0].model.setup.drafts.is_empty() && app.wins[0].model.setup.wanted && (app.wins[0].model.loop_answer is .None)
+    }
+}
+
+test "aw setup: a new project is previewed with its prefix before it is created, and is then the project of the app" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.worker = AwWorker.Running
+        app.aw.project = .None
+        app.wins[0].model.view = .Setup
+        // Outside Git there is no place for a project.
+        aw_setup_take(mut app, 0u64, AwSetupDone { win_id: 1u64, seq: 9u64, place: .Some(("/work/x", false)), last: true })
+        bt_handle_msg(mut app, 1u64, .SetupHere, mux, 5u64)
+        assert app.wins[0].model.loop_answer is .None
+        aw_setup_take(mut app, 0u64, AwSetupDone { win_id: 1u64, seq: 9u64, place: .Some(("/work/shop", true)), last: true })
+        bt_handle_msg(mut app, 1u64, .SetupHere, mux, 5u64)
+        aw_send_from_sheet(mut app, 1u64)
+        assert app.aw.setup.is_empty() && app.aw.answers.is_empty()
+        aw_answer_append(mut app.wins[0], "SHOP")
+        aw_send_from_sheet(mut app, 1u64)
+        assert app.aw.setup.len() == 1u64 && app.aw.answers.is_empty()
+        let .Some(job) = app.aw.setup[0].job.clone() else { assert false; return }
+        assert job.write == .Project && job.word == "SHOP" && job.dir == "/work/shop"
+        let plan: AwSetupPlan = AwSetupPlan { lines: ["would create .agent-loop/"], notes: [], digest: "" }
+        aw_setup_take(mut app, 0u64, AwSetupDone { win_id: 1u64, seq: 0u64, plan: .Some((job, .Ok(plan))) })
+        assert app.aw.answers.is_empty()
+        aw_send_from_sheet(mut app, 1u64)
+        assert app.aw.answers.len() == 1u64 && app.aw.answers[0].project_root == "/work/shop"
+        aw_apply_answer(mut app, AwAnswerDone { win_id: 1u64, task_id: "", accepted: true, message: "Set up" }, 10u64)
+        assert app.aw.project == .Some("/work/shop") && app.wins[0].model.setup.wanted
+    }
+}
+
+priv fn awst_run(job: AwSetupJob, exe: str) -> AwAnswerDone needs { std.sys.Process, std.sys.Fs } {
+    aw_run_setup(AwAnswerReq { win_id: 1u64, task_id: "", project_root: job.dir.clone(), executable: exe.clone(), args: [], hosts: [] }, job, 60_000u64)
+}
+
+/// Run by tests/acceptance/run.sh, which then looks at what was written.
+@timeout(ms: 120000)
+test "aw owner setup: a project is created, set and prepared for an agent, each only as its preview said" {
+    provide { AwTaskLayers } {
+        let exe: str = std.sys.Env.var_non_empty("AW_OWNER_BIN") ?? ""
+        let root: str = std.sys.Env.var_non_empty("AW_OWNER_PROJECT") ?? ""
+        if exe.is_empty() || root.is_empty() { return () }
+        let create: AwSetupJob = AwSetupJob { write: .Project, dir: root.clone(), word: "shop" }
+        assert aw_plan_setup(create, exe, 60_000u64) is .Err(_)
+        create.word = "SHOP"
+        let .Ok(plan) = aw_plan_setup(create, exe, 60_000u64) else { assert false; return }
+        assert plan.lines.contains("would create .agent-loop/init.json")
+        assert !(std.sys.Fs.exists(std.path.join(root, ".agent-loop")) catch { std.sys.IoError { .. } => true })
+        let created = awst_run(create, exe)
+        std.test.assert_msg(created.accepted, created.message)
+        let m = awst_model()
+        m.setup.list = .Some(aw_fetch_setup(root, exe, 60_000u64))
+        let list = awct_ok<Vec<AwSetupQuestion>>(awtt_some(m.setup.list.clone(), "settings")?.result.clone())?
+        for i in 0..list.len() {
+            if list[i].id == "map.languages" { aw_setup_keep(mut m, list[i], ["php"]) }
+            if list[i].id == "git_actions.commit" { aw_setup_keep(mut m, list[i], ["denied"]) }
+        }
+        assert m.setup.drafts.len() == 2u64
+        let save: AwSetupJob = AwSetupJob { write: .Settings, dir: root.clone(), word: aw_setup_answers(m), file: std.path.join(root, "answers.json") }
+        let .Ok(shown) = aw_plan_setup(save, exe, 60_000u64) else { assert false; return }
+        assert shown.lines.len() == 2u64 && shown.digest.len() == 64u64
+        save.digest = "0000000000000000000000000000000000000000000000000000000000000000"
+        let refused = awst_run(save, exe)
+        std.test.assert_msg(!refused.accepted && refused.message.contains("changed since review"), refused.message)
+        save.digest = shown.digest.clone()
+        let saved = awst_run(save, exe)
+        std.test.assert_msg(saved.accepted, saved.message)
+        let agent: AwSetupJob = AwSetupJob { write: .Agent, dir: root.clone(), word: "claude" }
+        assert aw_plan_setup(agent, exe, 60_000u64) is .Ok(_)
+        assert !aw_host_installed(awct_ok<AwSetupHost>(aw_fetch_host(root, exe, "claude", 60_000u64).host.result.clone())?)
+        let installed = awst_run(agent, exe)
+        std.test.assert_msg(installed.accepted, installed.message)
+        assert aw_host_installed(awct_ok<AwSetupHost>(aw_fetch_host(root, exe, "claude", 60_000u64).host.result.clone())?)
+    }
+}

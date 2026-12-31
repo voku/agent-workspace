@@ -9,7 +9,7 @@ namespace agent_workspace
 // leaves out.
 
 @derive(Copy, Eq, Show)
-priv enum AwView { Terminal, Board, Workflow, Evidence, Learning, Code }
+priv enum AwView { Terminal, Board, Workflow, Evidence, Learning, Setup, Code }
 
 /// agent-ui's four presentation tones.
 @derive(Copy, Eq, Show)
@@ -685,6 +685,7 @@ priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, vie
         .Board => if m.loop_archive { "Archive" } else { "Board" },
         .Evidence => "Evidence",
         .Learning => "Learning",
+        .Setup => "Setup",
         _ => "Workflow",
     }
     let sub: str = match m.loop_snap {
@@ -694,6 +695,8 @@ priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, vie
             aw_board_subtitle(snap)
         } else if view == .Learning {
             aw_learn_subtitle(m)
+        } else if view == .Setup {
+            aw_setup_subtitle(m)
         } else {
             aw_workflow_subtitle(snap)
         },
@@ -726,6 +729,7 @@ priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, vie
             if archive { draw_small_button(mut v, pal, "Back to the board", "Show the lanes of the board", .AwShowArchive(false)) }
             if view == .Board && !archive && aw_has_archive(snap) { draw_small_button(mut v, pal, "Archive", "Show the archived cards of this board", .AwShowArchive(true)) }
             if view == .Board && !archive && (snap.cards.result is .Ok(_)) { draw_small_button(mut v, pal, "New card", "Create a card on this board", .AwCardNew) }
+            if view == .Workflow { draw_small_button(mut v, pal, "Setup", "Show how this project uses Agent Loop", .SetView(.Setup)) }
             draw_small_button(mut v, pal, "Refresh", "Refresh Agent Loop data", .AwRefresh)
         }
     }
@@ -741,7 +745,7 @@ priv fn aw_owner_time(snap: AwSnapshot, view: AwView) -> str {
         }
         return ""
     }
-    if view == .Learning { return "" }
+    if view == .Learning || view == .Setup { return "" }
     if snap.workflow.result is .Ok(wf) {
         if !wf.observed_at.is_empty() { return "observed ${aw_time(wf.observed_at)}" }
     }
@@ -1466,8 +1470,7 @@ priv fn aw_draw_view(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
         match m.loop_snap {
             .None => {
                 aw_draw_header(m, pal, mut v, view, "")
-                aw_state(mut v, pal, "state", "No Agent Loop project here",
-                    "No .agent-loop directory was found in the start directory or above it. Start the app inside a project, or pass --project <dir>. The terminal works as usual.")
+                aw_no_project(mut v, pal)
             },
             .Some(snap) => {
                 let detail_w: f32 = match m.loop_selected {

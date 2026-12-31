@@ -1,0 +1,296 @@
+namespace agent_workspace
+
+// Drawing of the Setup view: the coding agents of the project, then every setting of `setup wizard` with what it does and
+// its value, which is changed in place. The words are the owner's.
+
+priv const AW_SETUP_W: f32 = 860.0
+priv const AW_SETUP_LABEL_BYTES: u64 = 400u64
+
+/// The card a setting belongs to, as a place in `AW_SETUP_GROUPS`.
+priv fn aw_setup_group(id: str) -> u64 {
+    if id.starts_with("map.") { 0u64 }
+    else if id.starts_with("checks.") || id == "contract.validation" { 1u64 }
+    else if id.starts_with("review.") || id.starts_with("planning.") || id.starts_with("prompting.blindspots") { 2u64 }
+    else if id == "contract.approval" || id.starts_with("contract.interview") || id.starts_with("interaction.") { 3u64 }
+    else if id.starts_with("git_actions.") { 4u64 }
+    else if id.starts_with("contract.") || id.starts_with("workflow.") { 5u64 }
+    else if id == "prompting.language" || id.starts_with("personal.") { 6u64 }
+    else { 7u64 }
+}
+
+/// An option that is on or off. `place` is its number in an ordered list, or empty.
+priv fn aw_setup_option(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, w: f32, on: bool, place: str, label: str, about: str, msg: BtMsg) {
+    v.row(key, ui.Box { w: .Fixed { pt: w }, gap: 8.0, align: .Center, pad: ui.Insets.xy(4.0, 3.0), style: v.style(ui.Style { corners: .Squircle, radius: 5.0, hover_bg: .Some(filled(pal, card_fill(pal), FILL_HOVER)) }) }) { mut v =>
+        v.on_click(msg)
+        v.describe_label(if about.is_empty() { label } else { "${label}: ${about}" })
+        v.describe(ch_selection(on), "")
+        v.row("box", ui.Box {
+            w: .Fixed { pt: 15.0 }, h: .Fixed { pt: 15.0 }, align: .Center, justify: .Center,
+            style: v.style(ui.Style { bg: if on { .Some(ch_accent(pal, 1.0)) } else { .None }, radius: 3.5, border: .Some(if on { ch_accent(pal, 1.0) } else { ch_muted(pal) }), border_w: 1.2 }),
+        }) { mut v =>
+            if on && place.is_empty() { ch_symbol(mut v, "checkmark", 11.0, 9.5, ch_bg(pal, 1.0)) }
+            if on && !place.is_empty() { v.text("n", place, ch_text_style(mut v, ch_bg(pal, 1.0), 9.5, ui.FACE_SEMIBOLD)) }
+        }
+        v.text("t", aw_fit(mut v, label, 12.0, ui.FACE_REGULAR, w - 36.0), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_REGULAR))
+        if !about.is_empty() {
+            let room: f32 = w - 48.0 - v.measure_text(label, ui.Font.sized(12.0, ui.FACE_REGULAR))
+            if room > 80.0 { v.text("about", aw_fit(mut v, about, 11.0, ui.FACE_REGULAR, room), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
+        }
+    }
+}
+
+/// The options of a list: one in each line when the owner says what it is about, else side by side.
+priv fn aw_setup_options(mut v: ui.View<BtMsg>, pal: ChPalette, q: AwSetupQuestion, ix: u64, had: Vec<str>, w: f32) {
+    let told: bool = false
+    for i in 0..q.about.len() { if !q.about[i].is_empty() { told = true } }
+    let per_line: u64 = if told { 1u64 } else { std.num.max(1u64, (w / 250.0).to_u64()) }
+    let cell: f32 = w / per_line.to_f32()
+    if q.kind == .Ordered {
+        aw_setup_option(mut v, pal, "preset", w, had == [AW_SETUP_PRESET], "", "The reviewers each plan brings itself", "", .SetupPick(AwSetupAt { question: ix, option: q.options.len() }))
+    }
+    let line: u64 = 0u64
+    while line * per_line < q.options.len() {
+        v.row("line${line}", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            for i in line * per_line..std.num.min(q.options.len(), (line + 1u64) * per_line) {
+                let place: str = ""
+                if q.kind == .Ordered { for k in 0..had.len() { if had[k] == q.options[i] { place = "${k + 1u64}" } } }
+                aw_setup_option(mut v, pal, "o${i}", cell, had.contains(q.options[i]), place, aw_line(q.options[i]), q.about[i], .SetupPick(AwSetupAt { question: ix, option: i }))
+            }
+        }
+        line += 1u64
+    }
+}
+
+/// The button that takes what the owner recommends, where that is something else than what is shown.
+priv fn aw_setup_advice(mut v: ui.View<BtMsg>, pal: ChPalette, q: AwSetupQuestion, ix: u64, shown: Option<Vec<str>>, w: f32) {
+    if q.kind == .Shown || q.kind == .Json || (q.advice is .None) || q.advice == shown { return }
+    // Without a change, a recommendation that changes nothing is none.
+    if q.advice is .Some(value) { if shown == q.now && aw_setup_same(q, value) { return } }
+    let label: str = aw_fit(mut v, "Recommended: ${aw_setup_text(q.advice)}", 12.0, ui.FACE_MEDIUM, w * 0.32)
+    draw_small_button(mut v, pal, label, "Take the recommendation for ${aw_line(q.id)}", .SetupAdvice(ix))
+}
+
+/// A value that is written in a sheet, or only shown.
+priv fn aw_setup_value(mut v: ui.View<BtMsg>, pal: ChPalette, q: AwSetupQuestion, ix: u64, shown: Option<Vec<str>>, w: f32) {
+    v.row("value", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+        let text: str = match shown {
+            .None => "",
+            .Some(parts) => std.text.join(parts, "\n"),
+        }
+        if !text.is_empty() {
+            v.col("box", ui.Box { w: .Fill, pad: ui.Insets.xy(9.0, 6.0), style: v.style(ui.Style { bg: .Some(well_fill(pal, .Card)), corners: .Squircle, radius: 6.0, clip_children: true }) }) { mut v =>
+                aw_lines(mut v, "v", text, aw_para(mut v, ch_ink(pal), 11.5, if q.kind == .Word || q.kind == .Number { ui.FACE_REGULAR } else { ui.FACE_MONO }))
+            }
+        } else {
+            v.text_box("none", if shown is .None { "not set" } else { "none" }, .Fill, .Hug, ch_text_style(mut v, ch_muted(pal), 12.0, ui.FACE_REGULAR))
+        }
+        aw_setup_advice(mut v, pal, q, ix, shown, w)
+        if q.kind != .Shown { draw_small_button(mut v, pal, "Change…", "Change ${aw_line(q.id)}", .SetupEdit(ix)) }
+    }
+    if q.kind == .Shown {
+        let where_: str = if q.id.starts_with("personal.") { "This is yours, not the project's: set it in a terminal." } else { "This app cannot change it. Use agent-loop setup wizard in a terminal." }
+        v.text("where", where_, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+    }
+}
+
+priv fn aw_setup_question(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, q: AwSetupQuestion, ix: u64, w: f32) {
+    let draft: Option<Vec<str>> = aw_setup_draft(m, q.id)
+    let shown: Option<Vec<str>> = aw_setup_shown(m, q)
+    let had: Vec<str> = shown ?? []
+    v.col("q${ix}", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { left: 0.0, top: 8.0, right: 0.0, bottom: 6.0 } }) { mut v =>
+        v.describe_label(aw_line(q.id))
+        v.text("prompt", ch_truncate_utf8(aw_line(q.prompt), AW_SETUP_LABEL_BYTES), aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_MEDIUM))
+        v.text("effect", aw_line(q.effect), aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
+        if !q.note.is_empty() { v.text("note", aw_line(q.note), aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR)) }
+        match q.kind {
+            .One => {
+                let segments: Vec<SegOption> = []
+                for i in 0..q.options.len() {
+                    segments.push(SegOption { label: aw_line(q.options[i]), selected: had == [q.options[i].clone()], msg: .SetupPick(AwSetupAt { question: ix, option: i }) })
+                }
+                v.row("one", ui.Box { w: .Fill, align: .Center }) { mut v => draw_segments(mut v, "seg", pal, segments.view_of()) }
+            },
+            .Many | .Ordered => aw_setup_options(mut v, pal, q, ix, had, w),
+            _ => aw_setup_value(mut v, pal, q, ix, shown, w),
+        }
+        let clicked: bool = q.kind == .One || q.kind == .Many || q.kind == .Ordered
+        v.row("facts", ui.Box { w: .Fill, h: .Fixed { pt: if clicked || (draft is .Some(_)) { 26.0 } else { 18.0 } }, gap: 8.0, align: .Center }) { mut v =>
+            if draft is .Some(_) {
+                aw_pill(mut v, "changed", pal, "changed", .Attention)
+                v.text("was", aw_fit(mut v, "was ${aw_setup_text(q.now)}", 11.0, ui.FACE_REGULAR, w * 0.45), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                draw_small_button(mut v, pal, "Undo", "Undo the change of ${aw_line(q.id)}", .SetupUndo(ix))
+            } else {
+                let source: str = if q.now is .None { if clicked { " · not set" } else { "" } } else { " · ${aw_line(q.source).replace("_", " ")}" }
+                v.text("source", aw_fit(mut v, "${aw_line(q.id)}${source}", 11.0, ui.FACE_REGULAR, w * 0.6), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+            }
+            v.space()
+            if clicked { aw_setup_advice(mut v, pal, q, ix, shown, w) }
+        }
+    }
+}
+
+/// What an installation lacks, by its state: `missing: instructions, skills`. Parts that are there need no word, and Git
+/// integration that no setting asks for lacks nothing.
+priv fn aw_setup_parts(parts: Vec<(str, str)>) -> Vec<str> {
+    let states: Vec<str> = []
+    for i in 0..parts.len() {
+        let state: str = parts[i].1.clone()
+        if state != "ready" && state != "not_declared" && !states.contains(state) { states.push(state) }
+    }
+    let out: Vec<str> = []
+    for s in 0..states.len() {
+        let names: Vec<str> = []
+        for i in 0..parts.len() { if parts[i].1 == states[s] { names.push(aw_line(parts[i].0).replace("_", " ")) } }
+        out.push("${aw_line(states[s]).replace("_", " ")}: ${std.text.join(names, ", ")}")
+    }
+    out
+}
+
+priv fn aw_setup_agent(mut v: ui.View<BtMsg>, pal: ChPalette, a: AwSetupAgent, ix: u64, w: f32) {
+    v.row("agent${ix}", ui.Box { w: .Fill, h: .Fixed { pt: 30.0 }, gap: 10.0, align: .Center }) { mut v =>
+        v.text_box("name", a.name, .Fixed { pt: 84.0 }, .Hug, ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
+        let quiet = ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)
+        match a.host.result {
+            .Err(f) => v.text("failed", aw_fit(mut v, f.message, 11.0, ui.FACE_REGULAR, w - 110.0), quiet),
+            .Ok(host) => {
+                let installed: bool = aw_host_installed(host)
+                if installed { aw_pill(mut v, "ready", pal, "installed", .Ok) }
+                let words: Vec<str> = []
+                match host.runtime {
+                    "" | "unprobed" => {},
+                    "available" => words.push("found on this computer"),
+                    "missing" => words.push("not found on this computer"),
+                    _ => words.push("program ${aw_line(host.runtime).replace("_", " ")}"),
+                }
+                for part in aw_setup_parts(host.parts) { words.push(part.clone()) }
+                v.text("state", aw_fit(mut v, std.text.join(words, " · "), 11.0, ui.FACE_REGULAR, w - if installed { 310.0 } else { 210.0 }), quiet)
+                v.space()
+                if !installed { draw_small_button(mut v, pal, "Install…", "Show what installing the workflow files of ${a.name} would do", .SetupAgent(ix)) }
+                if installed && !aw_host_settled(host, AW_HOST_RULES) { draw_small_button(mut v, pal, "Block pushes…", "Show the rules that keep ${a.name} from pushing", .SetupRules(ix)) }
+            },
+        }
+    }
+}
+
+/// The changes that are not saved, and why the last preview had nothing to confirm.
+priv fn aw_setup_bar(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let n: u64 = m.setup.drafts.len()
+    if n > 0u64 {
+        v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(AW_PAD + 2.0, 0.0) }) { mut v =>
+            v.text("n", "${aw_setup_count(n)} changed and not saved", ch_text_style(mut v, aw_tone_ink(pal, .Attention), 12.0, ui.FACE_MEDIUM))
+            v.space()
+            if !m.setup.checking {
+                draw_small_button(mut v, pal, "Discard", "Discard all changes of the settings", .SetupDiscard)
+                draw_small_button(mut v, pal, "Review and save…", "Show what agent-loop would write", .SetupSave)
+            }
+        }
+    }
+    if m.setup.checking {
+        v.row("checking", ui.Box { w: .Fill, pad: ui.Insets.xy(AW_PAD + 2.0, 6.0) }) { mut v =>
+            v.text("t", "agent-loop checks what this would do…", ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+            v.describe_live_polite()
+        }
+    } else if !m.setup.problem.is_empty() {
+        v.col("problem", ui.Box { w: .Fill, pad: ui.Insets { left: AW_PAD + 2.0, top: 0.0, right: AW_PAD + 2.0, bottom: 10.0 } }) { mut v =>
+            aw_lines(mut v, "t", m.setup.problem, aw_para(mut v, aw_tone_ink(pal, .Blocked), 12.0, ui.FACE_MEDIUM))
+            v.describe_live_polite()
+        }
+    }
+}
+
+priv fn aw_setup_settings(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, w: f32) {
+    let .Some(source) = m.setup.list else {
+        v.text("reading", if m.loop_refresh_off { "Refresh is unavailable" } else { "Reading the settings from agent-loop…" }, ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+        return
+    }
+    match source.result {
+        .Err(f) => {
+            if f.kind == .UnsupportedSchema {
+                v.text("old", f.message, aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_REGULAR))
+            } else {
+                aw_failure_block(mut v, pal, "failed", AW_SRC_SETUP, source.exit, source.stderr, f)
+            }
+        },
+        .Ok(list) => {
+            for g in 0..AW_SETUP_GROUPS.len() {
+                let mine: Vec<u64> = []
+                for i in 0..list.len() { if aw_setup_group(list[i].id) == g { mine.push(i) } }
+                if mine.is_empty() { continue }
+                v.col("g${g}", aw_ev_card(mut v, pal)) { mut v =>
+                    aw_section(mut v, pal, "head", AW_SETUP_GROUPS[g], "")
+                    for i in 0..mine.len() {
+                        if i > 0u64 { aw_rule(mut v, "rule${i}", pal) }
+                        aw_setup_question(m, mut v, pal, list[mine[i]], mine[i], w - 24.0)
+                    }
+                }
+            }
+        },
+    }
+}
+
+/// Where there is no project yet.
+priv fn aw_setup_place(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette) {
+    if m.setup.dir.is_empty() {
+        aw_state(mut v, pal, "state", if m.loop_refresh_off { "Refresh is unavailable" } else { "Looking for a Git checkout…" }, "")
+        return
+    }
+    v.col("state", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.all(24.0) }) { mut v =>
+        v.text("title", "No Agent Loop project here yet", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+        let said: str = if m.setup.in_git {
+            "Agent Loop keeps the cards, contracts and settings of a project in the directory .agent-loop. It would be created in ${aw_line(m.setup.dir)}."
+        } else {
+            "${aw_line(m.setup.dir)} is not in a Git checkout, and Agent Loop needs one. Go to your project in the terminal, or run git init there, and refresh."
+        }
+        v.col("wrap", ui.Box { w: .Fill, max_w: 520.0, align: .Center }) { mut v =>
+            v.text("detail", said, v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: .Some(ch_quiet(pal)) }))
+        }
+        v.row("go", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            draw_small_button(mut v, pal, "Refresh", "Look for a Git checkout again", .AwRefresh)
+            if m.setup.in_git { draw_small_button(mut v, pal, "Set up Agent Loop here…", "Set up Agent Loop in ${aw_line(m.setup.dir)}", .SetupHere) }
+        }
+    }
+}
+
+priv fn aw_setup_subtitle(m: BtWinModel) -> str {
+    let n: u64 = aw_setup_questions(m).len()
+    if n == 0u64 { "" } else { aw_setup_count(n) }
+}
+
+priv fn aw_draw_setup(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>) {
+    let width: f32 = if std.f32.is_finite(w) && w > 0.0 { w } else { 0.0 }
+    let col_w: f32 = std.f32.min(AW_SETUP_W, std.f32.max(200.0, width - 2.0 * AW_PAD))
+    v.col("aw_setup", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
+        aw_draw_header(m, pal, mut v, .Setup, "", width)
+        if m.loop_snap is .None {
+            aw_setup_place(m, mut v, pal)
+        } else {
+            aw_setup_bar(m, pal, mut v)
+            v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_PAD } }) { mut v =>
+                v.col("page", ui.Box { w: .Fixed { pt: col_w }, gap: 10.0 }) { mut v =>
+                    if !m.setup.agents.is_empty() {
+                        v.col("agents", aw_ev_card(mut v, pal)) { mut v =>
+                            aw_section(mut v, pal, "head", "Coding agents", "")
+                            v.text("what", "An agent follows the workflow once agent-loop has installed its skills, instructions and permissions in this project.", aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
+                            for i in 0..m.setup.agents.len() { aw_setup_agent(mut v, pal, m.setup.agents[i], i, col_w - 24.0) }
+                        }
+                    }
+                    aw_setup_settings(m, mut v, pal, col_w)
+                }
+            }
+        }
+        aw_draw_footer(m, pal, width, mut v, .Setup)
+    }
+}
+
+/// What a view of the project shows without one.
+priv fn aw_no_project(mut v: ui.View<BtMsg>, pal: ChPalette) {
+    v.col("state", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(24.0) }) { mut v =>
+        v.text("title", "No Agent Loop project here", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+        v.col("wrap", ui.Box { w: .Fill, max_w: 520.0, align: .Center }) { mut v =>
+            v.text("detail", "No .agent-loop directory was found in the start directory or above it. Start the app inside a project, or pass --project <dir>. The terminal works as usual.", v.style(ui.Style {
+                font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: .Some(ch_quiet(pal)),
+            }))
+        }
+        draw_small_button(mut v, pal, "Set up a project…", "Set up Agent Loop in a project", .SetView(.Setup))
+    }
+}

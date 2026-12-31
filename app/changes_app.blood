@@ -456,7 +456,8 @@ priv fn aw_edit_file(
 // --- one-shot run ------------------------------------------------------------------------------------------------
 
 /// `--headless-mode changes`: the checkout is read once and drawn beside the terminal.
-priv fn aw_headless_changes(mut app: BtApp, win_id: u64, cwd: str, now_ns: u64) needs { std.sys.Fs, std.sys.Process } {
+priv fn aw_headless_changes(mut app: BtApp, win_id: u64, cwd: str, place: Option<str>, now_ns: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if place is .Some(_) { aw_headless_code(mut app, win_id, place, now_ns) }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let dir: str = if !cwd.is_empty() { cwd.clone() } else {
         match app.aw.project {
@@ -468,6 +469,10 @@ priv fn aw_headless_changes(mut app: BtApp, win_id: u64, cwd: str, now_ns: u64) 
     app.wins[wi].model.chg.dir = dir.clone()
     app.wins[wi].model.chg.asked_ns = now_ns
     app.wins[wi].model.chg.data = aw_fetch_changes(AwChgReq { win_id, dir, scope: .Uncommitted, known: 0u64, hosts: [] }, AW_CHG_TIMEOUT_MS)
+    if place is .Some(_) {
+        app.wins[wi].model.chg.file = app.wins[wi].model.code.at.path.clone()
+        app.wins[wi].model.chg.seek = true
+    }
     aw_headless_remarks(mut app)
     app.wins[wi].model.dirty = true
 }

@@ -6713,7 +6713,7 @@ priv fn bt_run_headless_demo(
             aw_headless_overview(mut app, win_id, now0)
             aw_headless_agents(mut app)
         },
-        .Changes => aw_headless_changes(mut app, win_id, parsed.cwd ?? "", now0),
+        .Changes => aw_headless_changes(mut app, win_id, parsed.cwd ?? "", parsed.task, now0),
         .Splits => {
             bt_exec_new_tab(mut app, win_id, mux, now0)
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {

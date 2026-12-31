@@ -1,6 +1,6 @@
 name: native
 
-# Builds and tests the native app (app/) on Linux. The PHP workspace tooling is not covered here.
+# Builds and tests the native app (app/) on Linux, and builds and publishes the landing page (site/). The PHP workspace tooling is not covered here.
 
 on:
   pull_request:
@@ -187,6 +187,18 @@ jobs:
           set -euo pipefail
           tests/runtime/run.sh "$RUNNER_TEMP/bundle" "$OUT/bundle" 2>&1 | tee "$OUT/bundle-test.log"
 
+      - name: Build the landing page
+        # On every run, so that a change of the app or its documentation that the page no longer fits fails here.
+        run: |
+          set -euo pipefail
+          site/build "$APP_BIN" "$AGENT_LOOP_HOME/vendor/bin/agent-loop" "$OUT/site" 2>&1 | tee "$OUT/site-build.log"
+
+      - name: Hand the landing page over for publishing
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/out/site
+
       - name: Write build metadata
         if: always()
         run: |
@@ -238,3 +250,20 @@ jobs:
           path: ${{ runner.temp }}/out
           if-no-files-found: error
           retention-days: 14
+
+  publish:
+    name: publish the landing page
+    # Pages has to be turned on once: Settings, Pages, Source "GitHub Actions". Until then a push does not try to publish.
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.event.repository.has_pages))
+    needs: linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

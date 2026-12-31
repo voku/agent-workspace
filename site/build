@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""Builds the landing page from site/index.html, so that it cannot say something the project does not.
+
+usage: site/build <app-binary> <agent-loop> <new-output-dir>
+
+The pictures are the built app with the project of site/demo-project.sh. Versions come from blood-pins.env; shortcuts,
+agents, language servers, analyzers, the start commands and the list of all sections from README.md and app/README.md.
+The build fails when one of these is not found, when a link leads to a section that is gone, or when a view is not on the page.
+"""
+from __future__ import annotations
+
+import html
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+REPO = "https://github.com/voku/agent-workspace"
+DOCS = REPO + "/blob/main/app/README.md"
+URL = "https://voku.github.io/agent-workspace/"
+
+# name: the view of --headless-mode, --task, columns, rows
+PICTURES = {
+    "decide": ("evidence", "SHOP-1", 140, 40),
+    "changes": ("changes", "assets/cart.ts:12", 170, 36),
+    "board": ("board", "", 130, 30),
+    "code": ("code", "src/Checkout.php:16", 110, 46),
+    "everywhere": ("everywhere", "cart", 130, 30),
+}
+# The first picture once more for a phone.
+NARROW = {"decide-narrow": ("evidence", "SHOP-1", 62, 44)}
+
+
+def die(msg: str) -> None:
+    print(f"site/build: {msg}", file=sys.stderr)
+    raise SystemExit(1)
+
+
+def found(pattern: str, text: str, what: str, flags: int = 0) -> str:
+    match = re.search(pattern, text, flags)
+    if match is None:
+        die(f"{what} not found; the text it is read from has changed")
+    return match.group(1)
+
+
+def words(markdown: str) -> str:
+    """Inline Markdown as HTML: code, bold, and the text of a link."""
+    text = html.escape(re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", markdown.strip()), quote=False)
+    text = re.sub(r"``\s?(.+?)\s?``|`([^`]+)`", lambda m: f"<code>{m.group(1) or m.group(2)}</code>", text)
+    return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+
+
+def rows(doc: str, head: str) -> list[list[str]]:
+    """The cells of the Markdown table whose first line starts with `head`."""
+    lines = doc.splitlines()
+    at = next((i for i, line in enumerate(lines) if line.startswith(head)), None)
+    if at is None:
+        die(f"no table '{head}' in app/README.md")
+    out = []
+    for line in lines[at + 2:]:
+        if not line.startswith("|"):
+            break
+        out.append([cell.strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]])
+    return out
+
+
+def headings(doc: str) -> list[tuple[int, str, str]]:
+    """Level, title and anchor as GitHub makes it."""
+    doc = re.sub(r"^```.*?^```$", "", doc, flags=re.M | re.S)
+    out = []
+    for marks, title in re.findall(r"^(##+) (.+)$", doc, flags=re.M):
+        plain = re.sub(r"[`*]", "", title)
+        out.append((len(marks), plain, re.sub(r"[^\w\- ]", "", plain.lower()).replace(" ", "-")))
+    return out
+
+
+def keys_table(doc: str, names: list[str]) -> str:
+    editors = ["PhpStorm", "VS Code", "Eclipse", "NetBeans", "Sublime"]
+    table = {row[-1].strip("`"): row for row in rows(doc, "| What | " + " | ".join(editors) + " |")}
+    picks = "".join(
+        f'<input type="radio" name="editor" id="ed{i}"{" checked" if i == 0 else ""}><label for="ed{i}">{name}</label>'
+        for i, name in enumerate(editors)
+    )
+    body = ""
+    for name in names:
+        if name not in table:
+            die(f"the shortcut {name} is not in app/README.md")
+        row = table[name]
+        body += "<tr><td>" + words(row[0]) + "".join(f'<td class="k{i}">{words(row[i + 1])}' for i in range(len(editors))) + "\n"
+    head = "".join(f'<th class="k{i}">{name}' for i, name in enumerate(editors))
+    return f'<fieldset class="pick"><legend>Shortcuts of</legend>{picks}</fieldset>\n<table class="keys"><thead><tr><th>What{head}</thead><tbody>\n{body}</tbody></table>'
+
+
+def agents_table(doc: str) -> str:
+    out = "<table><thead><tr><th>Agent<th>Reports its state since<th>Tried with this app</thead><tbody>\n"
+    for row in rows(doc, "| Agent | Reports since |"):
+        out += "<tr>" + "".join(f"<td>{words(cell)}" for cell in row) + "\n"
+    return out + "</tbody></table>"
+
+
+def index(doc: str) -> str:
+    """Every section of the documentation, so that a new feature is on the page with its own words."""
+    out, is_open = "", False
+    for level, title, anchor in headings(doc):
+        if level == 2:
+            out += ("</ul></div>\n" if is_open else "") + f'<div><h3><a href="{DOCS}#{anchor}">{html.escape(title)}</a></h3><ul>'
+            is_open = True
+        elif is_open:
+            out += f'<li><a href="{DOCS}#{anchor}">{html.escape(title)}</a>'
+    return out + "</ul></div>"
+
+
+def render(app: Path, agent_loop: Path, out: Path) -> None:
+    with tempfile.TemporaryDirectory(prefix="aw-site.") as tmp:
+        work = Path(tmp)
+        shop = work / "shop"
+        subprocess.run(["bash", str(ROOT / "site/demo-project.sh"), str(shop)], check=True, env={**os.environ, "AGENT_LOOP_BIN": str(agent_loop)})
+        config = work / "config.toml"
+        config.write_text(f'agent_loop_bin = "{agent_loop}"\nchanges_split = true\n')
+        # No agent of this machine and none of its settings gets into a picture.
+        env = {"HOME": tmp, "PATH": "/usr/local/bin:/usr/bin:/bin", "XDG_STATE_HOME": f"{tmp}/state", "LC_ALL": "C.UTF-8"}
+        for name in ("VK_ICD_FILENAMES", "VK_DRIVER_FILES", "LD_LIBRARY_PATH"):
+            if name in os.environ:
+                env[name] = os.environ[name]
+
+        def one(job: tuple[str, str]) -> None:
+            name, theme = job
+            view, task, cols, lines = (PICTURES | NARROW)[name]
+            png = work / f"{name}-{theme}.png"
+            args = [str(app), "--demo", "--project", str(shop), "--config", str(config), f"--{theme}", "--headless-mode", view]
+            args += (["--task", task] if task else []) + ["--cols", str(cols), "--rows", str(lines), "--screenshot", str(png)]
+            subprocess.run(args, check=True, env=env, timeout=120, stdout=subprocess.DEVNULL)
+            if png.stat().st_size < 20000:
+                die(f"the picture {png.name} is suspiciously small")
+            subprocess.run(["convert", str(png), "-strip", "-define", "webp:lossless=true", str(out / f"{name}-{theme}.webp")], check=True)
+            if job == ("decide", "light"):
+                subprocess.run(["convert", str(png), "-strip", "-resize", "1200x", "-gravity", "north", "-crop", "1200x630+0+0", "+repage", str(out / "preview.png")], check=True)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(one, [(name, theme) for name in PICTURES | NARROW for theme in ("light", "dark")]))
+
+
+def picture(out: Path, name: str, alt: str, first: bool) -> str:
+    size = subprocess.run(["identify", "-format", 'width="%w" height="%h"', str(out / f"{name}-light.webp")], check=True, capture_output=True, text=True).stdout
+    wait = 'fetchpriority="high"' if first else 'loading="lazy"'
+    phone = "".join(
+        f'<source srcset="img/{name}-narrow-{theme}.webp" media="(max-width: 760px){" and (prefers-color-scheme: dark)" if theme == "dark" else ""}">'
+        for theme in ("dark", "light") if f"{name}-narrow" in NARROW
+    )
+    return (
+        f'<div class="shot"><a href="img/{name}-light.webp"><picture>{phone}<source srcset="img/{name}-dark.webp" media="(prefers-color-scheme: dark)">'
+        f'<img src="img/{name}-light.webp" {size} alt="{html.escape(alt)}" {wait}></picture></a></div>'
+    )
+
+
+def main() -> None:
+    if len(sys.argv) != 4:
+        die("usage: site/build <app-binary> <agent-loop> <new-output-dir>")
+    app, agent_loop, dest = (Path(arg).absolute() for arg in sys.argv[1:])
+    if dest.exists():
+        die(f"{dest} exists already")
+    page = (ROOT / "site/index.html").read_text()
+    readme = (ROOT / "README.md").read_text()
+    doc = (ROOT / "app/README.md").read_text()
+    pins = dict(re.findall(r"^([A-Z0-9_]+)=(.*)$", (ROOT / "blood-pins.env").read_text(), flags=re.M))
+
+    # What the page says is checked before anything slow runs.
+    known = {anchor for _, _, anchor in headings(doc)}
+    for anchor in re.findall(r"\{\{docs\}\}#([\w-]+)", page):
+        if anchor not in known:
+            die(f"app/README.md has no section #{anchor}")
+    for view in found(r"has a switch: \*\*(.+?)\*\*", doc, "the list of views").split("|"):
+        if not re.search(rf"\b{view.strip()}\b", re.sub(r"<[^>]*>", " ", page)):
+            die(f"the view {view.strip()} is not on the page")
+
+    start = found(r"## The native app\n.*?\n\n((?:    [^\n]*\n)+)", readme, "the start commands", re.S)
+    servers = found(r"Known are (`blood lsp`.+?)\. Another one", doc, "the language servers", re.S)
+    checks = found(r"analyzers of the project through agent-loop.+?: (PHPStan.+?), or whatever", doc, "the analyzers", re.S)
+    values = {
+        "docs": DOCS,
+        "repo": REPO,
+        "url": URL,
+        "agent_loop": pins["AGENT_LOOP_BUNDLE_VERSION"],
+        "blood": pins["BLOOD_VERSION"],
+        "start": html.escape(re.sub(r"^    ", "", start, flags=re.M).strip()),
+        "servers": words(" ".join(servers.split())),
+        "checks": words(" ".join(checks.split())),
+        "agents": agents_table(doc),
+        "index": index(doc),
+        "commit": os.environ.get("GITHUB_SHA", "")[:7] or "a local checkout",
+    }
+
+    dest.mkdir(parents=True)
+    img = dest / "img"
+    img.mkdir()
+    render(app, agent_loop, img)
+    shutil.copytree(ROOT / "site/font", dest / "font")
+    shots = 0
+
+    def fill(match: re.Match[str]) -> str:
+        nonlocal shots
+        name, _, rest = match.group(1).partition(" ")
+        if name == "picture":
+            shots += 1
+            which, _, alt = rest.partition(" ")
+            if which not in PICTURES:
+                die(f"no picture {which}")
+            return picture(img, which, alt, shots == 1)
+        if name == "keys":
+            return keys_table(doc, rest.split())
+        if name not in values:
+            die(f"nothing is known about {{{{{name}}}}}")
+        return values[name]
+
+    (dest / "index.html").write_text(re.sub(r"\{\{(.+?)\}\}", fill, page))
+    if shots != len(PICTURES):
+        die(f"the page shows {shots} of {len(PICTURES)} pictures")
+    print(f"site/build: {dest}/index.html")
+
+
+main()

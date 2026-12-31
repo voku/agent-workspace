@@ -9,9 +9,9 @@ priv fn awa_fake_project(dir: str) -> (str, str) needs { std.sys.Fs, std.sys.Pro
     awt_write(std.path.join(root, "summary.json"), awfx_lanes_summary())?
     awt_write(std.path.join(root, "cards.json"), awfx_lanes_cards())?
     awt_write(std.path.join(root, "workflow.json"), awfx_approval_workflow())?
-    let fake: str = awt_fake_owner(root, r#"case "$1 $2 $3 $4" in
-  "board summary --format=json ") cat summary.json ;;
-  "board render --format=json ") cat cards.json ;;
+    let fake: str = awt_fake_owner(root, r#"case "$*" in
+  "board summary --format=json") cat summary.json ;;
+  "board render --format=json") cat cards.json ;;
   "workflow status --all --details --format=json") cat workflow.json ;;
   *) echo "unexpected arguments: $*" >&2; exit 64 ;;
 esac

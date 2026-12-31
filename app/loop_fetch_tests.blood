@@ -279,9 +279,9 @@ priv fn awt_case_fake_owner(dir: str) needs { std.sys.Fs, std.sys.Process, std.s
     awt_write(std.path.join(root, "workflow.json"), awfx_approval_workflow())?
     // Answers from files in its cwd, so it only works when started in the project root. `board render`
     // prints garbage and still exits 0; `workflow status` warns on stderr and exits 2 with a valid document.
-    let fake: str = awt_fake_owner(root, r#"case "$1 $2 $3 $4" in
-  "board summary --format=json ") cat summary.json ;;
-  "board render --format=json ") echo "All good!" ;;
+    let fake: str = awt_fake_owner(root, r#"case "$*" in
+  "board summary --format=json") cat summary.json ;;
+  "board render --format=json") echo "All good!" ;;
   "workflow status --all --details --format=json") cat workflow.json; echo "careful" >&2; exit 2 ;;
   *) echo "unexpected arguments: $*" >&2; exit 64 ;;
 esac

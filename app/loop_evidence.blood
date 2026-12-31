@@ -349,6 +349,7 @@ priv fn aw_ev_decision(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, dat
 /// What a person can do to the task without being asked. agent-loop says whether it can be paused or given up now.
 priv fn aw_ev_actions(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, data: AwTaskData) {
     if !aw_is_completed(m.loop_snap, data.task_id) { draw_small_button(mut v, pal, "Start agent", "Open a tab with a coding agent that works on this task", .AwStartAgent) }
+    aw_draw_task_tab(mut v, m, pal, data.task_id)
     if data.status.result is .Ok(s) {
         if aw_own_action(s, data.task_id, .Pause) is .Some(_) { draw_small_button(mut v, pal, "Pause…", "Pause this task, asks for confirmation", .AwAnswerOpen(.Pause)) }
         // A pending decision that offers the same has the button already.

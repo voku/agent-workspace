@@ -329,8 +329,8 @@ test "simple_notification normalizes OSC 9 and 777 payloads and caps UTF-8 safel
     assert ready.identifier is .None
     provide { ui.desktop.Host.Memory, std.Log.Null } {
         let buf: Vec<DmNotifPending> = []
-        dm_handle_osc_ext(.Notification { title: "", body: "osc9" }, mut buf)
-        dm_handle_osc_ext(.Notification { title: "CI", body: "passed" }, mut buf)
+        assert dm_handle_osc_ext(.Notification { title: "", body: "osc9" }, mut buf) == .Some("osc9")
+        assert dm_handle_osc_ext(.Notification { title: "CI", body: "passed" }, mut buf) == .Some("CI: passed")
         let posted = ui.desktop.MemoryDesktopCtrl.notifications()
         assert posted.len() == 2
         assert posted[0].title == "agent-workspace"

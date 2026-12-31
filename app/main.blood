@@ -514,19 +514,22 @@ priv fn dm_open_link(
     }
 }
 
+/// Posts a notification to the desktop, and returns what it says once it is complete.
 priv fn dm_handle_osc_ext(
     ext: vt.OscExtEvent,
     mut notif_buf: Vec<DmNotifPending>,
-) needs { ui.desktop.Host, std.Log } {
+) -> Option<str> needs { ui.desktop.Host, std.Log } {
     let action: DmNotifAction = match ext {
         .KittyNotification { notification, .. } => dm_notif_ingest(notification, mut notif_buf),
         .Notification { title, body } => simple_notification(title, body),
-        _ => return,
+        _ => return .None,
     }
     match move action {
-        .None => {}
+        .None => .None,
         .Post(ready) => {
             let DmReadyNotif { title, body, identifier } = move ready
+            // The app's own name stands in for a missing title.
+            let said: str = if title.is_empty() || title == "agent-workspace" { body.clone() } else if body.is_empty() { title.clone() } else { "${title}: ${body}" }
             let _ = try {
                 ui.desktop.notify(ui.desktop.Notification { title, body, identifier })?
                 true
@@ -537,6 +540,7 @@ priv fn dm_handle_osc_ext(
                     false
                 }
             }
+            .Some(said)
         }
         .Dismiss(id) => {
             let _ = try {
@@ -549,6 +553,7 @@ priv fn dm_handle_osc_ext(
                     false
                 }
             }
+            .None
         }
     }
 }
@@ -648,7 +653,7 @@ priv fn dm_dispatch_actions(
             }
             .OscExt(ext) => {
                 if !apply_app_osc_ext(mut app, ext) {
-                    dm_handle_osc_ext(ext, mut notif_buf)
+                    let _ = dm_handle_osc_ext(ext, mut notif_buf)
                 }
             }
             .TitleChanged(raw_title) => {
@@ -3138,7 +3143,8 @@ priv fn bt_sync_window_layout(
     let k: u64 = 0u64
     while k < pane_ids.len() {
         let pid: PaneId = pane_ids[k]
-        let want_focus: bool = win_focused && (active_pane == .Some(pid))
+        // Behind another view nobody looks at the pane, and a program that was told so can call.
+        let want_focus: bool = win_focused && (active_pane == .Some(pid)) && (app.wins[wi].model.view is AwView.Terminal)
         let f_actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
         let changed: bool = false
         if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pid) is .Some(pi) {
@@ -3255,6 +3261,7 @@ priv fn bt_dispatch_pane_actions(
                 }
             }
             .Bell => {
+                aw_take_notice(mut app.wins[wi].model, pi, "")
                 if app.cfg.bell_visual {
                     app.wins[wi].model.bell_flash = true
                     app.wins[wi].bell_until_ns = now_ns.saturating_add(bt_BELL_FLASH_NS)
@@ -3274,7 +3281,7 @@ priv fn bt_dispatch_pane_actions(
             }
             .OscExt(ext) => {
                 if !apply_workspace_osc_ext(mut app.wins[wi].model, pane_id, pi, ext, mut sync_cursor) {
-                    dm_handle_osc_ext(ext, mut app.wins[wi].model.panes[pi].notif_buf)
+                    if dm_handle_osc_ext(ext, mut app.wins[wi].model.panes[pi].notif_buf) is .Some(said) { aw_take_notice(mut app.wins[wi].model, pi, said) }
                 }
             }
             .TitleChanged(raw_title) => {
@@ -4896,6 +4903,7 @@ priv fn bt_handle_msg(
         }
         .AwAgentGo(started) => aw_go_agent(mut app, win_id, started, mux, now_ns),
         .AwAgentNext => aw_go_next_agent(mut app, win_id, mux, now_ns),
+        .AwPaneGo(pane) => aw_go_pane(mut app, win_id, pane, mux, now_ns),
         .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgEdge(_) | .ChgOpen(_) | .ChgEdit | .ChgTask(_) | .ChgPick(_) | .ChgPickAll(_) | .ChgCommit | .ChgPush => {
             aw_handle_changes_msg(mut app, win_id, msg, mux, now_ns)
         }

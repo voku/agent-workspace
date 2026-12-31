@@ -467,6 +467,10 @@ priv fn aw_go_next_agent(
         aw_go_agent(mut app, win_id, started, mux, now_ns)
         return
     }
+    if aw_next_notice(app.wins[wi].model) is .Some(pane) {
+        aw_go_pane(mut app, win_id, pane, mux, now_ns)
+        return
+    }
     app.aw.want_agents = true
     let say: str = match app.wins[wi].model.agents {
         .Some(list) => if !list.error.is_empty() {
@@ -474,7 +478,7 @@ priv fn aw_go_next_agent(
         } else {
             aw_waiting_elsewhere(app.wins[wi].model, list) ?? "No other agent is waiting for you."
         },
-        .None => if aw_on_path(AW_AGENTS_BIN, std.sys.Env.var("PATH") ?? "") { "The list of agents was not read yet. It is read now." } else { "Claude Code was not found, so no agents are listed." },
+        .None => if aw_on_path(AW_AGENTS_BIN, std.sys.Env.var("PATH") ?? "") { "The list of agents was not read yet. It is read now." } else { "No notification came. Claude Code was not found, so no agents are listed." },
     }
     if aw_agents_waiting(app.wins[wi].model) > 0u64 && !app.wins[wi].model.overview_open { aw_toggle_overview(mut app, win_id, mux, now_ns) }
     bt_set_toast(mut app, win_id, say, now_ns)
@@ -522,6 +526,9 @@ priv fn aw_agent_row(mut v: ui.View<BtMsg>, pal: ChPalette, m: BtWinModel, a: Aw
         v.col("text", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
             v.text("title", aw_fit(mut v, aw_agent_title(a), 12.0, ui.FACE_MEDIUM, text_w), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
             let line: str = if a.name.trim().is_empty() { aw_agent_word(a) } else { "${aw_agent_word(a)} · ${aw_project_title(a.cwd)}" }
+            if aw_agent_pane(m, a) is .Some(pane) {
+                if bt_find_pane_idx(m.panes.view_of(), pane) is .Some(pi) { if !m.panes[pi].task.is_empty() { line = "${line} · ${m.panes[pi].task}" } }
+            }
             let ink: ui.Color = if aw_agent_group(a) == .Needs { aw_tone_ink(pal, .Attention) } else { ch_muted(pal) }
             v.text("detail", aw_fit(mut v, line, 11.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ink, 11.0, ui.FACE_REGULAR))
         }
@@ -572,15 +579,15 @@ priv fn aw_agent_hint(waiting: u64) -> str {
     if waiting == 1u64 { "1 agent needs you" } else { "${waiting} agents need you" }
 }
 
-/// Stands in the bar only while an agent waits out of sight.
+/// Stands in the bar only while an agent waits, or a notification came, out of sight.
 priv fn aw_draw_agent_hint(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
     let base: ui.Color = aw_tone_wash(pal, .Attention)
     let st = v.style(ui.Style { corners: .Capsule, bg: .Some(base), hover_bg: .Some(filled(pal, base, FILL_HOVER)), pressed_bg: .Some(filled(pal, base, FILL_PRESS)) })
     v.row("aw_agent_hint", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
         v.on_click(BtMsg.AwAgentNext)
-        let waiting: u64 = aw_agents_waiting(m)
-        v.describe_label(aw_agent_hint(waiting))
-        v.text("t", if width == AW_AGENT_HINT_W_PT { aw_agent_hint(waiting) } else if waiting > 9u64 { "9+" } else { "${waiting}" }, ch_text_style(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_MEDIUM))
+        let (label, waiting) = aw_bar_hint(m)
+        v.describe_label(label)
+        v.text("t", if width == AW_AGENT_HINT_W_PT { label } else if waiting > 9u64 { "9+" } else { "${waiting}" }, ch_text_style(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_MEDIUM))
     }
     v.spacer("aw_agent_hint_gap", .Fixed { pt: BAR_GAP_PT }, .Fixed { pt: 1.0 })
 }

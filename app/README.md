@@ -165,31 +165,54 @@ file with the number of known uses. The tree unfolds to the file you open, and w
 files in the colours of the panel. It lists files and does not create, rename or delete them. In a window too narrow for
 it, use **Go to file**.
 
-Everything here also works without the mouse, with the shortcuts of PhpStorm where the app does not need them itself. **Keys**
-or `F1` lists them in the view. They count only while the Code view is shown:
+Everything here also works without the mouse, with the shortcuts of the editor you know: choose PhpStorm, VS Code, Eclipse,
+NetBeans or Sublime in Settings, Shortcuts, or at the top of the list that **Keys** opens in this view (`key_preset` in the
+configuration, PhpStorm unless you choose).
+
+| What | PhpStorm | VS Code | Eclipse | NetBeans | Sublime | Name in `[keys]` |
+| --- | --- | --- | --- | --- | --- | --- |
+| Go to file | `Ctrl+N`, `Ctrl+Shift+N` | `Ctrl+P` | `Ctrl+Shift+R` | `Alt+Shift+O` | `Ctrl+P` | `go_to_file` |
+| Files opened before | `Ctrl+E` | `Ctrl+E` | `Ctrl+E` | `Ctrl+E` | `Ctrl+E` | `recent_files` |
+| Search everywhere: classes, methods, files, tasks and actions | `Ctrl+Alt+Shift+N` | `Ctrl+T` | `Ctrl+Shift+T` | `Ctrl+O` | `Ctrl+Shift+R` | `search_everywhere` |
+| Search all files, first for the chosen name | `Ctrl+Shift+F` | `Ctrl+Shift+F` | `Ctrl+H` | `Ctrl+Shift+F` | `Ctrl+Shift+F` | `search_all_files` |
+| Every action by its name | `Ctrl+Shift+A` | `Ctrl+Shift+P`, `F1` | `Ctrl+3` | `Ctrl+I` | `Ctrl+Shift+P` | `toggle_command_palette` |
+| Read the data of Agent Loop again | `Ctrl+Shift+R` | `Ctrl+Shift+R` | `F5` | `Ctrl+Shift+R` | `F5` | `refresh_agent_loop` |
+| Files: go to the tree, again to hide it | `Alt+1` | `Ctrl+Shift+E` | `Alt+1` | `Ctrl+1` | `Alt+1` | `show_file_tree` |
+| Structure: the declarations of this file | `Alt+7`, `Ctrl+F12` | `Ctrl+Shift+O` | `Ctrl+O` | `Ctrl+7` | `Ctrl+R` | `show_structure` |
+| Go to line | `Ctrl+G` | `Ctrl+G` | `Ctrl+L` | `Ctrl+G` | `Ctrl+G` | `go_to_line` |
+| Find in this file | `Ctrl+F` | `Ctrl+F` | `Ctrl+F` | `Ctrl+F` | `Ctrl+F` | `find_in_file` |
+| Next match | `F3` | `F3` | `Ctrl+K` | `F3` | `F3` | `next_match` |
+| Previous match | `Shift+F3` | `Shift+F3` | `Ctrl+Shift+K` | `Shift+F3` | `Shift+F3` | `previous_match` |
+| Go to the declaration of the name; on a declaration, list its uses | `Ctrl+B` | `F12` | `F3` | `Ctrl+B` | `F12` | `go_to_declaration` |
+| List the uses of the declaration the current line is in | `Alt+F7` | `Shift+F12` | `Ctrl+Shift+G` | `Alt+F7` | `Shift+F12` | `find_usages` |
+| Previous declaration | `Alt+Up` | `Alt+Up` | `Ctrl+Shift+Up` | `Alt+Up` | `Alt+Up` | `previous_declaration` |
+| Next declaration | `Alt+Down` | `Alt+Down` | `Ctrl+Shift+Down` | `Alt+Down` | `Alt+Down` | `next_declaration` |
+| Back | `Alt+Left`, `Ctrl+Alt+Left` | `Alt+Left`, `Ctrl+Alt+-` | `Alt+Left` | `Alt+Left` | `Alt+Left`, `Alt+-` | `go_back` |
+| Forward | `Alt+Right`, `Ctrl+Alt+Right` | `Alt+Right`, `Ctrl+Shift+-` | `Alt+Right` | `Alt+Right` | `Alt+Right`, `Alt+Shift+-` | `go_forward` |
+| Show this file in the tree | `Alt+F1` | `Alt+F1` | `Alt+Shift+W` | `Ctrl+Shift+1` | `Alt+F1` | `show_in_tree` |
+| Open in the editor at the current line | `F4` | `F4` | `F4` | `F4` | `F4` | `open_in_editor` |
+| Show these shortcuts | `F1` | `Shift+F1` | `Ctrl+Shift+L`, `F1` | `F1` | `F1` | `show_shortcuts` |
+
+These are the same in every preset:
 
 | Keys | What they do |
 | --- | --- |
-| `Alt+1` | Go to the tree; pressed again there, hide it. Arrows move and unfold, `Enter` opens, typing looks for a file |
-| `Alt+7`, `Ctrl+F12` | Go to the declarations; arrows show each one |
-| `Alt+F1` | Show the current file in the tree |
 | `Shift`, `Shift` | Search everywhere, see above |
-| `Ctrl+N`, `Ctrl+Shift+S` | Go to file |
-| `Ctrl+E` | The files opened before |
-| `Ctrl+G` | Go to line |
-| `Ctrl+F`, `/` | Find in the file, `F3` and `Shift+F3` for the next and previous match |
-| `Ctrl+Shift+F` | Search all files: `Up` and `Down` choose a line, `Enter` goes there |
-| `Up`, `Down`, `Page Up`, `Page Down`, `Home`, `End` | Move the current line |
+| `/` | Find in the file |
+| `Up`, `Down`, `Page Up`, `Page Down`, `Home`, `End` | Move the current line, or in the tree and the declarations the row; `Enter` opens it |
 | `Tab`, `Shift+Tab` | Next and previous name that leads somewhere; `Left` and `Right` stay on the line |
-| `Enter`, `Ctrl+B` | Go to where the chosen name leads; on a declaration, list its uses |
-| `Alt+F7` | List the uses of the declaration the current line is in |
-| `Alt+Up`, `Alt+Down` | Previous and next declaration |
-| `Alt+Left`, `Alt+Right` | Back and forward |
-| `F4` | Open in the editor at the current line |
+| `Enter` | Go to where the chosen name leads; on a declaration, list its uses |
 | `Ctrl+Shift+C` | Copy the path with the line |
 | `Esc` | Close the list or the shortcuts, back to the code, then to the view before |
 
-`Alt+1` and `Alt+7` choose a tab in every other view. On macOS it is `Cmd` in place of `Ctrl`, and `Cmd+1` and `Cmd+7`. In the Terminal view `Ctrl+Shift+F` finds in the terminal.
+The keys of a preset count in the views and come before those of the table in [Keys](#keys): with Eclipse, `Ctrl+Shift+T` is
+"open type" there and still a new tab in the terminal. The terminal itself keeps every key for the program that runs in it.
+Go to file, the files opened before, search everywhere, the palette and refresh work from every view, the others only in the
+Code view; there, `Alt+1` is the tree, and in every other view it is the first tab. On macOS it is `Cmd` in place of `Ctrl`,
+except: PhpStorm has `Cmd+O` and `Cmd+Shift+O` for files, `Cmd+Alt+O` for search everywhere and `Cmd+L` for the line; the tree is
+`Cmd+1` instead of `Alt+1`, and PhpStorm's structure `Cmd+7`; and VS Code's `Ctrl+Alt+-` and `Ctrl+Shift+-`, and `Ctrl+G` of VS Code,
+NetBeans and Sublime keep `Ctrl`. A key of your own in `[keys]`,
+for example `"ctrl+j" = "go_to_declaration"`, comes before all of them.
 
 The line at the bottom says when something is missing: no project map yet, a file the map does not have, or one that
 changed since. **Copy path** copies `path:line`, for example for your agent. While the Changes panel is open, changed lines are
@@ -432,6 +455,7 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 | `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else the installed bundle or `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
 | `agent` | `""` | Command of the coding agent that **Start agent** runs, for example `claude --model opus`. The prompt is added as one argument. Empty means: the first known one on `PATH`. |
 | `editor` | `""` | Command that opens a file from the Code view or the Changes panel, for example `code` or `phpstorm`. Empty means `$VISUAL`, `$EDITOR`, then `vi`. A terminal editor opens in a tab. |
+| `key_preset` | `"phpstorm"` | The editor whose shortcuts the views have: `phpstorm`, `vscode`, `eclipse`, `netbeans` or `sublime`. |
 | `loop_refresh_secs` | `5` | Seconds between refreshes while a view or the overview is open. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |
 | `persist_sessions` | `false` | Keep sessions running when the app closes and restore the layout at the next start. Needs tmux. Read at start only. See [Persistent sessions](#persistent-sessions). |
 
@@ -562,6 +586,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
 | `code.blood` | The Code view: reading a file and the list of files, decoding the links, finding file names in texts |
 | `code_view.blood` | Drawing of the Code view, and the links in the other views |
+| `key_presets.blood` | The shortcuts of other editors: one table, and which key wins where |
 | `code_tree.blood` | The left column of the view, its lists, and moving in the view with the keyboard |
 | `code_search.blood` | The search in all files: asking Git, its list, drawing |
 | `everywhere.blood` | Search everywhere: the two presses of Shift, asking for names, the list, going there |

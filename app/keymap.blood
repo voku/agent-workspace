@@ -55,6 +55,8 @@ priv enum BtAction {
     ToggleChanges,
     NextChange,
     PrevChange,
+    /// A place or list of the Code view, see `key_presets.blood`.
+    Go(AwGo),
     SendText(u64),
 }
 
@@ -89,6 +91,8 @@ priv struct BtBinding {
 priv struct BtKeymap {
     bindings: Vec<BtBinding>,
     send_texts: Vec<str>,
+    /// What counts before `bindings` while a view other than the terminal is shown: the keys of the preset.
+    views: Vec<BtBinding> = [],
 }
 
 /// One searchable entry displayed in the command palette (command or built-in theme selector).
@@ -120,7 +124,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 58] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 76] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.CloseTab, "close_tab"),
@@ -178,6 +182,24 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 58] = [
     (BtAction.ToggleChanges, "toggle_changes"),
     (BtAction.NextChange, "next_change"),
     (BtAction.PrevChange, "previous_change"),
+    (BtAction.Go(.File), "go_to_file"),
+    (BtAction.Go(.Recent), "recent_files"),
+    (BtAction.Go(.AllFiles), "search_all_files"),
+    (BtAction.Go(.Line), "go_to_line"),
+    (BtAction.Go(.Text), "find_in_file"),
+    (BtAction.Go(.NextMatch), "next_match"),
+    (BtAction.Go(.PrevMatch), "previous_match"),
+    (BtAction.Go(.Tree), "show_file_tree"),
+    (BtAction.Go(.Outline), "show_structure"),
+    (BtAction.Go(.Declaration), "go_to_declaration"),
+    (BtAction.Go(.Uses), "find_usages"),
+    (BtAction.Go(.NextDeclaration), "next_declaration"),
+    (BtAction.Go(.PrevDeclaration), "previous_declaration"),
+    (BtAction.Go(.Back), "go_back"),
+    (BtAction.Go(.Forward), "go_forward"),
+    (BtAction.Go(.Reveal), "show_in_tree"),
+    (BtAction.Go(.Edit), "open_in_editor"),
+    (BtAction.Go(.Keys), "show_shortcuts"),
     (BtAction.SendText(0u64), "text:..."),
 ]
 
@@ -522,11 +544,13 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
     BtKeymap { bindings, send_texts }
 }
 
-/// Applies user `overrides` in order on top of `km_default(platform)`.
+/// Applies user `overrides` in order on top of `km_default(platform)` and the keys of `preset`. A key a person sets counts
+/// everywhere and takes it from the preset; one for the Code view stays out of the terminal, as those of a preset do.
 /// Invalid chords or actions are ignored silently; `unbind` records an explicit
 /// `BtAction.Unbound` entry so the chord suppresses fallback shortcut dispatch.
-priv fn km_build(platform: ui.terminal.HostPlatform, overrides: [BtKeybind]) -> BtKeymap {
+priv fn km_build(platform: ui.terminal.HostPlatform, overrides: [BtKeybind], preset: AwKeyPreset = .PhpStorm) -> BtKeymap {
     let km: BtKeymap = km_default(platform)
+    km.views = aw_preset_bindings(preset, platform)
     let i: u64 = 0u64
     let n: u64 = overrides.len()
     while i < n {
@@ -534,6 +558,12 @@ priv fn km_build(platform: ui.terminal.HostPlatform, overrides: [BtKeybind]) -> 
         if parsed_chord is .Some(chord) {
             let parsed_action: Option<BtAction> = km_parse_action(overrides[i].action, mut km.send_texts)
             if parsed_action is .Some(action) {
+                km_remove_chord(mut km.views, chord)
+                if action is .Go(_) {
+                    km.views.push(BtBinding { chord, action, raw_chord: overrides[i].chord.clone() })
+                    i += 1u64
+                    continue
+                }
                 km_remove_chord(mut km.bindings, chord)
                 if action == BtAction.Unbound {
                     km.bindings.push(BtBinding {
@@ -620,7 +650,8 @@ priv fn km_normalize_host_key(code: i32, mods: vt.KeyMods) -> Option<i32> {
 
 priv fn km_action_allows_repeat(action: BtAction) -> bool {
     match action {
-        .NextChange
+        .Go(.NextMatch | .PrevMatch | .NextDeclaration | .PrevDeclaration | .Back | .Forward)
+        | .NextChange
         | .PrevChange
         | .FontIncrease
         | .FontDecrease
@@ -669,6 +700,7 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .RefreshLoopData
         | .ToggleOverview
         | .ToggleChanges
+        | .Go(_)
         | .SendText(_) => false,
     }
 }
@@ -680,7 +712,9 @@ priv fn km_match_event_full(
     km: BtKeymap,
     ev: ui.engine.HostEvent,
     platform: ui.terminal.HostPlatform,
-) -> BtKeyMatch {
+) -> BtKeyMatch { km_match_among(km.bindings, ev, platform) }
+
+priv fn km_match_among(bindings: [BtBinding], ev: ui.engine.HostEvent, platform: ui.terminal.HostPlatform) -> BtKeyMatch {
     let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, platform)
     let raw_code: i32 = if ev.kind == ui.engine.EV_KEY {
         ev.a
@@ -701,10 +735,10 @@ priv fn km_match_event_full(
         super_key: mods.super_key,
     }
     let i: u64 = 0u64
-    let n: u64 = km.bindings.len()
+    let n: u64 = bindings.len()
     while i < n {
-        if km.bindings[i].chord == want {
-            let action: BtAction = km.bindings[i].action
+        if bindings[i].chord == want {
+            let action: BtAction = bindings[i].action
             if action == BtAction.Unbound {
                 return BtKeyMatch.Consumed
             }
@@ -968,13 +1002,18 @@ priv fn km_find_action_shortcut(
 
 /// Returns the core command-palette items for `platform` — each command's `shortcut` derived from
 /// the first matching binding in `km` (or `""` when unbound) — followed by all built-in themes
-/// from `BT_THEME_NAMES`.
+/// from `BT_THEME_NAMES`. `here` replaces the bindings of the whole app where others count.
 priv fn km_palette_entries_for(
     platform: ui.terminal.HostPlatform,
     km: BtKeymap,
+    here: Option<Vec<BtBinding>> = .None,
 ) -> Vec<BtPaletteEntry> {
-    let bindings = km.bindings.view_of()
-    let out: Vec<BtPaletteEntry> = Vec.with_capacity(38 + BT_THEME_NAMES.len())
+    let chosen: Vec<BtBinding> = match here {
+        .Some(list) => list.clone(),
+        .None => km.bindings.clone(),
+    }
+    let bindings = chosen.view_of()
+    let out: Vec<BtPaletteEntry> = Vec.with_capacity(62 + BT_THEME_NAMES.len())
 
     km_push_palette_cmd(mut out, bindings, platform, "New Tab", "Tabs", .NewTab)
     km_push_palette_cmd(mut out, bindings, platform, "Close Tab", "Tabs", .CloseTab)
@@ -1016,13 +1055,31 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, bindings, platform, "Show Workflow", "View", .ShowWorkflow)
     km_push_palette_cmd(mut out, bindings, platform, "Show Evidence", "View", .ShowEvidence)
     km_push_palette_cmd(mut out, bindings, platform, "Show Learning", "View", .ShowLearning)
-    km_push_palette_cmd(mut out, bindings, platform, "Show Code, Go to File", "View", .ShowCode)
+    km_push_palette_cmd(mut out, bindings, platform, "Show Code", "View", .ShowCode)
     km_push_palette_cmd(mut out, bindings, platform, "Search Everywhere", "View", .SearchEverywhere)
     // No chord by default: Shift pressed twice opens it.
     if out[out.len() - 1u64].shortcut.is_empty() { out[out.len() - 1u64].shortcut = if platform is .MacOs { "\u{21E7}\u{21E7}" } else { "Shift+Shift" } }
     km_push_palette_cmd(mut out, bindings, platform, "Refresh Agent Loop Data", "View", .RefreshLoopData)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Overview", "View", .ToggleOverview)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Changes", "View", .ToggleChanges)
+    let views = km.views.view_of()
+    km_push_palette_cmd(mut out, views, platform, "Go to File", "Code", .Go(.File))
+    km_push_palette_cmd(mut out, views, platform, "Recent Files", "Code", .Go(.Recent))
+    km_push_palette_cmd(mut out, views, platform, "Search All Files", "Code", .Go(.AllFiles))
+    km_push_palette_cmd(mut out, views, platform, "Go to Line", "Code", .Go(.Line))
+    km_push_palette_cmd(mut out, views, platform, "Find in File", "Code", .Go(.Text))
+    km_push_palette_cmd(mut out, views, platform, "Show File Tree", "Code", .Go(.Tree))
+    km_push_palette_cmd(mut out, views, platform, "Show Structure", "Code", .Go(.Outline))
+    km_push_palette_cmd(mut out, views, platform, "Go to Declaration", "Code", .Go(.Declaration))
+    km_push_palette_cmd(mut out, views, platform, "Find Usages", "Code", .Go(.Uses))
+    km_push_palette_cmd(mut out, views, platform, "Next Declaration", "Code", .Go(.NextDeclaration))
+    km_push_palette_cmd(mut out, views, platform, "Previous Declaration", "Code", .Go(.PrevDeclaration))
+    km_push_palette_cmd(mut out, views, platform, "Back", "Code", .Go(.Back))
+    km_push_palette_cmd(mut out, views, platform, "Forward", "Code", .Go(.Forward))
+    km_push_palette_cmd(mut out, views, platform, "Show in Tree", "Code", .Go(.Reveal))
+    km_push_palette_cmd(mut out, views, platform, "Open in Editor", "Code", .Go(.Edit))
+    km_push_palette_cmd(mut out, views, platform, "Keyboard Shortcuts", "Code", .Go(.Keys))
+
     km_push_palette_cmd(mut out, bindings, platform, "Next Change", "Navigation", .NextChange)
     km_push_palette_cmd(mut out, bindings, platform, "Previous Change", "Navigation", .PrevChange)
 

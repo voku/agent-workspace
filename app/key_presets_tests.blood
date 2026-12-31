@@ -1,0 +1,192 @@
+/// Tests of `key_presets.blood`: the table of keys, which key wins where, and a person's own keys.
+namespace agent_workspace
+
+/// The keymap of a preset with a person's own keys.
+priv fn kpt_map(preset: AwKeyPreset, own: [BtKeybind] = []) -> BtKeymap { km_build(.Other, own, preset) }
+
+priv fn kpt_model() -> BtWinModel {
+    let m = cdt_model()
+    m.platform = .Other
+    m
+}
+
+priv fn kpt_hit(km: BtKeymap, m: BtWinModel, chord: str) -> BtKeyMatch {
+    let .Some(c) = km_parse_chord(chord, .Other) else { return .Unmatched }
+    let mods: u32 = (if c.ctrl { KMT_MOD_PRIMARY } else { 0u32 }) | (if c.shift { KMT_MOD_SHIFT } else { 0u32 }) | (if c.alt { KMT_MOD_OPT } else { 0u32 })
+    aw_match_key(km, kmt_key_ev(mods, c.key), m)
+}
+
+test "presets: every key of the table can be pressed, and no key has two meanings" {
+    let platforms: [ui.terminal.HostPlatform; 2] = [.Other, .MacOs]
+    for p in 0..AW_KEY_PRESETS.len() {
+        let preset: AwKeyPreset = AW_KEY_PRESETS[p].0
+        assert aw_preset_at(preset) == p && aw_preset_named(aw_preset_id(preset)) == .Some(preset)
+        for o in 0..platforms.len() {
+            let named: u64 = 0u64
+            for r in 0..AW_PRESET_ROWS.len() {
+                let keys: Vec<str> = aw_preset_keys(AW_PRESET_ROWS[r].keys[p], platforms[o])
+                assert !keys.is_empty()
+                for k in 0..keys.len() {
+                    assert km_parse_chord(keys[k], platforms[o]) is .Some(_)
+                }
+                named += keys.len()
+            }
+            // A chord written twice would have replaced its first meaning.
+            assert aw_preset_bindings(preset, platforms[o]).len() == named
+        }
+    }
+    assert aw_preset_named(" VSCode ") == .Some(.VsCode) && (aw_preset_named("vim") is .None)
+}
+
+test "presets: the shortcuts of the other editors do here what they do there" {
+    let m = kpt_model()
+    let code: BtKeymap = kpt_map(.VsCode)
+    assert kpt_hit(code, m, "ctrl+p") == .Matched(.Go(.File)) && kpt_hit(code, m, "f12") == .Matched(.Go(.Declaration)) && kpt_hit(code, m, "shift+f12") == .Matched(.Go(.Uses))
+    assert kpt_hit(code, m, "ctrl+t") == .Matched(.SearchEverywhere) && kpt_hit(code, m, "f1") == .Matched(.OpenPalette) && kpt_hit(code, m, "ctrl+shift+e") == .Matched(.Go(.Tree))
+    let eclipse: BtKeymap = kpt_map(.Eclipse)
+    assert kpt_hit(eclipse, m, "ctrl+shift+r") == .Matched(.Go(.File)) && kpt_hit(eclipse, m, "f3") == .Matched(.Go(.Declaration)) && kpt_hit(eclipse, m, "ctrl+h") == .Matched(.Go(.AllFiles))
+    assert kpt_hit(eclipse, m, "f5") == .Matched(.RefreshLoopData)
+    assert kpt_hit(kpt_map(.NetBeans), m, "alt+shift+o") == .Matched(.Go(.File)) && kpt_hit(kpt_map(.NetBeans), m, "ctrl+o") == .Matched(.SearchEverywhere)
+    assert kpt_hit(kpt_map(.Sublime), m, "ctrl+r") == .Matched(.Go(.Outline)) && kpt_hit(kpt_map(.Sublime), m, "ctrl+shift+r") == .Matched(.SearchEverywhere)
+    let storm: BtKeymap = kpt_map(.PhpStorm)
+    assert kpt_hit(storm, m, "ctrl+b") == .Matched(.Go(.Declaration)) && kpt_hit(storm, m, "ctrl+p") == .Unmatched && kpt_hit(storm, m, "ctrl+shift+a") == .Matched(.OpenPalette)
+    // Moving on may be held down, going to a place not.
+    assert aw_match_key(storm, kmt_key_ev(KMT_MOD_OPT | ui.engine.MOD_REPEAT, ui.engine.HOST_KEY_DOWN), m) == .Matched(.Go(.NextDeclaration))
+    assert aw_match_key(storm, kmt_key_ev(KMT_MOD_PRIMARY | ui.engine.MOD_REPEAT, 98i32), m) == .Consumed
+}
+
+test "presets: the terminal keeps every key, and a key without a meaning in a view keeps the one it has everywhere" {
+    let m = kpt_model()
+    let storm: BtKeymap = kpt_map(.PhpStorm)
+    assert kpt_hit(storm, m, "alt+1") == .Matched(.Go(.Tree))
+    m.view = .Evidence
+    assert kpt_hit(storm, m, "alt+1") == .Matched(.SelectTab(0u64)) && kpt_hit(storm, m, "ctrl+n") == .Matched(.Go(.File)) && kpt_hit(storm, m, "ctrl+b") == .Unmatched
+    assert kpt_hit(storm, m, "ctrl+shift+f") == .Matched(.Go(.AllFiles))
+    m.view = .Terminal
+    for p in 0..AW_KEY_PRESETS.len() {
+        let km: BtKeymap = kpt_map(AW_KEY_PRESETS[p].0)
+        for r in 0..AW_PRESET_ROWS.len() {
+            let keys: Vec<str> = aw_preset_keys(AW_PRESET_ROWS[r].keys[p], .Other)
+            for k in 0..keys.len() {
+                let got: BtKeyMatch = kpt_hit(km, m, keys[k])
+                assert !(got is .Matched(.Go(_)))
+                assert got == kpt_hit(BtKeymap { bindings: km_default(.Other).bindings, send_texts: [] }, m, keys[k])
+            }
+        }
+    }
+    // Every view can still be reached by its key from the views without code.
+    m.view = .Evidence
+    let views: [(str, BtAction); 6] = [("ctrl+shift+y", .ShowTerminal), ("ctrl+shift+b", .ShowBoard), ("ctrl+shift+g", .ShowWorkflow), ("ctrl+shift+j", .ShowEvidence), ("ctrl+shift+m", .ShowLearning), ("ctrl+shift+s", .ShowCode)]
+    for p in 0..AW_KEY_PRESETS.len() {
+        for i in 0..views.len() { assert kpt_hit(kpt_map(AW_KEY_PRESETS[p].0), m, views[i].0) == .Matched(views[i].1) }
+    }
+    // The board's own search keeps the app's Find.
+    m = awv_demo_model()
+    m.platform = .Other
+    m.view = .Board
+    assert aw_has_filter(m, .Board) && kpt_hit(storm, m, "ctrl+shift+f") == .Matched(.OpenFind)
+}
+
+test "presets: while a field has the caret, only what leads somewhere else works" {
+    let m = kpt_model()
+    let storm: BtKeymap = kpt_map(.PhpStorm)
+    m.code.typing = true
+    assert kpt_hit(storm, m, "ctrl+b") == .Unmatched && kpt_hit(storm, m, "alt+left") == .Unmatched && kpt_hit(storm, m, "f4") == .Unmatched
+    assert kpt_hit(storm, m, "ctrl+f") == .Matched(.Go(.Text)) && kpt_hit(storm, m, "f3") == .Matched(.Go(.NextMatch)) && kpt_hit(storm, m, "alt+7") == .Matched(.Go(.Outline))
+    m.code.typing = false
+    m.code.at.path = ""
+    assert kpt_hit(storm, m, "ctrl+g") == .Unmatched && kpt_hit(storm, m, "ctrl+b") == .Unmatched && kpt_hit(storm, m, "ctrl+e") == .Matched(.Go(.Recent))
+}
+
+test "presets: a person's own key wins, and can name what a preset does" {
+    let m = kpt_model()
+    let own: [BtKeybind; 3] = [BtKeybind { chord: "ctrl+j", action: "go_to_declaration" }, BtKeybind { chord: "ctrl+e", action: "show_board" }, BtKeybind { chord: "f3", action: "unbind" }]
+    let km: BtKeymap = kpt_map(.PhpStorm, own)
+    assert kpt_hit(km, m, "ctrl+j") == .Matched(.Go(.Declaration)) && kpt_hit(km, m, "ctrl+b") == .Matched(.Go(.Declaration))
+    assert kpt_hit(km, m, "ctrl+e") == .Matched(.ShowBoard) && kpt_hit(km, m, "f3") == .Consumed
+    assert aw_keys_of(km, .Go(.Declaration), .Other) == "Ctrl+B, Ctrl+J" && aw_keys_of(km, .Go(.Recent), .Other) == ""
+    m.view = .Terminal
+    // In the terminal Ctrl+J is a line feed for the program in it.
+    assert kpt_hit(km, m, "ctrl+j") == .Unmatched && kpt_hit(km, m, "ctrl+e") == .Matched(.ShowBoard)
+    // Every name the table has can be written in the configuration.
+    let texts: Vec<str> = []
+    for r in 0..AW_PRESET_ROWS.len() {
+        let .Some(name) = bt_action_name(AW_PRESET_ROWS[r].action) else { assert false; return }
+        assert km_parse_action(name, mut texts) == .Some(AW_PRESET_ROWS[r].action)
+    }
+}
+
+test "presets: the configuration keeps the choice and names a wrong one" {
+    let .Ok(read) = cfg_parse_toml("key_preset = \"eclipse\"\n") else { assert false; return }
+    assert read.config.key_preset == .Eclipse && read.warnings.is_empty()
+    let .Ok(again) = cfg_parse_toml(cfg_render_toml(read.config)) else { assert false; return }
+    assert again.config.key_preset == .Eclipse
+    let .Ok(wrong) = cfg_parse_toml("key_preset = \"vim\"\n") else { assert false; return }
+    assert wrong.config.key_preset == .PhpStorm && wrong.warnings.len() == 1u64
+}
+
+priv fn kpt_shown(km: BtKeymap, m: BtWinModel, action: BtAction) -> str {
+    let list = aw_palette_for(km, m)
+    for i in 0..list.len() { if list[i].action == action { return list[i].shortcut.clone() } }
+    "none"
+}
+
+test "presets: the keys a person is shown are the ones that work there" {
+    let m = kpt_model()
+    let eclipse: BtKeymap = kpt_map(.Eclipse)
+    // Ctrl+Shift+R is "open file" in a view of Eclipse's preset, so the refresh is not shown with it there.
+    m.view = .Board
+    assert kpt_shown(eclipse, m, .RefreshLoopData) == "F5" && kpt_shown(eclipse, m, .SearchEverywhere) == "Ctrl+Shift+T" && kpt_shown(eclipse, m, .ShowBoard) == "Ctrl+Shift+B"
+    // Beside the code Ctrl+Shift+G still leads to the Workflow.
+    assert kpt_shown(eclipse, m, .ShowWorkflow) == "Ctrl+Shift+G"
+    m.view = .Code
+    assert kpt_shown(eclipse, m, .ShowWorkflow) == ""
+    m.view = .Terminal
+    assert kpt_shown(eclipse, m, .RefreshLoopData) == "Ctrl+Shift+R" && kpt_shown(eclipse, m, .SearchEverywhere) == "Shift+Shift"
+    // A person's own key that replaced one of the preset stays in the list.
+    let own: [BtKeybind; 1] = [BtKeybind { chord: "f5", action: "refresh_agent_loop" }]
+    assert aw_keys_of(kpt_map(.Eclipse, own), .RefreshLoopData, .Other) == "F5"
+}
+
+test "presets: all of them can be reached in a narrow window" {
+    let widths: [f32; 3] = [320.0, 420.0, 900.0]
+    for i in 0..widths.len() {
+        let m = kpt_model()
+        m.win_w = widths[i]
+        m.win_h = 700.0
+        m.overlay = BtOverlay.Settings { tab: .Keybindings }
+        let scene = ui.Scene.open<BtMsg>(4096u64, m.win_w, m.win_h)
+        defer scene.close()
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+        let card = ui.key("bt_root").child("bt_set_overlay").child("anchor").child("shadow").child("card")
+        let pane = if scene.rect_of(card.child("pane_wrap")) is .Some(_) { card.child("pane_wrap").child("pane") } else { card }
+        let .Some(room) = scene.rect_of(pane) else { assert false; return }
+        let list = pane.child("body").child(ch_settings_tab_label(.Keybindings)).child("preset")
+        let found: u64 = 0u64
+        for row in 0u64..AW_KEY_PRESETS.len() {
+            for at in 0u64..AW_KEY_PRESETS.len() {
+                if scene.rect_of(list.child("seg${row}").index(at).child("btn")) is .Some(r) {
+                    found += 1u64
+                    std.test.assert_msg(r.x >= room.x && r.x + r.w <= room.x + room.w, "${widths[i]}: ${r.x} + ${r.w} in ${room.x} + ${room.w}")
+                }
+            }
+        }
+        std.test.assert_msg(found == AW_KEY_PRESETS.len(), "${widths[i]}: ${found}")
+    }
+}
+
+test "presets: an action of the code chosen in the palette works while a field has the caret" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.view = .Code
+        app.wins[0].model.code = kpt_model().code.clone()
+        app.wins[0].model.code.typing = true
+        aw_go(mut app, 1u64, .NextDeclaration, mux, 5u64)
+        assert !app.wins[0].model.code.typing
+    }
+}

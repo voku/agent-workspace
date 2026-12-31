@@ -218,11 +218,7 @@ test "search: a press on a line does not end as a click on the line of a newer l
     }
 }
 
-test "search: its shortcut on both platforms, and a request of its own" {
-    let m = cdt_model()
-    let mods: vt.KeyMods = vt.KeyMods { super_key: true, shift: true }
-    m.platform = .MacOs
-    assert aw_code_chord(m, AW_KEY_F, mods) is .Some(.Msg(.CodeFind(.Project)))
+test "search: a request of its own" {
     let read: AwCodeReq = AwCodeReq { win_id: 1u64, root: "/r", path: "a.php", executable: "", known: 7u64, links: true, books: [], hosts: [] }
     let one: AwCodeReq = read.clone()
     one.find = "ab"

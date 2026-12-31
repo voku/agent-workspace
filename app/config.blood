@@ -59,6 +59,8 @@ priv struct BtConfig {
     priv loop_refresh_secs: u64 = 5,
     /// Run every local pane inside its own tmux session so that work survives closing the app. Read at start.
     priv persist_sessions: bool = false,
+    /// The editor whose shortcuts the views have.
+    priv key_preset: AwKeyPreset = .PhpStorm,
     priv keys: Vec<BtKeybind> = [],
 }
 
@@ -279,6 +281,13 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         "quick_terminal_hotkey" => match val {
             .Str(v) => cfg.quick_terminal_hotkey = v.clone(),
             _ => warnings.push("invalid value for quick_terminal_hotkey: expected string"),
+        },
+        "key_preset" => match val {
+            .Str(v) => match aw_preset_named(v) {
+                .Some(preset) => cfg.key_preset = preset,
+                .None => warnings.push("invalid value for key_preset: expected phpstorm, vscode, eclipse, netbeans, or sublime"),
+            },
+            _ => warnings.push("invalid value for key_preset: expected string"),
         },
         "agent_loop_bin" => match val {
             .Str(v) => cfg.agent_loop_bin = v.clone(),
@@ -910,6 +919,7 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         bell_haptic,
         cursor_blink,
         quick_terminal_hotkey,
+        key_preset,
         agent_loop_bin,
         editor,
         agent,
@@ -939,6 +949,7 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         bell_haptic: d_bell_haptic,
         cursor_blink: d_cursor_blink,
         quick_terminal_hotkey: d_quick_terminal_hotkey,
+        key_preset: d_key_preset,
         agent_loop_bin: d_agent_loop_bin,
         editor: d_editor,
         agent: d_agent,
@@ -1014,6 +1025,9 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
     }
     if include_defaults || quick_terminal_hotkey != d_quick_terminal_hotkey {
         cfg_push_kv_str(mut out, "quick_terminal_hotkey", quick_terminal_hotkey)
+    }
+    if include_defaults || key_preset != d_key_preset {
+        cfg_push_kv_str(mut out, "key_preset", aw_preset_id(key_preset))
     }
     if include_defaults || agent_loop_bin != d_agent_loop_bin {
         cfg_push_kv_str(mut out, "agent_loop_bin", agent_loop_bin)

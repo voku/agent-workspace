@@ -1,0 +1,189 @@
+/// Shortcut presets: the keys other editors have for the same thing, so that a person's hands keep what they learned.
+/// One table names the keys of every preset. They count while a view other than the terminal is shown, because there every
+/// key belongs to the program that runs in it. Pure, as `keymap.blood`.
+namespace agent_workspace
+
+@derive(Copy, Eq, Show)
+priv enum AwKeyPreset { PhpStorm, VsCode, Eclipse, NetBeans, Sublime }
+
+/// What a key of a preset can do beside the actions of the whole app. All of them end in the Code view.
+@derive(Copy, Eq, Show)
+priv enum AwGo {
+    File,
+    Recent,
+    AllFiles,
+    Line,
+    Text,
+    NextMatch,
+    PrevMatch,
+    Tree,
+    Outline,
+    Declaration,
+    Uses,
+    NextDeclaration,
+    PrevDeclaration,
+    Back,
+    Forward,
+    Reveal,
+    Edit,
+    Keys,
+}
+
+/// The presets with their names in the configuration and on screen.
+priv const AW_KEY_PRESETS: [(AwKeyPreset, str, str); 5] = [
+    (.PhpStorm, "phpstorm", "PhpStorm"),
+    (.VsCode, "vscode", "VS Code"),
+    (.Eclipse, "eclipse", "Eclipse"),
+    (.NetBeans, "netbeans", "NetBeans"),
+    (.Sublime, "sublime", "Sublime"),
+]
+
+/// One action and its keys in every preset, in the order of `AW_KEY_PRESETS`. A blank stands between keys that do the same,
+/// and `|` before those of macOS where they are others. `Primary` is Cmd on macOS and Ctrl elsewhere.
+priv struct AwPresetRow { action: BtAction, what: str, keys: [str; 5] }
+
+priv const AW_PRESET_ROWS: [AwPresetRow; 21] = [
+    AwPresetRow { action: .Go(.File), what: "Go to file", keys: ["Primary+N Primary+Shift+N | Cmd+O Cmd+Shift+O", "Primary+P", "Primary+Shift+R", "Alt+Shift+O", "Primary+P"] },
+    AwPresetRow { action: .Go(.Recent), what: "Files opened before", keys: ["Primary+E", "Primary+E", "Primary+E", "Primary+E", "Primary+E"] },
+    AwPresetRow { action: .SearchEverywhere, what: "Search everywhere: classes, methods, files, tasks and actions", keys: ["Primary+Alt+Shift+N | Cmd+Alt+O", "Primary+T", "Primary+Shift+T", "Primary+O", "Primary+Shift+R"] },
+    AwPresetRow { action: .Go(.AllFiles), what: "Search all files, first for the chosen name", keys: ["Primary+Shift+F", "Primary+Shift+F", "Primary+H", "Primary+Shift+F", "Primary+Shift+F"] },
+    AwPresetRow { action: .OpenPalette, what: "Every action by its name", keys: ["Primary+Shift+A", "Primary+Shift+P F1", "Primary+3", "Primary+I", "Primary+Shift+P"] },
+    AwPresetRow { action: .RefreshLoopData, what: "Read the data of Agent Loop again", keys: ["Primary+Shift+R", "Primary+Shift+R", "F5", "Primary+Shift+R", "F5"] },
+    AwPresetRow { action: .Go(.Tree), what: "Files: go to the tree, again to hide it", keys: ["Alt+1 | Cmd+1", "Primary+Shift+E", "Alt+1 | Cmd+1", "Primary+1", "Alt+1 | Cmd+1"] },
+    AwPresetRow { action: .Go(.Outline), what: "Structure: the declarations of this file", keys: ["Alt+7 Primary+F12 | Cmd+7 Cmd+F12", "Primary+Shift+O", "Primary+O", "Primary+7", "Primary+R"] },
+    AwPresetRow { action: .Go(.Line), what: "Go to line", keys: ["Primary+G | Cmd+L", "Ctrl+G", "Primary+L", "Ctrl+G", "Ctrl+G"] },
+    AwPresetRow { action: .Go(.Text), what: "Find in this file", keys: ["Primary+F", "Primary+F", "Primary+F", "Primary+F", "Primary+F"] },
+    AwPresetRow { action: .Go(.NextMatch), what: "Next match", keys: ["F3", "F3", "Primary+K", "F3", "F3"] },
+    AwPresetRow { action: .Go(.PrevMatch), what: "Previous match", keys: ["Shift+F3", "Shift+F3", "Primary+Shift+K", "Shift+F3", "Shift+F3"] },
+    AwPresetRow { action: .Go(.Declaration), what: "Go to the declaration of the name; on a declaration, list its uses", keys: ["Primary+B", "F12", "F3", "Primary+B", "F12"] },
+    AwPresetRow { action: .Go(.Uses), what: "List the uses of the declaration the current line is in", keys: ["Alt+F7", "Shift+F12", "Primary+Shift+G", "Alt+F7", "Shift+F12"] },
+    AwPresetRow { action: .Go(.PrevDeclaration), what: "Previous declaration", keys: ["Alt+Up", "Alt+Up", "Primary+Shift+Up", "Alt+Up", "Alt+Up"] },
+    AwPresetRow { action: .Go(.NextDeclaration), what: "Next declaration", keys: ["Alt+Down", "Alt+Down", "Primary+Shift+Down", "Alt+Down", "Alt+Down"] },
+    AwPresetRow { action: .Go(.Back), what: "Back", keys: ["Alt+Left Primary+Alt+Left", "Alt+Left Ctrl+Alt+-", "Alt+Left", "Alt+Left", "Alt+Left Alt+-"] },
+    AwPresetRow { action: .Go(.Forward), what: "Forward", keys: ["Alt+Right Primary+Alt+Right", "Alt+Right Ctrl+Shift+-", "Alt+Right", "Alt+Right", "Alt+Right Alt+Shift+-"] },
+    AwPresetRow { action: .Go(.Reveal), what: "Show this file in the tree", keys: ["Alt+F1", "Alt+F1", "Alt+Shift+W", "Primary+Shift+1", "Alt+F1"] },
+    AwPresetRow { action: .Go(.Edit), what: "Open in the editor at the current line", keys: ["F4", "F4", "F4", "F4", "F4"] },
+    AwPresetRow { action: .Go(.Keys), what: "Show these shortcuts", keys: ["F1", "Shift+F1", "Primary+Shift+L F1", "F1", "F1"] },
+]
+
+priv fn aw_preset_at(preset: AwKeyPreset) -> u64 {
+    match preset {
+        .PhpStorm => 0u64,
+        .VsCode => 1u64,
+        .Eclipse => 2u64,
+        .NetBeans => 3u64,
+        .Sublime => 4u64,
+    }
+}
+
+priv fn aw_preset_id(preset: AwKeyPreset) -> str { AW_KEY_PRESETS[aw_preset_at(preset)].1 }
+
+priv fn aw_preset_named(raw: str) -> Option<AwKeyPreset> {
+    for i in 0..AW_KEY_PRESETS.len() {
+        if raw.trim().eq_ignore_ascii_case(AW_KEY_PRESETS[i].1) { return .Some(AW_KEY_PRESETS[i].0) }
+    }
+    .None
+}
+
+/// The keys of one cell of the table for a platform, one by one.
+priv fn aw_preset_keys(cell: str, platform: ui.terminal.HostPlatform) -> Vec<str> {
+    let bar: u64 = std.text.find_byte_in(cell, 0u64, cell.len(), '|')
+    let mine: str = if bar == cell.len() { cell } else if platform is .MacOs { cell[bar + 1u64..cell.len()] } else { cell[0u64..bar] }
+    let out: Vec<str> = []
+    let from: u64 = 0u64
+    while from < mine.len() {
+        let to: u64 = std.text.find_byte_in(mine, from, mine.len(), ' ')
+        if to > from { out.push(mine[from..to].clone()) }
+        from = to + 1u64
+    }
+    out
+}
+
+/// The bindings of a preset.
+priv fn aw_preset_bindings(preset: AwKeyPreset, platform: ui.terminal.HostPlatform) -> Vec<BtBinding> {
+    let out: Vec<BtBinding> = []
+    for r in 0..AW_PRESET_ROWS.len() {
+        let keys: Vec<str> = aw_preset_keys(AW_PRESET_ROWS[r].keys[aw_preset_at(preset)], platform)
+        for k in 0..keys.len() { km_set_default(mut out, keys[k], platform, AW_PRESET_ROWS[r].action) }
+    }
+    out
+}
+
+/// Whether a key of a preset has a meaning where the person is. One that has none keeps what it does in the whole app, so
+/// Alt+1 stays the first tab beside the Code view. While a field has the caret only what leads to a field, a list or the
+/// next match works.
+priv fn aw_go_fits(m: BtWinModel, action: BtAction) -> bool {
+    let .Go(go) = action else { return true }
+    if !(m.view is AwView.Code) {
+        // A view with a search field of its own keeps the app's Find.
+        return match go {
+            .File | .Recent => true,
+            .AllFiles => !aw_has_filter(m, m.view),
+            _ => false,
+        }
+    }
+    let file: bool = !m.code.at.path.is_empty()
+    match go {
+        .File | .Recent | .AllFiles | .NextMatch | .PrevMatch | .Tree | .Outline | .Keys => true,
+        .Line | .Text => file,
+        .Back | .Forward => !m.code.typing,
+        .Declaration | .Uses | .NextDeclaration | .PrevDeclaration | .Reveal | .Edit => file && !m.code.typing,
+    }
+}
+
+/// What a key does in a window: over a view first what the preset or the person gave it there, then what it does everywhere.
+priv fn aw_match_key(km: BtKeymap, ev: ui.engine.HostEvent, m: BtWinModel) -> BtKeyMatch {
+    if !(m.view is AwView.Terminal) {
+        match km_match_among(km.views, ev, m.platform) {
+            .Matched(action) => if aw_go_fits(m, action) { return .Matched(action) },
+            .Consumed => return .Consumed,
+            .Unmatched => {},
+        }
+    }
+    km_match_event_full(km, ev, m.platform)
+}
+
+/// The bindings that count over a view: those of the preset, then the ones of the whole app that none of them covers. With
+/// a model only the keys of the preset that have a meaning there.
+priv fn aw_bindings_over(km: BtKeymap, m: Option<BtWinModel> = .None) -> Vec<BtBinding> {
+    let out: Vec<BtBinding> = []
+    for i in 0..km.views.len() {
+        let fits: bool = match m {
+            .Some(here) => aw_go_fits(here, km.views[i].action),
+            .None => true,
+        }
+        if fits { out.push(km.views[i].clone()) }
+    }
+    let own: u64 = out.len()
+    for i in 0..km.bindings.len() {
+        let covered: bool = false
+        for k in 0..own { if out[k].chord == km.bindings[i].chord { covered = true } }
+        if !covered { out.push(km.bindings[i].clone()) }
+    }
+    out
+}
+
+/// The palette with the keys that work where the person is.
+priv fn aw_palette_for(km: BtKeymap, m: BtWinModel) -> Vec<BtPaletteEntry> {
+    km_palette_entries_for(m.platform, km, if m.view is AwView.Terminal { .None } else { .Some(aw_bindings_over(km, .Some(m.clone()))) })
+}
+
+/// All keys of an action over a view as they are shown, with a comma between them.
+priv fn aw_keys_of(km: BtKeymap, action: BtAction, platform: ui.terminal.HostPlatform) -> str {
+    let out: str = ""
+    let all: Vec<BtBinding> = aw_bindings_over(km)
+    for i in 0..all.len() {
+        if all[i].action != action { continue }
+        if !out.is_empty() { out = std.text.concat(out, ", ") }
+        out = std.text.concat(out, km_format_chord_display(all[i].chord, platform))
+    }
+    out
+}
+
+/// A label with the shortcut the window has for it now, taken from its palette.
+priv fn aw_with_key(m: BtWinModel, label: str, action: BtAction) -> str {
+    for i in 0..m.palette_entries.len() {
+        if m.palette_entries[i].action == action && !m.palette_entries[i].shortcut.is_empty() { return "${label}, ${m.palette_entries[i].shortcut}" }
+    }
+    label.clone()
+}

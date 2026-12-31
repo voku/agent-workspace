@@ -2829,7 +2829,8 @@ priv fn bt_refresh_palette_entries_win(
     platform: ui.terminal.HostPlatform,
     km: BtKeymap,
 ) {
-    win.model.palette_entries = km_palette_entries_for(platform, km)
+    win.model.platform = platform
+    win.model.palette_entries = aw_palette_for(km, win.model)
     let query: str = match win.model.overlay {
         .Palette { query: q, .. } => q.clone(),
         _ => "",
@@ -4335,7 +4336,7 @@ priv fn bt_apply_imported_config(
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
     app.cfg = move next_cfg
     app.theme_override = .None
-    app.keymap = km_build(app.platform, app.cfg.keys.view_of())
+    app.keymap = km_build(app.platform, app.cfg.keys.view_of(), app.cfg.key_preset)
     bt_refresh_palette_entries_all(mut app)
     bt_apply_config_all(mut app, mux, now_ns, true)
     bt_sync_hotkey(mut app, mux, now_ns)
@@ -4373,7 +4374,7 @@ priv fn bt_reload_config(
             || next_cfg.padding_y != app.cfg.padding_y
             || next_cfg.font_family != app.cfg.font_family
         app.cfg = move next_cfg
-        app.keymap = km_build(app.platform, app.cfg.keys.view_of())
+        app.keymap = km_build(app.platform, app.cfg.keys.view_of(), app.cfg.key_preset)
         bt_refresh_palette_entries_all(mut app)
         bt_apply_config_all(mut app, mux, now_ns, remeasure)
         bt_sync_hotkey(mut app, mux, now_ns)
@@ -4412,7 +4413,7 @@ priv fn bt_open_palette(mut win: BtWin, km: BtKeymap) needs { ui.WindowHost } {
         win.model.overlay = BtOverlay.None
     } else {
         bt_clear_win_pointer_state(mut win)
-        win.model.palette_entries = km_palette_entries_for(win.model.platform, km)
+        win.model.palette_entries = aw_palette_for(km, win.model)
         win.model.palette_filtered = km_filter_palette(win.model.palette_entries.view_of(), "")
         win.model.overlay = BtOverlay.Palette { query: "", selected: 0u64 }
     }
@@ -4640,6 +4641,7 @@ priv fn bt_exec_action(
         .ShowCode => aw_show_code(mut app, win_id, mux, now_ns),
         .SearchEverywhere => aw_toggle_everywhere(mut app, win_id, now_ns),
         .RefreshLoopData => aw_exec_refresh(mut app, win_id, now_ns),
+        .Go(go) => aw_go(mut app, win_id, go, mux, now_ns),
         .ToggleOverview => aw_toggle_overview(mut app, win_id, mux, now_ns),
         .ToggleChanges => aw_toggle_changes(mut app, win_id, mux, now_ns),
         .NextChange => aw_step_change(mut app, win_id, true),
@@ -4799,6 +4801,7 @@ priv fn bt_exec_action(
         .OpenSettings => {
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
                 bt_clear_pending_clipboard_if_overlay(mut app, wi)
+                app.wins[wi].model.palette_entries = aw_palette_for(app.keymap, app.wins[wi].model)
                 bt_open_settings(mut app.wins[wi])
             }
         }
@@ -5022,6 +5025,15 @@ priv fn bt_handle_msg(
             if next != app.cfg.clipboard_write {
                 app.cfg.clipboard_write = next
                 bt_persist_field(mut app, win_id, "clipboard_write", cfg_clipboard_policy_str(next), true, now_ns)
+                bt_apply_config_all(mut app, mux, now_ns, false)
+            }
+        }
+        .SetKeyPreset(next) => {
+            if next != app.cfg.key_preset {
+                app.cfg.key_preset = next
+                app.keymap = km_build(app.platform, app.cfg.keys.view_of(), next)
+                bt_refresh_palette_entries_all(mut app)
+                bt_persist_field(mut app, win_id, "key_preset", aw_preset_id(next), true, now_ns)
                 bt_apply_config_all(mut app, mux, now_ns, false)
             }
         }
@@ -5767,12 +5779,8 @@ priv fn bt_handle_host_event(
     }
     let bar_h: f32 = bt_chrome_bar_height(app.wins[wi].model)
     if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT {
-        match km_match_event_full(app.keymap, ev, app.platform) {
+        match aw_match_key(app.keymap, ev, app.wins[wi].model) {
             .Matched(action) => {
-                if aw_code_takes(app.wins[wi].model, action) is .Some(pane) {
-                    if (ev.mods & ui.engine.MOD_REPEAT) == 0u32 { aw_code_show_pane(mut app.wins[wi].model, pane) }
-                    return true
-                }
                 bt_exec_action(mut app, win_id, action, mux, now_ns)
                 return true
             }
@@ -6859,7 +6867,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
     } else {
         .None
     }
-    let keymap: BtKeymap = km_build(platform, cfg.keys.view_of())
+    let keymap: BtKeymap = km_build(platform, cfg.keys.view_of(), cfg.key_preset)
     let initial_cmd: str = match parsed.mode {
         .Local { command } => command.clone(),
         .Demo | .Remote { .. } => "",

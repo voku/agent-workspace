@@ -519,7 +519,7 @@ priv fn aw_toggle_everywhere(mut app: BtApp, win_id: u64, now_ns: u64) needs { u
     app.wins[wi].model.overlay = next
     app.wins[wi].model.dirty = true
     if app.wins[wi].model.overlay is .None { return }
-    app.wins[wi].model.palette_entries = km_palette_entries_for(app.wins[wi].model.platform, app.keymap)
+    app.wins[wi].model.palette_entries = aw_palette_for(app.keymap, app.wins[wi].model)
     app.wins[wi].model.any.field.value = ""
     app.wins[wi].model.any.field.caret = 0u64
     app.wins[wi].model.any.tab = .All

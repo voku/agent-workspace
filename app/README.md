@@ -576,7 +576,8 @@ the same, but only a background session can be opened.
 A program that does not report itself can still ring the bell or send a notification (OSC 9, OSC 777 or Kitty's). While its
 pane is not in front of you, its tab gets a ring, the bar says **1 notification**, and the overview lists the tab with the text. A click,
 or `Ctrl+Shift+I`, goes there, after the agents that wait. Looking at the pane removes the mark. A notification with a text also goes
-to the desktop. It says that the program called, not that it still waits.
+to the desktop. It says that the program called, not that it still waits. For a pane whose Claude Code session is in the list
+above, the bell adds nothing: the list says how it is, also when no report arrives, as in a persistent session.
 
 A program knows that nobody looks when the terminal tells it (focus reporting). The app does so for a pane in another
 tab, window or split, and behind the Board or any other view.

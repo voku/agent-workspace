@@ -1197,7 +1197,7 @@ priv fn aw_draw_code_status(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui
         if (m.code.lang.state is .Off) || (m.code.lang.state is .Failed) {
             if m.code.lang.row is .Some(r) {
                 let name: str = aw_line(aw_lang_name(r.command))
-                draw_small_button(mut v, pal, if m.code.lang.state is .Failed { "Start ${name} again" } else { "Follow names with ${name}" }, "Start ${name} for this project. It can run code of the project, as in other editors", .LangStart)
+                draw_quiet_button(mut v, pal, if m.code.lang.state is .Failed { "Start ${name} again" } else { "Follow names with ${name}" }, "Start ${name} for this project. It can run code of the project, as in other editors", .LangStart)
             }
         }
         let (said, tone): (str, AwTone) = aw_code_said(m)

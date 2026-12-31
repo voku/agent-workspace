@@ -8,6 +8,8 @@ namespace agent_workspace
 priv const AW_SRC_LEARNING: str = "learn overview"
 priv const AW_SRC_RECORD: str = "learn show"
 priv const AW_LEARNING_SCHEMA: str = "1.0"
+/// Lines of the evidence that stand there before the rest is asked for. It is the longest text and the last one read.
+priv const AW_LEARN_PROOF: u64 = 6u64
 /// Rows that are drawn at once. The list says when there are more.
 priv const AW_LEARN_ROWS: u64 = 200u64
 
@@ -51,6 +53,8 @@ priv struct AwLearnView {
     priv counts: Vec<u64> = [],
     priv show: AwLearnShow = .All,
     priv chosen: Option<str> = .None,
+    /// The record whose evidence is shown as a whole.
+    priv whole: Option<str> = .None,
     /// The record that was read last. Drawn only while it is the chosen one.
     priv record: Option<(str, AwSource<AwLearnRecord>)> = .None,
     /// `AwItemKey` of each record of the list, and of each link and task of `record`.
@@ -793,10 +797,25 @@ priv fn aw_learn_decide(mut v: ui.View<BtMsg>, pal: ChPalette, r: AwLearnRecord,
     if !r.actions.is_empty() && !aw_lines_whole(aw_learn_question(r)) { v.text("long", "Its text is too long to show all of it here.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
 }
 
+priv fn aw_first_lines(text: str, most: u64) -> str {
+    let lines: Vec<str> = []
+    for line in text.split("\n") { if lines.len() < most { lines.push(line.clone()) } }
+    std.text.join(lines, "\n")
+}
+
 priv fn aw_learn_texts(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, texts: Vec<(str, str)>) {
     for i in 0..texts.len() {
         let (label, text) = texts[i]
-        aw_kv_linked(mut v, m, pal, "t${i}", label, text, if label == "Files" { ui.FACE_MONO } else { ui.FACE_REGULAR })
+        let lines: u64 = if label == "Evidence" { text.split("\n").len() } else { 0u64 }
+        let folded: bool = lines > AW_LEARN_PROOF && (m.learn.whole is .None || m.learn.whole != m.learn.chosen)
+        aw_kv_linked(mut v, m, pal, "t${i}", label, if folded { aw_first_lines(text, AW_LEARN_PROOF) } else { text.clone() }, if label == "Files" { ui.FACE_MONO } else { ui.FACE_REGULAR })
+        if lines > AW_LEARN_PROOF {
+            let more: str = if folded { "Show all evidence (${lines} lines)" } else { "Show less evidence" }
+            v.row("m${i}", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                v.spacer("in", .Fixed { pt: AW_KEY_W }, .Fixed { pt: 1.0 })
+                draw_quiet_button(mut v, pal, more, more, .AwLearnWhole)
+            }
+        }
     }
 }
 

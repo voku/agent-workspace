@@ -193,6 +193,11 @@ priv fn aw_toggle_changes(
     if app.wins[wi].model.chg.open {
         app.wins[wi].model.chg.pane = aw_chg_active_pane(app.wins[wi].model)
         app.wins[wi].model.chg.dir = aw_chg_directory(app, win_id)
+        // Beside a file, the panel starts with what changed in it.
+        if app.wins[wi].model.view == .Code && !app.wins[wi].model.code.at.path.is_empty() {
+            app.wins[wi].model.chg.file = app.wins[wi].model.code.at.path.clone()
+            app.wins[wi].model.chg.seek = true
+        }
         aw_ask_changes(mut app, wi, false, now_ns)
         // What agent-loop says about commits is read only while a panel is open.
         let _ = aw_request_refresh(mut app)

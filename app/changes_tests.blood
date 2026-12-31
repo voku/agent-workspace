@@ -480,3 +480,24 @@ test "changes: a configured command keeps quoted words together" {
     assert aw_split_words("   ").is_empty()
     assert aw_editor_call("'/opt/my tools/hx' -v", "/w/a.php", 7u64).words == ["/opt/my tools/hx", "-v", "/w/a.php:7"]
 }
+
+test "changes: beside a file, the panel starts with that file once the list is there" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.view = .Code
+        app.wins[0].model.code.at.path = "z.txt"
+        bt_exec_action(mut app, 1u64, BtAction.ToggleChanges, mux, 5u64)
+        let files: Vec<AwChgFile> = []
+        for i in 0u64..30u64 { files.push(AwChgFile { path: if i == 29u64 { "z.txt" } else { "a${i}.txt" }, ..chgt_model().chg.data.unwrap_or(aw_no_changes("", "", "", "")).files[0].clone() }) }
+        let dir: str = app.wins[0].model.chg.dir.clone()
+        aw_chg_take(mut app.wins[0].model, AwChgDone { win_id: 1u64, dir: dir.clone(), scope: .Uncommitted, changes: .Some(AwChanges { root: "/w", branch: "", base: "", files, error: "", digest: 9u64 }) })
+        assert aw_chg_index(app.wins[0].model) == 29u64 && app.wins[0].model.chg.files_top > 0.0
+        // Only once: a file that is chosen by hand stays.
+        aw_chg_select(mut app.wins[0].model, 2u64)
+        aw_chg_take(mut app.wins[0].model, AwChgDone { win_id: 1u64, dir, scope: .Uncommitted, changes: .None })
+        assert aw_chg_index(app.wins[0].model) == 2u64
+    }
+}

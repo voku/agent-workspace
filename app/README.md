@@ -665,6 +665,9 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 **Focus Mode** hides the bar, and in the Code view everything around the text; the same key brings it back. Search, tabs and all
 other shortcuts keep working. An agent that waits for you is still said, at the top right.
 
+The Changes panel starts with the file the Code view shows. Long evidence of a Learning record starts folded and says how many lines
+it has.
+
 Controls appear where they mean something: the search fields of the Code view while you search, the filter of a list once it has
 more than a few entries or states to choose from (`/` opens it at any time). Data is read again by itself; a click on **fetched …** at
 the bottom does it now.

@@ -37,6 +37,8 @@ priv struct AwChgView {
     priv pane: Option<PaneId> = .None,
     /// Path of the selected file, so that the selection survives a refresh.
     priv file: str = "",
+    /// The next answer brings `file` into the list.
+    priv seek: bool = false,
     /// Scroll positions: patch in points and columns, file list in points.
     priv top: f32 = 0.0,
     priv left: f32 = 0.0,
@@ -325,6 +327,12 @@ priv fn aw_chg_take(mut m: BtWinModel, move done: AwChgDone) {
         if m.chg.data is .Some(before) { if before.root != changes.root { m.chg.picks = [] } }
         m.chg.data = .Some(move changes)
         aw_chg_remark(mut m)
+        m.dirty = true
+    }
+    if m.chg.seek {
+        m.chg.seek = false
+        let at: u64 = aw_chg_index(m)
+        aw_chg_select(mut m, at)
         m.dirty = true
     }
 }

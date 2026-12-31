@@ -1,0 +1,36 @@
+namespace agent_workspace
+
+/// The text with its pair marked as « », or "none".
+priv fn brt_pair(path: str, text: str) -> str {
+    let b: EdtBuf = edt_at(path, text)
+    let .Some((one, two)) = aw_bracket_pair(b.e, b.f) else { return "none" }
+    "${one.row}:${one.at} ${two.row}:${two.at}"
+}
+
+test "brackets: the one right of the caret counts first, then the one left of it" {
+    assert brt_pair("a.php", "f|(a[0])") == "0:1 0:6" && brt_pair("a.php", "f(a[0])|") == "0:6 0:1"
+    assert brt_pair("a.php", "f(a|[0])") == "0:3 0:5" && brt_pair("a.php", "f(|a[0])") == "0:1 0:6"
+    assert brt_pair("a.php", "(|)") == "0:1 0:0" && brt_pair("a.php", "|a()") == "none" && brt_pair("a.php", "|") == "none"
+    // Across lines, with a tab that is shown as spaces, and after a character of two bytes.
+    assert brt_pair("a.js", "if (x) |{\n\tf({});\n}\n") == "0:7 2:0"
+    assert brt_pair("a.js", "\tä(|b)") == "0:6 0:8"
+    // One without its other half.
+    assert brt_pair("a.js", "f|(a]\n") == "none" && brt_pair("a.js", "a|)\n") == "none"
+}
+
+test "brackets: those in strings and comments are text" {
+    assert brt_pair("a.js", "f|(\")\", ')') // )\n") == "0:1 0:10"
+    assert brt_pair("a.js", "f(\"|)\")\n") == "none"
+    assert brt_pair("a.js", "|{ /* }\n} */\n}\n") == "0:0 2:0" && brt_pair("a.js", "{ /* }\n} */\n|}\n") == "2:0 0:0"
+}
+
+test "brackets: the key leads to the other one and back, and changes nothing" {
+    let b: EdtBuf = edt_at("a.js", "\tif (ä) |{\n\t\tf();\n\t}\n")
+    assert aw_edit_bracket(mut b.e, b.f)
+    edt_is(b, "\tif (ä) {\n\t\tf();\n\t|}\n")
+    assert aw_edit_bracket(mut b.e, b.f)
+    edt_is(b, "\tif (ä) |{\n\t\tf();\n\t}\n")
+    assert !b.e.dirty
+    let none: EdtBuf = edt_at("a.js", "|if")
+    assert !aw_edit_bracket(mut none.e, none.f)
+}

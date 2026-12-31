@@ -675,7 +675,7 @@ priv fn aw_go(
         .Save => aw_edit_save(mut app, win_id, now_ns),
         .Undo => aw_edit_back(mut app.wins[wi].model, false),
         .Redo => aw_edit_back(mut app.wins[wi].model, true),
-        .Comment | .Double | .DropLine | .LineUp | .LineDown => aw_edit_go(mut app.wins[wi].model, go, now_ns),
+        .Comment | .Double | .DropLine | .LineUp | .LineDown | .Bracket => aw_edit_go(mut app.wins[wi].model, go, now_ns),
         .Keys => aw_handle_code_msg(mut app, win_id, .CodeKeys, mux, now_ns),
     }
 }

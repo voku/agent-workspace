@@ -17,7 +17,22 @@ priv enum AwCodePane { Code, Tree, Outline, Places }
 @derive(Copy, Eq, Show)
 priv struct AwRail { at: u64 = 0u64, top: f32 = 0.0 }
 
-priv struct AwTreeRow { path: str, depth: u64, dir: bool, open: bool }
+/// How long a file counts as changed just now.
+priv const AW_TREE_FRESH_NS: u64 = 60_000_000_000u64
+
+@derive(Eq)
+priv struct AwTreeRow {
+    path: str,
+    depth: u64,
+    dir: bool,
+    open: bool,
+    /// The status of the file. Of a directory it is what all changed files below have in common, else "M".
+    mark: str = "",
+    /// The changed files below a directory.
+    below: u64 = 0u64,
+    /// It, or a file below it, changed just now.
+    fresh: bool = false,
+}
 
 priv struct AwTree {
     priv shown: bool = true,
@@ -28,6 +43,11 @@ priv struct AwTree {
     /// The directories that are unfolded.
     priv open: Vec<str> = [],
     priv rows: Vec<AwTreeRow> = [],
+    /// Only the changed files, unfolded except for `shut`.
+    priv only: bool = false,
+    priv shut: Vec<str> = [],
+    /// The time the marks are compared with.
+    priv now_ns: u64 = 0u64,
     priv rail: AwRail = AwRail {},
 }
 
@@ -79,7 +99,7 @@ priv fn aw_rail_range(rail: AwRail, rows: u64, row_h: f32, h: f32) -> (u64, u64)
 
 /// The rows of `paths[lo..hi]`, which all lie in the directory that takes the first `prefix` bytes. Directories come
 /// first, both in alphabetical order whatever their case.
-priv fn aw_tree_push(mut rows: Vec<AwTreeRow>, paths: Vec<str>, lo: u64, hi: u64, prefix: u64, depth: u64, open: Vec<str>) {
+priv fn aw_tree_push(mut rows: Vec<AwTreeRow>, paths: Vec<str>, lo: u64, hi: u64, prefix: u64, depth: u64, open: Vec<str>, all_but: bool = false) {
     let dirs: Vec<(u64, u64, str)> = []
     let files: Vec<str> = []
     let i: u64 = lo
@@ -105,24 +125,86 @@ priv fn aw_tree_push(mut rows: Vec<AwTreeRow>, paths: Vec<str>, lo: u64, hi: u64
     files.sort_by { (a: str, b: str) -> Ordering => aw_fold(a).cmp(aw_fold(b)) }
     for d in 0..dirs.len() {
         let (from, to, path) = dirs[d]
-        let unfolded: bool = open.contains(path)
+        let unfolded: bool = open.contains(path) != all_but
         rows.push(AwTreeRow { path: path.clone(), depth, dir: true, open: unfolded })
-        if unfolded { aw_tree_push(mut rows, paths, from, to, path.len() + 1u64, depth + 1u64, open) }
+        if unfolded { aw_tree_push(mut rows, paths, from, to, path.len() + 1u64, depth + 1u64, open, all_but) }
     }
     for f in 0..files.len() { rows.push(AwTreeRow { path: files[f].clone(), depth, dir: false, open: false }) }
+}
+
+/// Marks the rows whose files differ from the last commit.
+priv fn aw_tree_mark_rows(mut rows: Vec<AwTreeRow>, marks: Vec<AwMark>, now_ns: u64) {
+    if marks.is_empty() { return }
+    for r in 0..rows.len() {
+        let below: str = if rows[r].dir { "${rows[r].path}/" } else { rows[r].path.clone() }
+        let i: u64 = aw_marks_from(marks, below)
+        while i < marks.len() && (if rows[r].dir { marks[i].path.starts_with(below) } else { marks[i].path == below }) {
+            rows[r].mark = if rows[r].below == 0u64 || rows[r].mark == marks[i].status { marks[i].status.clone() } else { "M" }
+            rows[r].below += 1u64
+            if aw_mark_fresh(marks[i], now_ns) { rows[r].fresh = true }
+            i += 1u64
+        }
+    }
+}
+
+priv fn aw_mark_fresh(mark: AwMark, now_ns: u64) -> bool { mark.seen_ns > 0u64 && dm_elapsed_ns(mark.seen_ns, now_ns) < AW_TREE_FRESH_NS }
+
+/// Takes the marks for "just now" away once they are old. Whether any was.
+priv fn aw_tree_age(mut m: BtWinModel, now_ns: u64) {
+    let any: bool = false
+    for i in 0..m.code.tree.rows.len() { if m.code.tree.rows[i].fresh { any = true } }
+    if !any { return }
+    let .Some(b) = aw_book_at(m, m.code.tree.root) else { return }
+    for i in 0..m.code.books[b].marks.len() {
+        let mark = m.code.books[b].marks[i]
+        if aw_mark_fresh(mark, m.code.tree.now_ns) && !aw_mark_fresh(mark, now_ns) {
+            m.code.tree.now_ns = now_ns
+            aw_tree_build(mut m)
+            return
+        }
+    }
+}
+
+/// How many files of the shown checkout differ from the last commit.
+priv fn aw_tree_changed(m: BtWinModel) -> u64 {
+    match aw_book_at(m, m.code.tree.root) {
+        .Some(b) => m.code.books[b].marks.len(),
+        .None => 0u64,
+    }
+}
+
+/// Shows only the changed files, or all of them again.
+priv fn aw_tree_only(mut m: BtWinModel) {
+    m.code.tree.only = !m.code.tree.only
+    m.code.tree.shut = []
+    aw_tree_build(mut m)
+    if m.code.tree.only { m.code.tree.rail = aw_rail_clamp(AwRail { at: m.code.tree.rail.at, top: 0.0 }, m.code.tree.rows.len(), AW_SIDE_ROW_H, aw_tree_h(m)) } else { aw_tree_reveal(mut m) }
 }
 
 /// Works the rows out again and keeps the marked one.
 priv fn aw_tree_build(mut m: BtWinModel) {
     let root: str = aw_code_root(m)
     let marked: str = if m.code.tree.root == root && m.code.tree.rail.at < m.code.tree.rows.len() { m.code.tree.rows[m.code.tree.rail.at].path.clone() } else { "" }
-    if m.code.tree.root != root { m.code.tree.open = [] }
+    if m.code.tree.root != root {
+        m.code.tree.open = []
+        m.code.tree.shut = []
+    }
     let rows: Vec<AwTreeRow> = []
     if aw_book_at(m, root) is .Some(b) {
-        aw_tree_push(mut rows, m.code.books[b].paths, 0u64, m.code.books[b].paths.len(), 0u64, 0u64, m.code.tree.open)
+        if m.code.tree.only {
+            let paths: Vec<str> = []
+            for i in 0..m.code.books[b].marks.len() { paths.push(m.code.books[b].marks[i].path.clone()) }
+            aw_tree_push(mut rows, paths, 0u64, paths.len(), 0u64, 0u64, m.code.tree.shut, true)
+        } else {
+            aw_tree_push(mut rows, m.code.books[b].paths, 0u64, m.code.books[b].paths.len(), 0u64, 0u64, m.code.tree.open)
+        }
+        aw_tree_mark_rows(mut rows, m.code.books[b].marks, m.code.tree.now_ns)
     }
     m.code.tree.root = root
-    m.code.tree.gen += 1u64
+    // While an agent writes, the marks change all the time. A click still means the row it was made on.
+    let same: bool = rows.len() == m.code.tree.rows.len()
+    for i in 0..rows.len() { if same && (rows[i].path != m.code.tree.rows[i].path || rows[i].open != m.code.tree.rows[i].open) { same = false } }
+    if !same { m.code.tree.gen += 1u64 }
     m.code.tree.rows = move rows
     if aw_tree_row(m, marked) is .Some(at) { m.code.tree.rail.at = at }
     m.code.tree.rail = aw_rail_clamp(m.code.tree.rail, m.code.tree.rows.len(), AW_SIDE_ROW_H, aw_tree_h(m))
@@ -155,15 +237,19 @@ priv fn aw_tree_reveal(mut m: BtWinModel) {
     if aw_tree_row(m, path) is .Some(at) { aw_tree_mark(mut m, at) }
 }
 
+/// `list` without `path` if it has it, else with it.
+priv fn aw_without_or_with(list: Vec<str>, path: str) -> Vec<str> {
+    let kept: Vec<str> = []
+    for i in 0..list.len() { if list[i] != path { kept.push(list[i].clone()) } }
+    if kept.len() == list.len() { kept.push(path.clone()) }
+    kept
+}
+
 /// Unfolds or folds a directory.
 priv fn aw_tree_toggle(mut m: BtWinModel, row: u64) {
     if row >= m.code.tree.rows.len() || !m.code.tree.rows[row].dir { return }
     let path: str = m.code.tree.rows[row].path.clone()
-    let kept: Vec<str> = []
-    let was: bool = false
-    for i in 0..m.code.tree.open.len() { if m.code.tree.open[i] == path { was = true } else { kept.push(m.code.tree.open[i].clone()) } }
-    if !was { kept.push(path) }
-    m.code.tree.open = move kept
+    if m.code.tree.only { m.code.tree.shut = aw_without_or_with(m.code.tree.shut, path) } else { m.code.tree.open = aw_without_or_with(m.code.tree.open, path) }
     m.code.tree.rail.at = row
     aw_tree_build(mut m)
 }
@@ -203,7 +289,7 @@ priv fn aw_side_h(m: BtWinModel) -> f32 {
     if aw_code_asking(m) { std.f32.max(0.0, aw_chg_height(m) - AW_CODE_HEAD_H - AW_CODE_BAR_H) } else { aw_code_body_h(m) }
 }
 
-priv fn aw_tree_on(m: BtWinModel) -> bool { m.code.tree.shown && !m.code.tree.rows.is_empty() && aw_code_width(m) >= AW_CODE_OUTLINE_MIN }
+priv fn aw_tree_on(m: BtWinModel) -> bool { m.code.tree.shown && (m.code.tree.only || !m.code.tree.rows.is_empty()) && aw_code_width(m) >= AW_CODE_OUTLINE_MIN }
 
 priv fn aw_outline_on(m: BtWinModel) -> bool { aw_code_decls_len(m) > 0u64 && aw_code_width(m) >= AW_CODE_OUTLINE_MIN }
 
@@ -464,37 +550,60 @@ priv fn aw_draw_side(m: BtWinModel, pal: ChPalette, height: f32, mut v: ui.View<
     }
 }
 
-/// "A", "M" and the like for a file the open Changes panel lists; else empty.
-priv fn aw_tree_status(m: BtWinModel, path: str) -> str {
-    if !m.chg.open || (m.chg.scope is .Task) { return "" }
-    let .Some(d) = m.chg.data else { return "" }
-    if d.root != m.code.tree.root { return "" }
-    for i in 0..d.files.len() { if d.files[i].path == path { return d.files[i].status.clone() } }
-    ""
+/// ", changed just now" and the like, for a screen reader.
+priv fn aw_mark_words(row: AwTreeRow) -> str {
+    if row.mark.is_empty() { return "" }
+    let what: str = if row.dir { "${row.below} changed" } else if row.mark == "U" { "in conflict" } else { aw_chg_status_word(row.mark).lower() }
+    ", ${what}${if row.fresh { ", just now" } else { "" }}"
+}
+
+/// The name of the checkout, and how many files changed. A click on that shows only those.
+priv fn aw_draw_tree_head(m: BtWinModel, pal: ChPalette, on: bool, mut v: ui.View<BtMsg>) {
+    let changed: u64 = aw_tree_changed(m)
+    let only: bool = m.code.tree.only
+    v.row("tree_head", ui.Box { w: .Fill, h: .Fixed { pt: AW_SIDE_HEAD_H }, align: .Center, gap: 6.0, pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let name: str = aw_fit(mut v, aw_line(aw_base_name(m.code.tree.root)), 11.0, ui.FACE_SEMIBOLD, AW_SIDE_W - 110.0)
+        v.text_box("t", name, .Fill, .Hug, ch_text_style(mut v, if on { ch_ink(pal) } else { ch_muted(pal) }, 11.0, ui.FACE_SEMIBOLD))
+        v.describe_heading()
+        if changed == 0u64 && !only { return }
+        v.row("only", ui.Box {
+            w: .Hug, h: .Fixed { pt: 18.0 }, align: .Center, pad: ui.Insets.xy(7.0, 0.0),
+            style: v.style(ui.Style { corners: .Squircle, radius: 5.0, ..press_fills(pal, ch_bg(pal, 1.0), if only { .Selected } else { .Idle }) }),
+        }) { mut v =>
+            v.on_click(.CodeOnly)
+            v.describe_label(if only { "Show all files" } else { "Show only the ${changed} changed files" })
+            v.describe(ch_selection(only), "")
+            v.text("n", "${changed} changed", ch_text_style(mut v, if only { ch_ink(pal) } else { ch_tone_ink(pal, .Warning) }, 10.5, ui.FACE_MEDIUM))
+        }
+    }
 }
 
 priv fn aw_draw_tree(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
     let keys: bool = !m.code.typing && aw_code_pane(m) == .Tree
     let h: f32 = aw_tree_h(m)
-    aw_side_head(mut v, pal, "tree_head", aw_line(aw_base_name(m.code.tree.root)), keys)
+    aw_draw_tree_head(m, pal, keys, mut v)
     v.col("tree", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         v.describe_label("Files")
+        if m.code.tree.rows.is_empty() { v.text_box("none", "Nothing changed since the last commit.", .Fill, .Hug, aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)) }
         let (first, end): (u64, u64) = aw_rail_range(m.code.tree.rail, m.code.tree.rows.len(), AW_SIDE_ROW_H, h)
         for i in first..end {
             let row = m.code.tree.rows[i]
             let here: bool = !row.dir && row.path == m.code.at.path
             let inset: f32 = 4.0 + row.depth.to_f32() * AW_TREE_INDENT
-            let status: str = if row.dir { "" } else { aw_tree_status(m, row.path) }
-            let ink: ui.Color = if status.is_empty() { ch_ink(pal) } else { aw_chg_status_ink(pal, status) }
+            let ink: ui.Color = if row.mark.is_empty() { ch_ink(pal) } else { aw_chg_status_ink(pal, row.mark) }
+            // An unfolded directory shows its files, so their number says nothing more.
+            let said: str = if !row.dir { row.mark.clone() } else if row.below > 0u64 && !row.open { "${row.below}" } else { "" }
             v.row_ix(i, ui.Box {
                 w: .Fill, h: .Fixed { pt: AW_SIDE_ROW_H }, gap: 4.0, align: .Center, pad: ui.Insets { left: inset, top: 0.0, right: 4.0, bottom: 0.0 },
                 style: v.style(aw_side_row(pal, ch_bg(pal, 1.0), 5.0, here, keys && i == m.code.tree.rail.at)),
             }) { mut v =>
                 v.on_click(.CodeTree(AwTreeAt { gen: m.code.tree.gen, row: i }))
-                v.describe_label("${if row.dir { if row.open { "Fold" } else { "Unfold" } } else { "Show" }} ${aw_line(row.path)}")
+                v.describe_label("${if row.dir { if row.open { "Fold" } else { "Unfold" } } else { "Show" }} ${aw_line(row.path)}${aw_mark_words(row)}")
                 v.describe(ch_selection(here), "")
                 v.text_box("k", if !row.dir { "" } else if row.open { "▾" } else { "▸" }, .Fixed { pt: 11.0 }, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_REGULAR))
-                v.text_box("t", aw_fit(mut v, aw_base_name(row.path), 12.0, ui.FACE_REGULAR, AW_SIDE_W - inset - 36.0), .Fill, .Hug, ch_text_style(mut v, ink, 12.0, if here { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+                v.text_box("t", aw_fit(mut v, aw_base_name(row.path), 12.0, ui.FACE_REGULAR, AW_SIDE_W - inset - (if row.mark.is_empty() { 36.0 } else { 62.0 })), .Fill, .Hug, ch_text_style(mut v, ink, 12.0, if here { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+                if row.fresh { v.text("now", "●", ch_text_style(mut v, ch_accent(pal, 1.0), 8.0, ui.FACE_REGULAR)) }
+                if !said.is_empty() { v.text("m", said, ch_text_style(mut v, ink, 10.5, ui.FACE_TABULAR_MONO)) }
             }
         }
     }

@@ -244,6 +244,7 @@ ac30_agents() {
   [ "$(cat "$WORK/agents-call")" = "$(printf '%s\nagents\n--json\n--all' "$(cd "$WORK/agents-home" && pwd -P)")" ] || { echo "claude was called differently:"; cat "$WORK/agents-call"; return 1; }
   hinted="$(hint_pixels "$OUT/screenshots/ac30-agents.png")"
   echo "$hinted pixels of the hint"
+  echo "$hinted" > "$WORK/agents-hinted"
   [ "$hinted" -gt 2000 ]
 }
 check AC-30 "an agent that waits is named in the bar and the overview, from 'claude agents --json --all' run in the home directory (screenshots/ac30-agents.png)" ac30_agents
@@ -252,7 +253,8 @@ ac30_quiet() {
   echo 'Please log in' > "$WORK/agents.json"
   agents_shot "$OUT/screenshots/ac30-unreadable.png" || return 1
   hinted="$(hint_pixels "$OUT/screenshots/ac30-unreadable.png")"
-  [ "$hinted" -lt 200 ] || { echo "$hinted pixels of a hint without a readable list"; return 1; }
+  # The numbers at the views have the same ground, and they are there with and without the hint.
+  [ "$(( $(cat "$WORK/agents-hinted") - hinted ))" -gt 2000 ] || { echo "$hinted pixels of a hint without a readable list"; return 1; }
   ! cmp -s "$OUT/screenshots/ac16-overview.png" "$OUT/screenshots/ac30-unreadable.png" || { echo "a list that cannot be read is not reported"; return 1; }
 }
 check AC-30 "a list that cannot be read is reported and claims no waiting agent (screenshots/ac30-unreadable.png)" ac30_quiet

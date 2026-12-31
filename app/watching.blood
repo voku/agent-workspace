@@ -1,0 +1,169 @@
+namespace agent_workspace
+
+// Seeing at once that files changed, with Blood's `watch`: the kernel reports it, so nothing has to be read every few
+// seconds to find out. A report only says that a checkout is worth reading; what changed is still what Git and Agent Loop
+// say. Where watching does not work, the views read as often as before.
+
+/// How often the reports of the kernel are fetched.
+priv const AW_WATCH_WAIT_NS: u64 = 200_000_000u64
+/// How long it leaves a checkout alone that could not be watched.
+priv const AW_WATCH_RETRY_NS: u64 = 10_000_000_000u64
+/// A checkout that is watched is still read now and then: a report can be lost, on a network drive for one.
+priv const AW_WATCH_PERIOD_NS: u64 = 15_000_000_000u64
+/// Reads that follow a report keep this distance, so that a build does not keep the machine busy with reading.
+priv const AW_WATCH_GAP_NS: u64 = 700_000_000u64
+
+/// What Git writes without a change that is shown. Everything else in `.git` counts: a commit or `git add` of an agent
+/// changes the panel too.
+priv const AW_WATCH_IGNORED: [str; 7] = ["/.git/objects", "/.git/logs", "/.git/lfs", "/.git/modules", "/.git/worktrees", "/.git/*.lock", "node_modules"]
+
+priv fn aw_watch_wanted(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>) -> Vec<str> {
+    std.sync.Shared.with_mutex<Vec<AwShared>, Vec<str>>(shared, |mut stb: Vec<AwShared>| -> Vec<str> { stb[0u64].watching.clone() })
+}
+
+/// Which checkouts are watched well enough to read them less often.
+priv fn aw_watch_tell(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, good: Vec<str>) {
+    std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].watched = good.clone() })
+}
+
+/// Watches these checkouts until others are wanted, and answers reads meanwhile.
+priv fn aw_watch_roots(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, wake: std.sync.Channel<u64>, roots: Vec<str>) needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, DmHostPostSys } {
+    try { aw_watch_until(shared, wake, roots)? } catch {
+        std.sys.IoError { .. } => {},
+    }
+    aw_watch_tell(shared, [])
+    let since: u64 = std.sys.Clock.now()
+    while aw_watch_same(shared, roots) && std.sys.Clock.now() - since < AW_WATCH_RETRY_NS {
+        if aw_watch_wait(wake) { return }
+        aw_serve_reads(shared)
+    }
+}
+
+/// These checkouts are still the ones to watch.
+priv fn aw_watch_same(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, roots: Vec<str>) -> bool { !aw_worker_stopping(shared) && aw_watch_wanted(shared) == roots }
+
+/// Waits for the next question or a moment. True when the app stops.
+priv fn aw_watch_wait(wake: std.sync.Channel<u64>) -> bool {
+    match std.sync.Channel.recv_timeout(wake, AW_WATCH_WAIT_NS) {
+        .Ok(_) => false,
+        .Err(why) => why is .Closed,
+    }
+}
+
+priv fn aw_watch_until(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, wake: std.sync.Channel<u64>, roots: Vec<str>) needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, DmHostPostSys } fails { std.sys.IoError } {
+    let ignore: Vec<str> = []
+    for i in 0..AW_WATCH_IGNORED.len() { ignore.push(AW_WATCH_IGNORED[i].clone()) }
+    let w: watch.Watch = watch.Watch.open(watch.Config { ignore, coalesce_ms: 80u64, gitignore: true })?
+    defer watch.Watch.close(move w)
+    let ids: Vec<(u32, str)> = []
+    let good: Vec<str> = []
+    for i in 0..roots.len() {
+        let before: u64 = w.watch_errors()
+        if w.attach(roots[i]) is .Some(id) {
+            ids.push((id, roots[i].clone()))
+            // A linked worktree has its index elsewhere, so `git add` there is not reported.
+            if w.watch_errors() == before && aw_is_dir(std.path.join(roots[i], ".git")) { good.push(roots[i].clone()) }
+        }
+    }
+    if ids.is_empty() { return }
+    aw_watch_tell(shared, good)
+    // What changed while the directories were looked through.
+    aw_watch_touch(shared, roots)
+    let batch: Vec<watch.Event> = []
+    let lost: Vec<watch.Overflow> = []
+    let errors: u64 = w.watch_errors()
+    while aw_watch_same(shared, roots) {
+        aw_serve_reads(shared)
+        if aw_watch_wait(wake) { return }
+        let _ = w.next_batch(mut batch, 0u64)?
+        let _ = w.take_overflow(mut lost)
+        let touched: Vec<str> = []
+        for k in 0..ids.len() {
+            let (id, root) = ids[k]
+            let hit: bool = false
+            for i in 0..lost.len() { if lost[i].root_id == id { hit = true } }
+            for i in 0..batch.len() { if batch[i].path.starts_with("${root}/") { hit = true } }
+            if hit { touched.push(root.clone()) }
+        }
+        batch.clear()
+        lost.clear()
+        if !touched.is_empty() { aw_watch_touch(shared, touched) }
+        // A new directory could not be watched, the limit of the system for one.
+        if w.watch_errors() != errors { aw_watch_tell(shared, []) }
+    }
+}
+
+priv fn aw_watch_touch(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, roots: Vec<str>) needs { DmHostPostSys } {
+    let hosts: Vec<u64> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<u64>>(shared, |mut stb: Vec<AwShared>| -> Vec<u64> {
+        for i in 0..roots.len() { if !stb[0u64].touched.contains(roots[i]) { stb[0u64].touched.push(roots[i].clone()) } }
+        stb[0u64].watch_hosts.clone()
+    })
+    aw_wake_hosts(hosts)
+}
+
+// --- app ---------------------------------------------------------------------------------------------------------
+
+/// The checkouts someone sees: in the Changes panel and in the Code view.
+priv fn aw_watch_shown(app: BtApp) -> Vec<str> {
+    let out: Vec<str> = []
+    for wi in 0..app.wins.len() {
+        if app.wins[wi].model.loop_refresh_off { continue }
+        if app.wins[wi].model.chg.open {
+            if app.wins[wi].model.chg.data is .Some(d) { if !d.root.is_empty() && !out.contains(d.root) { out.push(d.root.clone()) } }
+        }
+        if aw_code_watched(app.wins[wi].model) {
+            let root: str = aw_code_root(app.wins[wi].model)
+            if !root.is_empty() && !out.contains(root) { out.push(root) }
+        }
+    }
+    out
+}
+
+/// One step on the window thread: says what is to be watched and takes what was reported.
+priv fn aw_pump_watch(mut app: BtApp, link: view AwLink) needs { ui.WindowHost } {
+    let .Active { shared, chg_wake, .. } = link else { return }
+    let shown: Vec<str> = aw_watch_shown(app)
+    let hosts: Vec<u64> = aw_host_handles(app)
+    let other: bool = false
+    let (touched, watched): (Vec<str>, Vec<str>) = std.sync.Shared.with_mutex<Vec<AwShared>, (Vec<str>, Vec<str>)>(shared, |mut stb: Vec<AwShared>| -> (Vec<str>, Vec<str>) {
+        other = stb[0u64].watching != shown
+        stb[0u64].watching = shown.clone()
+        stb[0u64].watch_hosts = hosts.clone()
+        (std.mem.replace(mut stb[0u64].touched, []), stb[0u64].watched.clone())
+    })
+    if other { let _ = std.sync.Sink.send(chg_wake, 1u64) }
+    app.aw.watched = watched
+    aw_watch_take(mut app, touched)
+}
+
+/// Marks what is shown of these checkouts as worth reading.
+priv fn aw_watch_take(mut app: BtApp, touched: Vec<str>) {
+    if touched.is_empty() { return }
+    for wi in 0..app.wins.len() {
+        let root: str = match app.wins[wi].model.chg.data {
+            .Some(d) => d.root.clone(),
+            .None => "",
+        }
+        if touched.contains(root) { app.wins[wi].model.chg.stale = true }
+        if touched.contains(aw_code_root(app.wins[wi].model)) { app.wins[wi].model.code.stale = true }
+    }
+}
+
+/// How long after the last read of a checkout the next one is due.
+priv fn aw_read_after_ns(app: BtApp, root: str, loading: bool, stale: bool) -> u64 {
+    if loading { return AW_CHG_GIVE_UP_NS }
+    if stale { return AW_WATCH_GAP_NS }
+    if app.aw.watched.contains(root) { AW_WATCH_PERIOD_NS } else { AW_CHG_PERIOD_NS }
+}
+
+priv fn aw_chg_after_ns(app: BtApp, wi: u64) -> u64 {
+    let root: str = match app.wins[wi].model.chg.data {
+        .Some(d) => d.root.clone(),
+        .None => "",
+    }
+    aw_read_after_ns(app, root, app.wins[wi].model.chg.loading, app.wins[wi].model.chg.stale)
+}
+
+priv fn aw_code_after_ns(app: BtApp, wi: u64) -> u64 {
+    aw_read_after_ns(app, aw_code_root(app.wins[wi].model), app.wins[wi].model.code.loading, app.wins[wi].model.code.stale)
+}

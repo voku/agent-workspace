@@ -47,6 +47,11 @@ view; the terminal sessions keep running while another view is shown. **Ctrl+Shi
 macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (Cmd+Shift+U on macOS) or the
 **±** button the Changes panel on the right.
 
+A number at a view says that something is waiting there. An orange one needs you: tasks that wait for your decision (**Workflow**),
+records that wait for it (**Learning**), and **!** at **Evidence** when the task it shows is one of them. A grey one is only open and
+may be the work of an agent: open Learning records, and at **±** the problems the last checks found. A bar without room for the
+numbers leaves them out. An agent that waits in a terminal has its own hint in the bar (below).
+
 - **Board:** one column per lane, in the owner's lane order, with the owner's counts. A card shows its id,
   title, priority, claim owner and the workflow group Agent Loop put it in, and **Board ≠ workflow** when Agent
   Loop reports that the two disagree; the detail panel says about what. A lane without cards is narrower than the
@@ -83,10 +88,10 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
 - **Changes:** the diff of the checkout the focused pane is in, beside the terminal or any other view.
   *Uncommitted* compares with the last commit and includes files Git does not know yet; *Branch* compares with
   where the branch left `main` or `master` (the default branch of `origin` when it is known). Code has syntax
-  colours, and the words that differ in a changed line are marked. The arrows go to the previous and next
+  colours, and the words that differ in a changed line are marked. **◫** shows old and new lines side by side; the app remembers it. The arrows go to the previous and next
   change, also across files. A click on a line shows the file there in the Code view, **Open** opens it in your editor. Agent Loop's own records
-  are listed after the code. The panel is read again while it is open, and reading writes nothing, not even Git's
-  index. **Commit…** and **Push…** are for a person (below).
+  are listed after the code. What changes on disk shows within about half a second, and reading writes nothing, not even
+  Git's index. **Commit…** and **Push…** are for a person (below).
 
 ### Searching and filtering
 
@@ -167,9 +172,39 @@ In a PHP file, move the pointer over a name:
 - `Alt+Left` and `Alt+Right`, or the arrows at the top, go back and forward through the places you visited.
 
 The left column has the files of the checkout as a tree and below it, under **Structure**, the declarations of the shown
-file with the number of known uses. The tree unfolds to the file you open, and while the Changes panel is open it shows changed
-files in the colours of the panel. It lists files and does not create, rename or delete them. In a window too narrow for
-it, use **Go to file**.
+file with the number of known uses. The tree unfolds to the file you open. It lists files and does not rename or delete them. In a
+window too narrow for it, use **Go to file**.
+
+The tree shows where an agent works. A file that differs from the last commit has a colour and a letter: `A` new, `M` changed, `D`
+deleted, `U` in conflict. The directories above it have the colour too, and a folded one the number of changed files in it. A dot
+marks what changed within the last minute while you watch. **5 changed** above the tree shows only those files, and all of them again.
+
+### Edit a file
+
+**Edit**, `F4` or a double click on the text puts a caret into the file. What you know from other editors works: marking with the
+mouse or with Shift, a double click for a word and a triple click for a line, copy, cut and paste (without a mark they take the
+whole line), undo and redo. A new line keeps the depth and is one step deeper after an opening bracket, `Tab` and `Shift+Tab`
+move lines in and out by the step the file uses, and an opening bracket brings its closing one. `Ctrl+click` follows a name. `Esc`
+or **Done** goes back to reading; what is not saved stays.
+
+`Ctrl+S` saves. Line breaks, the mode of the file and links stay as they were. A dot after the name marks a file with unsaved
+changes, and you can go on to other files in the meantime: the line at the bottom leads back. Closing the window or the app asks first
+when something would be lost. Links, notes, problems and the marks of changed lines belong to the file on disk, so they are
+hidden until you save.
+
+When an agent or another program changes the file while you edit it, its changes are taken into your text as one step that undo takes
+back. When it changed the same lines, nothing is taken and nothing is overwritten: a line above the text lets you choose
+between your text and the one on disk. Before writing, the file is read once more, so a save never replaces something you did not see.
+
+For a new file, type its path into **Go to file** and press `Enter`; it is written with the first save, with the directories it
+needs. Files that are not UTF-8 text, are larger than 2 MB or have lines of more than 4,000 bytes open in your own editor
+instead, with `Shift+F4`.
+
+**History** shows the commits that changed the file, newest first, also those under an earlier name, and below them the message of
+the chosen one and what it changed. `Up` and `Down` choose a commit, the page keys move through its lines, `Esc` or **Code** goes
+back. **Copy id** copies the full id of the commit. The lines stand side by side when the Changes panel is set so. The list
+holds at most 300 commits and leaves merges out, and a new commit appears while you look. For what is not committed yet, use
+the Changes panel.
 
 Everything here also works without the mouse, with the shortcuts of the editor you know: choose PhpStorm, VS Code, Eclipse,
 NetBeans or Sublime in Settings, Shortcuts, or at the top of the list that **Keys** opens in this view (`key_preset` in the
@@ -178,7 +213,7 @@ configuration, PhpStorm unless you choose).
 | What | PhpStorm | VS Code | Eclipse | NetBeans | Sublime | Name in `[keys]` |
 | --- | --- | --- | --- | --- | --- | --- |
 | Go to file | `Ctrl+N`, `Ctrl+Shift+N` | `Ctrl+P` | `Ctrl+Shift+R` | `Alt+Shift+O` | `Ctrl+P` | `go_to_file` |
-| Files opened before | `Ctrl+E` | `Ctrl+E` | `Ctrl+E` | `Ctrl+E` | `Ctrl+E` | `recent_files` |
+| Files opened before | `Ctrl+E` | `Ctrl+E` | `Ctrl+E` | `Ctrl+Shift+E` | `Ctrl+E` | `recent_files` |
 | Search everywhere: classes, methods, files, tasks and actions | `Ctrl+Alt+Shift+N` | `Ctrl+T` | `Ctrl+Shift+T` | `Ctrl+O` | `Ctrl+Shift+R` | `search_everywhere` |
 | Search all files, first for the chosen name | `Ctrl+Shift+F` | `Ctrl+Shift+F` | `Ctrl+H` | `Ctrl+Shift+F` | `Ctrl+Shift+F` | `search_all_files` |
 | Every action by its name | `Ctrl+Shift+A` | `Ctrl+Shift+P`, `F1` | `Ctrl+3` | `Ctrl+I` | `Ctrl+Shift+P` | `toggle_command_palette` |
@@ -192,12 +227,22 @@ configuration, PhpStorm unless you choose).
 | Previous match | `Shift+F3` | `Shift+F3` | `Ctrl+Shift+K` | `Shift+F3` | `Shift+F3` | `previous_match` |
 | Go to the declaration of the name; on a declaration, list its uses | `Ctrl+B` | `F12` | `F3` | `Ctrl+B` | `F12` | `go_to_declaration` |
 | List the uses of the declaration the current line is in | `Alt+F7` | `Shift+F12` | `Ctrl+Shift+G` | `Alt+F7` | `Shift+F12` | `find_usages` |
-| Previous declaration | `Alt+Up` | `Alt+Up` | `Ctrl+Shift+Up` | `Alt+Up` | `Alt+Up` | `previous_declaration` |
-| Next declaration | `Alt+Down` | `Alt+Down` | `Ctrl+Shift+Down` | `Alt+Down` | `Alt+Down` | `next_declaration` |
+| Previous declaration | `Alt+Up` | `Ctrl+Alt+Up` | `Ctrl+Shift+Up` | `Alt+Up` | `Alt+Up` | `previous_declaration` |
+| Next declaration | `Alt+Down` | `Ctrl+Alt+Down` | `Ctrl+Shift+Down` | `Alt+Down` | `Alt+Down` | `next_declaration` |
 | Back | `Alt+Left`, `Ctrl+Alt+Left` | `Alt+Left`, `Ctrl+Alt+-` | `Alt+Left` | `Alt+Left` | `Alt+Left`, `Alt+-` | `go_back` |
 | Forward | `Alt+Right`, `Ctrl+Alt+Right` | `Alt+Right`, `Ctrl+Shift+-` | `Alt+Right` | `Alt+Right` | `Alt+Right`, `Alt+Shift+-` | `go_forward` |
 | Show this file in the tree | `Alt+F1` | `Alt+F1` | `Alt+Shift+W` | `Ctrl+Shift+1` | `Alt+F1` | `show_in_tree` |
-| Open in the editor at the current line | `F4` | `F4` | `F4` | `F4` | `F4` | `open_in_editor` |
+| History of this file, again for its code | `Alt+9` | `Alt+9` | `Alt+9` | `Alt+9` | `Alt+9` | `file_history` |
+| Edit this file here, again to stop | `F4` | `F4` | `F4` | `F4` | `F4` | `edit_here` |
+| Open in your own editor at the current line | `Shift+F4` | `Shift+F4` | `Shift+F4` | `Shift+F4` | `Shift+F4` | `open_in_editor` |
+| Save the file that is edited | `Ctrl+S` | `Ctrl+S` | `Ctrl+S` | `Ctrl+S` | `Ctrl+S` | `save_file` |
+| Undo | `Ctrl+Z` | `Ctrl+Z` | `Ctrl+Z` | `Ctrl+Z` | `Ctrl+Z` | `undo` |
+| Redo | `Ctrl+Shift+Z` | `Ctrl+Y`, `Ctrl+Shift+Z` | `Ctrl+Y`, `Ctrl+Shift+Z` | `Ctrl+Y`, `Ctrl+Shift+Z` | `Ctrl+Y`, `Ctrl+Shift+Z` | `redo` |
+| Make a comment of the lines, or the other way round | `Ctrl+/` | `Ctrl+/` | `Ctrl+/` | `Ctrl+/` | `Ctrl+/` | `toggle_comment` |
+| Double the line or the selection | `Ctrl+D` | `Alt+Shift+Down` | `Ctrl+Alt+Down` | `Ctrl+Shift+Down` | `Ctrl+Shift+D` | `duplicate_line` |
+| Delete the line | `Ctrl+Y` | `Ctrl+Shift+K` | `Ctrl+D` | `Ctrl+E` | `Ctrl+Shift+K` | `delete_line` |
+| Move the line up | `Alt+Shift+Up` | `Alt+Up` | `Alt+Up` | `Alt+Shift+Up` | `Ctrl+Shift+Up` | `move_line_up` |
+| Move the line down | `Alt+Shift+Down` | `Alt+Down` | `Alt+Down` | `Alt+Shift+Down` | `Ctrl+Shift+Down` | `move_line_down` |
 | Show these shortcuts | `F1` | `Shift+F1` | `Ctrl+Shift+L`, `F1` | `F1` | `F1` | `show_shortcuts` |
 
 These are the same in every preset:
@@ -205,12 +250,12 @@ These are the same in every preset:
 | Keys | What they do |
 | --- | --- |
 | `Shift`, `Shift` | Search everywhere, see above |
-| `/` | Find in the file |
+| `/` | Find in the file, while reading |
 | `Up`, `Down`, `Page Up`, `Page Down`, `Home`, `End` | Move the current line, or in the tree and the declarations the row; `Enter` opens it |
 | `Tab`, `Shift+Tab` | Next and previous name that leads somewhere; `Left` and `Right` stay on the line |
 | `Enter` | Go to where the chosen name leads; on a declaration, list its uses |
-| `Ctrl+Shift+C` | Copy the path with the line |
-| `Esc` | Close the list or the shortcuts, back to the code, then to the view before |
+| `Ctrl+Shift+C` | Copy the path with the line; while editing, the marked text |
+| `Esc` | Close the list or the shortcuts, back to the code, stop editing, then to the view before |
 
 The keys of a preset count in the views and come before those of the table in [Keys](#keys): with Eclipse, `Ctrl+Shift+T` is
 "open type" there and still a new tab in the terminal. The terminal itself keeps every key for the program that runs in it.
@@ -273,13 +318,22 @@ While a Changes panel is open, this is read with the board:
 The Code view reads the file itself, and adds:
 
     git ls-files -z --cached --others --exclude-standard
+    git status --porcelain=v1 -z --no-renames --untracked-files=all --ignore-submodules=dirty
+    git log --follow --name-status -z -- <file>                  # only while the history of a file is open
+    git diff <commit before> <commit> -- <file>                  # only for the commit that is chosen there
     git grep --untracked -I -i -F -n -z -e <text>                 # only for a search in all files
     agent-loop map file-links <file> --format=json                # only for a PHP file, when its text changed
     agent-loop map symbols <name> --limit=60 --format=json        # only while a name is typed in Search everywhere
 
 The links need agent-map 0.26.26 or newer; with an older one the view says so and shows the file without them.
 
-While the Changes panel or the Code view is open, these are read for the project, every five seconds and after a change:
+The kernel reports changes in a checkout that is shown (`inotify` on Linux), so it is read when something happened and
+otherwise every 15 seconds. What `.gitignore` names is not watched. Where watching does not work, as on some network drives, when
+the system's limit for watched directories is reached, or in a linked worktree, whose index lies elsewhere, it is read every three
+seconds. To watch more directories, raise `fs.inotify.max_user_watches`.
+
+These are read for the project, every five seconds and after a change while the Changes panel or the Code view is open, otherwise
+every 30 seconds for the numbers in the bar, as are the board, the workflow and `learn overview` outside their views:
 
     agent-loop line-notes list --format=json
     agent-loop analyzers list --format=json [--workspace=<checkout>]
@@ -511,10 +565,9 @@ rule and never prompt; the snapshot JSON names the unused vendored executable in
 
 A background thread runs them, so the window never waits for a subprocess. Data is read when a view is
 opened, when the overview is opened, when you ask for a refresh, and every `loop_refresh_secs` seconds while
-any view but the terminal, or the overview, is open in any window. The periodic refresh does not run while
-every window shows its terminal with the overview closed; only the [list of agents](#which-agent-needs-you) is read then,
-because the bar shows who needs you. Refresh still reads then, and a read that is
-already running finishes.
+any view but the terminal, or the overview, is open in any window. While every window shows its terminal with the overview
+closed, it is read every 30 seconds, because the bar shows where you are needed; the [list of
+agents](#which-agent-needs-you) is read as often as before.
 
 ## Flags
 
@@ -522,9 +575,9 @@ already running finishes.
 |---|---|
 | `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
-| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `setup`, `code`, `search`, `everywhere`, `overview` or `changes`. The last eleven read the project or its checkout once before drawing. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `setup`, `code`, `edit`, `history`, `search`, `everywhere`, `overview` or `changes`. The last thirteen read the project or its checkout once before drawing. |
 | `--board <id>` | The board to show first in a project with several. Default: the one shown last when sessions persist, else the project's default board. |
-| `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. For `code` it is a file, such as `src/Foo.php:12`, for `search` and `everywhere` the text. |
+| `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. For `code`, `edit` and `history` it is a file, such as `src/Foo.php:12`, for `search` and `everywhere` the text. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
 | `--demo` | A static terminal showcase instead of a shell. |
 | `--dir <path>` | Start the shell in this directory. Without `--project`, the views also look for a project at or above this directory. |
@@ -553,6 +606,7 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
 | `Ctrl+Shift+I` | Go to Agent That Needs You | `next_agent` |
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
+| none | Changes Side by Side | `toggle_split_changes` |
 | no key by default | Commit, Push | `commit`, `push` |
 | no key by default | Set Up Agent Loop | `show_setup` |
 | no key by default | New Card | `new_card` |
@@ -582,8 +636,9 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 | `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else the installed bundle or `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
 | `agent` | `""` | Command of the coding agent that **Start agent** runs, for example `claude --model opus`. The prompt is added as one argument. Empty means: the first known one on `PATH`. |
 | `editor` | `""` | Command that opens a file from the Code view or the Changes panel, for example `code` or `phpstorm`. Empty means `$VISUAL`, `$EDITOR`, then `vi`. A terminal editor opens in a tab. |
+| `changes_split` | `false` | The Changes panel shows old and new lines side by side. The button **◫** in the panel changes it. |
 | `key_preset` | `"phpstorm"` | The editor whose shortcuts the views have: `phpstorm`, `vscode`, `eclipse`, `netbeans` or `sublime`. |
-| `loop_refresh_secs` | `5` | Seconds between refreshes while a view or the overview is open, and between reads of the list of agents. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |
+| `loop_refresh_secs` | `5` | Seconds between refreshes while a view or the overview is open (without one, every 30 seconds for the numbers in the bar), and between reads of the list of agents. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |
 | `persist_sessions` | `false` | Keep sessions running when the app closes and restore the layout at the next start. Needs tmux. Read at start only. See [Persistent sessions](#persistent-sessions). |
 
 Shortcuts are set in a `[keys]` table, for example `"ctrl+shift+b" = "show_board"`. All other keys (theme,
@@ -715,6 +770,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_boards.blood` | The configured boards and the switcher in the header of the Board view |
 | `loop_archive.blood` | The archive of the shown board: its list, archiving and restoring |
 | `agents.blood` | The agents of Claude Code: decoding their list, finding their panes, the hint in the bar, going to one |
+| `badges.blood` | The numbers at the views in the bar |
 | `notices.blood` | Bells and notifications of programs in panes, and the tab a task was started in |
 | `loop_overview.blood` | The left overview: sections from the owner JSON, drawing, dock versus overlay |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
@@ -722,9 +778,11 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `code_view.blood` | Drawing of the Code view, and the links in the other views |
 | `key_presets.blood` | The shortcuts of other editors: one table, and which key wins where |
 | `code_tree.blood` | The left column of the view, its lists, and moving in the view with the keyboard |
+| `file_history.blood` | The history of a file: asking Git, the list of commits, the lines of the chosen one |
 | `code_search.blood` | The search in all files: asking Git, its list, drawing |
 | `everywhere.blood` | Search everywhere: the two presses of Shift, asking for names, the list, going there |
 | `code_app.blood` | The view's reads in the background, going to a place, its keys |
+| `watching.blood` | Noticing changes on disk with Blood's `watch`, so that a shown checkout is read when something happened |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
 | `changes_view.blood` | Drawing of the Changes panel |
 | `line_notes.blood` | Notes and problems on lines: decoding, reading and checking in the background, their rows, list and sheets |

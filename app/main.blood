@@ -3840,20 +3840,24 @@ priv fn bt_request_close_pane(
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let need_confirm: bool = false
     let title: str = ""
+    let running: u64 = 0u64
+    let unsaved: str = aw_unsaved_by(app, wi, .ClosePane(ly_pane_raw(pane_id)))
     if bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) is .Some(pi) {
         let is_running: bool = app.wins[wi].model.panes[pi].running && !app.wins[wi].model.panes[pi].exited_banner
         if app.cfg.confirm_close && is_running {
             need_confirm = true
+            running = 1u64
             title = app.wins[wi].model.panes[pi].title.clone()
         }
     }
-    if need_confirm {
+    if need_confirm || !unsaved.is_empty() {
         bt_clear_pending_clipboard_if_overlay(mut app, wi)
         bt_clear_win_pointer_state(mut app.wins[wi])
         app.wins[wi].model.overlay = BtOverlay.Confirm {
             kind: BtConfirmKind.ClosePane(ly_pane_raw(pane_id)),
-            running_count: 1u64,
+            running_count: running,
             title,
+            unsaved,
         }
         app.wins[wi].model.dirty = true
     } else {
@@ -3873,7 +3877,8 @@ priv fn bt_request_close_tab(
         return
     }
     let running: u64 = bt_count_running_in_tab(app.wins[wi].model, tab_idx)
-    if app.cfg.confirm_close && running > 0u64 {
+    let unsaved: str = aw_unsaved_by(app, wi, .CloseTab(ly_tab_raw(app.wins[wi].model.ws.tabs[tab_idx].id)))
+    if (app.cfg.confirm_close && running > 0u64) || !unsaved.is_empty() {
         let tab_raw: u64 = ly_tab_raw(app.wins[wi].model.ws.tabs[tab_idx].id)
         let title: str = bt_tab_label(app.wins[wi].model, app.wins[wi].model.ws.tabs[tab_idx], tab_idx)
         bt_clear_pending_clipboard_if_overlay(mut app, wi)
@@ -3882,6 +3887,7 @@ priv fn bt_request_close_tab(
             kind: BtConfirmKind.CloseTab(tab_raw),
             running_count: running,
             title,
+            unsaved,
         }
         app.wins[wi].model.dirty = true
     } else {
@@ -3900,7 +3906,8 @@ priv fn bt_request_close_window(
     } else {
         bt_count_running_in_win(app.wins[wi].model)
     }
-    if app.cfg.confirm_close && running > 0u64 {
+    let unsaved: str = aw_unsaved_by(app, wi, .CloseWindow)
+    if (app.cfg.confirm_close && running > 0u64) || !unsaved.is_empty() {
         let title: str = app.wins[wi].model.native_title.clone()
         bt_clear_pending_clipboard_if_overlay(mut app, wi)
         bt_clear_win_pointer_state(mut app.wins[wi])
@@ -3908,6 +3915,7 @@ priv fn bt_request_close_window(
             kind: BtConfirmKind.CloseWindow,
             running_count: running,
             title,
+            unsaved,
         }
         app.wins[wi].model.dirty = true
     } else {
@@ -3958,7 +3966,8 @@ priv fn bt_request_quit(
     } else {
         bt_count_running_all(app.wins.view_of())
     }
-    if !app.cfg.confirm_close || running == 0u64 {
+    let unsaved: str = aw_unsaved_all(app.wins.view_of())
+    if (!app.cfg.confirm_close || running == 0u64) && unsaved.is_empty() {
         app.quitting = true
         return
     }
@@ -3975,6 +3984,7 @@ priv fn bt_request_quit(
         kind: BtConfirmKind.QuitApp,
         running_count: running,
         title: "",
+        unsaved,
     }
     app.wins[wi].model.dirty = true
     if !owner_visible && !app.is_headless {
@@ -4631,11 +4641,11 @@ priv fn bt_exec_action(
                 .ShowsTerminal => aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns),
                 // The palette's own paste still has to work while it is open over a view.
                 .PaneOnly => if app.wins[vwi].model.overlay is BtOverlay.None {
-                    if (action is .Copy) && (app.wins[vwi].model.view is AwView.Code) {
+                    if (action is .Copy) && (app.wins[vwi].model.view is AwView.Code) && !aw_editing(app.wins[vwi].model) {
                         aw_handle_code_msg(mut app, win_id, BtMsg.CodeCopy, mux, now_ns)
                         return
                     }
-                    aw_view_action(mut app.wins[vwi], action)
+                    aw_view_action(mut app.wins[vwi], action, now_ns)
                     return
                 },
             }
@@ -4660,6 +4670,7 @@ priv fn bt_exec_action(
         .ToggleOverview => aw_toggle_overview(mut app, win_id, mux, now_ns),
         .NextAgent => aw_go_next_agent(mut app, win_id, mux, now_ns),
         .ToggleChanges => aw_toggle_changes(mut app, win_id, mux, now_ns),
+        .ToggleSplitChanges => aw_toggle_split(mut app, win_id, mux, now_ns),
         .Commit => aw_start_commit(mut app, win_id, false, mux, now_ns),
         .Push => aw_start_commit(mut app, win_id, true, mux, now_ns),
         .NextChange => aw_step_change(mut app, win_id, true),
@@ -4904,12 +4915,14 @@ priv fn bt_handle_msg(
         .AwAgentGo(started) => aw_go_agent(mut app, win_id, started, mux, now_ns),
         .AwAgentNext => aw_go_next_agent(mut app, win_id, mux, now_ns),
         .AwPaneGo(pane) => aw_go_pane(mut app, win_id, pane, mux, now_ns),
-        .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgEdge(_) | .ChgOpen(_) | .ChgEdit | .ChgTask(_) | .ChgPick(_) | .ChgPickAll(_) | .ChgCommit | .ChgPush => {
+        .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgSplit | .ChgEdge(_) | .ChgOpen(_) | .ChgEdit | .ChgTask(_) | .ChgPick(_) | .ChgPickAll(_) | .ChgCommit | .ChgPush => {
             aw_handle_changes_msg(mut app, win_id, msg, mux, now_ns)
         }
         .NoteOnRow(_) | .NoteOnLine(_) | .NoteDrop(_) | .NoteGo(_) | .NoteList | .NoteCheck | .NoteSend => aw_handle_note_msg(mut app, win_id, msg, mux, now_ns),
         .CodeOpen(_) | .CodePick(_) | .CodeLink(_) | .CodeUses(_) | .CodeTo(_) | .CodeGo(_) | .CodeLine(_) | .CodeTurn(_) | .CodeScroll(_, _) | .CodeFind(_) | .CodeHit(_) | .CodeSeek(_) | .CodeStep(_)
-        | .CodeClose | .CodeTree(_) | .CodeRail(_, _) | .CodePane(_) | .CodeKeys | .CodeCopy | .CodeEdit => {
+        | .CodeClose | .CodeTree(_) | .CodeOnly | .CodeRail(_, _) | .CodePane(_) | .CodeKeys | .CodeCopy | .CodeEdit
+        | .CodeWrite | .CodeWriteAt(_, _) | .CodePress(_, _, _, _, _) | .CodeLoose | .CodeSettle(_) | .CodeSave | .CodeKept
+        | .PastShow | .PastPick(_, _) | .PastScroll(_, _) | .PastSeek(_) | .PastCopy => {
             aw_handle_code_msg(mut app, win_id, msg, mux, now_ns)
         }
         .SetupPick(_) | .SetupEdit(_) | .SetupAdvice(_) | .SetupUndo(_) | .SetupSave | .SetupDiscard | .SetupAgent(_) | .SetupRules(_) | .SetupHere => aw_handle_setup_msg(mut app, win_id, msg),
@@ -5180,7 +5193,14 @@ priv fn bt_handle_msg(
                 let prev: BtOverlay = std.mem.replace(mut app.wins[wi].model.overlay, BtOverlay.None)
                 app.wins[wi].model.dirty = true
                 match move prev {
-                    .Confirm { kind, .. } => .Some(kind),
+                    .Confirm { kind, running_count, title, unsaved } => {
+                        // Since the question was asked, more can be lost than it said: a shell of the window ended.
+                        let now: str = aw_unsaved_by(app, wi, kind)
+                        if now.is_empty() || now == unsaved { .Some(kind) } else {
+                            app.wins[wi].model.overlay = BtOverlay.Confirm { kind, running_count, title: move title, unsaved: now }
+                            .None
+                        }
+                    },
                     _ => .None,
                 }
             } else {
@@ -5825,7 +5845,7 @@ priv fn bt_handle_host_event(
                     if !is_repeat && !mods.ctrl && !mods.alt && !mods.super_key
                         && (ev.a == ui.engine.HOST_KEY_ENTER || ev.a == ui.engine.HOST_KEY_SPACE)
                     {
-                        bt_close_pane_force(mut app, win_id, pid, mux, now_ns)
+                        bt_request_close_pane(mut app, win_id, pid, mux, now_ns)
                         return true
                     }
                 }
@@ -6445,7 +6465,13 @@ priv fn bt_apply_mux_events(
                             app.wins[wi].model.panes[pi].exit_status = status.clone()
                         }
                     }
-                    if exit_status.is_success() {
+                    // The last shell of a window does not take unsaved files along: its pane stays until it is closed.
+                    let held: bool = match bt_find_win_idx(app.wins.view_of(), win_id) {
+                        .Some(wi) => app.wins[wi].model.panes.len() == 1u64 && aw_unsaved(app.wins[wi].model) > 0u64,
+                        .None => false,
+                    }
+                    if exit_status.is_success() && held { awp_forget_session(mut app, win_id, pane_id) }
+                    if exit_status.is_success() && !held {
                         // The client left by itself: the shell in the session ended. Nothing to end.
                         awp_forget_session(mut app, win_id, pane_id)
                         bt_close_pane_force(mut app, win_id, pane_id, mux, now_ns)
@@ -6652,6 +6678,11 @@ priv fn bt_run_headless_demo(
         .Learning => aw_headless_learning(mut app, win_id, parsed.task, now0),
         .Setup => aw_headless_setup(mut app, win_id, now0),
         .Code => aw_headless_code(mut app, win_id, parsed.task, now0),
+        .Edit => {
+            aw_headless_code(mut app, win_id, parsed.task, now0)
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].model.code.said = aw_edit_begin(mut app.wins[wi].model) }
+        },
+        .History => aw_headless_past(mut app, win_id, parsed.task, now0),
         .Search => aw_headless_search(mut app, win_id, parsed.task ?? "", now0),
         .Everywhere => aw_headless_everywhere(mut app, win_id, parsed.task ?? "", now0),
         .Overview => {

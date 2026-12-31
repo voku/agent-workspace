@@ -188,6 +188,7 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         cursor_blink: cfg.cursor_blink,
         quick_terminal_hotkey: cfg.quick_terminal_hotkey.clone(),
         key_preset: cfg.key_preset,
+        changes_split: cfg.changes_split,
         agent_loop_bin: cfg.agent_loop_bin.clone(),
         editor: cfg.editor.clone(),
         agent: cfg.agent.clone(),

@@ -1,0 +1,138 @@
+namespace agent_workspace
+
+// Tests of the history of a file: git's answer, the chosen commit and what is asked for next.
+
+test "history: git follows a file through its names, and every commit shows its lines and message" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("history")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let made = awt_run("/bin/sh", ["-c", r#"set -e
+git init -qb main . && git config user.name 'Ada L' && git config user.email t@example.org && git config commit.gpgsign false
+export GIT_COMMITTER_DATE='2026-03-01T10:00:00Z' GIT_AUTHOR_DATE='2026-03-01T10:00:00Z' TZ=UTC
+git config log.showSignature true
+printf 'one\ntwo\nthree\nfour\n' > old.txt; echo x > other; git add -A; git commit -qm 'Start'
+printf 'one\nTWO\nthree\nfour\n' > old.txt; git commit -qam 'Louder' -m 'WHY: nobody heard it.
+
+Second part.'
+git mv old.txt ':(top)new [1].txt'; git commit -qm 'A better name'
+echo y > other; git commit -qam 'Something else'
+"#], dir)?
+            std.test.assert_msg(awt_ok(made), made.stderr)
+            let path: str = ":(top)new [1].txt"
+            let .Some(l) = aw_read_past(dir, path, "", 20_000u64) else { assert false; return }
+            std.test.assert_msg(l.error.is_empty(), l.error)
+            assert l.commits.len() == 3u64 && !l.more
+            assert l.commits[0].subject == "A better name" && l.commits[0].status == "R" && l.commits[0].was == "old.txt" && l.commits[0].path == path
+            assert l.commits[1].subject == "Louder" && l.commits[1].who == "Ada L" && l.commits[1].when.starts_with("2026-03-01 ") && l.commits[1].path == "old.txt"
+            assert l.commits[2].status == "A" && l.commits[2].parent.is_empty() && l.commits[1].parent == l.commits[2].id
+            assert aw_past_word(l.commits[0]) == "renamed from old.txt" && aw_past_word(l.commits[2]) == "new" && aw_past_word(l.commits[1]).is_empty()
+
+            let louder = aw_read_past_patch(dir, l.commits[1], 20_000u64)
+            assert louder.added == 1u64 && louder.removed == 1u64 && louder.rows[0].text == "WHY: nobody heard it." && louder.rows[2].text == "Second part."
+            assert aw_read_past_patch(dir, l.commits[2], 20_000u64).added == 4u64
+            // A new name alone changes no line.
+            let named = aw_read_past_patch(dir, l.commits[0], 20_000u64)
+            assert named.status == "R" && named.added == 0u64 && named.path == path
+
+            // Nothing is read again while the same commit is checked out.
+            assert aw_read_past(dir, path, l.head, 20_000u64) is .None
+            // A file git does not know has no history, and that is no error.
+            let .Some(none) = aw_read_past(dir, "nothing", "", 20_000u64) else { assert false; return }
+            assert none.commits.is_empty() && none.error.is_empty()
+            let .Some(out) = aw_read_past("/", "etc", "", 20_000u64) else { assert false; return }
+            assert !out.error.is_empty()
+        } catch { _ => assert false }
+    }
+}
+
+priv fn fht_commit(id: str) -> AwPastCommit {
+    AwPastCommit { id: id.clone(), short: id.clone(), parent: "", who: "Ada", when: "2026-03-01 10:00", subject: "Commit ${id}", said: "", status: "M", path: "src/A.php", was: "" }
+}
+
+priv fn fht_list(ids: Vec<str>) -> AwPastList {
+    let commits: Vec<AwPastCommit> = []
+    for i in 0..ids.len() { commits.push(fht_commit(ids[i])) }
+    AwPastList { root: "/work/shop", path: "src/A.php", head: ids[0].clone(), commits, more: false, error: "" }
+}
+
+priv fn fht_file() -> AwChgFile {
+    let rows: Vec<AwChgRow> = []
+    for i in 0..200u64 { rows.push(AwChgRow { kind: .Add, old_line: 0u64, new_line: i + 1u64, text: "line", spans: [], hot_from: 0u64, hot_to: 0u64 }) }
+    AwChgFile { path: "src/A.php", status: "M", added: 200u64, removed: 0u64, rows }
+}
+
+priv fn fht_model() -> BtWinModel {
+    let m: BtWinModel = cdt_model()
+    m.win_w = 1200.0
+    m.win_h = 700.0
+    m.code.at = AwPlace { root: "/work/shop", path: "src/A.php", line: 1u64 }
+    aw_past_toggle(mut m)
+    m
+}
+
+test "history: the lines belong to the chosen commit, and it stays chosen when newer ones arrive" {
+    let m: BtWinModel = fht_model()
+    assert aw_past_on(m) && m.code.past.ask
+    m.code.past.ask = false
+    aw_past_take(mut m, fht_list(["c", "b", "a"]))
+    // The newest commit is chosen, and its lines are asked for.
+    assert m.code.past.rail.at == 0u64 && m.code.past.ask && !aw_past_read(m)
+    aw_past_take_patch(mut m, "c", fht_file())
+    assert aw_past_read(m)
+    m.code.past.ask = false
+    assert aw_past_key(mut m, ui.engine.HOST_KEY_DOWN) && m.code.past.rail.at == 1u64 && m.code.past.ask
+    // The answer for the commit before comes late.
+    aw_past_take_patch(mut m, "c", fht_file())
+    assert !aw_past_read(m)
+    aw_past_take_patch(mut m, "b", fht_file())
+    assert aw_past_read(m)
+    assert aw_past_key(mut m, ui.engine.HOST_KEY_PAGE_DOWN) && m.code.past.top > 0.0 && m.code.past.rail.at == 1u64
+    // An agent commits: the list grows, nothing on screen jumps.
+    m.code.past.ask = false
+    let top: f32 = m.code.past.top
+    aw_past_take(mut m, fht_list(["d", "c", "b", "a"]))
+    assert m.code.past.rail.at == 2u64 && aw_past_read(m) && !m.code.past.ask && m.code.past.top == top
+    // A click on a row of the list before does nothing.
+    let old: u64 = m.code.past.gen - 1u64
+    assert aw_code_apply(mut m, .PastPick(old, 0u64)) && m.code.past.rail.at == 2u64
+    assert aw_code_apply(mut m, .PastPick(m.code.past.gen, 0u64)) && m.code.past.rail.at == 0u64
+    // An answer for another file.
+    let other: AwPastList = fht_list(["x"])
+    other.path = "src/B.php"
+    aw_past_take(mut m, other)
+    assert aw_past_len(m) == 4u64
+    // Another place shows the code again.
+    let _ = aw_code_goto(mut m, AwPlace { root: "/work/shop", path: "src/A.php", line: 3u64 })
+    assert !aw_past_on(m)
+}
+
+test "history: a click chooses a commit, and no key reaches the text below" {
+    let m: BtWinModel = fht_model()
+    aw_past_take(mut m, fht_list(["c", "b", "a"]))
+    aw_past_take_patch(mut m, "c", fht_file())
+    m.code.editing = true
+    assert !aw_go_fits(m, .Go(.Undo)) && !aw_go_fits(m, .Go(.DropLine)) && aw_go_fits(m, .Go(.History))
+    let scene = ui.Scene.open<BtMsg>(2048u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+    let list = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").child("aw_code").child("body").child("past").child("list")
+    let .Some(at) = scene.rect_of(list.child("${m.code.past.gen}").index(1u64)) else { assert false; return }
+    cdt_click(mut scene, mut m, at)
+    assert m.pending_msgs == [BtMsg.PastPick(m.code.past.gen, 1u64)]
+}
+
+test "history: it has a place of its own among the reads of a window" {
+    let read: AwCodeReq = AwCodeReq { win_id: 1u64, root: "/r", path: "a.php", executable: "", known: 7u64, links: true, books: [], hosts: [] }
+    let past: AwCodeReq = read.clone()
+    past.past = .Some(AwPastReq { head: "", commit: .None })
+    let newer: AwCodeReq = read.clone()
+    newer.past = .Some(AwPastReq { head: "abc", commit: .Some(fht_commit("b")) })
+    let waiting = aw_code_join(aw_code_join(aw_code_join([], read), past), newer)
+    assert waiting.len() == 2u64 && (waiting[1].past is .None) && waiting[1].links
+    let .Some(p) = waiting[0].past else { assert false; return }
+    assert p.head == "abc"
+}

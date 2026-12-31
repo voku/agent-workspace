@@ -57,6 +57,8 @@ priv enum BtAction {
     ToggleOverview,
     NextAgent,
     ToggleChanges,
+    /// Old and new lines of a change next to each other, or one below the other.
+    ToggleSplitChanges,
     /// Open the sheet that commits the chosen files, or the one that pushes.
     Commit,
     Push,
@@ -131,7 +133,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 81] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 92] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.CloseTab, "close_tab"),
@@ -190,6 +192,7 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 81] = [
     (BtAction.ToggleOverview, "toggle_overview"),
     (BtAction.NextAgent, "next_agent"),
     (BtAction.ToggleChanges, "toggle_changes"),
+    (BtAction.ToggleSplitChanges, "toggle_split_changes"),
     (BtAction.Commit, "commit"),
     (BtAction.Push, "push"),
     (BtAction.NextChange, "next_change"),
@@ -210,7 +213,17 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 81] = [
     (BtAction.Go(.Back), "go_back"),
     (BtAction.Go(.Forward), "go_forward"),
     (BtAction.Go(.Reveal), "show_in_tree"),
-    (BtAction.Go(.Edit), "open_in_editor"),
+    (BtAction.Go(.History), "file_history"),
+    (BtAction.Go(.Edit), "edit_here"),
+    (BtAction.Go(.Editor), "open_in_editor"),
+    (BtAction.Go(.Save), "save_file"),
+    (BtAction.Go(.Undo), "undo"),
+    (BtAction.Go(.Redo), "redo"),
+    (BtAction.Go(.Comment), "toggle_comment"),
+    (BtAction.Go(.Double), "duplicate_line"),
+    (BtAction.Go(.DropLine), "delete_line"),
+    (BtAction.Go(.LineUp), "move_line_up"),
+    (BtAction.Go(.LineDown), "move_line_down"),
     (BtAction.Go(.Keys), "show_shortcuts"),
     (BtAction.SendText(0u64), "text:..."),
 ]
@@ -717,6 +730,7 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .ToggleOverview
         | .NextAgent
         | .ToggleChanges
+        | .ToggleSplitChanges
         | .Commit
         | .Push
         | .Go(_)
@@ -1084,6 +1098,7 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Overview", "View", .ToggleOverview)
     km_push_palette_cmd(mut out, bindings, platform, "Go to Agent That Needs You", "View", .NextAgent)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Changes", "View", .ToggleChanges)
+    km_push_palette_cmd(mut out, bindings, platform, "Changes Side by Side", "View", .ToggleSplitChanges)
     km_push_palette_cmd(mut out, bindings, platform, "Push", "Git", .Push)
     let views = km.views.view_of()
     km_push_palette_cmd(mut out, views, platform, "Commit", "Git", .Commit)
@@ -1101,7 +1116,10 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, views, platform, "Back", "Code", .Go(.Back))
     km_push_palette_cmd(mut out, views, platform, "Forward", "Code", .Go(.Forward))
     km_push_palette_cmd(mut out, views, platform, "Show in Tree", "Code", .Go(.Reveal))
-    km_push_palette_cmd(mut out, views, platform, "Open in Editor", "Code", .Go(.Edit))
+    km_push_palette_cmd(mut out, views, platform, "History of This File", "Code", .Go(.History))
+    km_push_palette_cmd(mut out, views, platform, "Edit File", "Code", .Go(.Edit))
+    km_push_palette_cmd(mut out, views, platform, "Save File", "Code", .Go(.Save))
+    km_push_palette_cmd(mut out, views, platform, "Open in Editor", "Code", .Go(.Editor))
     km_push_palette_cmd(mut out, views, platform, "Keyboard Shortcuts", "Code", .Go(.Keys))
 
     km_push_palette_cmd(mut out, bindings, platform, "Next Change", "Navigation", .NextChange)

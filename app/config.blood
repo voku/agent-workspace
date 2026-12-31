@@ -61,6 +61,8 @@ priv struct BtConfig {
     priv persist_sessions: bool = false,
     /// The editor whose shortcuts the views have.
     priv key_preset: AwKeyPreset = .PhpStorm,
+    /// The Changes panel shows old and new lines next to each other.
+    priv changes_split: bool = false,
     priv keys: Vec<BtKeybind> = [],
 }
 
@@ -281,6 +283,9 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         "quick_terminal_hotkey" => match val {
             .Str(v) => cfg.quick_terminal_hotkey = v.clone(),
             _ => warnings.push("invalid value for quick_terminal_hotkey: expected string"),
+        },
+        "changes_split" => if cfg_parse_toml_bool(val, key, mut warnings) is .Some(v) {
+            cfg.changes_split = v
         },
         "key_preset" => match val {
             .Str(v) => match aw_preset_named(v) {
@@ -920,6 +925,7 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         cursor_blink,
         quick_terminal_hotkey,
         key_preset,
+        changes_split,
         agent_loop_bin,
         editor,
         agent,
@@ -950,6 +956,7 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         cursor_blink: d_cursor_blink,
         quick_terminal_hotkey: d_quick_terminal_hotkey,
         key_preset: d_key_preset,
+        changes_split: d_changes_split,
         agent_loop_bin: d_agent_loop_bin,
         editor: d_editor,
         agent: d_agent,
@@ -1025,6 +1032,9 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
     }
     if include_defaults || quick_terminal_hotkey != d_quick_terminal_hotkey {
         cfg_push_kv_str(mut out, "quick_terminal_hotkey", quick_terminal_hotkey)
+    }
+    if include_defaults || changes_split != d_changes_split {
+        cfg_push_kv_bool(mut out, "changes_split", changes_split)
     }
     if include_defaults || key_preset != d_key_preset {
         cfg_push_kv_str(mut out, "key_preset", aw_preset_id(key_preset))

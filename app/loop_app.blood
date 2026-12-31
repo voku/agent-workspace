@@ -41,6 +41,8 @@ priv struct AwAppState {
     priv answers: Vec<AwAnswerReq> = [],
     /// Reads of the Changes panel the worker has not been given yet.
     priv changes: Vec<AwChgReq> = [],
+    /// Checkouts whose changes are reported, so that they are read less often.
+    priv watched: Vec<str> = [],
     /// Reads of the Learning view, at most one per window.
     priv learn: Vec<AwLearnReq> = [],
     /// Reads and previews of the Setup view.
@@ -116,6 +118,11 @@ priv struct AwShared {
     check_done: Option<str>,
     /// The analyzers have a worker of their own.
     own_checker: bool,
+    /// Checkouts that are shown, those whose changes the kernel reports, and those it reported (`watching.blood`).
+    watching: Vec<str>,
+    watched: Vec<str>,
+    touched: Vec<str>,
+    watch_hosts: Vec<u64>,
     shutdown: bool,
     inline_fallback: bool,
 }
@@ -138,7 +145,7 @@ priv enum AwLink {
 priv fn aw_new_shared() -> std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> {
     let boxed: Vec<AwShared> = Vec.with_capacity<AwShared>(1u64)
     boxed.push(AwShared {
-        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], setup: [], set_up: [], code: [], coded: [], agents: .None, agents_read: .None, notes: .None, notes_read: .None, check: .None, check_done: .None, own_checker: false, shutdown: false, inline_fallback: false,
+        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], setup: [], set_up: [], code: [], coded: [], agents: .None, agents_read: .None, notes: .None, notes_read: .None, check: .None, check_done: .None, own_checker: false, watching: [], watched: [], touched: [], watch_hosts: [], shutdown: false, inline_fallback: false,
     })
     std.sync.Shared.new_mutex<Vec<AwShared>>(move boxed)
 }
@@ -323,6 +330,12 @@ priv fn aw_refresh_period_ns(cfg: BtConfig) -> u64 {
     cfg.loop_refresh_secs.saturating_mul(1_000_000_000u64)
 }
 
+/// The same while no view shows the project: then only the numbers in the bar need it. 0 when the refresh is off.
+priv fn aw_fetch_period_ns(app: BtApp) -> u64 {
+    let period: u64 = aw_refresh_period_ns(app.cfg)
+    if period == 0u64 || aw_any_view_open(app) || period > AW_BADGE_PERIOD_NS { period } else { AW_BADGE_PERIOD_NS }
+}
+
 /// Asks for a fetch. It starts at the next `aw_pump`; returns false when there is no project to read.
 priv fn aw_request_refresh(mut app: BtApp) -> bool {
     if app.aw.project is .None { return false }
@@ -396,9 +409,8 @@ priv fn aw_mark_refresh_off(mut app: BtApp) {
 }
 
 priv fn aw_periodic_due(app: BtApp, now_ns: u64) -> bool {
-    let period: u64 = aw_refresh_period_ns(app.cfg)
+    let period: u64 = aw_fetch_period_ns(app)
     period > 0u64 && (app.aw.project is .Some(_)) && (app.aw.worker is AwWorker.Running) && !app.aw.in_flight
-        && aw_any_view_open(app)
         && (app.aw.last_fetch_ns == 0u64 || dm_elapsed_ns(app.aw.last_fetch_ns, now_ns) >= period)
 }
 
@@ -425,8 +437,7 @@ priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
             .None => .Some(due),
         }
     }
-    if !aw_any_view_open(app) { return next }
-    let period: u64 = aw_refresh_period_ns(app.cfg)
+    let period: u64 = aw_fetch_period_ns(app)
     if period > 0u64 && (app.aw.project is .Some(_)) && (app.aw.worker is AwWorker.Running) && !app.aw.in_flight {
         let due: u64 = if app.aw.last_fetch_ns == 0u64 { now_ns } else { app.aw.last_fetch_ns.saturating_add(period) }
         next = match next {
@@ -434,6 +445,7 @@ priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
             .None => .Some(due),
         }
     }
+    if !aw_any_view_open(app) { return next }
     let wi: u64 = 0u64
     while wi < app.wins.len() {
         if (!(app.wins[wi].model.view is AwView.Terminal) || app.wins[wi].model.overview_open) && aw_model_has_age(app.wins[wi].model) {
@@ -594,6 +606,7 @@ priv fn aw_drain_tasks(mut app: BtApp, link: view AwLink, now_ns: u64) {
 priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Env } {
     let _ = aw_drain_results(mut app, link, now_ns)
     aw_drain_tasks(mut app, link, now_ns)
+    aw_pump_watch(mut app, link)
     aw_pump_changes(mut app, link, now_ns)
     aw_pump_learning(mut app, link)
     aw_pump_setup(mut app, link)
@@ -639,7 +652,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
                 app.aw.in_flight = true
                 app.aw.last_fetch_ns = now_ns
                 aw_mark_refreshing(mut app, true)
-                aw_refresh_learning(mut app)
+                aw_refresh_learning(mut app, now_ns)
                 aw_refresh_code(mut app, now_ns)
             } else {
                 aw_mark_refresh_off(mut app)
@@ -676,7 +689,7 @@ priv fn aw_action_scope(action: BtAction) -> AwActionScope {
         .Unbound | .CloseWindow | .QuitApp | .NewWindow | .ToggleQuickTerminal | .OpenSettings | .OpenPalette
         | .FontIncrease | .FontDecrease | .FontReset | .ReloadConfig
         | .ShowTerminal | .ShowBoard | .ShowWorkflow | .ShowEvidence | .ShowLearning | .ShowSetup | .NewCard | .ShowCode | .SearchEverywhere | .RefreshLoopData | .ToggleOverview | .NextAgent
-        | .ToggleChanges | .Commit | .Push | .NextChange | .PrevChange | .Go(_) => .Global,
+        | .ToggleChanges | .ToggleSplitChanges | .Commit | .Push | .NextChange | .PrevChange | .Go(_) => .Global,
         .NewTab | .NextTab | .PrevTab | .SelectTab(_) | .MoveTabLeft | .MoveTabRight | .SplitRight | .SplitDown => .ShowsTerminal,
         .CloseTab | .ClosePane | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .EqualizeSplits | .ToggleZoom
         | .ResizeLeft | .ResizeRight | .ResizeUp | .ResizeDown | .OpenFind | .Copy | .Paste
@@ -1191,13 +1204,17 @@ priv fn aw_handle_view_msg(
 }
 
 /// What a pane action means over a view: Find goes to the search field, and Paste into it while it has the caret.
-priv fn aw_view_action(mut win: BtWin, action: BtAction) needs { ui.WindowHost } {
+priv fn aw_view_action(mut win: BtWin, action: BtAction, now_ns: u64) needs { ui.WindowHost } {
     if win.model.view is AwView.Code {
         if action is .OpenFind {
             // On macOS this is Cmd+F, elsewhere Ctrl+Shift+F.
             aw_code_focus(mut win.model, if win.model.platform is .MacOs { .Text } else { .Project })
         } else if (action is .Paste) && win.model.code.typing {
             if win.sh.clipboard_read() is .Some(clip) { aw_code_type(mut win.model, clip) }
+        } else if (action is .Paste) && aw_editing(win.model) {
+            aw_edit_paste(mut win, now_ns)
+        } else if (action is .Copy) && aw_editing(win.model) {
+            aw_edit_clip(mut win, false, now_ns)
         }
         return
     }
@@ -1264,7 +1281,7 @@ priv fn aw_handle_view_event(
     }
     if ev.kind == ui.engine.EV_KEY && (app.wins[wi].model.view is AwView.Code) {
         if ev.a == ui.engine.HOST_KEY_ESCAPE && (ev.mods & ui.engine.MOD_REPEAT) != 0u32 { return true }
-        if aw_code_key(mut app, win_id, ev.a, ui.terminal.mods_from_host_for(ev.mods, app.platform), mux, now_ns) { return true }
+        if aw_code_key(mut app, win_id, ev.a, ev.mods, mux, now_ns) { return true }
     }
     if ev.kind == ui.engine.EV_KEY {
         if ev.a == ui.engine.HOST_KEY_ESCAPE {
@@ -1294,6 +1311,8 @@ priv fn aw_handle_view_event(
     if app.wins[wi].model.view is AwView.Code {
         if app.wins[wi].model.code.typing {
             if !typed.is_empty() { aw_code_type(mut app.wins[wi].model, typed) }
+        } else if aw_editing(app.wins[wi].model) && !app.wins[wi].model.code.help && !aw_past_on(app.wins[wi].model) && aw_code_pane(app.wins[wi].model) == .Code {
+            if !typed.is_empty() { aw_edit_text(mut app.wins[wi].model, typed, now_ns) }
         } else if typed == "?" {
             aw_handle_code_msg(mut app, win_id, .CodeKeys, mux, now_ns)
         } else if typed == "/" && !app.wins[wi].model.code.at.path.is_empty() {

@@ -102,7 +102,7 @@ test "aw app: --project, --snapshot-json and the board and workflow headless mod
 
     let help: str = dm_help_text()
     assert help.contains("--project <path>") && help.contains("--snapshot-json <path>")
-    assert help.contains("board, archive, workflow, evidence, learning, setup, code, search, everywhere,")
+    assert help.contains("board, archive, workflow, evidence, learning, setup, code, edit, history,")
     assert help.contains("Without --project") && help.contains("above --dir")
 }
 
@@ -413,10 +413,13 @@ test "aw app: a worker result reaches every window model and marks each one dirt
 
         // The list of agents is read all the time (`agents_tests.blood`); this test is about the data of agent-loop.
         app.aw.agents_busy = true
-        // Nothing is asked for while every window shows its terminal.
+        // While every window shows its terminal, a read is due every 30 seconds, for the numbers in the bar.
         let second: u64 = 1_000_000_000u64
-        aw_pump(mut app, link, second)
-        assert !awa_has_request(link) && aw_next_deadline_ns(app, second) is .None
+        app.aw.last_fetch_ns = second
+        app.aw.notes_ns = second
+        aw_pump(mut app, link, 6u64 * second)
+        assert !awa_has_request(link) && aw_next_deadline_ns(app, second) == .Some(31u64 * second)
+        assert !aw_periodic_due(app, 30u64 * second) && aw_periodic_due(app, 31u64 * second)
 
         // Opening a view queues one request and shows it as in progress in both windows.
         bt_exec_action(mut app, 2u64, BtAction.ShowBoard, mux, second)

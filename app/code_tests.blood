@@ -188,7 +188,7 @@ test "code: a click on a name, on a line and on a declaration asks for what stan
     let shell = ui.Window.headless(.Dark)
     let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
     let body = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").child("aw_code").child("body")
-    let row = body.child("code").index(3u64)
+    let row = body.child("text").child("code").index(3u64)
     let .Some(name) = scene.rect_of(row.child("k27")) else { assert false; return }
     let .Some(line) = scene.rect_of(row) else { assert false; return }
     let .Some(decl) = scene.rect_of(body.child("side").child("outline").index(1u64)) else { assert false; return }
@@ -227,8 +227,8 @@ test "code: files named in the other views open there, and a click on an outdate
         // The view's shortcut asks for a file, Esc leaves the field and then the view.
         bt_exec_action(mut app, 1u64, BtAction.ShowCode, mux, 7u64)
         assert app.wins[0].model.code.typing
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, vt.KeyMods {}, mux, 8u64) && !app.wins[0].model.code.typing
-        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, vt.KeyMods {}, mux, 9u64)
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, 0u32, mux, 8u64) && !app.wins[0].model.code.typing
+        assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, 0u32, mux, 9u64)
         assert (app.wins[0].model.view is AwView.Evidence) && (aw_code_deadline_ns(app) is .None)
         // From the Changes panel a line of the diff opens the file at that line.
         app.wins[0].model.chg = chgt_model().chg.clone()

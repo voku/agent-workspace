@@ -1,0 +1,89 @@
+namespace agent_workspace
+
+// The numbers at the views in the bar. A coloured one counts what waits for a decision of the person, a grey one what is
+// open and may as well be the work of an agent. Each is a count of what an owner
+// reported and the view itself lists, so a badge never says more than what stands behind it. A source that could not be
+// read has no badge; its view says why.
+
+/// How often the sources of the badges are read while no one looks at their view.
+priv const AW_BADGE_PERIOD_NS: u64 = 30_000_000_000u64
+priv const AW_BADGE_GAP_PT: f32 = 4.0
+
+/// `text` stands in the badge, `says` is what it means, and `you` tells that the person has to decide.
+@derive(Eq)
+priv struct AwBadge { text: str, says: str, you: bool }
+
+priv struct AwBadges { workflow: Option<AwBadge>, evidence: Option<AwBadge>, learning: Option<AwBadge>, changes: Option<AwBadge> }
+
+priv fn aw_badge(n: u64, one: str, many: str, you: bool) -> Option<AwBadge> {
+    if n == 0u64 { return .None }
+    .Some(AwBadge { text: if n > 99u64 { "99+" } else { "${n}" }, says: if n == 1u64 { "1 ${one}" } else { "${n} ${many}" }, you })
+}
+
+/// The tasks agent-loop lists as waiting for a decision of a person.
+priv fn aw_tasks_waiting(m: BtWinModel) -> u64 {
+    let .Some(snap) = m.loop_snap else { return 0u64 }
+    let n: u64 = 0u64
+    if snap.workflow.result is .Ok(wf) {
+        for i in 0..wf.groups.len() { if wf.groups[i].key == "human_decision" { n += wf.groups[i].tasks.len() } }
+    }
+    n
+}
+
+/// Whether the task the Evidence view shows is one of them. That view has the buttons for the decision.
+priv fn aw_shown_task_waits(m: BtWinModel) -> bool {
+    let .Some(snap) = m.loop_snap else { return false }
+    let .Some(id) = m.loop_selected else { return false }
+    match aw_find_task(snap, id) {
+        .Some((group, _)) => group == "human_decision",
+        .None => false,
+    }
+}
+
+/// The records that wait for a decision, and all that are open.
+priv fn aw_records_open(m: BtWinModel) -> (u64, u64) {
+    let decide: u64 = 0u64
+    let open: u64 = 0u64
+    if m.learn.list is .Some(source) {
+        if source.result is .Ok(rows) {
+            for i in 0..rows.len() {
+                if rows[i].waits == "decision" { decide += 1u64 }
+                if aw_learn_matches(.Waiting, rows[i]) { open += 1u64 }
+            }
+        }
+    }
+    (decide, open)
+}
+
+priv fn aw_badges(m: BtWinModel) -> AwBadges {
+    let (_, problems) = aw_remark_counts(m)
+    let (decide, open) = aw_records_open(m)
+    AwBadges {
+        workflow: aw_badge(aw_tasks_waiting(m), "task needs you", "tasks need you", true),
+        evidence: if aw_shown_task_waits(m) { .Some(AwBadge { text: "!", says: "the shown task needs you", you: true }) } else { .None },
+        learning: if decide > 0u64 { aw_badge(decide, "record waits for your decision", "records wait for your decision", true) } else { aw_badge(open, "open record", "open records", false) },
+        changes: aw_badge(problems, "problem in the code", "problems in the code", false),
+    }
+}
+
+priv fn aw_badge_width(b: Option<AwBadge>) -> f32 {
+    match b {
+        .Some(one) => std.f32.max(16.0, 9.0 + 6.5 * one.text.len().to_f32()),
+        .None => 0.0,
+    }
+}
+
+/// What the badges add to the view switcher.
+priv fn aw_badges_width(b: AwBadges) -> f32 {
+    let sum: f32 = 0.0
+    for w in [aw_badge_width(b.workflow), aw_badge_width(b.evidence), aw_badge_width(b.learning)] { if w > 0.0 { sum += w + AW_BADGE_GAP_PT } }
+    sum
+}
+
+priv fn aw_draw_badge(mut v: ui.View<BtMsg>, pal: ChPalette, badge: AwBadge) {
+    let st = v.style(ui.Style { corners: .Capsule, bg: .Some(if badge.you { aw_tone_wash(pal, .Attention) } else { filled(pal, card_fill(pal), FILL_ON) }) })
+    v.row("badge", ui.Box { w: .Fixed { pt: aw_badge_width(.Some(badge.clone())) }, h: .Fixed { pt: 15.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.text("n", badge.text, ch_text_style(mut v, if badge.you { aw_tone_ink(pal, .Attention) } else { ch_quiet(pal) }, 10.0, ui.FACE_SEMIBOLD))
+        v.decorative()
+    }
+}

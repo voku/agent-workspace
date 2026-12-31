@@ -324,8 +324,9 @@ priv fn aw_notes_deadline_ns(app: BtApp) -> Option<u64> {
         .Some(r) => r.too_old,
         .None => false,
     }
-    if old || app.cfg.loop_refresh_secs == 0u64 || !aw_notes_watched(app) { return .None }
-    .Some(app.aw.notes_ns.saturating_add(AW_NOTES_PERIOD_NS))
+    if old || app.cfg.loop_refresh_secs == 0u64 { return .None }
+    // Where no one sees them, the bar still shows how many problems there are.
+    .Some(app.aw.notes_ns.saturating_add(if aw_notes_watched(app) { AW_NOTES_PERIOD_NS } else { AW_BADGE_PERIOD_NS }))
 }
 
 /// One step on the window thread: hands over what was read and starts the read that is due.
@@ -874,6 +875,7 @@ priv fn aw_draw_remark_list(m: BtWinModel, pal: ChPalette, h: f32, mut v: ui.Vie
 priv fn aw_code_remarks(m: BtWinModel, file: str, first: u64, end: u64) -> Vec<(str, bool)> {
     let out: Vec<(str, bool)> = []
     for _ in first..end { out.push(("", true)) }
+    if aw_code_dirty(m) { return out }
     if m.remarks.data is .Some(r) {
         for i in 0..r.list.len() {
             let n = r.list[i]

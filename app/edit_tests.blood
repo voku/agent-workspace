@@ -1,0 +1,462 @@
+namespace agent_workspace
+
+// Editing: what a key does to the text, that the rows drawn step by step are the rows of the whole text, and that
+// nothing on disk or in a buffer is lost.
+
+priv struct EdtBuf { e: AwEdit, f: AwCodeFile }
+
+priv fn edt_open(path: str, text: str) -> EdtBuf {
+    let f: AwCodeFile = aw_code_file("/r", path, text)
+    f.sum = aw_sha256(text)
+    let e: AwEdit = aw_edit_new(f)
+    aw_edit_rows(mut e, mut f)
+    EdtBuf { e: move e, f: move f }
+}
+
+/// Puts the caret at `|`, or marks what is between two of them.
+priv fn edt_at(path: str, text: str) -> EdtBuf {
+    let parts = text.split("|")
+    let whole: str = std.text.join(parts, "")
+    let b: EdtBuf = edt_open(path, whole)
+    let from: u64 = parts[0].len()
+    b.e.sel = ui.doc.Selection { anchor: from, caret: if parts.len() > 2u64 { from + parts[1].len() } else { from } }
+    b
+}
+
+/// The text with its caret and mark as `edt_at` takes them.
+priv fn edt_said(b: EdtBuf) -> str {
+    let text: str = b.e.doc.to_str()
+    let from: u64 = b.e.sel.start()
+    let to: u64 = b.e.sel.end()
+    if from == to { return "${text[0u64..from]}|${text[from..text.len()]}" }
+    "${text[0u64..from]}|${text[from..to]}|${text[to..text.len()]}"
+}
+
+priv fn edt_is(b: EdtBuf, want: str) needs { std.test.Asserts } { std.test.assert_msg(edt_said(b) == want, "[${edt_said(b)}] instead of [${want}]") }
+
+priv fn edt_spans(r: AwChgRow) -> str {
+    let out: str = ""
+    for i in 0..r.spans.len() { out.push("${r.spans[i].start}-${r.spans[i].end}:${r.spans[i].tone} ") }
+    out
+}
+
+/// The rows are those of the whole text drawn anew.
+priv fn edt_rows_fit(b: EdtBuf, why: str) needs { std.test.Asserts } {
+    let whole: EdtBuf = edt_open(b.e.path, b.e.doc.to_str())
+    std.test.assert_msg(b.f.rows.len() == whole.f.rows.len() && b.e.starts == whole.e.starts && b.e.lexers.len() == whole.e.lexers.len(), "${why}: rows")
+    for i in 0..whole.f.rows.len() {
+        let same: bool = b.f.rows[i].text == whole.f.rows[i].text && b.f.rows[i].new_line == whole.f.rows[i].new_line && edt_spans(b.f.rows[i]) == edt_spans(whole.f.rows[i]) && b.e.lexers[i] == whole.e.lexers[i]
+        std.test.assert_msg(same, "${why}: line ${i + 1u64}")
+    }
+}
+
+test "edit: typing, a new line and an opening bracket keep the depth" {
+    let b = edt_at("a.php", "<?php\n    foo(|)\n")
+    assert aw_edit_type(mut b.e, mut b.f, "$$a", 1u64)
+    edt_is(b, "<?php\n    foo($$a|)\n")
+    assert b.e.dirty && b.f.rows[1].text == "    foo($$a)"
+    b = edt_at("a.php", "if (a) {|}\n")
+    assert aw_edit_enter(mut b.e, mut b.f, 1u64)
+    edt_is(b, "if (a) {\n    |\n}\n")
+    b = edt_at("a.py", "def a():|\n")
+    assert aw_edit_enter(mut b.e, mut b.f, 1u64)
+    edt_is(b, "def a():\n    |\n")
+    b = edt_at("a.go", "\tx := 1|\n")
+    assert aw_edit_enter(mut b.e, mut b.f, 1u64)
+    edt_is(b, "\tx := 1\n\t|\n")
+    // Line breaks stay as the file has them, also in what is pasted.
+    b = edt_at("a.txt", "a|\r\nb\r\n")
+    assert aw_edit_enter(mut b.e, mut b.f, 1u64) && aw_edit_type(mut b.e, mut b.f, "x\ny", 1u64)
+    edt_is(b, "a\r\nx\r\ny|\r\nb\r\n")
+}
+
+test "edit: an opening bracket brings its closing one, and only that one is stepped over" {
+    let b = edt_at("a.php", "f|\n")
+    for c in ["(", "[", "1", "]", ")"] { assert aw_edit_char(mut b.e, mut b.f, c, 1u64) }
+    edt_is(b, "f([1])|\n")
+    assert aw_edit_char(mut b.e, mut b.f, ")", 1u64) && aw_edit_char(mut b.e, mut b.f, " ", 1u64) && aw_edit_char(mut b.e, mut b.f, "{", 1u64) && aw_edit_enter(mut b.e, mut b.f, 1u64)
+    edt_is(b, "f([1])) {\n    |\n}\n")
+    b = edt_at("a.php", "f(|)\n")
+    assert aw_edit_char(mut b.e, mut b.f, ")", 1u64)
+    edt_is(b, "f()|)\n")
+    b = edt_at("a.php", "|name")
+    assert aw_edit_char(mut b.e, mut b.f, "(", 1u64)
+    edt_is(b, "(|name")
+    b = edt_at("a.php", "f|")
+    assert aw_edit_char(mut b.e, mut b.f, "(", 1u64) && aw_edit_erase(mut b.e, mut b.f, false, .Grapheme, 1u64)
+    edt_is(b, "f|")
+    edt_rows_fit(b, "brackets")
+}
+
+test "edit: a run of typing is one step back, and a pause, a blank or another place starts the next" {
+    let b = edt_at("a.txt", "|")
+    for c in ["o", "n", "e"] { assert aw_edit_type(mut b.e, mut b.f, c, 1u64) }
+    for c in [" ", "t", "w", "o"] { assert aw_edit_type(mut b.e, mut b.f, c, 2u64) }
+    assert aw_edit_type(mut b.e, mut b.f, "!", 5_000_000_000u64)
+    assert aw_edit_undo(mut b.e, mut b.f, false)
+    edt_is(b, "one two|")
+    assert aw_edit_undo(mut b.e, mut b.f, false)
+    edt_is(b, "one|")
+    assert aw_edit_undo(mut b.e, mut b.f, true)
+    edt_is(b, "one two|")
+    assert aw_edit_undo(mut b.e, mut b.f, false) && aw_edit_undo(mut b.e, mut b.f, false)
+    edt_is(b, "|")
+    assert !aw_edit_undo(mut b.e, mut b.f, false) && !b.e.dirty
+}
+
+test "edit: lines are moved, doubled, deleted, indented and made comments" {
+    let b = edt_at("a.php", "one\nt|wo\nthree")
+    assert aw_edit_shift(mut b.e, mut b.f, true, 1u64)
+    edt_is(b, "one\nthree\nt|wo")
+    assert !aw_edit_shift(mut b.e, mut b.f, true, 1u64) && aw_edit_shift(mut b.e, mut b.f, false, 1u64) && aw_edit_shift(mut b.e, mut b.f, false, 1u64)
+    edt_is(b, "t|wo\none\nthree")
+    assert aw_edit_double(mut b.e, mut b.f, 1u64)
+    edt_is(b, "two\nt|wo\none\nthree")
+    assert aw_edit_drop_lines(mut b.e, mut b.f, 1u64)
+    edt_is(b, "two\no|ne\nthree")
+    b = edt_at("a.php", "one\ntwo|")
+    assert aw_edit_drop_lines(mut b.e, mut b.f, 1u64)
+    edt_is(b, "one|")
+    b = edt_at("a.php", "|a\n\n  b\n|c")
+    assert aw_edit_tab(mut b.e, mut b.f, false, 1u64)
+    edt_is(b, "|  a\n\n    b\n|c")
+    assert aw_edit_tab(mut b.e, mut b.f, true, 1u64)
+    edt_is(b, "|a\n\n  b\n|c")
+    b = edt_at("a.php", "  a\n|  b\n\n    c|\n")
+    assert aw_edit_comment(mut b.e, mut b.f, 1u64)
+    assert b.e.doc.text() == "  a\n  // b\n\n  //   c\n"
+    assert aw_edit_comment(mut b.e, mut b.f, 1u64) && b.e.doc.text() == "  a\n  b\n\n    c\n"
+    b = edt_at("a.css", "a|b\n")
+    assert aw_edit_comment(mut b.e, mut b.f, 1u64) && b.e.doc.text() == "/* ab */\n"
+    assert aw_edit_comment(mut b.e, mut b.f, 1u64) && b.e.doc.text() == "ab\n"
+    b = edt_at("a.json", "a|b\n")
+    assert !aw_edit_comment(mut b.e, mut b.f, 1u64) && !b.e.dirty
+    // Backspace in the blanks before a line takes one step of them.
+    b = edt_at("a.php", "a\n    b\n        |c\n")
+    assert aw_edit_erase(mut b.e, mut b.f, false, .Grapheme, 1u64)
+    edt_is(b, "a\n    b\n    |c\n")
+}
+
+test "edit: the caret moves by characters, words and lines, and keeps its column over short lines" {
+    let b = edt_at("a.txt", "\tünit x|\nab\n\tlonger\n")
+    aw_edit_rows_by(mut b.e, 1i64, false)
+    edt_is(b, "\tünit x\nab|\n\tlonger\n")
+    aw_edit_rows_by(mut b.e, 1i64, false)
+    edt_is(b, "\tünit x\nab\n\tlonger|\n")
+    aw_edit_rows_by(mut b.e, -2i64, true)
+    edt_is(b, "\tünit x|\nab\n\tlonger|\n")
+    aw_edit_move(mut b.e, false, .Grapheme, false)
+    aw_edit_move(mut b.e, false, .Line, false)
+    edt_is(b, "\t|ünit x\nab\n\tlonger\n")
+    aw_edit_move(mut b.e, false, .Line, false)
+    edt_is(b, "|\tünit x\nab\n\tlonger\n")
+    aw_edit_move(mut b.e, true, .Line, false)
+    aw_edit_move(mut b.e, true, .Grapheme, false)
+    edt_is(b, "\tünit x\n|ab\n\tlonger\n")
+    aw_edit_move(mut b.e, false, .Grapheme, false)
+    edt_is(b, "\tünit x|\nab\n\tlonger\n")
+    // A press finds the nearest edge; two mark the word, three the line.
+    assert aw_byte_at(b.e, 0u64, 0.4) == 0u64 && aw_byte_at(b.e, 0u64, 5.2) == 3u64 && aw_byte_at(b.e, 0u64, 99.0) == 8u64
+    aw_edit_press(mut b.e, 4u64, 2u32, false)
+    edt_is(b, "\t|ünit| x\nab\n\tlonger\n")
+    aw_edit_pull(mut b.e, 10u64)
+    edt_is(b, "\t|ünit x\nab|\n\tlonger\n")
+    aw_edit_press(mut b.e, 10u64, 3u32, false)
+    edt_is(b, "\tünit x\n|ab\n|\tlonger\n")
+}
+
+test "edit: after any row of changes the drawn rows are those of the whole text" {
+    // Pieces that open and close comments and strings over several lines.
+    let pieces: Vec<str> = ["/*", "*/", "\n", "\"", "'", " x ", "<?php ", "?>", "\n\n", "// ü", "{", "}", "\t", "`", "<!--", "-->", ""]
+    let seed: u64 = 88172645463325252u64
+    for path in ["a.php", "a.ts", "a.css", "a.py", "a.blood", "a.md", "a.html"] {
+        let b = edt_open(path, "one /* two\nthree */ four\n\"five\nsix\" + 1\n\nend")
+        for step in 0u64..60u64 {
+            seed = seed ^ (seed << 13u64)
+            seed = seed ^ (seed >> 7u64)
+            seed = seed ^ (seed << 17u64)
+            let text: view str = b.e.doc.text()
+            let from: u64 = ui.doc.boundary(text, (seed >> 8u64) % (text.len() + 1u64), .Before)
+            let to: u64 = ui.doc.boundary(text, std.num.min(text.len(), from + (seed >> 30u64) % 9u64), .After)
+            if seed % 5u64 == 0u64 {
+                let _ = aw_edit_undo(mut b.e, mut b.f, seed % 2u64 == 0u64)
+            } else {
+                let _ = aw_edit_put(mut b.e, mut b.f, from, to, pieces[(seed >> 40u64) % pieces.len()], .None, step)
+            }
+            edt_rows_fit(b, "${path} step ${step}")
+        }
+        while aw_edit_undo(mut b.e, mut b.f, false) {}
+        assert !b.e.dirty
+        edt_rows_fit(b, "${path} at the start again")
+    }
+}
+
+test "edit: what another program wrote is taken over, and the same lines wait for the person" {
+    // Without changes here the text follows the file, and the caret stays at its words.
+    let b = edt_at("a.txt", "one\ntwo\nth|ree\n")
+    let next: str = "zero\none\ntwo\nthree\n"
+    assert aw_edit_disk(mut b.e, mut b.f, next, aw_sha256(next), 1u64).is_empty() && !b.e.dirty
+    edt_is(b, "zero\none\ntwo\nth|ree\n")
+    // Changes in other lines go together, as one step.
+    assert aw_edit_put(mut b.e, mut b.f, 0u64, 4u64, "0", .None, 2u64)
+    let theirs: str = "zero\none\ntwo\nthree\nfour\n"
+    assert aw_edit_disk(mut b.e, mut b.f, theirs, aw_sha256(theirs), 3u64).contains("Took over") && b.e.dirty
+    assert b.e.doc.text() == "0\none\ntwo\nthree\nfour\n" && (b.e.clash is .None)
+    edt_rows_fit(b, "merged")
+    assert aw_edit_undo(mut b.e, mut b.f, false) && b.e.doc.text() == "0\none\ntwo\nthree\n"
+    assert aw_edit_undo(mut b.e, mut b.f, true)
+    // The same line: nothing is taken.
+    let other: str = "ZERO\none\ntwo\nthree\nfour\n"
+    assert aw_edit_disk(mut b.e, mut b.f, other, aw_sha256(other), 4u64).is_empty() && (b.e.clash is .Some(_)) && b.e.doc.text().starts_with("0\n")
+    // Put back there, it is settled.
+    assert aw_edit_disk(mut b.e, mut b.f, theirs, aw_sha256(theirs), 5u64).is_empty() && (b.e.clash is .None)
+}
+
+test "edit: moving lines and comment marks also with mixed line ends and marks that overlap" {
+    let b = edt_at("a.txt", "a\r\nb\nxé|")
+    assert aw_edit_shift(mut b.e, mut b.f, false, 1u64)
+    edt_is(b, "a\r\nxé|\r\nb")
+    b = edt_at("a.txt", "a\nb|\r\né")
+    assert aw_edit_shift(mut b.e, mut b.f, true, 1u64)
+    edt_is(b, "a\né\nb|")
+    b = edt_at("a.css", "/*/|\n")
+    assert aw_edit_comment(mut b.e, mut b.f, 1u64)
+    edt_is(b, "/* /*/ */|\n")
+    b = edt_at("a.html", "<!-->|\n")
+    assert aw_edit_comment(mut b.e, mut b.f, 1u64) && b.e.doc.text() == "<!-- <!--> -->\n"
+}
+
+test "edit: a file that another program changes ends a drag, sets the line break and stays one step" {
+    let b = edt_open("a.txt", "one\ntwo\nthree\nfour")
+    aw_edit_press(mut b.e, 15u64, 1u32, false)
+    let short: str = "one\r\ntwo"
+    assert aw_edit_disk(mut b.e, mut b.f, short, aw_sha256(short), 1u64).is_empty()
+    aw_edit_pull(mut b.e, 4u64)
+    assert b.e.sel.end() <= b.e.doc.len() && aw_edit_enter(mut b.e, mut b.f, 2u64) && !b.e.doc.to_str().replace("\r\n", "").contains("\n")
+    // A last line without a line break, and one that begins with a mark.
+    b = edt_open("a.txt", "a\ne")
+    let marked: str = "a\n\u{301}x"
+    assert aw_edit_disk(mut b.e, mut b.f, marked, aw_sha256(marked), 1u64).is_empty() && b.e.doc.text() == marked
+    // Many places at once.
+    let old: str = ""
+    let new: str = ""
+    for i in 0u64..3000u64 {
+        old.push("line ${i}\nsame\n")
+        new.push("Line ${i}\nsame\n")
+    }
+    b = edt_open("a.txt", old)
+    aw_edit_to(mut b.e, b.e.starts[2001] + 2u64, false)
+    assert aw_edit_disk(mut b.e, mut b.f, new, aw_sha256(new), 1u64).is_empty()
+    assert b.e.doc.text() == new && b.e.sel.caret == b.e.starts[2001] + 2u64 && b.e.undo.len() == 1u64
+    edt_rows_fit(b, "many places")
+    assert aw_edit_undo(mut b.e, mut b.f, false) && b.e.doc.text() == old
+}
+
+test "edit: the question before closing names a few files and counts the rest" {
+    assert aw_named_few(["a", "b"]) == "a, b" && aw_named_few(["a", "b", "c", "d", "e"]) == "a, b, c and 2 more"
+}
+
+test "edit: files that would not come back as they were are not edited" {
+    let f = aw_code_file("/r", "a.txt", "ok\n")
+    assert !aw_edit_refuses(f).is_empty()
+    f.sum = aw_sha256("ok\n")
+    assert aw_edit_refuses(f).is_empty()
+    // Bytes that are no text were replaced for showing.
+    f.sum = aw_sha256("ok")
+    assert aw_edit_refuses(f).contains("not UTF-8")
+    let long: str = ""
+    for _ in 0u64..AW_CHG_MAX_LINE { long.push("x") }
+    let g = aw_code_file("/r", "a.txt", "a\n${long}\n")
+    g.sum = aw_sha256(g.raw)
+    assert aw_edit_refuses(g).contains("Line 2 is too long")
+}
+
+/// A window that edits `a.txt` of a real directory.
+priv fn edt_model(dir: str, path: str) -> BtWinModel needs { std.sys.Fs } {
+    let m = cdt_model()
+    let _ = aw_code_goto(mut m, AwPlace { root: dir.clone(), path: path.clone(), line: 1u64 })
+    let _ = aw_edit_begin(mut m)
+    edt_read(mut m)
+    m
+}
+
+/// One read of the shown file, as the worker does it.
+priv fn edt_read(mut m: BtWinModel) needs { std.sys.Fs } {
+    let done = AwCodeDone { win_id: 1u64, root: m.code.at.root.clone(), path: m.code.at.path.clone(), file: .None, links: .None, book: .None, last: true }
+    let f: AwCodeFile = match aw_read_text(m.code.at.root, m.code.at.path) {
+        .Ok((text, sum)) => {
+            let read: AwCodeFile = aw_code_file(m.code.at.root, m.code.at.path, text)
+            read.sum = sum
+            read
+        },
+        .Err(why) => aw_no_code(m.code.at.root, m.code.at.path, why),
+    }
+    done.file = .Some(move f)
+    aw_code_take(mut m, move done, 1u64)
+}
+
+priv fn edt_text(m: BtWinModel) -> str {
+    match m.code.edit {
+        .Some(e) => e.doc.to_str(),
+        .None => "(not edited)",
+    }
+}
+
+test "edit: saving writes the text, keeps mode and link, and never replaces what it did not see" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = ciot_temp_dir("edit-save")?
+            defer { let _ = ciot_remove_tree(dir) }
+            assert awt_ok(awt_run("/bin/sh", ["-c", "printf 'one\\r\\ntwo' > a.txt && chmod 750 a.txt && ln -s a.txt link.txt"], dir)?)
+            let m = edt_model(dir, "link.txt")
+            assert aw_editing(m) && !aw_code_dirty(m) && m.code.said.is_empty()
+            let (said, done) = aw_edit_write(mut m, 1u64)
+            assert !done && said.contains("no unsaved")
+            aw_edit_text(mut m, "0 ", 1u64)
+            assert aw_code_dirty(m) && aw_unsaved(m) == 1u64 && aw_unsaved_names(m) == "link.txt"
+            let (saved, wrote) = aw_edit_write(mut m, 1u64)
+            std.test.assert_msg(wrote && saved == "Saved link.txt" && !aw_code_dirty(m), saved)
+            let seen = awt_run("/bin/sh", ["-c", "stat -c %a a.txt; test -L link.txt && cat a.txt"], dir)?
+            assert std.text.from_utf8_lossy(seen.stdout) == "750\n0 one\r\ntwo"
+            // Another program writes the same line before the next save.
+            aw_edit_text(mut m, "mine ", 2u64)
+            assert awt_ok(awt_run("/bin/sh", ["-c", "printf 'theirs\\r\\ntwo' > a.txt"], dir)?)
+            let (no, again) = aw_edit_write(mut m, 3u64)
+            std.test.assert_msg(!again && no.contains("same lines") && aw_code_clash(m), no)
+            assert !aw_edit_write(mut m, 3u64).1
+            assert std.text.from_utf8_lossy(awt_run("cat", ["a.txt"], dir)?.stdout) == "theirs\r\ntwo" && edt_text(m) == "0 mine one\r\ntwo"
+            // Theirs is one step that can be taken back.
+            aw_edit_settle(mut m, true, 4u64)
+            assert edt_text(m) == "theirs\r\ntwo" && !aw_code_dirty(m)
+            aw_edit_back(mut m, false)
+            assert edt_text(m) == "0 mine one\r\ntwo" && aw_code_dirty(m) && !aw_code_clash(m)
+            assert aw_edit_write(mut m, 5u64).1
+            // A file that went away is not made again without a word.
+            aw_edit_text(mut m, "x", 6u64)
+            assert awt_ok(awt_run("rm", ["a.txt"], dir)?)
+            edt_read(mut m)
+            assert aw_code_clash(m) && !aw_edit_write(mut m, 7u64).1
+            aw_edit_settle(mut m, false, 8u64)
+            let (made, new_file) = aw_edit_write(mut m, 9u64)
+            std.test.assert_msg(new_file && made == "Created link.txt", made)
+        } catch { _ => assert false }
+    }
+}
+
+test "edit: what is on disk and cannot be edited is neither taken over nor replaced without a choice" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = ciot_temp_dir("edit-odd")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let latin: str = "printf 'caf\\351\\n' > a.txt"
+            assert awt_ok(awt_run("/bin/sh", ["-c", "printf 'one\\n' > a.txt"], dir)?)
+            let m = edt_model(dir, "a.txt")
+            aw_edit_text(mut m, "x", 1u64)
+            assert awt_ok(awt_run("/bin/sh", ["-c", latin.clone()], dir)?)
+            let (no, done) = aw_edit_write(mut m, 2u64)
+            std.test.assert_msg(!done && no.contains("not UTF-8") && aw_code_clash(m), no)
+            edt_read(mut m)
+            assert aw_code_clash(m) && !aw_edit_write(mut m, 2u64).1
+            assert std.text.from_utf8_lossy(awt_run("/bin/sh", ["-c", "wc -c < a.txt"], dir)?.stdout).trim() == "5"
+            aw_edit_settle(mut m, false, 3u64)
+            assert edt_text(m) == "xone\n" && aw_edit_write(mut m, 3u64).1 && !aw_code_dirty(m)
+            // Without changes of mine it is only shown.
+            assert awt_ok(awt_run("/bin/sh", ["-c", latin], dir)?)
+            edt_read(mut m)
+            assert (m.code.edit is .None) && aw_code_rows_len(m) == 1u64
+            assert awt_ok(awt_run("/bin/sh", ["-c", "printf 'one\\n' > a.txt"], dir)?)
+            edt_read(mut m)
+            assert aw_edit_begin(mut m).is_empty()
+            // A file that is away for a moment keeps its text and its history.
+            aw_edit_text(mut m, "y", 9u64)
+            assert aw_edit_write(mut m, 9u64).1 && awt_ok(awt_run("mv", ["a.txt", "b.txt"], dir)?)
+            edt_read(mut m)
+            assert aw_code_clash(m) && edt_text(m) == "yone\n" && awt_ok(awt_run("mv", ["b.txt", "a.txt"], dir)?)
+            edt_read(mut m)
+            assert !aw_code_clash(m)
+            aw_edit_back(mut m, false)
+            assert edt_text(m) == "one\n"
+            // More than can be opened again is not written.
+            aw_edit_text(mut m, "0123456789".repeat(AW_CODE_MAX_BYTES / 10u64), 20u64)
+            let (big, wrote) = aw_edit_write(mut m, 21u64)
+            std.test.assert_msg(!wrote && big.contains("larger than 2 MB"), big)
+        } catch { _ => assert false }
+    }
+}
+
+test "edit: unsaved text waits while other files are shown, and a new file is written with its folder" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = ciot_temp_dir("edit-keep")?
+            defer { let _ = ciot_remove_tree(dir) }
+            assert awt_ok(awt_run("/bin/sh", ["-c", "printf 'one\\n' > a.txt && printf 'two\\n' > b.txt"], dir)?)
+            let m = edt_model(dir, "a.txt")
+            aw_edit_text(mut m, "x", 1u64)
+            let _ = aw_code_goto(mut m, AwPlace { root: dir.clone(), path: "b.txt", line: 0u64 })
+            assert m.code.kept.len() == 1u64 && (m.code.edit is .None) && aw_unsaved_names(m) == "a.txt"
+            edt_read(mut m)
+            // Editing goes on in the next file.
+            assert aw_editing(m) && edt_text(m) == "two\n" && !aw_code_dirty(m)
+            let _ = aw_code_goto(mut m, AwPlace { root: dir.clone(), path: "a.txt", line: 0u64 })
+            assert m.code.kept.is_empty() && edt_text(m) == "xone\n" && aw_code_dirty(m)
+            edt_read(mut m)
+            assert edt_text(m) == "xone\n"
+            // Reading again keeps the text and shows it.
+            aw_edit_end(mut m)
+            assert !aw_editing(m) && aw_code_dirty(m) && aw_edit_begin(mut m).is_empty() && edt_text(m) == "xone\n"
+            aw_edit_back(mut m, false)
+            aw_edit_end(mut m)
+            assert (m.code.edit is .None) && aw_code_rows_len(m) == 1u64
+            let _ = aw_code_goto(mut m, AwPlace { root: dir.clone(), path: "new/deep/c.php", line: 0u64 })
+            aw_edit_fresh(mut m)
+            edt_read(mut m)
+            aw_edit_text(mut m, "<?php", 1u64)
+            // Named again while it waits, it comes back as it was.
+            let _ = aw_code_goto(mut m, AwPlace { root: dir.clone(), path: "b.txt", line: 0u64 })
+            let _ = aw_code_goto(mut m, AwPlace { root: dir.clone(), path: "new/deep/c.php", line: 0u64 })
+            assert edt_text(m) == "<?php"
+            let (said, done) = aw_edit_write(mut m, 1u64)
+            std.test.assert_msg(done && said == "Created c.php", said)
+            assert std.text.from_utf8_lossy(awt_run("/bin/sh", ["-c", "cat new/deep/c.php; umask 022; stat -c %a new/deep/c.php"], dir)?.stdout).starts_with("<?php")
+            assert !aw_code_dirty(m) && aw_unsaved(m) == 0u64
+        } catch { _ => assert false }
+    }
+}
+
+test "edit: the keys of the view write into the text, and Esc goes back to reading" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = ctt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let ctrl = vt.KeyMods { ctrl: true }
+        let none = vt.KeyMods {}
+        if app.wins[0].model.code.file is .None { assert false }
+        app.wins[0].model.code.file = .Some(AwCodeFile { sum: aw_sha256(CDT_PHP), ..aw_code_file("/work/shop", "src/P.php", CDT_PHP) })
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_F4, none, mux, 1u64) && aw_editing(app.wins[0].model)
+        aw_edit_point(mut app.wins[0].model, 1u64, 0.0, 1u32, false)
+        let text = kmt_key_ev(0u32, 0i32)
+        text.kind = ui.engine.EV_TEXT
+        text.b = 47i32
+        // A character that opens the search while reading is text here.
+        assert aw_handle_view_event(mut app, 1u64, text, "", mux, 1u64) && !app.wins[0].model.code.typing
+        assert edt_text(app.wins[0].model).contains("\n/final class") && app.wins[0].model.code.at.line == 2u64
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_ENTER, none, mux, 1u64) && edt_text(app.wins[0].model).contains("\n/\nfinal class")
+        assert ctt_press(mut app, 1u64, 26i32, ctrl, mux, 1u64) && ctt_press(mut app, 1u64, 122i32, ctrl, mux, 1u64)
+        assert edt_text(app.wins[0].model) == CDT_PHP && !aw_code_dirty(app.wins[0].model)
+        // Leaving with changes keeps them, and closing the window asks.
+        aw_edit_text(mut app.wins[0].model, "!", 9_000_000_000u64)
+        assert ctt_press(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, none, mux, 1u64) && !aw_editing(app.wins[0].model) && (app.wins[0].model.view is AwView.Code)
+        bt_request_close_window(mut app, 1u64, mux)
+        assert app.wins.len() == 1u64 && (app.wins[0].model.overlay is BtOverlay.Confirm { kind: BtConfirmKind.CloseWindow, unsaved: "src/P.php", .. })
+        app.wins[0].model.overlay = BtOverlay.None
+        bt_request_quit(mut app, mux, 1u64)
+        assert !app.quitting && (app.wins[0].model.overlay is BtOverlay.Confirm { kind: BtConfirmKind.QuitApp, unsaved: "src/P.php", .. })
+        // What the question did not name is asked for once more instead of being lost.
+        app.wins[0].model.overlay = BtOverlay.Confirm { kind: .QuitApp, running_count: 1u64, title: "" }
+        bt_handle_msg(mut app, 1u64, .ConfirmAccept, mux, 2u64)
+        assert !app.quitting && (app.wins[0].model.overlay is BtOverlay.Confirm { kind: BtConfirmKind.QuitApp, unsaved: "src/P.php", .. })
+        bt_handle_msg(mut app, 1u64, .ConfirmAccept, mux, 3u64)
+        assert app.quitting
+    }
+}

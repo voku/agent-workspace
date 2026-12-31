@@ -34,23 +34,33 @@ priv fn aw_serve_changes(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShare
     }
 }
 
+/// Everything the worker of the changes was asked for.
+priv fn aw_serve_reads(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>) needs { std.sys.Process, std.sys.Fs, DmHostPostSys } {
+    aw_serve_code(shared, AW_FETCH_TIMEOUT_MS)
+    aw_serve_changes(shared, AW_CHG_TIMEOUT_MS)
+    aw_serve_learning(shared, AW_FETCH_TIMEOUT_MS)
+    aw_serve_setup(shared, AW_FETCH_TIMEOUT_MS)
+    aw_serve_agents(shared)
+    aw_serve_notes(shared, AW_FETCH_TIMEOUT_MS)
+}
+
 /// `wanted` is false when the Agent Loop worker reads the changes as well.
 priv fn aw_changes_worker(
     parent_tid: u64,
     move shared: std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>,
     wake: std.sync.Channel<u64>,
     wanted: bool,
-) needs { std.sys.Process, std.sys.Fs, DmHostPostSys } {
+) needs { std.sys.Process, std.sys.Fs, std.os.Libc, std.sys.Clock, DmHostPostSys } {
     // Without a thread of its own this would never return; the Agent Loop worker reads the changes then.
     if wanted && std.perf.thread_id() != parent_tid {
         while !aw_worker_stopping(shared) {
-            aw_serve_code(shared, AW_FETCH_TIMEOUT_MS)
-            aw_serve_changes(shared, AW_CHG_TIMEOUT_MS)
-            aw_serve_learning(shared, AW_FETCH_TIMEOUT_MS)
-            aw_serve_setup(shared, AW_FETCH_TIMEOUT_MS)
-            aw_serve_agents(shared)
-            aw_serve_notes(shared, AW_FETCH_TIMEOUT_MS)
-            let _ = std.sync.Channel.recv(wake) catch { std.sync.ChannelClosed { .. } => break }
+            aw_serve_reads(shared)
+            let roots: Vec<str> = aw_watch_wanted(shared)
+            if roots.is_empty() {
+                let _ = std.sync.Channel.recv(wake) catch { std.sync.ChannelClosed { .. } => break }
+            } else {
+                aw_watch_roots(shared, wake, roots)
+            }
         }
     }
     aw_release_shared(move shared)
@@ -78,6 +88,7 @@ priv fn aw_ask_changes(mut app: BtApp, wi: u64, fresh: bool, now_ns: u64) {
     }
     let win_id: u64 = app.wins[wi].model.win_id
     app.wins[wi].model.chg.loading = true
+    app.wins[wi].model.chg.stale = false
     app.wins[wi].model.chg.asked_ns = now_ns
     let kept: Vec<AwChgReq> = []
     for i in 0..app.aw.changes.len() { if app.aw.changes[i].win_id != win_id { kept.push(app.aw.changes[i].clone()) } }
@@ -130,7 +141,7 @@ priv fn aw_pump_changes(mut app: BtApp, link: view AwLink, now_ns: u64) needs { 
             }
         }
         let since: u64 = dm_elapsed_ns(app.wins[wi].model.chg.asked_ns, now_ns)
-        if since >= (if app.wins[wi].model.chg.loading { AW_CHG_GIVE_UP_NS } else { AW_CHG_PERIOD_NS }) { aw_ask_changes(mut app, wi, false, now_ns) }
+        if since >= aw_chg_after_ns(app, wi) { aw_ask_changes(mut app, wi, false, now_ns) }
     }
     if app.aw.changes.is_empty() { return }
     let asked: Vec<AwChgReq> = std.mem.replace(mut app.aw.changes, Vec.new<AwChgReq>())
@@ -156,7 +167,7 @@ priv fn aw_chg_deadline_ns(app: BtApp) -> Option<u64> {
     let next: Option<u64> = .None
     for wi in 0..app.wins.len() {
         if !app.wins[wi].model.chg.open || app.wins[wi].model.loop_refresh_off || (app.wins[wi].model.chg.scope is .Task) { continue }
-        let due: u64 = app.wins[wi].model.chg.asked_ns.saturating_add(if app.wins[wi].model.chg.loading { AW_CHG_GIVE_UP_NS } else { AW_CHG_PERIOD_NS })
+        let due: u64 = app.wins[wi].model.chg.asked_ns.saturating_add(aw_chg_after_ns(app, wi))
         next = match next {
             .Some(n) => .Some(if due < n { due } else { n }),
             .None => .Some(due),
@@ -217,6 +228,24 @@ priv fn aw_step_change(mut app: BtApp, win_id: u64, forward: bool) {
     }
 }
 
+/// Shows old and new lines next to each other or one below the other, and remembers it. The change on screen stays there.
+priv fn aw_toggle_split(
+    mut app: BtApp,
+    win_id: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let shown: Vec<u64> = []
+    for i in 0..app.wins.len() { shown.push(aw_chg_top_row(app.wins[i].model)) }
+    app.cfg.changes_split = !app.cfg.changes_split
+    bt_persist_field(mut app, win_id, "changes_split", if app.cfg.changes_split { "true" } else { "false" }, false, now_ns)
+    bt_apply_config_all(mut app, mux, now_ns, false)
+    for i in 0..app.wins.len() {
+        aw_chg_show_row(mut app.wins[i].model, shown[i])
+        app.wins[i].model.dirty = true
+    }
+}
+
 priv fn aw_handle_changes_msg(
     mut app: BtApp,
     win_id: u64,
@@ -227,6 +256,7 @@ priv fn aw_handle_changes_msg(
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     match msg {
         .ChgToggle => aw_toggle_changes(mut app, win_id, mux, now_ns),
+        .ChgSplit => aw_toggle_split(mut app, win_id, mux, now_ns),
         .ChgRefresh => {
             if app.wins[wi].model.chg.scope is .Task { return }
             app.wins[wi].model.chg.dir = aw_chg_directory(app, win_id)

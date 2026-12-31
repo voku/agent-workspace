@@ -31,6 +31,8 @@ priv struct AwCodeView {
     /// The links, with the digest of the text they are for.
     priv links: Option<(u64, AwSource<AwCodeLinks>)> = .None,
     priv loading: bool = false,
+    /// Something in the checkout changed since the last read was started.
+    priv stale: bool = false,
     priv asked_ns: u64 = 0u64,
     /// When the links were last asked for without a new text.
     priv linked_ns: u64 = 0u64,
@@ -56,6 +58,8 @@ priv struct AwCodeView {
     priv found_at: u64 = 0u64,
     /// The search in all files (`code_search.blood`).
     priv finder: AwFinder = AwFinder {},
+    /// The history of the shown file (`file_history.blood`).
+    priv past: AwPast = AwPast {},
     priv places: Option<AwCodePlaces> = .None,
     /// Files opened before, newest first.
     priv seen: Vec<AwPlace> = [],
@@ -71,6 +75,15 @@ priv struct AwCodeView {
     priv name: Option<(u64, u64)> = .None,
     /// The shortcuts are shown in place of the code.
     priv help: bool = false,
+    /// The text has a caret (`edit_app.blood`). This stays on from file to file until Esc.
+    priv editing: bool = false,
+    /// The text of the shown file while it is edited or has unsaved changes, and those of other files.
+    priv edit: Option<AwEdit> = .None,
+    priv kept: Vec<AwEdit> = [],
+    /// What happened to the shown text without the person, for the line at the bottom.
+    priv said: str = "",
+    /// The button is held after a press in the text.
+    priv held: bool = false,
 }
 
 // --- layout ------------------------------------------------------------------------------------------------------
@@ -111,7 +124,7 @@ priv fn aw_code_clamp(mut m: BtWinModel) {
         .Some(f) => f.wide.to_f32(),
         .None => 0.0,
     }
-    m.code.left = ch_clamp_f32(m.code.left, 0.0, std.f32.max(0.0, wide - aw_code_cols(m)))
+    m.code.left = ch_clamp_f32(m.code.left, 0.0, std.f32.max(0.0, wide + (if m.code.editing { 2.0 } else { 0.0 }) - aw_code_cols(m)))
 }
 
 /// How many columns of text fit beside the line numbers.
@@ -142,6 +155,7 @@ priv fn aw_code_links(m: BtWinModel) -> Option<AwCodeLinks> {
 /// Puts a line a third of the way down.
 priv fn aw_code_show_line(mut m: BtWinModel, line: u64) {
     m.code.at.line = line
+    m.code.past.shown = false
     let row: f32 = if line > 0u64 { (line - 1u64).to_f32() } else { 0.0 }
     m.code.top = std.f32.floor((row * AW_CHG_ROW_H - aw_code_body_h(m) / 3.0) / AW_CHG_ROW_H) * AW_CHG_ROW_H
     m.code.left = 0.0
@@ -177,12 +191,15 @@ priv fn aw_code_place(mut m: BtWinModel, to: AwPlace) -> bool {
     m.code.at = to.clone()
     m.code.typing = false
     m.code.help = false
+    m.code.past.shown = false
     m.code.pane = .Code
     m.code.name = .None
     m.code.files.value = ""
     m.code.files.caret = 0u64
     m.dirty = true
     if !same {
+        aw_edit_stow(mut m)
+        m.code.said = ""
         m.code.file = .None
         m.code.links = .None
         m.code.places = .None
@@ -192,9 +209,11 @@ priv fn aw_code_place(mut m: BtWinModel, to: AwPlace) -> bool {
             if (m.code.seen[i].path != to.path || m.code.seen[i].root != to.root) && seen.len() < AW_CODE_SEEN { seen.push(m.code.seen[i].clone()) }
         }
         m.code.seen = move seen
+        aw_edit_unstow(mut m)
         aw_tree_reveal(mut m)
     }
     aw_code_settle(mut m)
+    aw_edit_land(mut m)
     !same
 }
 
@@ -210,10 +229,15 @@ priv fn aw_code_settle(mut m: BtWinModel) {
 }
 
 /// Takes what a worker read, if it is still what this window shows.
-priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone) {
-    if move done.book is .Some(book) { aw_code_take_book(mut m, move book) }
+priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone, now_ns: u64 = 0u64) {
+    if move done.book is .Some(book) { aw_code_take_book(mut m, move book, now_ns) }
     if move done.search is .Some(found) { aw_search_take(mut m, move found) }
     if move done.names is .Some(names) { aw_any_take(mut m, move names) }
+    if move done.patch is .Some(read) {
+        let (id, file) = read
+        aw_past_take_patch(mut m, id, file.clone())
+    }
+    if move done.past is .Some(list) { aw_past_take(mut m, move list) }
     if done.path.is_empty() || done.root != m.code.at.root || done.path != m.code.at.path { return }
     if done.last {
         m.code.loading = false
@@ -221,7 +245,9 @@ priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone) {
         if m.code.links is .None { m.dirty = true }
     }
     if (done.file is .None) && (done.links is .None) { return }
-    if move done.file is .Some(file) {
+    if (done.file is .Some(_)) && (m.code.edit is .Some(_)) {
+        if move done.file is .Some(file) { aw_edit_take(mut m, move file, now_ns) }
+    } else if move done.file is .Some(file) {
         let first: bool = m.code.file is .None
         m.code.file = .Some(move file)
         if first { aw_code_settle(mut m) } else { aw_code_clamp(mut m) }
@@ -230,6 +256,7 @@ priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone) {
         m.code.name = .None
         aw_code_search(mut m)
         if first { aw_code_reveal_found(mut m) }
+        if m.code.editing { m.code.said = aw_edit_begin(mut m) }
     }
     // Two workers read. A late answer for a text that is not shown any more must not replace the one that fits.
     if move done.links is .Some(links) {
@@ -251,15 +278,19 @@ priv fn aw_code_reveal_found(mut m: BtWinModel) {
     if m.code.at.top < 0.0 && row + 1u64 == m.code.at.line { aw_code_reveal_cells(mut m, row, from, to) }
 }
 
-priv fn aw_code_take_book(mut m: BtWinModel, move book: AwBook) {
+priv fn aw_code_take_book(mut m: BtWinModel, move book: AwBook, now_ns: u64 = 0u64) {
     m.code.gen += 1u64
     book.gen = m.code.gen
     let at: Option<u64> = .None
     for i in 0..m.code.books.len() { if m.code.books[i].root == book.root { at = .Some(i) } }
     match at {
-        .Some(i) => m.code.books[i] = move book,
+        .Some(i) => {
+            aw_marks_seen(mut book.marks, m.code.books[i].marks, now_ns)
+            m.code.books[i] = move book
+        },
         .None => m.code.books.push(move book),
     }
+    m.code.tree.now_ns = now_ns
     aw_tree_build(mut m)
     if at is .None { aw_tree_reveal(mut m) }
     aw_code_offer(mut m)
@@ -375,6 +406,7 @@ priv fn aw_code_name_text(m: BtWinModel) -> str {
 priv fn aw_code_focus(mut m: BtWinModel, mode: AwFindMode) {
     m.code.typing = true
     m.code.mode = mode
+    if mode is .Text { m.code.past.shown = false }
     if mode is .Files {
         m.code.files.value = ""
         m.code.files.caret = 0u64
@@ -455,7 +487,9 @@ priv fn aw_code_field_key(mut m: BtWinModel, key: i32, far: bool, back: bool) ->
         let (typed, line): (str, u64) = aw_split_line(m.code.files.value.trim())
         // `:120` alone goes to a line of the shown file.
         if typed.is_empty() && line > 0u64 && !m.code.at.path.is_empty() { return .Some((m.code.at.path.clone(), line)) }
-        return if m.code.pick < m.code.hits.len() { .Some((m.code.hits[m.code.pick].clone(), line)) } else { .None }
+        if m.code.pick < m.code.hits.len() { return .Some((m.code.hits[m.code.pick].clone(), line)) }
+        let new: str = aw_new_path(m)
+        return if new.is_empty() { .None } else { .Some((new, 0u64)) }
     }
     if key == ui.engine.HOST_KEY_TAB {
         m.code.typing = false
@@ -523,6 +557,14 @@ priv fn aw_code_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
         aw_search_scroll(mut m, dy)
         return true
     }
+    match msg {
+        .PastShow => aw_past_toggle(mut m),
+        .PastPick(gen, ix) => if gen == m.code.past.gen { aw_past_choose(mut m, ix) },
+        .PastScroll(dy, dx) => aw_past_scroll(mut m, dy, dx),
+        .PastSeek(dy) => aw_past_seek(mut m, dy),
+        _ => {},
+    }
+    if (msg is .PastShow) || (msg is .PastPick(_, _)) || (msg is .PastScroll(_, _)) || (msg is .PastSeek(_)) { return true }
     // To look around in the tree does not end what is typed.
     m.code.typing = (msg is .CodeFind(_)) || (m.code.typing && (msg is .CodeRail(_, _)))
     match msg {
@@ -537,6 +579,7 @@ priv fn aw_code_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
             m.code.at.line = line
             m.code.name = .None
             m.code.pane = .Code
+            aw_edit_land(mut m)
             aw_outline_follow(mut m)
         },
         .CodeRail(pane, dy) => aw_rail_scroll(mut m, pane, dy),
@@ -680,14 +723,22 @@ priv fn aw_draw_code(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
                 aw_draw_code_keys(m, pal, width - side, mut v)
                 return
             }
+            if aw_past_on(m) {
+                aw_draw_past(m, pal, width - side, mut v)
+                return
+            }
             match m.code.file {
                 .Some(f) => {
                     if !f.problem.is_empty() {
                         aw_state(mut v, pal, "problem", aw_line(aw_base_name(f.path)), f.problem)
-                    } else if f.rows.is_empty() || (f.rows.len() == 1u64 && f.rows[0].text.is_empty()) {
+                    } else if !aw_editing(m) && (f.rows.is_empty() || (f.rows.len() == 1u64 && f.rows[0].text.is_empty())) {
                         aw_state(mut v, pal, "empty", "An empty file", "")
                     } else {
-                        aw_draw_code_rows(m, pal, f, width - side, body, mut v)
+                        let strip: f32 = if aw_code_clash(m) { AW_CLASH_H } else { 0.0 }
+                        v.col("text", ui.Box { w: .Fixed { pt: width - side }, h: .Fixed { pt: body } }) { mut v =>
+                            if strip > 0.0 { aw_draw_clash(m, pal, width - side, mut v) }
+                            aw_draw_code_rows(m, pal, f, width - side, body - strip, mut v)
+                        }
                     }
                 },
                 .None => aw_state(mut v, pal, "reading", if m.loop_refresh_off { "Files cannot be read in this run" } else { "Reading the file…" }, ""),
@@ -712,7 +763,7 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
             return
         }
         let path: str = aw_line(m.code.at.path)
-        let name: str = aw_fit(mut v, aw_base_name(path), 15.0, ui.FACE_SEMIBOLD, std.f32.max(60.0, width - 300.0))
+        let name: str = aw_fit(mut v, if aw_code_dirty(m) { "${aw_base_name(path)} •" } else { aw_base_name(path) }, 15.0, ui.FACE_SEMIBOLD, std.f32.max(60.0, width - 470.0))
         v.text("title", name, ch_text_style(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
         v.describe_heading()
         let here: str = aw_dir_name(path)
@@ -722,9 +773,12 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
             .None => false,
         }
         if other { here = if here.is_empty() { aw_base_name(m.code.at.root) } else { "${aw_base_name(m.code.at.root)}/${here}" } }
-        let left: f32 = width - 300.0 - v.measure_text(name, ui.Font.sized(15.0, ui.FACE_SEMIBOLD))
+        let left: f32 = width - 470.0 - v.measure_text(name, ui.Font.sized(15.0, ui.FACE_SEMIBOLD))
         if !here.is_empty() && left > 50.0 { v.text("dir", aw_fit(mut v, here, 12.0, ui.FACE_REGULAR, left), ch_text_style(mut v, ch_muted(pal), 12.0, ui.FACE_REGULAR)) }
         v.space()
+        if aw_code_dirty(m) { draw_small_button(mut v, pal, "Save", "Save ${path}", .CodeSave) }
+        draw_small_button(mut v, pal, if aw_editing(m) { "Done" } else { "Edit" }, if aw_editing(m) { "Stop editing and read" } else { "Edit ${path} here" }, .CodeWrite)
+        draw_small_button(mut v, pal, if aw_past_on(m) { "Code" } else { "History" }, if aw_past_on(m) { "Back to the code" } else { aw_with_key(m, "The commits that changed ${path}", .Go(.History)) }, .PastShow)
         draw_small_button(mut v, pal, "Keys", "Show the shortcuts of this view", .CodeKeys)
         draw_small_button(mut v, pal, "Copy path", "Copy the path with the line", .CodeCopy)
         draw_small_button(mut v, pal, "Open in editor", "Open ${path} in the editor at this line", .CodeEdit)
@@ -763,7 +817,7 @@ priv fn aw_draw_code_bar(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.Vi
         if narrow && every { return }
         if m.code.at.path.is_empty() { return }
         let text: bool = m.code.typing && (m.code.mode is .Text)
-        aw_draw_code_field(mut v, pal, "text", m.code.text, text, "Find in file, press /", ch_clamp_f32(width * 0.2, 110.0, 200.0), .CodeFind(.Text), m.code.whole)
+        aw_draw_code_field(mut v, pal, "text", m.code.text, text, if aw_editing(m) { aw_with_key(m, "Find in file", .Go(.Text)) } else { "Find in file, press /" }, ch_clamp_f32(width * 0.2, 110.0, 200.0), .CodeFind(.Text), m.code.whole)
         if !m.code.text.value.is_empty() {
             let n: u64 = m.code.found.len()
             v.text("found", if n == 0u64 { "No match" } else { "${m.code.found_at + 1u64} of ${n}${if n >= AW_CODE_FOUND { "+" } else { "" }}" }, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
@@ -784,7 +838,7 @@ priv fn aw_draw_code_files(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.
         let book: Option<u64> = aw_book_at(m, root)
         if m.code.hits.is_empty() {
             let why: str = match book {
-                .Some(b) => if !m.code.books[b].error.is_empty() { "The files cannot be listed: ${m.code.books[b].error}" } else if m.code.files.value.trim().is_empty() { "No other file." } else if m.code.files.value.trim().starts_with(":") { "Type a line number and press Enter." } else { "No file matches." },
+                .Some(b) => if !m.code.books[b].error.is_empty() { "The files cannot be listed: ${m.code.books[b].error}" } else if m.code.files.value.trim().is_empty() { "No other file." } else if m.code.files.value.trim().starts_with(":") { "Type a line number and press Enter." } else if aw_new_path(m).is_empty() { "No file matches." } else { "No file matches. Enter starts ${aw_line(aw_new_path(m))} as a new file." },
                 .None => if root.is_empty() { "No Agent Loop project here, so there are no files to list." } else if m.loop_refresh_off { "Files cannot be read in this run." } else { "Listing the files…" },
             }
             v.text("none", aw_line(why), aw_para(mut v, ch_quiet(pal), 12.5, ui.FACE_REGULAR))
@@ -817,6 +871,8 @@ priv fn aw_code_changed(m: BtWinModel) -> Option<u64> {
 priv fn aw_code_marks(m: BtWinModel, first: u64, end: u64) -> Vec<AwChgKind> {
     let out: Vec<AwChgKind> = []
     for _ in first..end { out.push(.Same) }
+    // They are at the lines of the file on disk.
+    if aw_code_dirty(m) { return out }
     let .Some(at) = aw_code_changed(m) else { return out }
     if m.chg.data is .Some(d) {
         for i in 0..d.files[at].rows.len() {
@@ -840,7 +896,9 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
     let fit: u64 = (h / AW_CHG_ROW_H).to_u64() + 1u64
     let end: u64 = if first + fit > f.rows.len() { f.rows.len() } else { first + fit }
     let marks: Vec<AwChgKind> = aw_code_marks(m, first, end)
-    let notes: bool = aw_notes_known(m)
+    let notes: bool = aw_notes_known(m) && !aw_code_dirty(m)
+    let on: bool = aw_editing(m)
+    let caret: bool = on && m.is_focused && !m.code.typing && aw_code_pane(m) == .Code
     let said: Vec<(str, bool)> = aw_code_remarks(m, std.path.join(f.root, f.path), first, end)
     let spots: Vec<AwCodeSpot> = match m.code.links {
         .Some((digest, source)) => if digest == f.digest {
@@ -874,16 +932,39 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
                     at: ui.Rect.new(4.0, y + 0.5, num_w, AW_CHG_ROW_H), color: if here { ch_ink(pal) } else { ch_muted(pal) }, font: ui.Font.aligned(AW_CHG_FONT_PT - 1.0, ui.FACE_MONO, .Right),
                 })
                 aw_draw_found(m, mut v, pal, row, i, text_x, adv, skip)
+                if on { if m.code.edit is .Some(e) { aw_draw_selected(e, mut v, pal, i, text_x, adv, skip, caret) } }
                 aw_paint_code(mut v, pal, row, mono, adv, text_x, y, width, skip)
                 aw_draw_code_remark(mut v, pal, said[i - first], std.f32.max(text_x, text_x + (aw_cells(row.text, 0u64, row.text.len()) - skip.to_f32()) * adv) + 3.0 * adv, width)
                 if notes { aw_draw_note_gutter(mut v, pal, num_w + 8.0, "Write a note on line ${i + 1u64}", .NoteOnLine(i + 1u64)) }
-                aw_draw_spots(mut v, pal, f, spots, i, text_x, adv, skip, m, if notes { num_w + 8.0 } else { 0.0 })
+                if on {
+                    if m.code.edit is .Some(e) { aw_draw_caret(e, mut v, pal, i, text_x, adv, skip, caret) }
+                } else {
+                    aw_draw_spots(mut v, pal, f, spots, i, text_x, adv, skip, m, if notes { num_w + 8.0 } else { 0.0 })
+                }
             }
         }
     }
-    v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| match ev.kind {
-        .Wheel { dx, dy, .. } => ui.Reply.Send(BtMsg.CodeScroll(dy, dx)),
-        _ => ui.Reply.Pass,
+    let held: bool = m.code.held
+    let rows: u64 = f.rows.len()
+    let mask: ui.InputMask = if on { ui.InputMask.of(.Wheel).with(.Down).with(.Move).with(.Up).with(.Cancel) } else { ui.InputMask.of(.Wheel).with(.Down) }
+    v.on_input_masked(mask, |move ev| {
+        let down: f32 = std.f32.floor(ev.y / AW_CHG_ROW_H)
+        let row: u64 = if down < 0.0 { first.saturating_sub((0.0 - down).to_u64()) } else { first + down.to_u64() }
+        let cell: f32 = (ev.x - text_x) / adv + skip.to_f32()
+        match ev.kind {
+            .Wheel { dx, dy, .. } => ui.Reply.Send(BtMsg.CodeScroll(dy, dx)),
+            .Down { button, clicks } => if !(button is .Left) || ev.x < text_x - 4.0 {
+                ui.Reply.Pass
+            } else if !on {
+                // A double click on the text starts to edit it, where a single one only reads.
+                if clicks == 2u32 { ui.Reply.Send(BtMsg.CodeWriteAt(row, cell)) } else { ui.Reply.Pass }
+            } else {
+                ui.Reply.Send(BtMsg.CodePress(row, cell, clicks, ev.mods.shift, ev.mods.cmd))
+            },
+            .Move => if held { ui.Reply.Send(BtMsg.CodePress(if row < rows { row } else { rows }, cell, 0u32, true, false)) } else { ui.Reply.Pass },
+            .Up { .. } | .Cancel => ui.Reply.Send(BtMsg.CodeLoose),
+            _ => ui.Reply.Pass,
+        }
     })
 }
 
@@ -978,6 +1059,9 @@ priv fn aw_draw_places(m: BtWinModel, p: AwCodePlaces, pal: ChPalette, width: f3
 priv fn aw_code_said(m: BtWinModel) -> (str, AwTone) {
     let .Some(f) = m.code.file else { return ("", .Neutral) }
     if !f.problem.is_empty() { return ("", .Neutral) }
+    if !m.code.said.is_empty() { return (aw_line(m.code.said), .Attention) }
+    if aw_code_dirty(m) { return ("Unsaved. Notes, problems and names come back after saving.", .Neutral) }
+    if aw_editing(m) { return ("Esc reads again. Ctrl+click follows a name.", .Neutral) }
     if !aw_has_links(f.path) { return ("Names are followed in PHP files only.", .Neutral) }
     let .Some((digest, source)) = m.code.links else { return (if m.code.loading { "Asking agent-map where the names lead…" } else { "" }, .Neutral) }
     if digest != f.digest { return ("Asking agent-map where the names lead…", .Neutral) }
@@ -995,8 +1079,13 @@ priv fn aw_draw_code_status(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui
     aw_rule(mut v, "status_line", pal)
     v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: AW_CODE_STATUS_H - 1.0 }, gap: 14.0, align: .Center, pad: ui.Insets.xy(AW_PAD + 2.0, 0.0) }) { mut v =>
         let n: u64 = aw_code_rows_len(m)
-        let place: str = if m.code.at.line > 0u64 && n > 0u64 { "Line ${m.code.at.line} of ${n}" } else if n == 1u64 { "1 line" } else { "${n} lines" }
+        let place: str = if m.code.at.line > 0u64 && n > 0u64 { "Line ${m.code.at.line} of ${n}${aw_edit_column(m)}" } else if n == 1u64 { "1 line" } else { "${n} lines" }
         v.text("n", place, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+        if m.code.kept.len() > 0u64 {
+            let e: AwPlace = AwPlace { root: m.code.kept[0].root.clone(), path: m.code.kept[0].path.clone(), line: 0u64 }
+            let more: str = if m.code.kept.len() > 1u64 { " and ${m.code.kept.len() - 1u64} more" } else { "" }
+            draw_small_button(mut v, pal, "Unsaved: ${aw_line(aw_base_name(e.path))}${more}", "Go to ${aw_line(e.path)}, which has unsaved changes", .CodeKept)
+        }
         let (said, tone): (str, AwTone) = aw_code_said(m)
         if !said.is_empty() { v.text("said", aw_fit(mut v, said, 11.0, ui.FACE_REGULAR, width - 150.0), ch_text_style(mut v, if tone == .Neutral { ch_muted(pal) } else { aw_tone_ink(pal, tone) }, 11.0, ui.FACE_REGULAR)) }
     }

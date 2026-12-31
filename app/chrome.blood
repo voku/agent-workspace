@@ -163,7 +163,8 @@ priv enum BtOverlay {
     None,
     Palette { query: str, selected: u64 },
     Settings { tab: BtSettingsTab, theme_filter: Option<bool> = .None },
-    Confirm { kind: BtConfirmKind, running_count: u64, title: str },
+    /// `unsaved` names the files whose changes are lost with it.
+    Confirm { kind: BtConfirmKind, running_count: u64, title: str, unsaved: str = "" },
     /// The answer sheet; what is written so far is in `BtWinModel.loop_answer`.
     Answer,
     /// Search everywhere (`everywhere.blood`); its text and list are in `BtWinModel.any`.
@@ -290,6 +291,7 @@ priv enum BtMsg {
     ChgFilesScroll(f32),
     /// Next (true) or previous change.
     ChgStep(bool),
+    ChgSplit,
     /// The left edge was dragged to this x.
     ChgEdge(f32),
     /// Show the selected file in the Code view at the line of this row.
@@ -342,6 +344,8 @@ priv enum BtMsg {
     CodeClose,
     /// Unfold or fold this directory of the tree, or show this file.
     CodeTree(AwTreeAt),
+    /// Show only the changed files in the tree, or all again.
+    CodeOnly,
     /// Scroll one of the lists of the view.
     CodeRail(AwCodePane, f32),
     /// Give the tree or the declarations the keys.
@@ -349,7 +353,21 @@ priv enum BtMsg {
     /// Show or hide the shortcuts of the view.
     CodeKeys,
     CodeCopy,
+    /// Show the history of the file, or its code again.
+    PastShow,
+    /// Choose this commit of the list with this number.
+    PastPick(u64, u64),
+    PastScroll(f32, f32),
+    PastSeek(f32),
+    PastCopy,
     CodeEdit,
+    CodeWrite,
+    CodeWriteAt(u64, f32),
+    CodePress(u64, f32, u32, bool, bool),
+    CodeLoose,
+    CodeSettle(bool),
+    CodeSave,
+    CodeKept,
 }
 
 /// Active `OSC 9;4` progress bar state retained per pane.
@@ -1292,6 +1310,8 @@ priv struct BarMetrics {
     /// Width of the view switcher and of the hint about agents, each with the gap after it; zero without both.
     priv views_width: f32,
     priv has_views: bool,
+    /// What the badges add to the switcher; zero where there is no room for them.
+    priv badges_width: f32,
     /// Width of the hint alone, zero without one.
     priv hint_width: f32,
     priv compact: bool,
@@ -1331,7 +1351,9 @@ priv fn bar_metrics(m: BtWinModel) -> BarMetrics {
     }
     let used = left_padding + pill_height * buttons + right_padding
     let has_views = aw_bar_has_views(m, used)
-    let views = if has_views { AW_VIEWS_W_PT + BAR_GAP_PT } else { 0.0 }
+    let badges = aw_badges_width(aw_badges(m))
+    let badges_width: f32 = if has_views && (!width_known(m) || m.win_w - used >= AW_VIEWS_W_PT + badges + BAR_GAP_PT) { badges } else { 0.0 }
+    let views = if has_views { AW_VIEWS_W_PT + badges_width + BAR_GAP_PT } else { 0.0 }
     let hint_width = if m.is_quick || aw_bar_hint(m).1 == 0u64 {
         0.0
     } else if width_known(m) {
@@ -1347,6 +1369,7 @@ priv fn bar_metrics(m: BtWinModel) -> BarMetrics {
         actions_width: pill_height * buttons,
         views_width: views + (if hint_width > 0.0 { hint_width + BAR_GAP_PT } else { 0.0 }),
         has_views,
+        badges_width,
         hint_width,
         compact,
     }
@@ -1368,7 +1391,7 @@ priv fn bar_track_border(pal: ChPalette, tone: BarTone) -> ui.Color {
     }
 }
 
-priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette, bar: BarMetrics, tone: BarTone, changes: Option<bool>) {
+priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette, bar: BarMetrics, tone: BarTone, changes: Option<bool>, problems: Option<AwBadge>) {
     let ground = bar_ground(pal, 0.72)
     let face = if tone is .Quiet { tinted(pal, ground, 0.018, 0.022) } else { bar_track_fill(pal) }
     let ink = if tone is .Quiet { ch_muted(pal) } else { bar_ink(pal) }
@@ -1386,22 +1409,34 @@ priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette, bar: BarMetri
             ch_bar_button(mut v, "command_palette", pal, "command", "Command Palette", .OpenPalette, size, 12.5, face, ink)
             ch_bar_button(mut v, "open_settings", pal, "gearshape", "Open Settings", .OpenSettings, size, 13.0, face, ink)
             if changes is .Some(open) {
-                ch_bar_button(mut v, "changes", pal, "sidebar.right", if open { "Close the Changes panel" } else { "Open the Changes panel" }, .ChgToggle, size, 13.0, face, if open { ch_accent(pal, 1.0) } else { ink })
+                let label: str = if open { "Close the Changes panel" } else { "Open the Changes panel" }
+                v.stack("changes_wrap", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
+                    // The sign makes room for the number beside it.
+                    let sign: f32 = if problems is .Some(_) { size - 8.0 } else { size }
+                    v.row("sign", ui.Box { w: .Fill, h: .Fill, align: .End }) { mut v =>
+                        ch_bar_button(mut v, "changes", pal, "sidebar.right", if problems is .Some(b) { "${label}, ${b.says}" } else { label }, .ChgToggle, sign, 13.0, face, if open { ch_accent(pal, 1.0) } else { ink })
+                    }
+                    if problems is .Some(b) {
+                        v.row("at", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .End }) { mut v => aw_draw_badge(mut v, pal, b) }
+                    }
+                }
             }
         }
     }
 }
 
 /// Terminal | Board | Workflow | Evidence | Learning | Code. A fixed width keeps the title and tab strip maths simple.
-priv fn aw_draw_view_switcher(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    v.row("aw_views", ui.Box { w: .Fixed { pt: AW_VIEWS_W_PT }, h: .Hug, align: .Center, justify: .End }) { mut v =>
+priv fn aw_draw_view_switcher(m: BtWinModel, pal: ChPalette, bar: BarMetrics, mut v: ui.View<BtMsg>) {
+    let badges: AwBadges = aw_badges(m)
+    let (workflow, evidence, learning): (Option<AwBadge>, Option<AwBadge>, Option<AwBadge>) = if bar.badges_width > 0.0 { (badges.workflow, badges.evidence, badges.learning) } else { (.None, .None, .None) }
+    v.row("aw_views", ui.Box { w: .Fixed { pt: AW_VIEWS_W_PT + bar.badges_width }, h: .Hug, align: .Center, justify: .End }) { mut v =>
         v.describe_label("View")
         draw_segments(mut v, "seg", pal, [
             SegOption { label: "Terminal", selected: m.view == .Terminal, msg: .SetView(.Terminal) },
             SegOption { label: "Board", selected: m.view == .Board, msg: .SetView(.Board) },
-            SegOption { label: "Workflow", selected: m.view == .Workflow, msg: .SetView(.Workflow) },
-            SegOption { label: "Evidence", selected: m.view == .Evidence, msg: .SetView(.Evidence) },
-            SegOption { label: "Learning", selected: m.view == .Learning, msg: .SetView(.Learning) },
+            SegOption { label: "Workflow", selected: m.view == .Workflow, msg: .SetView(.Workflow), badge: workflow },
+            SegOption { label: "Evidence", selected: m.view == .Evidence, msg: .SetView(.Evidence), badge: evidence },
+            SegOption { label: "Learning", selected: m.view == .Learning, msg: .SetView(.Learning), badge: learning },
             SegOption { label: "Code", selected: m.view == .Code, msg: .SetView(.Code) },
         ], .Hug, 7.0, true)
     }
@@ -1507,9 +1542,9 @@ priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.Vie
             }
             if bar.hint_width > 0.0 { aw_draw_agent_hint(m, pal, bar.hint_width, mut v) }
             if bar.has_views {
-                aw_draw_view_switcher(m, pal, mut v)
+                aw_draw_view_switcher(m, pal, bar, mut v)
             }
-            ch_draw_bar_actions(mut v, pal, bar, if tab_count <= 1u64 { .Quiet } else { .Active }, if m.is_quick { .None } else { .Some(m.chg.open) })
+            ch_draw_bar_actions(mut v, pal, bar, if tab_count <= 1u64 { .Quiet } else { .Active }, if m.is_quick { .None } else { .Some(m.chg.open) }, aw_badges(m).changes)
         }
         v.col("bt_bar_bottom", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
             v.decorative()
@@ -2137,6 +2172,7 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .ToggleOverview => "sidebar.left",
         .NextAgent => "bell",
         .ToggleChanges => "sidebar.right",
+        .ToggleSplitChanges => "rectangle.split.2x1",
         .Commit => "checkmark",
         .Push => "arrow.up",
         .NextChange => "arrow.down",
@@ -2664,6 +2700,7 @@ priv struct SegOption {
     priv label: str,
     priv selected: bool,
     priv msg: BtMsg,
+    priv badge: Option<AwBadge> = .None,
 }
 
 @derive(Copy, Eq)
@@ -2718,6 +2755,16 @@ priv fn draw_segments(
         for i in 0..options.len() {
             let sel = options[i].selected
             v.row_ix(i, ui.Box { w: seg_w, h: .Fill }) { mut v =>
+                if options[i].badge is .Some(badge) {
+                    v.row("btn", ui.Box { w: seg_w, h: .Fill, align: .Center, justify: .Center, gap: AW_BADGE_GAP_PT, style: if sel { active_st } else { idle_st } }) { mut v =>
+                        v.on_click(options[i].msg)
+                        v.describe_label("${options[i].label}, ${badge.says}")
+                        v.describe(ch_selection(sel), "")
+                        v.text("t", options[i].label, ch_text_style(mut v, if sel { ch_ink(pal) } else { ch_quiet(pal) }, 12.0, if sel { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+                        aw_draw_badge(mut v, pal, badge)
+                    }
+                    return
+                }
                 v.button_box("btn", options[i].label, seg_w, .Fill, if sel { active_st } else { idle_st }, options[i].msg)
                 v.describe(ch_selection(sel), "")
             }
@@ -3767,6 +3814,7 @@ priv fn bt_draw_confirm(
     kind: BtConfirmKind,
     running_count: u64,
     title: str,
+    unsaved: str,
     mut v: ui.View<BtMsg>,
 ) {
     let heading: str = match kind {
@@ -3783,7 +3831,8 @@ priv fn bt_draw_confirm(
         .ImportGhostty => ("Replace", .Proceed),
         .ClipboardWrite => ("Allow", .Proceed),
     }
-    let detail = ch_confirm_detail(kind, running_count, title)
+    let ends = ch_confirm_detail(kind, running_count, title)
+    let detail = if unsaved.is_empty() { ends } else if running_count == 0u64 { "Changes that are not saved are lost: ${unsaved}." } else { "Changes that are not saved are lost: ${unsaved}. ${ends}" }
     let card_w = ch_clamp_dim(m.win_w, 348.0)
     let actions_height: f32 = 64.0
     // Longer text scrolls and keeps the buttons on screen.
@@ -3902,8 +3951,8 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             .Settings { tab, .. } => bt_draw_settings(m, pal, tab, mut v),
             .Answer => aw_draw_answer(m, pal, mut v),
             .Everywhere => aw_draw_everywhere(m, pal, mut v),
-            .Confirm { kind, running_count, title } => {
-                bt_draw_confirm(m, pal, kind, running_count, title, mut v)
+            .Confirm { kind, running_count, title, unsaved } => {
+                bt_draw_confirm(m, pal, kind, running_count, title, unsaved, mut v)
             }
         }
     }

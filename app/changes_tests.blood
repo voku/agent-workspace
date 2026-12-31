@@ -282,10 +282,14 @@ rm -f ran-*
             let before = awt_run("cksum", [".git/index"], top)?.stdout.clone()
             let .Some(c) = aw_fetch_changes(AwChgReq { win_id: 1u64, dir: top.clone(), scope: .Uncommitted, known: 0u64, hosts: [] }, 20_000u64) else { assert false; return }
             // The list of files for the Code view, from the same checkout.
-            assert aw_read_book(top, 20_000u64).paths.contains("a.txt")
+            let book = aw_read_book(top, 20_000u64)
+            assert book.paths.contains("a.txt") && !book.marks.is_empty()
             // And the search in its files.
             let found = aw_read_search(top, "t", 20_000u64)
             assert found.error.is_empty() && found.files.contains("a.txt")
+            // And the history of one of them.
+            let .Some(past) = aw_read_past(top, "a.txt", "", 20_000u64) else { assert false; return }
+            assert past.error.is_empty() && past.commits.len() == 1u64 && aw_read_past_patch(top, past.commits[0], 20_000u64).added == 1u64
             assert awt_run("cksum", [".git/index"], top)?.stdout == before
             std.test.assert_msg(c.error.is_empty(), c.error)
             let ran = awt_run("/bin/sh", ["-c", "ls | grep ran- || true"], dir)?.stdout.clone()
@@ -307,6 +311,9 @@ git config core.sshCommand "touch '$PWD/../ran-ssh'; false"
             assert awt_ok(awt_run("/bin/sh", ["-c", lost], top)?)
             let .Some(gone) = aw_fetch_changes(AwChgReq { win_id: 1u64, dir: top.clone(), scope: .Uncommitted, known: 0u64, hosts: [] }, 20_000u64) else { assert false; return }
             assert !gone.error.is_empty() && !aw_is_file(std.path.join(dir, "ran-ssh"))
+            let .Some(old) = aw_read_past(top, "c.md", "", 20_000u64) else { assert false; return }
+            assert old.commits.is_empty() || aw_read_past_patch(top, old.commits[0], 20_000u64).added == 0u64
+            assert !aw_is_file(std.path.join(dir, "ran-ssh"))
 
             // `-c` cannot name this filter, so nothing is read.
             assert awt_ok(awt_run("git", ["config", "filter.a=b.clean", "cat"], top)?)
@@ -372,6 +379,70 @@ test "changes: an accepted change stays until another comparison is chosen" {
         assert aw_chg_files_len(app.wins[0].model) == 5u64
         bt_handle_msg(mut app, 1u64, .ChgScope(.Uncommitted), mux, 6u64)
         assert app.aw.changes.len() == 1u64
+    }
+}
+
+/// The pairs of a patch, one word each: `-` and `+` with the index for the sides, a plain index for both.
+priv fn chgt_pairs(kinds: str) -> str {
+    let rows: Vec<AwChgRow> = []
+    for i in 0..kinds.len() {
+        let kind: AwChgKind = match kinds[i..i + 1u64] {
+            "-" => .Del,
+            "+" => .Add,
+            "n" => .Remark,
+            "@" => .Hunk,
+            _ => .Same,
+        }
+        rows.push(AwChgRow { kind, old_line: 0u64, new_line: 0u64, text: "", spans: [], hot_from: 0u64, hot_to: 0u64 })
+    }
+    let out: Vec<str> = []
+    let pairs = aw_chg_pairs(rows)
+    for i in 0..pairs.len() {
+        let (a, b) = pairs[i]
+        out.push(if a == b { "${a}" } else { "${if a == AW_CHG_NONE { "" } else { "${a}" }}|${if b == AW_CHG_NONE { "" } else { "${b}" }}" })
+    }
+    std.text.join(out, " ")
+}
+
+test "changes: side by side, the lines of a change stand beside each other and every row is there once" {
+    assert chgt_pairs("@ --+ ") == "0 1 2|4 3| 5"
+    assert chgt_pairs("-++ -") == "0|1 |2 3 4|"
+    // A second change follows at once.
+    assert chgt_pairs("+-+") == "|0 1|2"
+    // A note stands below its line, also between lines of a change.
+    assert chgt_pairs("-n-+n+ n") == "0|3 1 4 2|5 6 7"
+    assert chgt_pairs("") == ""
+}
+
+test "changes: side by side, the panel scrolls and jumps by what it shows" {
+    let m = chgt_model()
+    let plain: f32 = aw_chg_width(m)
+    m.cfg.changes_split = true
+    assert aw_chg_width(m) > plain
+    m.win_h = 300.0
+    let rows = aw_patch_files(CHGT_PATCH)[0].rows.clone()
+    assert aw_chg_rows_len(m) == aw_chg_pairs(rows).len() && aw_chg_rows_len(m) < rows.len()
+    aw_chg_show_row(mut m, 4u64)
+    assert m.chg.top <= aw_chg_max_top(m) && aw_chg_place_of(m, rows, 4u64) == aw_chg_place_of(m, rows, 3u64)
+}
+
+test "changes: side by side is remembered in the settings" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.chg = chgt_model().chg
+        bt_handle_msg(mut app, 1u64, .ChgSplit, mux, 1u64)
+        assert app.cfg.changes_split && app.wins[0].model.cfg.changes_split
+        let text: str = cfg_render_toml(app.cfg)
+        assert text.contains("changes_split = true")
+        match cfg_parse_toml(text) {
+            .Ok(load) => assert load.config.changes_split,
+            .Err(why) => std.test.assert_msg(false, why),
+        }
+        bt_exec_action(mut app, 1u64, .ToggleSplitChanges, mux, 2u64)
+        assert !app.cfg.changes_split
     }
 }
 

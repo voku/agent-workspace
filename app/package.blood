@@ -9,6 +9,8 @@ Package {
         Dep { name: "ui.terminal", caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.desktop", allow_ffi: true }
+        Dep { name: "ui.doc" }
+        Dep { name: "watch", caps: [.Clock, .Env, .Fs] }
         Dep { name: "ui.tokens" }
         Dep { name: "motion" }
         Dep { name: "vt" }

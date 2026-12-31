@@ -62,6 +62,8 @@ priv struct AwCodeView {
     priv finder: AwFinder = AwFinder {},
     /// The history of the shown file (`file_history.blood`).
     priv past: AwPast = AwPast {},
+    /// Markdown as a page (`page_view.blood`).
+    priv page: AwPageView = AwPageView {},
     /// Who changed each line (`line_authors.blood`).
     priv authors: AwAuthors = AwAuthors {},
     /// The lines that are not committed yet (`line_changes.blood`).
@@ -629,6 +631,7 @@ priv fn aw_code_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
     }
     match msg {
         .PastShow => aw_past_toggle(mut m),
+        .PageShow => aw_page_toggle(mut m),
         .CodeLoaders => aw_code_show_loaders(mut m),
         .PastPick(gen, ix) => if gen == m.code.past.gen { aw_past_choose(mut m, ix) },
         .PastScroll(dy, dx) => aw_past_scroll(mut m, dy, dx),
@@ -637,18 +640,24 @@ priv fn aw_code_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
         .AuthorOpen(line) => aw_authors_open(mut m, line),
         _ => {},
     }
-    if (msg is .PastShow) || (msg is .CodeLoaders) || (msg is .PastPick(_, _)) || (msg is .PastScroll(_, _)) || (msg is .PastSeek(_)) || (msg is .AuthorShow) || (msg is .AuthorOpen(_)) { return true }
+    if (msg is .PastShow) || (msg is .PageShow) || (msg is .CodeLoaders) || (msg is .PastPick(_, _)) || (msg is .PastScroll(_, _)) || (msg is .PastSeek(_)) || (msg is .AuthorShow) || (msg is .AuthorOpen(_)) { return true }
     // To look around in the tree does not end what is typed.
     m.code.typing = m.code.typing && ((msg is .CodeFind(_)) || (msg is .CodeRail(_, _)))
     match msg {
         .CodeFind(mode) => aw_code_focus(mut m, mode),
         .CodeStep(forward) => aw_code_step(mut m, if forward { 1i64 } else { -1i64 }),
-        .CodeScroll(dy, dx) => {
+        .CodeScroll(dy, dx) => if aw_page_on(m) {
+            m.code.page.left += dx / 7.0
+            let to: f32 = m.code.page.top + dy
+            aw_page_scroll_to(mut m, to)
+        } else {
             m.code.top += dy
             m.code.left += dx / 7.0
             aw_code_clamp(mut m)
         },
-        .CodeSlide(row) => {
+        .CodeSlide(row) => if aw_page_on(m) {
+            aw_page_scroll_to(mut m, aw_slide_top(row, aw_code_body_h(m)))
+        } else {
             m.code.top = aw_slide_top(row, aw_code_body_h(m))
             aw_code_clamp(mut m)
         },
@@ -804,6 +813,11 @@ priv fn aw_draw_code(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
                 aw_draw_past(m, pal, width - side, mut v)
                 return
             }
+            if aw_page_on(m) && (m.code.file is .Some(_)) {
+                aw_draw_page(m, pal, std.f32.max(0.0, width - side - AW_STRIP_W), body, mut v)
+                aw_draw_strip(mut v, pal, aw_strip_new(aw_page_rows(m), body), body, m.code.page.top, 0u64, true)
+                return
+            }
             match m.code.file {
                 .Some(f) => {
                     if !f.problem.is_empty() {
@@ -849,7 +863,8 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
         // A text that is written needs only the way out of it. A narrow view leaves the rest to the shortcuts.
         let reads: bool = !aw_editing(m)
         let wide: bool = width >= 740.0
-        let room: f32 = if !reads { 280.0 } else if wide { 620.0 } else if width >= AW_CODE_SMALL_W { 400.0 } else { 320.0 }
+        let page: bool = reads && aw_page_fits(m)
+        let room: f32 = (if !reads { 280.0 } else if wide { 620.0 } else if width >= AW_CODE_SMALL_W { 400.0 } else { 320.0 }) + (if page { 74.0 } else { 0.0 })
         let name: str = aw_fit(mut v, if aw_code_dirty(m) { "${aw_base_name(path)} •" } else { aw_base_name(path) }, 15.0, ui.FACE_SEMIBOLD, std.f32.max(60.0, width - room))
         let quiet: ui.StyleId = v.style(ui.Style { corners: .Squircle, radius: 6.5, ..press_fills(pal, card_fill(pal), .Idle) })
         v.row("name", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: quiet }) { mut v =>
@@ -873,6 +888,7 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
             }
         }
         v.space()
+        if page { draw_quiet_button(mut v, pal, if aw_page_on(m) { "Text" } else { "Page" }, aw_with_key(m, if aw_page_on(m) { "Back to the text of ${path}" } else { "Show ${path} as a page" }, .Go(.Page)), .PageShow) }
         if reads {
             draw_quiet_button(mut v, pal, "Find", "${aw_with_key(m, "Find in this file", .Go(.Text))}, ${aw_with_key(m, "or in all files", .Go(.AllFiles))}", .CodeFind(.Text))
             draw_quiet_button(mut v, pal, if aw_past_on(m) { "Code" } else { "History" }, if aw_past_on(m) { "Back to the code" } else { aw_with_key(m, "The commits that changed ${path}", .Go(.History)) }, .PastShow)
@@ -1176,6 +1192,7 @@ priv fn aw_code_said(m: BtWinModel) -> (str, AwTone) {
     let .Some(f) = m.code.file else { return ("", .Neutral) }
     if !f.problem.is_empty() { return ("", .Neutral) }
     if !m.code.said.is_empty() { return (aw_line(m.code.said), .Attention) }
+    if aw_page_on(m) { return (if aw_code_dirty(m) { "Unsaved." } else { "" }, .Neutral) }
     if m.code.lang.said.len() > 0u64 { return (aw_line(m.code.lang.said), .Neutral) }
     if aw_fault_here(m) is .Some(p) { return (aw_line(aw_first_line(p.text)), aw_remark_tone(p.wrong)) }
     if aw_code_dirty(m) && (m.code.lang.state is .Ready) { return ("Unsaved. ${aw_lang_name(match m.code.lang.row { .Some(r) => r.command.clone(), .None => [] })} checks what you type.", .Neutral) }

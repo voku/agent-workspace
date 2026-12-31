@@ -374,6 +374,9 @@ priv enum BtMsg {
     CodeCopy,
     /// Show the history of the file, or its code again.
     PastShow,
+    /// Shows Markdown as a page or as text, and follows a link of the page.
+    PageShow,
+    PageGo(u64),
     /// The files that load the shown one.
     CodeLoaders,
     /// Choose this commit of the list with this number.

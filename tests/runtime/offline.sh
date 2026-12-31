@@ -47,7 +47,7 @@ jq -e '.type == "symbol_matches" and .schema_version == "1.0" and [.symbols[] | 
 : > "$OUT/empty.toml"
 "$AL" board summary --format=json > "$OUT/owner-board-summary.json"
 "$AL" board render --format=json > "$OUT/owner-board-render.json"
-"$AL" workflow status --all --format=json > "$OUT/owner-workflow-status.json"
+"$AL" workflow status --all --details --format=json > "$OUT/owner-workflow-status.json"
 tree_hashes() {
     find . -type f -print0 | sort -z | xargs -0 sha256sum
 }

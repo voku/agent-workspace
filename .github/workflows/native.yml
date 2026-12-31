@@ -108,7 +108,7 @@ jobs:
             | jq -e '.schemaVersion == 1 and .type == "board-summary" and (.laneCounts | type == "object")' > /dev/null
           "$cli" board render --format=json | tee "$OUT/contract-board-render.json" \
             | jq -e '.schemaVersion == 1 and .type == "card-list"' > /dev/null
-          "$cli" workflow status --all --format=json | tee "$OUT/contract-workflow-status.json" \
+          "$cli" workflow status --all --details --format=json | tee "$OUT/contract-workflow-status.json" \
             | jq -e '.schema_version == "1.0" and (.groups | type == "object")' > /dev/null
 
       - name: Check committed licence texts

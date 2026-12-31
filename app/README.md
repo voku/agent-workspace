@@ -47,6 +47,11 @@ view; the terminal sessions keep running while another view is shown. **Ctrl+Shi
 macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (Cmd+Shift+U on macOS) or the
 **±** button the Changes panel on the right.
 
+A number at a view says that something is waiting there. An orange one needs you: tasks that wait for your decision (**Workflow**),
+records that wait for it (**Learning**), and **!** at **Evidence** when the task it shows is one of them. A grey one is only open and
+may be the work of an agent: open Learning records, and at **±** the problems the last checks found. A bar without room for the
+numbers leaves them out. An agent that waits in a terminal has its own hint in the bar (below).
+
 - **Board:** one column per lane, in the owner's lane order, with the owner's counts. A card shows its id,
   title, priority, claim owner and the workflow group Agent Loop put it in. Click a card for the detail
   panel: workflow status, the next action Agent Loop projects (shown, never run), the decision text when a
@@ -316,7 +321,8 @@ otherwise every 15 seconds. What `.gitignore` names is not watched. Where watchi
 the system's limit for watched directories is reached, or in a linked worktree, whose index lies elsewhere, it is read every three
 seconds. To watch more directories, raise `fs.inotify.max_user_watches`.
 
-While the Changes panel or the Code view is open, these are read for the project, every five seconds and after a change:
+These are read for the project, every five seconds and after a change while the Changes panel or the Code view is open, otherwise
+every 30 seconds for the numbers in the bar, as are the board, the workflow and `learn overview` outside their views:
 
     agent-loop line-notes list --format=json
     agent-loop analyzers list --format=json [--workspace=<checkout>]
@@ -548,10 +554,9 @@ rule and never prompt; the snapshot JSON names the unused vendored executable in
 
 A background thread runs them, so the window never waits for a subprocess. Data is read when a view is
 opened, when the overview is opened, when you ask for a refresh, and every `loop_refresh_secs` seconds while
-any view but the terminal, or the overview, is open in any window. The periodic refresh does not run while
-every window shows its terminal with the overview closed; only the [list of agents](#which-agent-needs-you) is read then,
-because the bar shows who needs you. Refresh still reads then, and a read that is
-already running finishes.
+any view but the terminal, or the overview, is open in any window. While every window shows its terminal with the overview
+closed, it is read every 30 seconds, because the bar shows where you are needed; the [list of
+agents](#which-agent-needs-you) is read as often as before.
 
 ## Flags
 
@@ -622,7 +627,7 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 | `editor` | `""` | Command that opens a file from the Code view or the Changes panel, for example `code` or `phpstorm`. Empty means `$VISUAL`, `$EDITOR`, then `vi`. A terminal editor opens in a tab. |
 | `changes_split` | `false` | The Changes panel shows old and new lines side by side. The button **◫** in the panel changes it. |
 | `key_preset` | `"phpstorm"` | The editor whose shortcuts the views have: `phpstorm`, `vscode`, `eclipse`, `netbeans` or `sublime`. |
-| `loop_refresh_secs` | `5` | Seconds between refreshes while a view or the overview is open, and between reads of the list of agents. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |
+| `loop_refresh_secs` | `5` | Seconds between refreshes while a view or the overview is open (without one, every 30 seconds for the numbers in the bar), and between reads of the list of agents. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |
 | `persist_sessions` | `false` | Keep sessions running when the app closes and restore the layout at the next start. Needs tmux. Read at start only. See [Persistent sessions](#persistent-sessions). |
 
 Shortcuts are set in a `[keys]` table, for example `"ctrl+shift+b" = "show_board"`. All other keys (theme,
@@ -754,6 +759,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_boards.blood` | The configured boards and the switcher in the header of the Board view |
 | `loop_archive.blood` | The archive of the shown board: its list, archiving and restoring |
 | `agents.blood` | The agents of Claude Code: decoding their list, finding their panes, the hint in the bar, going to one |
+| `badges.blood` | The numbers at the views in the bar |
 | `notices.blood` | Bells and notifications of programs in panes, and the tab a task was started in |
 | `loop_overview.blood` | The left overview: sections from the owner JSON, drawing, dock versus overlay |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |

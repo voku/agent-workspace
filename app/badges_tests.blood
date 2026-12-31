@@ -1,0 +1,105 @@
+namespace agent_workspace
+
+// The numbers at the views in the bar.
+
+/// A window that knows a task that needs its person, records and problems.
+priv fn bdt_model() -> BtWinModel {
+    let m = awlt_model(AWL_LIST, AWL_PROPOSAL, AWL_PROPOSAL_ID)
+    m.loop_selected = .None
+    m.remarks.data = .Some(lnt_read())
+    m
+}
+
+priv fn bdt_text(b: Option<AwBadge>) -> str {
+    match b {
+        .Some(one) => "${one.text}${if one.you { "!" } else { "" }} ${one.says}",
+        .None => "-",
+    }
+}
+
+test "badges: each counts what its view lists, and only a decision of the person is coloured" {
+    let m = bdt_model()
+    let b = aw_badges(m)
+    assert bdt_text(b.workflow) == "2! 2 tasks need you"
+    assert bdt_text(b.evidence) == "-"
+    std.test.assert_msg(bdt_text(b.learning) == "2! 2 records wait for your decision", bdt_text(b.learning))
+    assert bdt_text(b.changes) == "2 2 problems in the code"
+    // Without a decision, what is open is still counted.
+    let _ = aw_learn_take(mut m, awlt_list_read(AWL_LIST.replace("\"waiting_for\":\"decision\"", "\"waiting_for\":\"handling\"")))
+    std.test.assert_msg(bdt_text(aw_badges(m).learning) == "5 5 open records", bdt_text(aw_badges(m).learning))
+    // The view that has the buttons says so for the task it shows.
+    let .Some(snap) = m.loop_snap else { assert false; return }
+    let .Ok(wf) = snap.workflow.result else { assert false; return }
+    for g in 0..wf.groups.len() {
+        for t in 0..wf.groups[g].tasks.len() {
+            m.loop_selected = .Some(wf.groups[g].tasks[t].task_id.clone())
+            assert (aw_badges(m).evidence is .Some(_)) == (wf.groups[g].key == "human_decision")
+        }
+    }
+    assert bdt_text(aw_badge(1234u64, "x", "y", false)) == "99+ 1234 y"
+}
+
+test "badges: what is not known has none, and a source that failed neither" {
+    let m = awv_model(1200.0, 900.0)
+    let none = aw_badges(m)
+    assert (none.workflow is .None) && (none.evidence is .None) && (none.learning is .None) && (none.changes is .None) && aw_badges_width(none) == 0.0
+    let _ = aw_learn_take(mut m, awlt_list_read("{"))
+    assert aw_badges(m).learning is .None
+}
+
+test "badges: a bar without room for them keeps its views and drops the badges" {
+    let m = bdt_model()
+    m.win_w = 1200.0
+    let wide = bar_metrics(m)
+    assert wide.has_views && wide.badges_width > 30.0
+    m.win_w = wide.left_padding + wide.right_padding + wide.actions_width + AW_VIEWS_W_PT + BAR_GAP_PT + 1.0
+    let narrow = bar_metrics(m)
+    assert narrow.has_views && narrow.badges_width == 0.0
+}
+
+priv fn bdt_draw(m: BtWinModel, mut v: ui.View<BtMsg>) {
+    v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center }) { mut v =>
+        aw_draw_view_switcher(m, awv_pal(m), bar_metrics(m), mut v)
+        ch_draw_bar_actions(mut v, awv_pal(m), bar_metrics(m), .Quiet, .Some(false), aw_badges(m).changes)
+    }
+}
+
+test "badges: the bar says what they mean, and a click on one opens its view" {
+    let m = bdt_model()
+    let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bdt_draw)
+    let nodes = Vec.new<ui.engine.A11yNode>()
+    let removed = Vec.new<u64>()
+    let bytes = Vec.new<u8>()
+    let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    let said: str = std.text.from_utf8_slice(bytes.view_of()) ?? ""
+    for part in ["Workflow, 2 tasks need you", "Learning, 2 records wait for your decision", "Open the Changes panel, 2 problems in the code"] { std.test.assert_msg(said.contains(part), said) }
+    let .Some(badge) = scene.rect_of(ui.key("bar").child("aw_views").child("seg").index(4u64).child("btn").child("badge")) else { assert false; return }
+    cdt_click(mut scene, mut m, badge)
+    assert m.pending_msgs == [BtMsg.SetView(.Learning)]
+}
+
+test "badges: records and problems are read every 30 seconds for them, and more often only where they are shown" {
+    provide { MultiPaneLayers } {
+        let sec: u64 = 1_000_000_000u64
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.project = .Some("/work/shop")
+        aw_refresh_learning(mut app, 100u64 * sec)
+        assert app.aw.learn.len() == 1u64 && app.wins[0].model.learn.loading
+        app.aw.learn = []
+        app.wins[0].model.learn.loading = false
+        aw_refresh_learning(mut app, 129u64 * sec)
+        assert app.aw.learn.is_empty()
+        aw_refresh_learning(mut app, 130u64 * sec)
+        assert app.aw.learn.len() == 1u64
+        app.aw.learn = []
+        app.wins[0].model.learn.loading = false
+        app.wins[0].model.view = .Learning
+        aw_refresh_learning(mut app, 131u64 * sec)
+        assert app.aw.learn.len() == 1u64
+    }
+}

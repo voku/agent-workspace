@@ -330,6 +330,12 @@ priv fn aw_refresh_period_ns(cfg: BtConfig) -> u64 {
     cfg.loop_refresh_secs.saturating_mul(1_000_000_000u64)
 }
 
+/// The same while no view shows the project: then only the numbers in the bar need it. 0 when the refresh is off.
+priv fn aw_fetch_period_ns(app: BtApp) -> u64 {
+    let period: u64 = aw_refresh_period_ns(app.cfg)
+    if period == 0u64 || aw_any_view_open(app) || period > AW_BADGE_PERIOD_NS { period } else { AW_BADGE_PERIOD_NS }
+}
+
 /// Asks for a fetch. It starts at the next `aw_pump`; returns false when there is no project to read.
 priv fn aw_request_refresh(mut app: BtApp) -> bool {
     if app.aw.project is .None { return false }
@@ -403,9 +409,8 @@ priv fn aw_mark_refresh_off(mut app: BtApp) {
 }
 
 priv fn aw_periodic_due(app: BtApp, now_ns: u64) -> bool {
-    let period: u64 = aw_refresh_period_ns(app.cfg)
+    let period: u64 = aw_fetch_period_ns(app)
     period > 0u64 && (app.aw.project is .Some(_)) && (app.aw.worker is AwWorker.Running) && !app.aw.in_flight
-        && aw_any_view_open(app)
         && (app.aw.last_fetch_ns == 0u64 || dm_elapsed_ns(app.aw.last_fetch_ns, now_ns) >= period)
 }
 
@@ -432,8 +437,7 @@ priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
             .None => .Some(due),
         }
     }
-    if !aw_any_view_open(app) { return next }
-    let period: u64 = aw_refresh_period_ns(app.cfg)
+    let period: u64 = aw_fetch_period_ns(app)
     if period > 0u64 && (app.aw.project is .Some(_)) && (app.aw.worker is AwWorker.Running) && !app.aw.in_flight {
         let due: u64 = if app.aw.last_fetch_ns == 0u64 { now_ns } else { app.aw.last_fetch_ns.saturating_add(period) }
         next = match next {
@@ -441,6 +445,7 @@ priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
             .None => .Some(due),
         }
     }
+    if !aw_any_view_open(app) { return next }
     let wi: u64 = 0u64
     while wi < app.wins.len() {
         if (!(app.wins[wi].model.view is AwView.Terminal) || app.wins[wi].model.overview_open) && aw_model_has_age(app.wins[wi].model) {
@@ -647,7 +652,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
                 app.aw.in_flight = true
                 app.aw.last_fetch_ns = now_ns
                 aw_mark_refreshing(mut app, true)
-                aw_refresh_learning(mut app)
+                aw_refresh_learning(mut app, now_ns)
                 aw_refresh_code(mut app, now_ns)
             } else {
                 aw_mark_refresh_off(mut app)

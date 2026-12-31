@@ -63,6 +63,8 @@ priv struct AwLearnView {
     /// The number of the newest read that was asked for, and of the newest one with the list.
     priv asked: u64 = 0u64,
     priv asked_list: u64 = 0u64,
+    /// When the list was asked for last.
+    priv asked_ns: u64 = 0u64,
 }
 
 /// A read for one window: the list, one record, or both. `seq` counts the reads of the window: two workers read, so an
@@ -472,10 +474,15 @@ priv fn aw_learn_join(waiting: Vec<AwLearnReq>, req: AwLearnReq) -> Vec<AwLearnR
     kept
 }
 
-/// Reads the records again in every window that shows them, unless a read is on its way.
-priv fn aw_refresh_learning(mut app: BtApp) {
+/// Reads the records again in every window that shows them, unless a read is on its way. The other windows need only
+/// the number for the badge, so they read less often.
+priv fn aw_refresh_learning(mut app: BtApp, now_ns: u64) {
     for wi in 0..app.wins.len() {
-        if (app.wins[wi].model.view is AwView.Learning) && !app.wins[wi].model.learn.loading { aw_ask_learning(mut app, wi, true) }
+        let learn: view AwLearnView = app.wins[wi].model.learn
+        let due: bool = (app.wins[wi].model.view is AwView.Learning) || learn.asked_ns == 0u64 || dm_elapsed_ns(learn.asked_ns, now_ns) >= AW_BADGE_PERIOD_NS
+        if !due || learn.loading || app.wins[wi].model.is_quick { continue }
+        app.wins[wi].model.learn.asked_ns = now_ns
+        aw_ask_learning(mut app, wi, true)
     }
 }
 

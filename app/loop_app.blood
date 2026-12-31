@@ -699,7 +699,7 @@ priv fn aw_action_scope(action: BtAction) -> AwActionScope {
         .Unbound | .CloseWindow | .QuitApp | .NewWindow | .ToggleQuickTerminal | .OpenSettings | .OpenPalette
         | .FontIncrease | .FontDecrease | .FontReset | .ReloadConfig
         | .ShowTerminal | .ShowBoard | .ShowWorkflow | .ShowEvidence | .ShowLearning | .ShowSetup | .NewCard | .ShowCode | .SearchEverywhere | .RefreshLoopData | .ToggleOverview | .NextAgent
-        | .ToggleChanges | .ToggleSplitChanges | .Commit | .Push | .NextChange | .PrevChange | .Go(_) => .Global,
+        | .ToggleChanges | .ToggleFocus | .ToggleSplitChanges | .Commit | .Push | .NextChange | .PrevChange | .Go(_) => .Global,
         .NewTab | .NextTab | .PrevTab | .SelectTab(_) | .MoveTabLeft | .MoveTabRight | .SplitRight | .SplitDown => .ShowsTerminal,
         .CloseTab | .ClosePane | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .EqualizeSplits | .ToggleZoom
         | .ResizeLeft | .ResizeRight | .ResizeUp | .ResizeDown | .OpenFind | .Copy | .Paste
@@ -756,6 +756,23 @@ priv fn aw_toggle_overview(
     if app.wins[wi].model.overview_open {
         app.aw.want_agents = true
         let _ = aw_request_refresh(mut app)
+    }
+}
+
+/// Hides the bar, and in the Code view everything around the text, or shows it again.
+priv fn aw_toggle_focus(mut app: BtApp, win_id: u64, mux: view BtMux, now_ns: u64) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if app.wins[wi].model.is_quick { return }
+    bt_clear_win_pointer_state(mut app.wins[wi])
+    app.wins[wi].model.focus_mode = !app.wins[wi].model.focus_mode
+    app.wins[wi].model.dirty = true
+    aw_code_clamp(mut app.wins[wi].model)
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+    if app.wins[wi].model.focus_mode {
+        // Nothing on screen says how to come back, so it is said once.
+        let km: BtKeymap = km_build(app.wins[wi].model.platform, app.cfg.keys.view_of(), app.cfg.key_preset)
+        let keys: str = km_find_action_shortcut(km.bindings, .ToggleFocus, app.wins[wi].model.platform)
+        bt_set_toast(mut app, win_id, if keys.is_empty() { "Focus Mode in the palette shows the rest again" } else { "${keys} shows the rest again" }, now_ns)
     }
 }
 
@@ -1182,6 +1199,11 @@ priv fn aw_handle_view_msg(
                 aw_show_view(mut app, win_id, AwView.Evidence, mux, now_ns)
             }
             return
+        },
+        .AwLearnWhole => {
+            let l = app.wins[wi].model.learn
+            app.wins[wi].model.learn.whole = if l.whole == l.chosen { .None } else { l.chosen.clone() }
+            app.wins[wi].model.dirty = true
         },
         .AwLearnDecide(ix) => {
             aw_open_learn(mut app, win_id, ix)

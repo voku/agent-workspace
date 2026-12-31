@@ -99,15 +99,26 @@ priv fn aw_code_width(m: BtWinModel) -> f32 {
     std.f32.max(0.0, w - aw_overview_dock_inset(m) - aw_chg_dock_inset(m))
 }
 
+/// In focus mode a file is shown without anything around it.
+priv fn aw_code_bare(m: BtWinModel) -> bool { m.focus_mode && !m.code.at.path.is_empty() }
+
+priv fn aw_code_status_h(m: BtWinModel) -> f32 { if aw_code_bare(m) { 0.0 } else { AW_CODE_STATUS_H } }
+
+/// The fields for finding something stand there while one of them is used, or nothing else is shown.
+priv fn aw_code_bar_on(m: BtWinModel) -> bool { m.code.typing || aw_code_asking(m) || !m.code.text.value.is_empty() }
+
+/// What is above the text and the left column.
+priv fn aw_code_top_h(m: BtWinModel) -> f32 { (if aw_code_bare(m) { 0.0 } else { AW_CODE_HEAD_H }) + (if aw_code_bar_on(m) { AW_CODE_BAR_H } else { 0.0 }) }
+
 priv fn aw_code_places_h(m: BtWinModel) -> f32 {
     let .Some(p) = m.code.places else { return 0.0 }
-    let room: f32 = std.f32.max(0.0, aw_chg_height(m) - AW_CODE_HEAD_H - AW_CODE_BAR_H - AW_CODE_STATUS_H)
+    let room: f32 = std.f32.max(0.0, aw_chg_height(m) - aw_code_top_h(m) - aw_code_status_h(m))
     let want: f32 = 32.0 + (if p.note.is_empty() { 0.0 } else { 24.0 }) + p.list.len().to_f32() * AW_CODE_PLACE_H + 8.0
     std.f32.min(want, room * 0.45)
 }
 
 priv fn aw_code_body_h(m: BtWinModel) -> f32 {
-    std.f32.max(0.0, aw_chg_height(m) - AW_CODE_HEAD_H - AW_CODE_BAR_H - AW_CODE_STATUS_H - aw_code_places_h(m))
+    std.f32.max(0.0, aw_chg_height(m) - aw_code_top_h(m) - aw_code_status_h(m) - aw_code_places_h(m))
 }
 
 priv fn aw_code_rows_len(m: BtWinModel) -> u64 {
@@ -756,8 +767,8 @@ priv fn aw_kv_linked(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, key: 
 priv fn aw_draw_code(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.View<BtMsg>) {
     let width: f32 = if std.f32.is_finite(w) && w > 0.0 { w } else { 0.0 }
     v.col("aw_code", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
-        aw_draw_code_head(m, pal, width, mut v)
-        aw_draw_code_bar(m, pal, width, mut v)
+        if !aw_code_bare(m) { aw_draw_code_head(m, pal, width, mut v) }
+        if aw_code_bar_on(m) { aw_draw_code_bar(m, pal, width, mut v) }
         let side: f32 = aw_code_side_w(m)
         let body: f32 = aw_side_h(m)
         if aw_code_asking(m) {
@@ -798,7 +809,7 @@ priv fn aw_draw_code(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
             }
         }
         if m.code.places is .Some(p) { aw_draw_places(m, p, pal, width, aw_code_places_h(m), mut v) }
-        aw_draw_code_status(m, pal, width, mut v)
+        if !aw_code_bare(m) { aw_draw_code_status(m, pal, width, mut v) }
     }
 }
 
@@ -816,12 +827,17 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
             return
         }
         let path: str = aw_line(m.code.at.path)
-        // The buttons on the right. A narrow view leaves the one for the authors to its shortcut.
-        let authors: bool = width >= 700.0
-        let room: f32 = if authors { 566.0 } else { 470.0 }
+        // A text that is written needs only the way out of it. A narrow view leaves the rest to the shortcuts.
+        let reads: bool = !aw_editing(m)
+        let wide: bool = width >= 700.0
+        let room: f32 = if !reads { 280.0 } else if wide { 580.0 } else { 340.0 }
         let name: str = aw_fit(mut v, if aw_code_dirty(m) { "${aw_base_name(path)} •" } else { aw_base_name(path) }, 15.0, ui.FACE_SEMIBOLD, std.f32.max(60.0, width - room))
-        v.text("title", name, ch_text_style(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
-        v.describe_heading()
+        let quiet: ui.StyleId = v.style(ui.Style { corners: .Squircle, radius: 6.5, ..press_fills(pal, card_fill(pal), .Idle) })
+        v.row("name", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: quiet }) { mut v =>
+            v.on_click(.CodeFind(.Files))
+            v.describe_label("${path}. ${aw_with_key(m, "Go to another file", .Go(.File))}")
+            v.text("title", name, ch_text_style(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+        }
         let here: str = aw_dir_name(path)
         // Another checkout than the project's says which one it is.
         let other: bool = match m.loop_snap {
@@ -830,18 +846,27 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
         }
         if other { here = if here.is_empty() { aw_base_name(m.code.at.root) } else { "${aw_base_name(m.code.at.root)}/${here}" } }
         let left: f32 = width - room - v.measure_text(name, ui.Font.sized(15.0, ui.FACE_SEMIBOLD))
-        if !here.is_empty() && left > 50.0 { v.text("dir", aw_fit(mut v, here, 12.0, ui.FACE_REGULAR, left), ch_text_style(mut v, ch_muted(pal), 12.0, ui.FACE_REGULAR)) }
+        if !here.is_empty() && left > 50.0 {
+            v.row("dir", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(4.0, 0.0), style: quiet }) { mut v =>
+                v.on_click(.CodeCopy)
+                v.describe_label("Copy the path with the line")
+                v.text("t", aw_fit(mut v, here, 12.0, ui.FACE_REGULAR, left), ch_text_style(mut v, ch_muted(pal), 12.0, ui.FACE_REGULAR))
+            }
+        }
         v.space()
+        if reads {
+            if wide { draw_quiet_button(mut v, pal, "Search", aw_with_key(m, "Search all files", .Go(.AllFiles)), .CodeFind(.Project)) }
+            draw_quiet_button(mut v, pal, "Find", aw_with_key(m, "Find in this file", .Go(.Text)), .CodeFind(.Text))
+            draw_quiet_button(mut v, pal, if aw_past_on(m) { "Code" } else { "History" }, if aw_past_on(m) { "Back to the code" } else { aw_with_key(m, "The commits that changed ${path}", .Go(.History)) }, .PastShow)
+            if wide {
+                let on: bool = m.code.authors.on && !aw_past_on(m)
+                draw_quiet_button(mut v, pal, if on { "Hide authors" } else { "Authors" }, aw_with_key(m, if on { "Show the code without its authors" } else { "Who changed each line of ${path}" }, .Go(.Authors)), .AuthorShow)
+                draw_quiet_button(mut v, pal, "Open in editor", "Open ${path} in the editor at this line", .CodeEdit)
+            }
+            draw_quiet_button(mut v, pal, "Keys", "Show the shortcuts of this view", .CodeKeys)
+        }
         if aw_code_dirty(m) { draw_small_button(mut v, pal, "Save", "Save ${path}", .CodeSave) }
         draw_small_button(mut v, pal, if aw_editing(m) { "Done" } else { "Edit" }, if aw_editing(m) { "Stop editing and read" } else { "Edit ${path} here" }, .CodeWrite)
-        draw_small_button(mut v, pal, if aw_past_on(m) { "Code" } else { "History" }, if aw_past_on(m) { "Back to the code" } else { aw_with_key(m, "The commits that changed ${path}", .Go(.History)) }, .PastShow)
-        if authors {
-            let on: bool = m.code.authors.on && !aw_past_on(m)
-            draw_small_button(mut v, pal, if on { "Hide authors" } else { "Authors" }, aw_with_key(m, if on { "Show the code without its authors" } else { "Who changed each line of ${path}" }, .Go(.Authors)), .AuthorShow)
-        }
-        draw_small_button(mut v, pal, "Keys", "Show the shortcuts of this view", .CodeKeys)
-        draw_small_button(mut v, pal, "Copy path", "Copy the path with the line", .CodeCopy)
-        draw_small_button(mut v, pal, "Open in editor", "Open ${path} in the editor at this line", .CodeEdit)
     }
 }
 
@@ -1172,7 +1197,7 @@ priv fn aw_draw_code_status(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui
         if (m.code.lang.state is .Off) || (m.code.lang.state is .Failed) {
             if m.code.lang.row is .Some(r) {
                 let name: str = aw_line(aw_lang_name(r.command))
-                draw_small_button(mut v, pal, if m.code.lang.state is .Failed { "Start ${name} again" } else { "Follow names with ${name}" }, "Start ${name} for this project. It can run code of the project, as in other editors", .LangStart)
+                draw_quiet_button(mut v, pal, if m.code.lang.state is .Failed { "Start ${name} again" } else { "Follow names with ${name}" }, "Start ${name} for this project. It can run code of the project, as in other editors", .LangStart)
             }
         }
         let (said, tone): (str, AwTone) = aw_code_said(m)

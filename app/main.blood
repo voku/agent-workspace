@@ -4672,6 +4672,7 @@ priv fn bt_exec_action(
         .ToggleOverview => aw_toggle_overview(mut app, win_id, mux, now_ns),
         .NextAgent => aw_go_next_agent(mut app, win_id, mux, now_ns),
         .ToggleChanges => aw_toggle_changes(mut app, win_id, mux, now_ns),
+        .ToggleFocus => aw_toggle_focus(mut app, win_id, mux, now_ns),
         .ToggleSplitChanges => aw_toggle_split(mut app, win_id, mux, now_ns),
         .Commit => aw_start_commit(mut app, win_id, false, mux, now_ns),
         .Push => aw_start_commit(mut app, win_id, true, mux, now_ns),
@@ -4911,7 +4912,7 @@ priv fn bt_handle_msg(
         .SetView(_) | .AwSelectCard(_) | .AwSelectTask(_) | .AwCloseDetail | .AwRefresh | .AwTrustVendored
         | .AwFilterFocus | .AwFilterShow(_) | .AwFilterClear | .AwShowBoard(_) | .AwShowDefaultBoard | .AwShowArchive(_) | .AwSelectArchived(_) | .AwCardArchive(_) | .AwCardRestore
         | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerSend | .AwAnswerCancel | .AwCommitPush | .AwCardMove(_) | .AwCardNew | .AwCardEdit | .AwStartAgent | .AwHistoryAll(_) | .AwReachAll(_) | .AwWhyAll(_)
-        | .AwContractWrite | .AwLearnPick(_) | .AwLearnOnly(_) | .AwLearnTask(_) | .AwLearnDecide(_) => {
+        | .AwContractWrite | .AwLearnPick(_) | .AwLearnOnly(_) | .AwLearnTask(_) | .AwLearnDecide(_) | .AwLearnWhole => {
             aw_handle_view_msg(mut app, win_id, msg, mux, now_ns)
         }
         .AwAgentGo(started) => aw_go_agent(mut app, win_id, started, mux, now_ns),

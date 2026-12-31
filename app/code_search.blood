@@ -177,7 +177,7 @@ priv fn aw_search_rows(m: BtWinModel) -> u64 {
     }
 }
 
-priv fn aw_search_h(m: BtWinModel) -> f32 { std.f32.max(0.0, aw_chg_height(m) - AW_CODE_HEAD_H - AW_CODE_BAR_H - AW_SIDE_HEAD_H) }
+priv fn aw_search_h(m: BtWinModel) -> f32 { std.f32.max(0.0, aw_chg_height(m) - aw_code_top_h(m) - AW_SIDE_HEAD_H) }
 
 /// The line of a list that has the same text in the same file, best at the same place.
 priv fn aw_search_same(found: AwSearch, path: str, line: u64, text: str) -> Option<u64> {

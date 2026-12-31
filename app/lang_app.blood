@@ -1,0 +1,559 @@
+namespace agent_workspace
+
+// Language servers in the app: starting one, giving it the shown files, and what a click on a name does with its answers.
+// A server can run code of the project, a build script for one, so it starts only on a click, or because the person named
+// it in the configuration. It ends with the app. Its pipes never block, so all of this is on the window thread.
+
+/// What is typed goes to the server after a pause of this length.
+priv const AW_LANG_PAUSE_NS: u64 = 300_000_000u64
+/// How often a server is heard while it has a question to answer or a new text to check, and else.
+priv const AW_LANG_BUSY_NS: u64 = 25_000_000u64
+priv const AW_LANG_QUIET_NS: u64 = 1_000_000_000u64
+/// How long after a new text its problems are waited for.
+priv const AW_LANG_CHECK_NS: u64 = 30_000_000_000u64
+/// A server nobody needs any more ends after this time. It can hold gigabytes.
+priv const AW_LANG_IDLE_NS: u64 = 1_800_000_000_000u64
+
+priv struct AwLang {
+    command: Vec<str>,
+    talk: AwLangTalk,
+    child: std.sys.IoChild,
+    heard_ns: u64,
+    /// A new text was sent then.
+    sent_ns: u64,
+    used_ns: u64,
+}
+
+@derive(Copy, Eq, Show)
+priv enum AwLangState { Off, Starting, Ready, Failed }
+
+/// Names, structure and problems of a text, as the server sees it.
+priv struct AwServed { digest: u64, links: AwCodeLinks }
+
+/// The language server of the shown file.
+priv struct AwLangView {
+    priv root: str = "",
+    priv path: str = "",
+    /// The server that is there for it, or the program that is missing.
+    priv row: Option<AwLangRow> = .None,
+    priv missing: str = "",
+    priv state: AwLangState = .Off,
+    priv why: str = "",
+    /// What came of the last click, for the line at the bottom.
+    priv said: str = "",
+    priv symbols: Vec<AwLangSymbol> = [],
+    priv served: Option<AwServed> = .None,
+    /// The server has read the text once.
+    priv read: bool = false,
+    /// The files agent-map links are among the names.
+    priv owner: bool = false,
+    priv bytes: bool = false,
+    priv problems: Option<(u64, Vec<AwProblem>)> = .None,
+    /// The text on screen, and since when.
+    priv digest: u64 = 0u64,
+    priv since_ns: u64 = 0u64,
+}
+
+/// `blood lsp` of `/opt/blood lsp --stdio`.
+priv fn aw_lang_name(command: Vec<str>) -> str {
+    if command.is_empty() { return "" }
+    let name: str = aw_base_name(command[0])
+    if command.len() > 1u64 && !command[1].starts_with("-") { "${name} ${command[1]}" } else { name }
+}
+
+// --- the window --------------------------------------------------------------------------------------------------
+
+/// Looks at the names of the shown text: those of the language server, else those of agent-map.
+priv fn aw_with_links<R>(m: BtWinModel, move none: R, look: |AwCodeLinks| -> R) -> R {
+    let digest: u64 = aw_code_digest(m) ?? return none
+    if m.code.lang.served is .Some(s) { if s.digest == digest { return look(s.links) } }
+    if m.code.links is .Some((of, source)) {
+        if of == digest { if source.result is .Ok(l) { return look(l) } }
+    }
+    none
+}
+
+/// The same for the structure. While the server reads what was typed, the one before stays.
+priv fn aw_with_decls<R>(m: BtWinModel, move none: R, look: |Vec<AwCodeDecl>| -> R) -> R {
+    if m.code.lang.served is .Some(s) { return look(s.links.decls) }
+    aw_with_links<R>(m, move none, |l: AwCodeLinks| -> R { look(l.decls) })
+}
+
+/// The text on screen: what is typed, else what is on disk.
+priv fn aw_shown_text(m: BtWinModel) -> str {
+    if m.code.edit is .Some(e) { return e.doc.text().to_owned() }
+    match m.code.file { .Some(f) => f.raw.clone(), .None => "" }
+}
+
+/// Works out again what can be clicked.
+priv fn aw_lang_serve(mut m: BtWinModel) {
+    let .Some(f) = m.code.file else { return }
+    let digest: u64 = f.digest
+    let owner: Option<AwCodeLinks> = .None
+    if m.code.links is .Some((of, source)) { if of == digest { if source.result is .Ok(l) { owner = .Some(l.clone()) } } }
+    let links: AwCodeLinks = aw_lang_links(f.rows, aw_raw_lines(aw_shown_text(m)), m.code.lang.symbols, m.code.lang.bytes, owner)
+    m.code.lang.owner = owner is .Some(_)
+    m.code.lang.served = .Some(AwServed { digest, links })
+    aw_outline_follow(mut m)
+    m.dirty = true
+}
+
+/// What the server says about the lines `first + 1` to `end`, when it is about this text.
+priv fn aw_lang_faults(m: BtWinModel, first: u64, end: u64) -> Vec<AwProblem> {
+    let out: Vec<AwProblem> = []
+    if m.code.lang.problems is .Some((digest, list)) {
+        if aw_code_digest(m) == .Some(digest) { for i in 0..list.len() { if list[i].line > first && list[i].line <= end { out.push(list[i].clone()) } } }
+    }
+    out
+}
+
+/// What is wrong in the current line, when its end is out of sight and with it the message there.
+priv fn aw_fault_here(m: BtWinModel) -> Option<AwProblem> {
+    let .Some(f) = m.code.file else { return .None }
+    let line: u64 = m.code.at.line
+    if line == 0u64 || line > f.rows.len() { return .None }
+    let row = f.rows[line - 1u64]
+    if aw_cells(row.text, 0u64, row.text.len()) + 24.0 < m.code.left + aw_code_cols(m) { return .None }
+    let here: Vec<AwProblem> = aw_lang_faults(m, line - 1u64, line)
+    if here.is_empty() { .None } else { .Some(here[0].clone()) }
+}
+
+/// The structure is on its way. Its place is kept, so that nothing moves when it comes.
+priv fn aw_structure_due(m: BtWinModel) -> bool { (m.code.lang.state is .Starting) || (m.code.lang.state is .Ready) && !m.code.lang.read }
+
+/// What stands at the bottom about the server. `.None` leaves the line to agent-map.
+priv fn aw_lang_said(m: BtWinModel) -> Option<(str, AwTone)> {
+    let l = m.code.lang
+    let name: str = match l.row { .Some(r) => aw_line(aw_lang_name(r.command)), .None => "" }
+    match l.state {
+        .Off => if aw_has_links(l.path) { .None } else if l.missing.is_empty() { .Some(("", .Neutral)) } else { .Some(("Names are not linked here: ${aw_line(l.missing)} is not installed.", .Neutral)) },
+        .Starting => .Some(("${name} reads the project…", .Neutral)),
+        .Failed => .Some(("${name}: ${aw_line(l.why)}", .Attention)),
+        .Ready => .Some((aw_line(l.said), .Neutral)),
+    }
+}
+
+/// Lists what is wrong in the shown file.
+priv fn aw_lang_list(mut m: BtWinModel) {
+    let faults: Vec<AwProblem> = aw_lang_faults(m, 0u64, std.u64.MAX)
+    let list: Vec<AwCodePlace> = []
+    for i in 0..faults.len() { list.push(AwCodePlace { path: m.code.at.path.clone(), line: faults[i].line, note: faults[i].text.clone(), kind: if faults[i].wrong { "error" } else { "warning" } }) }
+    if !list.is_empty() { aw_code_list(mut m, AwCodePlaces { title: aw_count_word(list.len(), "problem"), note: "", list }) }
+}
+
+// --- the servers -------------------------------------------------------------------------------------------------
+
+/// Which server is there for a file.
+priv fn aw_lang_look(root: str, path: str, own: Vec<str>, path_var: str) -> AwLangView needs { std.sys.Fs } {
+    let v: AwLangView = AwLangView { root: root.clone(), path: path.clone() }
+    let rows: Vec<AwLangRow> = aw_lang_rows(path, own)
+    for i in 0..rows.len() {
+        let program: str = rows[i].command[0].clone()
+        if if program.starts_with("/") { aw_is_executable_file(aw_absolute(program)) } else { aw_on_path(program, path_var) } {
+            v.row = .Some(rows[i].clone())
+            return v
+        }
+        if v.missing.is_empty() { v.missing = program }
+    }
+    v
+}
+
+priv fn aw_lang_start(root: str, command: Vec<str>, now_ns: u64) -> Result<AwLang, str> needs { std.sys.Process } {
+    let cmd: std.sys.Command = std.sys.command(command[0])
+    for i in 1u64..command.len() { std.sys.arg(mut cmd, command[i]) }
+    std.sys.in_dir(mut cmd, root)
+    let options: std.sys.SpawnOptions = std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true }
+    let spawned: Result<std.sys.IoChild, std.sys.IoError> = try { .Ok(std.sys.spawn_io(cmd, options)?) } catch { e => .Err(e) }
+    match move spawned {
+        .Ok(child) => .Ok(AwLang { command: command.clone(), talk: aw_lang_new(root), child: move child, heard_ns: 0u64, sent_ns: now_ns, used_ns: now_ns }),
+        .Err(e) => .Err("could not be started: ${std.sys.IoKind.message(e.kind)}."),
+    }
+}
+
+/// Writes what the pipe takes and reads what is there. `Err` when the server is gone.
+priv fn aw_lang_pipe(mut l: AwLang, mut news: Vec<AwLangNews>) -> Result<(), str> needs { std.sys.Process } {
+    let heard: bool = true
+    // What is heard can lead to an answer, so writing comes again after it.
+    while heard {
+        heard = false
+        while l.talk.out.len() > 0u64 {
+            let sent: Result<u64, std.sys.IoError> = try { .Ok(l.child.write_some(l.talk.out.view_of())?) } catch { e => .Err(e) }
+            match sent {
+                .Ok(n) => {
+                    if n == 0u64 { break }
+                    l.talk.out.consume(n)
+                },
+                .Err(e) => if e.kind is .WouldBlock { break } else { return .Err("ended.") },
+            }
+        }
+        let read: Result<u64, std.sys.IoError> = try { .Ok(l.child.read_stdout_within(mut l.talk.got, 0u64)?) } catch { e => .Err(e) }
+        match read {
+            .Ok(n) => {
+                if n == 0u64 { return .Err("ended.") }
+                heard = true
+            },
+            .Err(e) => if !(e.kind is .TimedOut) && !(e.kind is .WouldBlock) { return .Err("ended.") },
+        }
+        loop {
+            match aw_lang_next(mut l.talk.got) {
+                .Ok(body) => {
+                    let .Some(text) = body else { break }
+                    if move aw_lang_hear(mut l.talk, text) is .Some(one) { news.push(move one) }
+                },
+                .Err(why) => return .Err(why),
+            }
+        }
+    }
+    .Ok(())
+}
+
+/// One step: starts what is wanted, passes on what is shown and takes what was said. Nothing here waits.
+priv fn aw_pump_langs(mut app: BtApp, now_ns: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    for wi in 0..app.wins.len() { aw_lang_want(mut app, wi, now_ns) }
+    let i: u64 = 0u64
+    while i < app.langs.len() {
+        let news: Vec<AwLangNews> = []
+        let root: str = app.langs[i].talk.root.clone()
+        let command: Vec<str> = app.langs[i].command.clone()
+        let shown: Vec<str> = []
+        for wi in 0..app.wins.len() {
+            if !aw_lang_is(app.wins[wi].model, root, command) { continue }
+            shown.push(app.wins[wi].model.code.at.path.clone())
+            app.langs[i].used_ns = now_ns
+            aw_lang_give(mut app, wi, i, false, now_ns)
+        }
+        if app.langs[i].talk.ready { aw_lang_keep(mut app.langs[i].talk, shown) }
+        let due: bool = app.langs[i].talk.out.len() > 0u64 || now_ns >= app.langs[i].heard_ns.saturating_add(aw_lang_gap_ns(app.langs[i], now_ns))
+        let gone: Option<str> = .None
+        if due {
+            app.langs[i].heard_ns = now_ns
+            if aw_lang_pipe(mut app.langs[i], mut news) is .Err(why) { gone = .Some(why) }
+        }
+        for one in move news { aw_lang_take(mut app, i, move one, now_ns) }
+        if gone is .None && dm_elapsed_ns(app.langs[i].used_ns, now_ns) < AW_LANG_IDLE_NS {
+            i += 1u64
+            continue
+        }
+        let taken: Option<AwLang> = try { .Some(app.langs.swap_remove(i)?) } catch { _ => .None }
+        if move taken is .Some(lang) {
+            let AwLang { child, .. } = move lang
+            std.sys.IoChild.abort(move child)
+        }
+        if gone is .Some(why) { app.aw.lang_failed.push((root.clone(), aw_lang_key(command), why)) }
+        for wi in 0..app.wins.len() {
+            if aw_lang_is(app.wins[wi].model, root, command) { app.wins[wi].model.code.lang.served = .None }
+        }
+    }
+    for wi in 0..app.wins.len() { aw_lang_show(mut app, wi) }
+}
+
+priv fn aw_lang_key(command: Vec<str>) -> str { std.text.join(command, " ") }
+
+/// The window shows a file of this server.
+priv fn aw_lang_is(m: BtWinModel, root: str, command: Vec<str>) -> bool {
+    if !(m.view is AwView.Code) || m.code.at.path.is_empty() || m.code.at.root != root || m.code.lang.path != m.code.at.path { return false }
+    match m.code.lang.row { .Some(r) => r.command == command, .None => false }
+}
+
+priv fn aw_lang_at(app: BtApp, wi: u64) -> Option<u64> {
+    for i in 0..app.langs.len() { if aw_lang_is(app.wins[wi].model, app.langs[i].talk.root, app.langs[i].command) { return .Some(i) } }
+    .None
+}
+
+/// Finds the server of a file that is newly shown, and starts it when the person wants that.
+priv fn aw_lang_want(mut app: BtApp, wi: u64, now_ns: u64) needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    if !(app.wins[wi].model.view is AwView.Code) || app.wins[wi].model.code.at.path.is_empty() || app.wins[wi].model.loop_refresh_off { return }
+    let at: AwPlace = app.wins[wi].model.code.at.clone()
+    if app.wins[wi].model.code.lang.path != at.path || app.wins[wi].model.code.lang.root != at.root {
+        app.wins[wi].model.code.lang = aw_lang_look(at.root, at.path, app.cfg.language_servers, std.sys.Env.var("PATH") ?? "")
+        app.wins[wi].model.dirty = true
+    }
+    let row: AwLangRow = match app.wins[wi].model.code.lang.row { .Some(r) => r.clone(), .None => return }
+    let key: str = aw_lang_key(row.command)
+    if aw_lang_at(app, wi) is .Some(_) || !(row.own || app.aw.lang_on.contains((at.root.clone(), key.clone()))) { return }
+    for i in 0..app.aw.lang_failed.len() { if app.aw.lang_failed[i].0 == at.root && app.aw.lang_failed[i].1 == key { return } }
+    match move aw_lang_start(at.root, row.command, now_ns) {
+        .Ok(l) => app.langs.push(move l),
+        .Err(why) => app.aw.lang_failed.push((at.root.clone(), key, why)),
+    }
+}
+
+/// Gives the server the text on screen when it has another one. `now` does not wait for a pause in the typing.
+priv fn aw_lang_give(mut app: BtApp, wi: u64, li: u64, now: bool, now_ns: u64) {
+    if !app.langs[li].talk.ready { return }
+    let digest: u64 = aw_code_digest(app.wins[wi].model) ?? return
+    if app.wins[wi].model.code.lang.digest != digest {
+        app.wins[wi].model.code.lang.digest = digest
+        app.wins[wi].model.code.lang.since_ns = now_ns
+        app.wins[wi].model.code.lang.said = ""
+    }
+    let path: str = app.wins[wi].model.code.at.path.clone()
+    let known: bool = false
+    for i in 0..app.langs[li].talk.docs.len() {
+        if app.langs[li].talk.docs[i].path != path { continue }
+        known = true
+        if app.langs[li].talk.docs[i].digest == digest {
+            aw_lang_fresh(mut app.wins[wi].model, app.langs[li].talk.bytes)
+            return
+        }
+    }
+    if known && !now && aw_code_dirty(app.wins[wi].model) && dm_elapsed_ns(app.wins[wi].model.code.lang.since_ns, now_ns) < AW_LANG_PAUSE_NS { return }
+    let text: str = aw_shown_text(app.wins[wi].model)
+    if text.is_empty() { return }
+    aw_lang_sync(mut app.langs[li].talk, path, digest, text)
+    app.langs[li].sent_ns = now_ns
+    aw_lang_fresh(mut app.wins[wi].model, app.langs[li].talk.bytes)
+}
+
+/// The words of the text can be clicked at once; the structure follows when the server has read it.
+priv fn aw_lang_fresh(mut m: BtWinModel, bytes: bool) {
+    let digest: u64 = aw_code_digest(m) ?? return
+    let fits: bool = match m.code.lang.served { .Some(s) => s.digest == digest, .None => false }
+    let more: bool = false
+    if !m.code.lang.owner { if m.code.links is .Some((of, source)) { more = of == digest && source.result is .Ok(_) } }
+    if fits && !more { return }
+    m.code.lang.bytes = bytes
+    aw_lang_serve(mut m)
+}
+
+priv fn aw_lang_gap_ns(l: AwLang, now_ns: u64) -> u64 {
+    if !l.talk.waits.is_empty() { return AW_LANG_BUSY_NS }
+    if dm_elapsed_ns(l.sent_ns, now_ns) < AW_LANG_CHECK_NS { AW_LANG_BUSY_NS * 4u64 } else { AW_LANG_QUIET_NS }
+}
+
+/// When the servers have to be heard next.
+priv fn aw_lang_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
+    let next: Option<u64> = .None
+    for i in 0..app.langs.len() {
+        let due: u64 = if app.langs[i].talk.out.len() > 0u64 { now_ns + 5_000_000u64 } else { app.langs[i].heard_ns.saturating_add(aw_lang_gap_ns(app.langs[i], now_ns)) }
+        next = match next { .Some(n) => .Some(if due < n { due } else { n }), .None => .Some(due) }
+    }
+    next
+}
+
+/// How the server of the shown file is doing.
+priv fn aw_lang_show(mut app: BtApp, wi: u64) {
+    let row: AwLangRow = match app.wins[wi].model.code.lang.row { .Some(r) => r.clone(), .None => return }
+    let state: AwLangState = .Off
+    let why: str = ""
+    let key: str = aw_lang_key(row.command)
+    for i in 0..app.aw.lang_failed.len() {
+        if app.aw.lang_failed[i].0 == app.wins[wi].model.code.lang.root && app.aw.lang_failed[i].1 == key {
+            state = .Failed
+            why = app.aw.lang_failed[i].2.clone()
+        }
+    }
+    if aw_lang_at(app, wi) is .Some(i) { state = if app.langs[i].talk.ready { .Ready } else { .Starting } }
+    if app.wins[wi].model.code.lang.state != state || app.wins[wi].model.code.lang.why != why {
+        app.wins[wi].model.code.lang.state = state
+        app.wins[wi].model.code.lang.why = why
+        app.wins[wi].model.dirty = true
+    }
+}
+
+/// The click that starts a server, or starts one again that ended.
+priv fn aw_lang_allow(mut app: BtApp, wi: u64) {
+    let row: AwLangRow = match app.wins[wi].model.code.lang.row { .Some(r) => r.clone(), .None => return }
+    let of: (str, str) = (app.wins[wi].model.code.lang.root.clone(), aw_lang_key(row.command))
+    let left: Vec<(str, str, str)> = []
+    for i in 0..app.aw.lang_failed.len() { if app.aw.lang_failed[i].0 != of.0 || app.aw.lang_failed[i].1 != of.1 { left.push(app.aw.lang_failed[i].clone()) } }
+    app.aw.lang_failed = move left
+    if !app.aw.lang_on.contains(of) { app.aw.lang_on.push(of) }
+    app.wins[wi].model.dirty = true
+}
+
+// --- answers -----------------------------------------------------------------------------------------------------
+
+priv fn aw_lang_take(mut app: BtApp, li: u64, move news: AwLangNews, now_ns: u64) needs { std.sys.Fs } {
+    let root: str = app.langs[li].talk.root.clone()
+    let command: Vec<str> = app.langs[li].command.clone()
+    let bytes: bool = app.langs[li].talk.bytes
+    match move news {
+        .Ready => {
+            for wi in 0..app.wins.len() { if aw_lang_is(app.wins[wi].model, root, command) { aw_lang_give(mut app, wi, li, true, now_ns) } }
+        },
+        .Symbols { path, digest, list } => {
+            for wi in 0..app.wins.len() {
+                if !aw_lang_is(app.wins[wi].model, root, command) || app.wins[wi].model.code.at.path != path || aw_code_digest(app.wins[wi].model) != .Some(digest) { continue }
+                app.wins[wi].model.code.lang.symbols = list.clone()
+                app.wins[wi].model.code.lang.read = true
+                app.wins[wi].model.code.lang.bytes = bytes
+                aw_lang_serve(mut app.wins[wi].model)
+            }
+        },
+        .Problems { path, digest, list } => {
+            for wi in 0..app.wins.len() {
+                if !aw_lang_is(app.wins[wi].model, root, command) || app.wins[wi].model.code.at.path != path || aw_code_digest(app.wins[wi].model) != .Some(digest) { continue }
+                let lines: Vec<str> = aw_raw_lines(aw_shown_text(app.wins[wi].model))
+                let found: Vec<AwProblem> = []
+                for i in 0..list.len() {
+                    if list[i].at.line >= lines.len() { continue }
+                    let (from, to) = aw_lang_shown(lines[list[i].at.line], list[i].at, bytes)
+                    found.push(AwProblem { line: list[i].at.line + 1u64, from, to: if to > from { to } else { from + 1u64 }, wrong: list[i].wrong, text: list[i].text.clone() })
+                }
+                app.wins[wi].model.code.lang.problems = .Some((digest, found))
+                app.wins[wi].model.dirty = true
+            }
+        },
+        .Refused { asked, why } => {
+            if asked.ask is .Symbols {
+                for wi in 0..app.wins.len() {
+                    if !aw_lang_is(app.wins[wi].model, root, command) || app.wins[wi].model.code.at.path != asked.path { continue }
+                    app.wins[wi].model.code.lang.read = true
+                    app.wins[wi].model.dirty = true
+                }
+                return
+            }
+            let .Some(wi) = bt_find_win_idx(app.wins.view_of(), asked.win_id) else { return }
+            if asked.ask is .Names { aw_lang_names(mut app.wins[wi].model, root, asked, []) } else {
+                app.wins[wi].model.code.lang.said = "${aw_lang_name(command)} gives no answer${if why.is_empty() { "." } else { ": ${aw_first_line(why)}" }}"
+                app.wins[wi].model.dirty = true
+            }
+        },
+        .Places { asked, list } => {
+            let .Some(wi) = bt_find_win_idx(app.wins.view_of(), asked.win_id) else { return }
+            if asked.ask is .Names {
+                aw_lang_names(mut app.wins[wi].model, root, asked, list)
+                return
+            }
+            // Someone who went on meanwhile stays where they are.
+            if !aw_lang_is(app.wins[wi].model, root, command) || app.wins[wi].model.code.at.path != asked.path { return }
+            app.wins[wi].model.code.lang.said = ""
+            app.wins[wi].model.dirty = true
+            if asked.ask is .Used {
+                aw_lang_used(mut app.wins[wi].model, asked, list)
+                return
+            }
+            if list.is_empty() {
+                app.wins[wi].model.code.lang.said = "${aw_lang_name(command)} knows no declaration of ${asked.text}."
+            } else if list.len() > 1u64 {
+                aw_code_list(mut app.wins[wi].model, AwCodePlaces { title: "${aw_line(asked.text)}: ${list.len()} declarations", note: "", list: aw_lang_listed(root, list) })
+            } else if list[0].file == std.path.join(root, asked.path) && list[0].line == asked.line {
+                // The name was its own declaration.
+                aw_lang_follow(mut app, wi, .Used, now_ns)
+            } else {
+                app.aw.clicked.push(AwClicked { win_id: asked.win_id, path: list[0].file.clone(), line: list[0].line })
+            }
+        },
+    }
+}
+
+/// Places as the list below the code shows them, each with its line of code.
+priv fn aw_lang_listed(root: str, list: Vec<AwLangPlace>) -> Vec<AwCodePlace> needs { std.sys.Fs } {
+    let out: Vec<AwCodePlace> = []
+    let last: str = ""
+    let lines: Vec<str> = []
+    for i in 0..list.len() {
+        let p = list[i]
+        let path: str = if p.file.starts_with("${root}/") { p.file[root.len() + 1u64..p.file.len()].clone() } else { p.file.clone() }
+        if p.file != last {
+            last = p.file.clone()
+            lines = match aw_read_text(root, path) { .Ok((text, _)) => aw_raw_lines(text), .Err(_) => [] }
+        }
+        out.push(AwCodePlace { path, line: p.line, note: if p.line > 0u64 && p.line <= lines.len() { lines[p.line - 1u64].trim().clone() } else { "" }, kind: "" })
+    }
+    out
+}
+
+priv fn aw_lang_used(mut m: BtWinModel, asked: AwLangWait, list: Vec<AwLangPlace>) needs { std.sys.Fs } {
+    let n: u64 = list.len()
+    aw_code_list(mut m, AwCodePlaces {
+        title: "${aw_line(asked.text)}: ${if n == 0u64 { "no use of it is known" } else if n == 1u64 { "used in one place" } else { "used in ${n} places" }}",
+        note: if n >= AW_LANG_PLACES { "The first ${n} of them." } else { "" }, list: aw_lang_listed(m.code.at.root, list),
+    })
+}
+
+/// The names for Search everywhere.
+priv fn aw_lang_names(mut m: BtWinModel, root: str, asked: AwLangWait, list: Vec<AwLangPlace>) {
+    let out: Vec<AwNamed> = []
+    for i in 0..list.len() {
+        // What is outside the project is not looked for here.
+        if !list[i].file.starts_with("${root}/") || list[i].name.is_empty() { continue }
+        out.push(AwNamed { kind: list[i].kind.clone(), name: list[i].name.clone(), owner: list[i].owner.clone(), path: list[i].file[root.len() + 1u64..list[i].file.len()].clone(), line: list[i].line })
+    }
+    if m.any.served_asked == asked.text { m.any.served_asked = "" }
+    m.any.served = .Some(AwNames { root: root.clone(), query: asked.text.clone(), list: out, note: "" })
+    aw_any_offer(mut m)
+}
+
+// --- a click on a name -------------------------------------------------------------------------------------------
+
+/// Whether the chosen name, or the first one of the line, is one for the server, and which question it is.
+priv fn aw_lang_asked(m: BtWinModel) -> Option<AwLangAsk> {
+    if !(m.code.lang.state is .Ready) { return .None }
+    let row: u64 = m.code.at.line.saturating_sub(1u64)
+    aw_with_links<Option<AwLangAsk>>(m, .None, |l: AwCodeLinks| -> Option<AwLangAsk> {
+        let at: u64 = aw_name_at(m, l.spots) ?? aw_spots_from(l.spots, row)
+        if at >= l.spots.len() || (m.code.name is .None) && l.spots[at].row != row { return .None }
+        match l.spots[at].what { .Word => .Some(.Declared), .Decl(_) => .Some(.Used), .Link(_) => .None }
+    })
+}
+
+/// Chooses the name of a declaration, for the question where it is used.
+priv fn aw_lang_choose(mut m: BtWinModel, ix: u64) -> bool {
+    if !(m.code.lang.state is .Ready) { return false }
+    let at: Option<(u64, u64)> = aw_with_links<Option<(u64, u64)>>(m, .None, |l: AwCodeLinks| -> Option<(u64, u64)> {
+        for i in 0..l.spots.len() { if l.spots[i].what == AwSpotKind.Decl(ix) { return .Some((l.spots[i].row, l.spots[i].from)) } }
+        .None
+    })
+    if at is .None { return false }
+    m.code.name = at
+    true
+}
+
+/// Asks the server about the chosen name, else about the first one of the line.
+priv fn aw_lang_follow(mut app: BtApp, wi: u64, ask: AwLangAsk, now_ns: u64) {
+    let .Some(li) = aw_lang_at(app, wi) else { return }
+    aw_lang_give(mut app, wi, li, true, now_ns)
+    let row: u64 = app.wins[wi].model.code.at.line.saturating_sub(1u64)
+    let spot: Option<AwCodeSpot> = aw_with_links<Option<AwCodeSpot>>(app.wins[wi].model, .None, |l: AwCodeLinks| -> Option<AwCodeSpot> {
+        let at: u64 = aw_name_at(app.wins[wi].model, l.spots) ?? aw_spots_from(l.spots, row)
+        if at < l.spots.len() { .Some(l.spots[at]) } else { .None }
+    })
+    let s = spot ?? return
+    app.wins[wi].model.code.name = .Some((s.row, s.from))
+    app.wins[wi].model.code.at.line = s.row + 1u64
+    app.wins[wi].model.dirty = true
+    let name: str = aw_code_name_text(app.wins[wi].model)
+    if (ask is .Used) && !app.langs[li].talk.uses {
+        // Not every server knows the uses. The lines with the name are the next best, and the list says what it is.
+        aw_code_focus(mut app.wins[wi].model, .Project)
+        return
+    }
+    let lines: Vec<str> = aw_raw_lines(aw_shown_text(app.wins[wi].model))
+    if s.row >= lines.len() { return }
+    let column: u64 = aw_lang_column(lines[s.row], aw_disk_byte(lines[s.row], s.from), app.langs[li].talk.bytes)
+    app.wins[wi].model.code.lang.said = "Asking ${aw_lang_name(app.langs[li].command)} about ${name}…"
+    aw_lang_ask_place(mut app.langs[li].talk, AwLangWait {
+        win_id: app.wins[wi].model.win_id, path: app.wins[wi].model.code.at.path.clone(), digest: aw_code_digest(app.wins[wi].model) ?? 0u64, text: name, line: s.row + 1u64, ..aw_lang_wait(ask)
+    }, s.row, column)
+}
+
+/// Asks the servers of the project for names, for Search everywhere.
+priv fn aw_lang_search(mut app: BtApp, wi: u64, root: str, query: str) {
+    for i in 0..app.langs.len() {
+        if app.langs[i].talk.root != root || !app.langs[i].talk.ready { continue }
+        app.wins[wi].model.any.served_asked = query.clone()
+        aw_lang_ask_names(mut app.langs[i].talk, app.wins[wi].model.win_id, query)
+        return
+    }
+}
+
+/// Underlines what is wrong in a row, as a wave.
+priv fn aw_draw_faults(mut v: ui.View<BtMsg>, pal: ChPalette, faults: Vec<AwProblem>, row: AwChgRow, at: u64, text_x: f32, adv: f32, skip: u64) {
+    for i in 0..faults.len() {
+        let p = faults[i]
+        if p.line != at + 1u64 { continue }
+        let from: u64 = if p.from < row.text.len() { p.from } else { row.text.len() }
+        let to: u64 = if p.to < row.text.len() { p.to } else { row.text.len() }
+        let x: f32 = std.f32.max(text_x, text_x + (aw_cells(row.text, 0u64, from) - skip.to_f32()) * adv)
+        let end: f32 = std.f32.max(x + adv, text_x + (aw_cells(row.text, 0u64, to) - skip.to_f32()) * adv)
+        let ink: ui.Color = aw_tone_ink(pal, if p.wrong { .Blocked } else { .Attention })
+        let low: bool = false
+        while x < end {
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, AW_CHG_ROW_H - (if low { 1.5 } else { 2.5 }), 2.0, 1.0), fill: ink, radius: 0.0 })
+            x += 2.0
+            low = !low
+        }
+    }
+}

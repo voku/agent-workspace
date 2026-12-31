@@ -1,0 +1,3 @@
+<?php // show.php <prog.ser> <verdicts.ser> <n per class>: examples of every verdict, shortest first
+ini_set('memory_limit','6G'); require '../expE/plan/small.php'; $P=unserialize(file_get_contents($argv[1])); $V=unserialize(file_get_contents($argv[2])); $g=[]; foreach($V as $k=>$v){ $ns=strstr($k,':',true); $g[$v[0].' '.$v[1]][]=[str_replace("\n",' ',substr(text($P[$ns][0],'N'),19)),substr($k,strlen($ns)+1),count(array_filter($P[$ns][0],fn($d)=>isset($d['m']['m'])))]; }
+foreach($g as $c=>$l){ usort($l,fn($a,$b)=>strlen($a[0])<=>strlen($b[0])); echo "== $c (",count($l),")\n"; foreach(array_slice($l,0,(int)$argv[3]) as [$t,$f]) echo "  $t  | rename $f\n"; }

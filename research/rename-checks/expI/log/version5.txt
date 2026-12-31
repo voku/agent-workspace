@@ -1,0 +1,19 @@
+12000 programs, 34731 renames
+             blocked   review P   review O   review W   review U     safe P     safe O     safe W     safe U      error
+today          29377       1566          0        522          0       3123          1        142          0          0
++N             29377       1566          0        522          0       3123          1        142          0          0
++KDN           29377       1566          0        522          0       3123          1        142          0          0
++GTKDN         24791       2151          0       1580          0       6066          1        142          0          0
++GTKDCN        22559       2629          0       1886          0       7514          1        142          0          0
+newly accepted and not preserving: []
+programs of newly accepted renames contain: {"GTKDN":{"first-class":334,"call inside a trait":1358,"parent::m":419,"static method":521,"anonymous class":289,"union":138,"callable":40},"GTKDCN":{"first-class":838,"call inside a trait":1850,"callable":1317,"parent::m":618,"static method":703,"anonymous class":477,"union":209,"insteadof":25,"as":43}}
+now     {"blocked":29377,"review_required P":1566,"review_required W":522,"safe O":1,"safe P":3123,"safe W":142}
+N       {"blocked":29377,"review_required P":1058,"review_required W":625,"safe O":1,"safe P":3631,"safe W":39}
+KDN     {"blocked":29482,"review_required P":1135,"review_required W":635,"safe O":1,"safe P":3469,"safe W":9}
+GTKDN   {"blocked":24901,"review_required P":1714,"review_required W":1699,"safe P":6417}
+GTKDCN  {"blocked":22669,"review_required P":2192,"review_required W":2005,"safe P":7865}
+GTKDN: {"review_required P -> safe P":918,"safe P -> review_required P":524,"safe W -> review_required W":123,"safe P -> safe P (other family)":85,"safe P -> blocked":60,"review_required P -> blocked":30,"review_required W -> review_required W (other family)":25,"review_required P -> safe P (other family)":20,"review_required W -> blocked":17,"safe W -> safe P (other family)":9,"safe P -> review_required P (other family)":8,"safe W -> review_required W (other family)":7,"safe P -> review_required W (other family)":5,"review_required P -> review_required P (other family)":4,"safe W -> blocked":3,"review_required P -> review_required W (other family)":1,"safe O -> safe P (other family)":1}
+GTKDCN: {"review_required P -> safe P":918,"safe P -> review_required P":524,"safe W -> review_required W":123,"safe P -> safe P (other family)":85,"safe P -> blocked":60,"review_required P -> blocked":30,"review_required W -> review_required W (other family)":25,"review_required P -> safe P (other family)":20,"review_required W -> blocked":17,"safe W -> safe P (other family)":9,"safe P -> review_required P (other family)":8,"safe W -> review_required W (other family)":7,"safe P -> review_required W (other family)":5,"review_required P -> review_required P (other family)":4,"safe W -> blocked":3,"review_required P -> review_required W (other family)":1,"safe O -> safe P (other family)":1}
+N: {"review_required P -> safe P":977,"safe P -> review_required P":469,"safe W -> review_required W":116,"review_required W -> safe W":13}
+KDN: {"review_required P -> safe P":938,"safe P -> review_required P":536,"safe W -> review_required W":130,"safe P -> blocked":56,"review_required P -> blocked":29,"review_required W -> blocked":17,"safe W -> blocked":3}
+newly safe and not preserving: {"N":["E404x213y65:C0","E410x104y192:C1","E419x0y198:I1","E419x0y198:C0","E429x109y192:C0","E430x200y134:I0","E430x200y134:C0","E430x200y134:C1","E432x228y56:I0","E432x228y56:C0","E432x228y56:C1","E433x226y81:C2","E437x107y191:C1"]}

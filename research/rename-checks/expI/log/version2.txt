@@ -1,0 +1,9 @@
+6000 programs, 16523 renames
+             blocked   review P   review O   review W   review U     safe P     safe O     safe W     safe U      error
+today          11701        154          0        121          0       4514          1         31          1          0
++T              8796        200          0        169          0       7221          2        100         35          0
++GT             7015        266          0        276          0       8812          1        147          6          0
++GTKD           7072        354          0        354          0       8704          1         35          3          0
++GTKDC          6944        366          0        358          0       8816          1         35          3          0
+newly accepted and not preserving: {"GT":{"W":116,"U":5},"T":{"U":34,"W":69,"O":1},"GTKD":{"U":2,"W":4},"GTKDC":{"U":2,"W":4}}
+programs of newly accepted renames contain: {"T":{"parent::m":491,"call inside a trait":1367,"anonymous class":482,"first-class":285,"union":224,"static method":485},"GT":{"parent::m":786,"call inside a trait":2188,"anonymous class":712,"first-class":467,"static method":778,"union":302},"GTKD":{"parent::m":703,"call inside a trait":2079,"anonymous class":672,"first-class":442,"static method":733,"union":295},"GTKDC":{"parent::m":709,"call inside a trait":2116,"anonymous class":695,"first-class":462,"static method":733,"union":297,"callable":112,"as":2,"insteadof":2}}

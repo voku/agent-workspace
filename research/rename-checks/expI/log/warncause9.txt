@@ -1,0 +1,4 @@
+laravel        today review_required    51 plans with a warning looked at (209 not), none left if written names are kept    0, and if known parts count    0
+laravel        today safe                1 plans with a warning looked at (26 not), none left if written names are kept    0, and if known parts count    0
+monolog-full   today review_required    99 plans with a warning looked at (0 not), none left if written names are kept    5, and if known parts count    7
+monolog-full   today safe               53 plans with a warning looked at (0 not), none left if written names are kept    0, and if known parts count    4

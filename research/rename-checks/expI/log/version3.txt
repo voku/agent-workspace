@@ -1,0 +1,7 @@
+12000 programs, 33025 renames
+             blocked   review P   review O   review W   review U     safe P     safe O     safe W     safe U      error
+today          23412        313          0        221          0       9001          1         77          0          0
++GTKD          14886        627          0        744          0      16690          1         77          0          0
++GTKDC         14662        641          0        751          0      16893          1         77          0          0
+newly accepted and not preserving: []
+programs of newly accepted renames contain: {"GTKD":{"first-class":854,"call inside a trait":3885,"anonymous class":784,"static method":1255,"parent::m":1262,"union":573},"GTKDC":{"first-class":869,"callable":203,"call inside a trait":3976,"anonymous class":799,"static method":1255,"parent::m":1294,"union":581,"insteadof":5,"as":7}}

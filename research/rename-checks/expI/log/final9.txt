@@ -1,0 +1,18 @@
+project                   planned  refused |  v9 GT    GTC | no N GT    GTC
+agent-edit                    900       80 |      4     14 |      4     14
+agent-kanban                  827       30 |      0      2 |      0      2
+agent-learning                900       56 |      0      7 |      0      7
+agent-loop                    489       57 |      0     13 |      0     13
+agent-map                     900      135 |      0     18 |      0     18
+agent-recall-compiler         900       80 |      0      1 |      0      1
+agent-session                 259       18 |      0      0 |      0      0
+agent-ui                      900       92 |      0      2 |      0      2
+laravel                       596      115 |     17     21 |      5      8
+phpmyadmin                    850       66 |      0      5 |      0      5
+doctrine-orm                  900       76 |      9      9 |      6      6
+carbon-full                   807      150 |      0      0 |      0      0
+monolog-full                 1200      186 |      3      6 |      3      6
+phpunit                       900       44 |      0      2 |      0      2
+twig                          900       92 |      7     13 |      0      6
+monolog                       617      105 |     61     63 |     61     63  (not in the sum)
+all 15                      12228     1277 |     40    113 |     18     90   = 3.1%, 8.8% | 1.4%, 7.0% of the refused

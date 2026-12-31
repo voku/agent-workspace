@@ -1,0 +1,41 @@
+== a
+  defines file:src/a.php -> class:N\C structural_only
+  defines file:src/a.php -> function:N\make structural_only
+  uses_trait class:AnonymousClass7528ebfdb3b226b9f9d57c8714e6a539 -> trait:N\T structural_only
+  defines file:src/a.php -> trait:N\T structural_only
+  declares_method trait:N\T -> method:N\T::m structural_only
+  instantiates function:N\make -> class:AnonymousClass7528ebfdb3b226b9f9d57c8714e6a539 phpstan_resolved
+  defines file:src/a.php -> class:AnonymousClass7528ebfdb3b226b9f9d57c8714e6a539 structural_only
+  extends class:AnonymousClass7528ebfdb3b226b9f9d57c8714e6a539 -> class:N\C structural_only
+  symbol trait:N\T
+  symbol class:N\C
+  symbol function:N\make
+  symbol class:AnonymousClass7528ebfdb3b226b9f9d57c8714e6a539
+== b
+  defines file:src/a.php -> class:N\C structural_only
+  defines file:src/a.php -> class:AnonymousClasscbefb5ff39856d4a0dde32661a0aeb8f structural_only
+  defines file:src/a.php -> function:N\make structural_only
+  defines file:src/a.php -> trait:N\T structural_only
+  declares_method trait:N\T -> method:N\T::m structural_only
+  extends class:AnonymousClasscbefb5ff39856d4a0dde32661a0aeb8f -> class:N\C structural_only
+  uses_trait class:AnonymousClasscbefb5ff39856d4a0dde32661a0aeb8f -> trait:N\T structural_only
+  instantiates function:N\make -> class:AnonymousClasscbefb5ff39856d4a0dde32661a0aeb8f phpstan_resolved
+  symbol trait:N\T
+  symbol class:N\C
+  symbol function:N\make
+  symbol class:AnonymousClasscbefb5ff39856d4a0dde32661a0aeb8f
+== c
+  defines file:src/a.php -> class:N\C structural_only
+  defines file:src/a.php -> interface:N\I structural_only
+  defines file:src/a.php -> function:N\make structural_only
+  overrides method:N\C::m -> method:N\I::m phpstan_resolved
+  declares_method interface:N\I -> method:N\I::m structural_only
+  implements class:AnonymousClasse879c75b82c03e688dfefeecb1d55a7c -> interface:N\I structural_only
+  instantiates function:N\make -> class:AnonymousClasse879c75b82c03e688dfefeecb1d55a7c phpstan_resolved
+  declares_method class:N\C -> method:N\C::m structural_only
+  defines file:src/a.php -> class:AnonymousClasse879c75b82c03e688dfefeecb1d55a7c structural_only
+  extends class:AnonymousClasse879c75b82c03e688dfefeecb1d55a7c -> class:N\C structural_only
+  symbol interface:N\I
+  symbol class:N\C
+  symbol function:N\make
+  symbol class:AnonymousClasse879c75b82c03e688dfefeecb1d55a7c

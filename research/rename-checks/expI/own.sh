@@ -1,0 +1,1 @@
+run(){ n=$1; p=$2; for i in $(seq 1 $p); do RP=rp9-$n.json php vtest9.php $n GTKABDCNM safe 100 41 2400 $i/$p vr/t9-$n-$i.json "" > vr/t9-$n-$i.log 2>&1 & done; wait; tail -n1 -q vr/t9-$n-?.log; }; run agent-learning 3; run agent-map 3; run agent-edit 3

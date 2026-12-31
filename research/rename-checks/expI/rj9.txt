@@ -1,0 +1,15 @@
+carbon-full 1400 1 170 rp9-carbon-full.json 0
+agent-map 900 1 100 rp9-agent-map.json 0
+doctrine-orm 900 1 100 rp9-doctrine-orm.json 0
+phpunit 900 1 150 rp9-phpunit.json 0
+agent-loop 900 1 200 rp9-agent-loop.json 0
+laravel 900 1 200 rp9-laravel.json 0
+phpmyadmin 900 1 120 rp9-phpmyadmin.json 0
+agent-kanban 900 1 60 rp9-agent-kanban.json 0
+agent-session 900 1 60 rp9-agent-session.json 0
+agent-learning 900 1 60 rp9-agent-learning.json 0
+agent-recall-compiler 900 1 60 rp9-agent-recall-compiler.json 0
+agent-edit 900 1 60 rp9-agent-edit.json 0
+agent-ui 900 1 60 rp9-agent-ui.json 0
+twig 900 1 150 rp9-twig.json 0
+monolog 900 1 60 rp9-monolog.json 0

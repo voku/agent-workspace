@@ -1,0 +1,5 @@
+safe ["method:Doctrine\\ORM\\Mapping\\Driver\\XmlDriver::doLoadMappingFile"]
+  edit call src/Mapping/Driver/LoadMappingFileImplementation.php:20 method:Doctrine\ORM\Mapping\Driver\XmlDriver::doLoadMappingFile
+  edit declaration src/Mapping/Driver/XmlDriver.php:954 method:Doctrine\ORM\Mapping\Driver\XmlDriver::doLoadMappingFile
+  warnings: 0
+  call src/Mapping/Driver/LoadMappingFileImplementation.php:20 method:Doctrine\ORM\Mapping\Driver\LoadMappingFileImplementation::loadMappingFile -> method:Doctrine\ORM\Mapping\Driver\XmlDriver::doLoad

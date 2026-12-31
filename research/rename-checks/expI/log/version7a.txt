@@ -1,0 +1,16 @@
+4800 programs, 13252 renames
+             blocked   review P   review O   review W   review U     safe P     safe O     safe W     safe U      error
+today          11419        435         17        186         43        961         12        158         21          0
++KABDN         11419        435         17        186         43        961         12        158         21          0
++GTKABDN       11008        489         17        266         43       1238         12        158         21          0
++GTKABDCN      10796        531         17        285         43       1389         12        158         21          0
+newly accepted and not preserving: []
+programs of newly accepted renames contain: {"GTKABDN":{"static method":56,"call inside a trait":116,"anonymous class":74,"parent::m":36,"union":13,"first-class":46,"callable":11},"GTKABDCN":{"static method":76,"call inside a trait":170,"callable":139,"anonymous class":112,"first-class":105,"parent::m":48,"union":16,"as":2,"insteadof":1}}
+now     {"blocked":11419,"review_required O":17,"review_required P":435,"review_required U":43,"review_required W":186,"safe O":12,"safe P":961,"safe U":21,"safe W":158}
+KABDN   {"blocked":12712,"review_required P":93,"review_required W":61,"safe P":384,"safe W":2}
+GTKABDN {"blocked":12301,"review_required P":146,"review_required W":142,"safe P":663}
+GTKABDCN{"blocked":12089,"review_required P":188,"review_required W":161,"safe P":814}
+KABDN: {"safe P -> blocked":620,"review_required P -> blocked":299,"safe W -> blocked":145,"review_required W -> blocked":136,"review_required P -> safe P":88,"safe P -> review_required P":45,"review_required U -> blocked":43,"safe U -> blocked":21,"review_required O -> blocked":17,"safe O -> blocked":12,"safe W -> review_required W":11}
+GTKABDN: {"safe P -> blocked":620,"review_required P -> blocked":299,"safe W -> blocked":145,"review_required W -> blocked":136,"review_required P -> safe P":86,"safe P -> review_required P":44,"review_required U -> blocked":43,"safe U -> blocked":21,"review_required O -> blocked":17,"safe O -> blocked":12,"safe W -> review_required W":10,"safe P -> safe P (other family)":3,"review_required P -> review_required P (other family)":2,"review_required P -> safe P (other family)":2,"review_required W -> review_required W (other family)":2,"safe W -> safe P (other family)":2,"safe W -> review_required W (other family)":1,"safe P -> review_required W (other family)":1}
+GTKABDCN: {"safe P -> blocked":620,"review_required P -> blocked":299,"safe W -> blocked":145,"review_required W -> blocked":136,"review_required P -> safe P":86,"safe P -> review_required P":44,"review_required U -> blocked":43,"safe U -> blocked":21,"review_required O -> blocked":17,"safe O -> blocked":12,"safe W -> review_required W":10,"safe P -> safe P (other family)":3,"review_required P -> review_required P (other family)":2,"review_required P -> safe P (other family)":2,"review_required W -> review_required W (other family)":2,"safe W -> safe P (other family)":2,"safe W -> review_required W (other family)":1,"safe P -> review_required W (other family)":1}
+newly safe and not preserving: []

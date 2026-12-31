@@ -1,0 +1,18 @@
+project                    safe   review | moves
+agent-edit                  808       12 | []
+agent-kanban                785       12 | {"review_required -> safe":7}
+agent-learning              844        0 | []
+agent-loop                  427        5 | {"safe -> review_required":3,"review_required -> safe":1}
+agent-map                   764        1 | {"safe -> review_required":1}
+agent-recall-compiler       820        0 | {"safe -> review_required":1}
+agent-session               241        0 | []
+agent-ui                    808        0 | {"safe -> review_required":11}
+laravel                     198      283 | {"review_required -> safe":23,"safe -> review_required":27}
+phpmyadmin                  673      111 | {"review_required -> safe":21,"safe -> review_required":1}
+doctrine-orm                598      226 | {"review_required -> safe":162,"safe -> review_required":5,"safe -> blocked":1}
+carbon-full                 587       70 | {"safe -> review_required":555,"review_required -> safe":9}
+monolog-full                904      110 | {"review_required -> safe":11,"safe -> review_required":53}
+phpunit                     649      207 | {"safe -> review_required":1}
+twig                        429      379 | {"review_required -> safe":66,"safe -> review_required":6}
+{"safe":9535,"review_required":1416,"review_required -> safe":300,"safe -> review_required":664,"safe -> blocked":1}
+doctrine-orm: doctrine\orm\mapping\driver\loadmappingfileimplementation is declared more than once in src/Mapping/Driver/LoadMappingFileImplementation.php; the map knows only one of the declarations: 1 e.g. Doctrine\ORM\Mapping\Dr

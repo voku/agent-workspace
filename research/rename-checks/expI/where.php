@@ -1,0 +1,6 @@
+<?php // where.php <root> <paths> <method> <n>: one plan, a look at the call stack every second, and the time of single steps
+ini_set('memory_limit','4G'); [, $root,$paths,$id]=$argv; require '/home/user/agent-workspace/packages/agent-map/vendor/autoload.php'; $root=realpath($root); $map=(new voku\AgentMap\Index\AgentMapBuilder())->build($root,explode(',',$paths),['~(^|/)vendor/~'],null,'4G');
+$S=[]; pcntl_async_signals(true); pcntl_signal(SIGALRM,function()use(&$S){ $b=debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS); $o=[]; foreach($b as $f) if(isset($f['class'])&&str_starts_with($f['class'],'voku\\')) $o[]=preg_replace('/^.*\\\\/','',$f['class']).'::'.$f['function']; $S[]=implode(' < ',array_slice($o,0,4)); pcntl_alarm(1); }); 
+$P=new voku\AgentMap\Rename\MethodRenamePlanner(); $t=microtime(true); pcntl_alarm(1); $r=$P->plan($map,$id,'renamedByCheck'); pcntl_alarm(0); printf("%s: %s, family %d, %.2fs\n",$id,$r->status,count($r->family),microtime(true)-$t); $c=array_count_values($S); arsort($c); foreach($c as $k=>$v) echo "  $v  $k\n";
+$t=microtime(true); $rep=(new voku\AgentMap\Reference\NonPhpReferenceScanner())->scan($root,voku\AgentMap\Reference\ReferenceTarget::method(...explode('::',$id))); printf("non-PHP scan: %.3fs\n",microtime(true)-$t);
+$t=microtime(true); $map->staleEntries(); printf("stale check: %.3fs\n",microtime(true)-$t);

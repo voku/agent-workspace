@@ -1,0 +1,128 @@
+namespace agent_workspace
+
+// A program that rings the bell or sends a notification while its pane is out of sight marks that pane. This is how
+// any coding agent can call, without a connection of its own: Codex rings when it waits for an approval, others send a
+// notification when that is turned on. It is no state: the program may have gone on since, so the app says only that
+// a notification came, and the mark goes when the pane is looked at.
+
+/// Longest text of a notification that is kept, in bytes.
+priv const AW_NOTICE_MAX: u64 = 200u64
+
+/// Keeps what a program said, unless its pane is on the screen of the window in use.
+priv fn aw_take_notice(mut m: BtWinModel, pi: u64, text: str) {
+    if m.is_focused && aw_pane_shown(m, m.panes[pi].id) { return }
+    let said: str = ch_truncate_utf8(aw_line(text).trim().clone(), AW_NOTICE_MAX)
+    // The bell that comes with a text says less than the text.
+    if said.is_empty() && (m.panes[pi].notice is .Some(_)) { return }
+    if m.panes[pi].notice == .Some(said.clone()) { return }
+    m.panes[pi].notice = .Some(said)
+    m.dirty = true
+}
+
+/// Whether the notice of a pane is shown. Where Claude Code says itself how its agent is, that counts.
+priv fn aw_pane_notice(m: BtWinModel, pi: u64) -> bool {
+    if !m.panes[pi].running || (m.panes[pi].notice is .None) { return false }
+    if m.agents is .Some(list) {
+        for i in 0..list.agents.len() { if aw_agent_pane(m, list.agents[i]) == .Some(m.panes[pi].id) { return false } }
+    }
+    true
+}
+
+/// Looking at a pane answers its notice.
+priv fn aw_see_notices(mut app: BtApp) {
+    for wi in 0..app.wins.len() {
+        if !app.wins[wi].model.is_focused || !app.wins[wi].visible { continue }
+        for pi in 0..app.wins[wi].model.panes.len() {
+            if (app.wins[wi].model.panes[pi].notice is .Some(_)) && aw_pane_shown(app.wins[wi].model, app.wins[wi].model.panes[pi].id) {
+                app.wins[wi].model.panes[pi].notice = .None
+                app.wins[wi].model.dirty = true
+            }
+        }
+    }
+}
+
+priv fn aw_notices(m: BtWinModel) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..m.panes.len() { if aw_pane_notice(m, i) { n += 1u64 } }
+    n
+}
+
+priv fn aw_tab_noticed(m: BtWinModel, tab: LyTab) -> bool {
+    for i in 0..m.panes.len() { if aw_pane_notice(m, i) && (ly_find_pane_in_tab(tab, m.panes[i].id) is .Some(_)) { return true } }
+    false
+}
+
+/// The pane with a notice to go to next.
+priv fn aw_next_notice(m: BtWinModel) -> Option<PaneId> {
+    for i in 0..m.panes.len() { if aw_pane_notice(m, i) { return .Some(m.panes[i].id) } }
+    .None
+}
+
+/// What the bar says: agents that are known to wait come first.
+priv fn aw_bar_hint(m: BtWinModel) -> (str, u64) {
+    let waiting: u64 = aw_agents_waiting(m)
+    if waiting > 0u64 { return (aw_agent_hint(waiting), waiting) }
+    let n: u64 = aw_notices(m)
+    (if n == 1u64 { "1 notification" } else { "${n} notifications" }, n)
+}
+
+/// The pane "Start agent" opened for a task. The newest one, when there are several.
+priv fn aw_task_pane(m: BtWinModel, task_id: str) -> Option<PaneId> {
+    let found: Option<PaneId> = .None
+    for i in 0..m.panes.len() { if m.panes[i].running && !task_id.is_empty() && m.panes[i].task == task_id { found = .Some(m.panes[i].id) } }
+    found
+}
+
+priv fn aw_draw_task_tab(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, task_id: str) {
+    if aw_task_pane(m, task_id) is .Some(pane) { draw_small_button(mut v, pal, "Go to its tab", "Show the tab that Start agent opened for this task", .AwPaneGo(pane)) }
+}
+
+/// Name of the tab a pane is in.
+priv fn aw_pane_tab_label(m: BtWinModel, pane: PaneId) -> str {
+    for i in 0..m.ws.tabs.len() { if ly_find_pane_in_tab(m.ws.tabs[i], pane) is .Some(_) { return bt_tab_label(m, m.ws.tabs[i], i) } }
+    ""
+}
+
+/// The notices in the overview, below the agents. Without one there is no section.
+priv fn aw_draw_notices(mut v: ui.View<BtMsg>, pal: ChPalette, m: BtWinModel, panel_w: f32) {
+    let count: u64 = aw_notices(m)
+    if count == 0u64 { return }
+    let text_w: f32 = std.f32.max(40.0, panel_w - 44.0)
+    v.col("notices", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.text("name", "Notifications", ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_SEMIBOLD))
+            v.describe_heading()
+            v.space()
+            v.text("count", "${count}", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+        }
+        for i in 0..m.panes.len() {
+            if !aw_pane_notice(m, i) { continue }
+            let base: ui.Color = card_fill(pal)
+            let st = v.style(ui.Style {
+                corners: .Squircle, radius: 8.0, clip_children: true,
+                bg: .Some(base), hover_bg: .Some(filled(pal, base, FILL_HOVER)), pressed_bg: .Some(filled(pal, base, FILL_PRESS)),
+                border: .Some(rim_color(pal, 0.020, 0.14)), border_w: HAIRLINE_PT,
+            })
+            v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(10.0, 8.0), style: st }) { mut v =>
+                v.on_click(BtMsg.AwPaneGo(m.panes[i].id))
+                v.col("mark", ui.Box { w: .Fixed { pt: 8.0 }, h: .Hug, pad: ui.Insets { left: 0.0, top: 5.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    aw_notice_ring(mut v, pal)
+                }
+                v.col("text", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    v.text("title", aw_fit(mut v, aw_pane_tab_label(m, m.panes[i].id), 12.0, ui.FACE_MEDIUM, text_w), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
+                    let said: str = m.panes[i].notice ?? ""
+                    v.text("detail", aw_fit(mut v, if said.is_empty() { "rang the bell" } else { said }, 11.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                }
+            }
+        }
+    }
+}
+
+/// A ring, where an agent that is known to wait has a full dot.
+priv fn aw_notice_ring(mut v: ui.View<BtMsg>, pal: ChPalette) {
+    v.rect("ring", ui.Box {
+        w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 },
+        style: v.style(ui.Style { corners: .Circle, border: .Some(aw_tone_ink(pal, .Attention)), border_w: 1.75 }),
+    })
+    v.decorative()
+}

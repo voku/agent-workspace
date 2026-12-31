@@ -139,6 +139,10 @@ priv fn awpx_first_run(dir: str, socket: str, mux: view BtMux) -> (str, str)
     assert awpx_option(app.aw.ps, "-g", "status") == "status off"
     assert awpx_option(app.aw.ps, "-g", "prefix") == "prefix None"
     assert awpx_option(app.aw.ps, "-g", "mouse") == "mouse on"
+    assert awpx_option(app.aw.ps, "-s", "focus-events") == "focus-events on"
+    // tmux before 3.3 passes everything on and has no such option.
+    let passes: str = awpx_option(app.aw.ps, "-gw", "allow-passthrough")
+    assert passes == "allow-passthrough on" || passes.contains("invalid option")
     assert awpx_option(app.aw.ps, "-g", "set-titles") == "set-titles on"
     assert awpx_option(app.aw.ps, "-s", "escape-time") == "escape-time 0"
     // Two panes attached by now: the terminal entry is written once, not added by each of them.

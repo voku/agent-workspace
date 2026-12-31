@@ -598,7 +598,7 @@ priv fn dm_dispatch_threaded_ui_actions(
                 dm_open_link(target, allow_local_reveal)
             }
             .OscExt(ext) => {
-                dm_handle_osc_ext(ext, mut notif_buf)
+                let _ = dm_handle_osc_ext(ext, mut notif_buf)
             }
             .TitleChanged(raw_title) => {
                 let next_title: str = dm_sanitize_title(raw_title)

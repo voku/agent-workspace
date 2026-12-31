@@ -567,6 +567,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
     aw_pump_setup(mut app, link)
     aw_pump_code(mut app, link, now_ns)
     aw_pump_agents(mut app, link, now_ns)
+    aw_see_notices(mut app)
     let answers: Vec<AwAnswerReq> = std.mem.replace(mut app.aw.answers, Vec.new<AwAnswerReq>())
     for i in 0..answers.len() {
         let req: AwAnswerReq = answers[i].clone()
@@ -920,6 +921,9 @@ priv fn aw_start_agent(
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(twi) {
             let active: u64 = app.wins[twi].model.ws.active
             let _ = ly_rename_tab(mut app.wins[twi].model.ws, active, .Some(title))
+            if ly_active_pane(app.wins[twi].model.ws) is .Some(pane) {
+                if bt_find_pane_idx(app.wins[twi].model.panes.view_of(), pane) is .Some(pi) { app.wins[twi].model.panes[pi].task = id }
+            }
         }
     }
 }

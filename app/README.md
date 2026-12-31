@@ -373,6 +373,8 @@ card. The agent is `agent` from the config, else the first of `claude`, `codex`,
 It runs with your permissions and its own settings, like one you start yourself. The app does not read what
 it prints. When it ends, your shell starts in the tab, without the app's shell integration: the Changes panel
 stays on the project there when you change the directory.
+While that tab is open, the task has **Go to its tab** as well. The tab stays when the agent ends, so the button says where
+the agent was started, not that it still works.
 
 ### Which agent needs you
 
@@ -393,7 +395,27 @@ The list is what `claude agents --json --all` prints, run without a shell in you
 every `loop_refresh_secs` seconds, when the overview is opened, when you go to an agent and with a refresh. The app reads neither the text in a
 terminal nor the files of Claude Code. A state it does not know is shown as it is, and a list it cannot read as
 an error. An agent is found in a pane by the terminal device both have, which only Linux tells: elsewhere the list is
-the same, but only a background session can be opened. Other coding agents print no such list, so they are not in it.
+the same, but only a background session can be opened. Other coding agents print no such list, so they are not in it;
+they can call as described next.
+
+### Any program can call you
+
+Run `codex`, `gemini`, `opencode` or anything else in a pane as in every terminal. When a program rings the bell or
+sends a notification (OSC 9, OSC 777 or Kitty's) while its pane is not in front of you, its tab gets a ring, the bar says
+**1 notification**, and the overview lists the tab with the text. A click, or `Ctrl+Shift+I`, goes there, after the
+agents that are known to wait. Looking at the pane removes the mark. A notification with a text also goes to the desktop.
+
+It says that the program called, not that it still waits. For Claude Code the list above says how a session is, so its
+bell adds nothing.
+
+| Agent | What to set |
+|---|---|
+| Codex | Nothing: it rings when it waits or is done and its pane is not in front. With `notification_method = "osc9"` under `[tui]` in its `config.toml` the overview also shows what for. |
+| Gemini CLI | "Enable Terminal Notifications" in its `/settings`; it is off by default. Not tried with this app yet. |
+| OpenCode | "Notifications" in its settings; it is off by default. Not tried with this app yet. |
+
+A program knows that nobody looks when the terminal tells it (focus reporting). The app does so for a pane in another
+tab, window or split, and behind the Board or any other view.
 
 ### Answering a decision
 
@@ -599,7 +621,8 @@ everything, close the tabs first, or end the server afterwards (below).
 
 Survives: the running programs, their screen and tmux's scrollback (50,000 lines per pane), each pane's
 directory, the windows' sizes in cells, tabs, tab names set by the app, splits with their ratios, the
-focused pane and selected tab, which view each window showed, and which pane is attached to which background agent. A restored view reads the
+focused pane and selected tab, which view each window showed, and which pane is attached to
+which background agent or was opened for which task. A restored view reads the
 project again through the same owner commands. An answer that was not sent is not kept.
 
 Does not survive: a restart of the machine (tmux sessions live in memory; the layout comes back and the
@@ -621,6 +644,8 @@ scrollback and search position, and anything in the drop-down quick terminal, wh
   applies under `clipboard_write`. Hold `Shift` while dragging for the app's own selection. tmux draws on
   the alternate screen, so the app's own scrollback and search only see what is on screen; lines that
   scrolled away are in tmux's history.
+- Focus reporting is on, and a notification that a program wraps for tmux (as Codex and Gemini CLI do) reaches the
+  app. One that is not wrapped stays in tmux; the bell always arrives. tmux before 3.3 has no switch for this and passes it on.
 - `TERM` inside is tmux's default (`tmux-256color` with tmux 3.4), with true colour passed through.
 - The app's shell integration is not loaded, so prompt marks (jump to previous or next prompt) and
   directory tracking by the shell are not available. New tabs and splits still start in the focused pane's
@@ -666,6 +691,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_boards.blood` | The configured boards and the switcher in the header of the Board view |
 | `loop_archive.blood` | The archive of the shown board: its list, archiving and restoring |
 | `agents.blood` | The agents of Claude Code: decoding their list, finding their panes, the hint in the bar, going to one |
+| `notices.blood` | Bells and notifications of programs in panes, and the tab a task was started in |
 | `loop_overview.blood` | The left overview: sections from the owner JSON, drawing, dock versus overlay |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
 | `code.blood` | The Code view: reading a file and the list of files, decoding the links, finding file names in texts |

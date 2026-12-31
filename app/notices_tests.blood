@@ -1,0 +1,127 @@
+namespace agent_workspace
+
+// The bell and the notifications of a program in a pane, and the tab "Start agent" opened for a task.
+
+test "notices: a bell or notification out of sight marks its tab and the bar, and looking at the pane answers it" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.win_w = 1400.0
+        app.wins[0].model.is_focused = true
+        app.wins[0].visible = true
+        for i in 0..2u64 { app.wins[0].model.panes[i].running = true }
+        let .Some(_) = ly_new_tab(mut app.wins[0].model.ws) else { assert false; return }
+        app.wins[0].model.panes[1].id = ly_active_pane(app.wins[0].model.ws) ?? app.wins[0].model.panes[1].id
+        let hidden: PaneId = app.wins[0].model.panes[1].id
+        let shown: PaneId = app.wins[0].model.panes[0].id
+        let _ = ly_select_tab(mut app.wins[0].model.ws, 0u64)
+        let bell: Vec<ui.terminal.PaneAction> = [ui.terminal.PaneAction.Bell]
+
+        // In sight it is not news.
+        bt_dispatch_pane_actions(mut app, 1u64, shown, mut bell, mux, 5u64, false, false)
+        assert aw_notices(app.wins[0].model) == 0u64 && bar_metrics(app.wins[0].model).hint_width == 0.0
+
+        bell = [ui.terminal.PaneAction.Bell]
+        bt_dispatch_pane_actions(mut app, 1u64, hidden, mut bell, mux, 6u64, false, false)
+        aw_see_notices(mut app)
+        assert aw_notices(app.wins[0].model) == 1u64 && aw_tab_noticed(app.wins[0].model, app.wins[0].model.ws.tabs[1]) && !aw_tab_noticed(app.wins[0].model, app.wins[0].model.ws.tabs[0])
+        app.wins[0].model.overview_open = true
+        let said: str = awo_spoken(app.wins[0].model)
+        assert said.contains("1 notification") && said.contains("rang the bell") && !said.contains("needs you")
+
+        // A text says more than the bell, whichever comes first.
+        let note: Vec<ui.terminal.PaneAction> = [ui.terminal.PaneAction.OscExt(vt.OscExtEvent.Notification { title: "Codex", body: "Approval requested" })]
+        bt_dispatch_pane_actions(mut app, 1u64, hidden, mut note, mux, 7u64, false, false)
+        bell = [ui.terminal.PaneAction.Bell]
+        bt_dispatch_pane_actions(mut app, 1u64, hidden, mut bell, mux, 8u64, false, false)
+        assert awo_spoken(app.wins[0].model).contains("Codex: Approval requested")
+
+        // The shortcut goes there, and that answers it.
+        bt_exec_action(mut app, 1u64, BtAction.NextAgent, mux, 9u64)
+        aw_see_notices(mut app)
+        assert app.wins[0].model.ws.active == 1u64 && aw_notices(app.wins[0].model) == 0u64
+
+        // Behind another view, or in a window that is not in use, the pane in front is out of sight too.
+        app.wins[0].model.view = .Board
+        aw_take_notice(mut app.wins[0].model, 1u64, "")
+        aw_see_notices(mut app)
+        assert aw_notices(app.wins[0].model) == 1u64
+        app.wins[0].model.view = .Terminal
+        app.wins[0].model.is_focused = false
+        aw_see_notices(mut app)
+        assert aw_notices(app.wins[0].model) == 1u64
+        app.wins[0].model.is_focused = true
+        aw_see_notices(mut app)
+        assert aw_notices(app.wins[0].model) == 0u64
+
+        // A program that ended calls nobody.
+        let _ = ly_select_tab(mut app.wins[0].model.ws, 0u64)
+        aw_take_notice(mut app.wins[0].model, 1u64, "")
+        app.wins[0].model.panes[1].running = false
+        assert aw_notices(app.wins[0].model) == 0u64
+    }
+}
+
+test "notices: where the agent list knows how an agent is, its bell says nothing more" {
+    provide { MultiPaneLayers } {
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.is_focused = false
+        app.wins[0].model.panes[0].running = true
+        app.wins[0].model.panes[0].tty = .Some(20u64)
+        aw_take_notice(mut app.wins[0].model, 0u64, "Waiting for input")
+        assert aw_notices(app.wins[0].model) == 1u64
+        let a: AwAgent = awag_agent(1u64, "", "busy")
+        a.tty = .Some(20u64)
+        aw_apply_agents(mut app, awag_list([a.clone()]) ?? AwAgentList { agents: [], error: "" })
+        assert aw_notices(app.wins[0].model) == 0u64
+        // A list that cannot be read knows nothing.
+        aw_apply_agents(mut app, AwAgentList { agents: [], error: "it took too long" })
+        assert aw_notices(app.wins[0].model) == 1u64
+    }
+}
+
+test "notices: a program is told that nobody looks while another view covers its pane" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.is_focused = true
+        app.wins[0].model.view = .Terminal
+        let .Some(front) = ly_active_pane(app.wins[0].model.ws) else { assert false; return }
+        let .Some(pi) = bt_find_pane_idx(app.wins[0].model.panes.view_of(), front) else { assert false; return }
+        bt_sync_window_layout(mut app, 1u64, mux, 5u64, false)
+        assert app.wins[0].model.panes[pi].state.focused
+        aw_show_view(mut app, 1u64, AwView.Board, mux, 6u64)
+        assert !app.wins[0].model.panes[pi].state.focused
+        aw_show_view(mut app, 1u64, AwView.Terminal, mux, 7u64)
+        assert app.wins[0].model.panes[pi].state.focused
+    }
+}
+
+test "notices: the tab that was started for a task is found again, also after a restart" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.panes[1].running = true
+        app.wins[0].model.panes[1].task = "GREET-2"
+        app.wins[0].model.panes[1].session = "aw-1"
+        let pane: PaneId = app.wins[0].model.panes[1].id
+        assert aw_task_pane(app.wins[0].model, "GREET-2") == .Some(pane) && (aw_task_pane(app.wins[0].model, "GREET-1") is .None) && (aw_task_pane(app.wins[0].model, "") is .None)
+        app.wins[0].model.view = .Board
+        bt_handle_msg(mut app, 1u64, .AwPaneGo(pane), mux, 5u64)
+        assert app.wins[0].model.view == AwView.Terminal && ly_active_pane(app.wins[0].model.ws) == .Some(pane)
+        let .Some(w) = awp_window_state(app, 0u64) else { assert false; return }
+        app.wins[0].model.panes[1].task = ""
+        awp_apply_marks(mut app.wins[0].model, w.marks, ["aw-1"])
+        assert app.wins[0].model.panes[1].task == "GREET-2"
+        // The tab is gone with its program.
+        app.wins[0].model.panes[1].running = false
+        assert aw_task_pane(app.wins[0].model, "GREET-2") is .None
+    }
+}

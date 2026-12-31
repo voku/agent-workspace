@@ -48,6 +48,8 @@ priv struct AwpMark {
     session: str,
     /// The background agent it is attached to.
     agent: str = "",
+    /// The task it was started for.
+    task: str = "",
 }
 
 @derive(std.Json, Eq, Show)
@@ -441,6 +443,9 @@ priv fn awp_server_options() -> Vec<Vec<str>> {
         ["-g", "set-titles", "on"],
         ["-g", "set-titles-string", AWP_TITLE_FORMAT.clone()],
         ["-s", "escape-time", "0"],
+        // A coding agent calls only while it knows that nobody looks, and wraps what it sends for tmux to hand on.
+        ["-s", "focus-events", "on"],
+        ["-gq", "allow-passthrough", "on"],
         ["-qs", "terminal-features[${AWP_OPTION_INDEX}]", "xterm-256color:RGB"],
         ["-qs", "terminal-overrides[${AWP_OPTION_INDEX}]", "xterm-256color:Tc"],
     ]

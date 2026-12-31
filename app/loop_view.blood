@@ -1451,6 +1451,7 @@ priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str,
                 if archived is .None && (!over || (card_ix is .Some(_))) {
                     v.row("start", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                         if !over { draw_small_button(mut v, pal, "Start agent", "Open a tab with a coding agent that works on this task", .AwStartAgent) }
+                        aw_draw_task_tab(mut v, m, pal, id)
                         if card_ix is .Some(_) { draw_small_button(mut v, pal, "Edit card", "Change what this card says", .AwCardEdit) }
                     }
                 }

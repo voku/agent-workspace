@@ -246,6 +246,7 @@ priv enum BtMsg {
     AwAgentGo(u64),
     /// The next agent that needs the person.
     AwAgentNext,
+    AwPaneGo(PaneId),
     /// List every event of the task's history, or only the newest.
     AwHistoryAll(bool),
     AwReachAll(bool),
@@ -368,6 +369,10 @@ priv struct BtPaneEntry {
     priv tty: Option<u64> = .None,
     /// The background agent this pane was opened for.
     priv agent: str = "",
+    /// The task "Start agent" opened this pane for.
+    priv task: str = "",
+    /// What the program said while nobody looked; empty text for the bell.
+    priv notice: Option<str> = .None,
 }
 
 /// An agent of the list whose pane is in another window of this app.
@@ -1316,7 +1321,7 @@ priv fn bar_metrics(m: BtWinModel) -> BarMetrics {
     let used = left_padding + pill_height * buttons + right_padding
     let has_views = aw_bar_has_views(m, used)
     let views = if has_views { AW_VIEWS_W_PT + BAR_GAP_PT } else { 0.0 }
-    let hint_width = if m.is_quick || aw_agents_waiting(m) == 0u64 {
+    let hint_width = if m.is_quick || aw_bar_hint(m).1 == 0u64 {
         0.0
     } else if width_known(m) {
         aw_agent_hint_width(m.win_w - used - views - drag_gap - BAR_GAP_PT - 2.0 * TAB_TRACK_PAD_PT, m.ws.tabs.len())
@@ -1767,6 +1772,8 @@ priv fn bt_draw_tab_strip(m: BtWinModel, pal: ChPalette, bar: BarMetrics, mut v:
                             v.decorative()
                             if aw_tab_waits(m, m.ws.tabs[i]) {
                                 ch_dot(mut v, "dot", 6.5, aw_tone_ink(pal, .Attention))
+                            } else if aw_tab_noticed(m, m.ws.tabs[i]) {
+                                aw_notice_ring(mut v, pal)
                             } else if m.ws.tabs[i].unread { ch_dot(mut v, "dot", 5.5, ch_accent(pal, 1.0)) }
                         }
                     }

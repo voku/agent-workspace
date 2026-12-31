@@ -177,7 +177,9 @@ priv fn awp_window_state(app: BtApp, wi: u64) -> Option<AwpWindow> needs { ui.Wi
     let marks: Vec<AwpMark> = []
     for i in 0..app.wins[wi].model.panes.len() {
         let session: str = app.wins[wi].model.panes[i].session.clone()
-        if !session.is_empty() && !app.wins[wi].model.panes[i].agent.is_empty() { marks.push(AwpMark { session, agent: app.wins[wi].model.panes[i].agent.clone() }) }
+        let agent: str = app.wins[wi].model.panes[i].agent.clone()
+        let task: str = app.wins[wi].model.panes[i].task.clone()
+        if !session.is_empty() && !(agent.is_empty() && task.is_empty()) { marks.push(AwpMark { session, agent, task }) }
     }
     let active: u64 = app.wins[wi].model.ws.active
     .Some(AwpWindow {
@@ -422,7 +424,10 @@ priv fn awp_abort_restore(mut app: BtApp, opened: Vec<u64>, mux: view BtMux) nee
 priv fn awp_apply_marks(mut m: BtWinModel, marks: Vec<AwpMark>, live: Vec<str>) {
     for i in 0..m.panes.len() {
         for k in 0..marks.len() {
-            if !marks[k].session.is_empty() && marks[k].session == m.panes[i].session && live.contains(marks[k].session) { m.panes[i].agent = marks[k].agent.clone() }
+            if !marks[k].session.is_empty() && marks[k].session == m.panes[i].session && live.contains(marks[k].session) {
+                m.panes[i].agent = marks[k].agent.clone()
+                m.panes[i].task = marks[k].task.clone()
+            }
         }
     }
 }

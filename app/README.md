@@ -96,7 +96,9 @@ numbers leaves them out. An agent that waits in a terminal has its own hint in t
   that turn changed, also when it was committed meanwhile. A turn that changed nothing does not hide the one before it. Git
   cannot tell who changed a file, so what you change in between is in it too. This needs an agent that reports what it does
   (below), and a turn begins with its first report. Code has syntax
-  colours, and the words that differ in a changed line are marked. **◫** shows old and new lines side by side; the app remembers it. The arrows go to the previous and next
+  colours, and the words that differ in a changed line are marked. **◫** shows old and new lines side by side; the app remembers it.
+  Each side then has only its own lines, a band between them leads from the old lines to the ones in their place, and while
+  one side has nothing for a change, it waits for the other. The arrows go to the previous and next
   change, also across files. A block of three lines or more that only moved, also to another file or with another
   indentation, is blue instead of red and green, and its first line says where it went or came from. A click on that
   shows the other place. A line that changed on the way stays red and green. A click on a line shows the file there in the Code view, **Open** opens it in your editor. Agent Loop's own records
@@ -930,6 +932,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `unsaved.blood` | Copies of unsaved text in the state directory, and taking them back after a crash |
 | `changes_view.blood` | Drawing of the Changes panel |
 | `turns.blood` | What an agent changed since it was last sent off: remembering the files of a checkout and comparing with them |
+| `ribbons.blood` | Old and new lines side by side: the lines of each side, how both scroll together, the bands between them |
 | `moved_code.blood` | Finding blocks that only moved, their label and the way to the other place |
 | `line_notes.blood` | Notes and problems on lines: decoding, reading and checking in the background, their rows, list and sheets |
 | `commit.blood` | Committing and pushing: what is chosen, the check against what was shown, the Git commands, their sheets |

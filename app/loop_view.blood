@@ -1124,26 +1124,31 @@ priv fn aw_task_row(
         // On one line where that cuts nothing short, so that more tasks are in sight.
         let small = ui.Font.sized(11.0, ui.FACE_REGULAR)
         let one_line: bool = v.measure_text(facts, small) + v.measure_text(people, small) + v.measure_text(next, small) + 48.0 <= text_w
+        let people_fit: bool = v.measure_text(facts, small) + v.measure_text(people, small) + 24.0 <= text_w
         v.row("info", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
             v.text("facts", aw_fit(mut v, facts, 11.0, ui.FACE_REGULAR, text_w), muted)
+            if people_fit && !people.is_empty() { v.text("people", people, muted) }
             if one_line {
-                if !people.is_empty() { v.text("people", people, muted) }
                 v.space()
                 if !next.is_empty() { v.text("next", next, quiet) }
             }
         }
         if !one_line && !next.is_empty() { v.text("next", aw_fit(mut v, next, 11.0, ui.FACE_REGULAR, text_w), quiet) }
-        let shown: u64 = if task.blockers.len() > 2u64 { 2u64 } else { task.blockers.len() }
+        // What the owner asks says why the task waits. Its blockers say the same at length; the detail panel has them.
+        let ask: str = match task.human_decision { .Some(d) => aw_decision_ask(d), .None => "" }
+        if !ask.is_empty() { v.text("ask", aw_fit(mut v, ask, 12.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_REGULAR)) }
+        let count: u64 = if ask.is_empty() { task.blockers.len() } else { 0u64 }
+        let shown: u64 = if count > 2u64 { 2u64 } else { count }
         for i in 0..shown {
             v.text("b${i}", aw_fit(mut v, "blocker · ${task.blockers[i].message}", 11.0, ui.FACE_REGULAR, text_w), blocked_ink)
         }
-        if task.blockers.len() > shown {
-            v.text("bmore", "+ ${task.blockers.len() - shown} more blockers", blocked_ink)
+        if count > shown {
+            v.text("bmore", "+ ${count - shown} more blockers", blocked_ink)
         }
         if task.error is .Some(error) {
             v.text("error", aw_fit(mut v, "error · ${error}", 11.0, ui.FACE_REGULAR, text_w), blocked_ink)
         }
-        if !one_line && !people.is_empty() { v.text("people", aw_fit(mut v, people, 11.0, ui.FACE_REGULAR, text_w), muted) }
+        if !people_fit && !people.is_empty() { v.text("people", aw_fit(mut v, people, 11.0, ui.FACE_REGULAR, text_w), muted) }
     }
 }
 
@@ -1279,8 +1284,9 @@ priv fn aw_detail_findings(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette,
 }
 
 /// The brief as label and value, or the owner's own lines when it has a part this app does not read. The list of
-/// choices and a choice's effect are left out here because each choice is drawn with its effect below.
-priv fn aw_decision_brief(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, decision: AwDecision) {
+/// choices and a choice's effect are left out here because each choice is drawn with its effect below, and so is a field
+/// that says nothing but `above`, the text the page already has over the decision.
+priv fn aw_decision_brief(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, decision: AwDecision, above: str) {
     if decision.fields.is_empty() {
         let shown: u64 = if decision.lines.len() > AW_MAX_LINES { AW_MAX_LINES } else { decision.lines.len() }
         v.col("lines", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
@@ -1302,7 +1308,7 @@ priv fn aw_decision_brief(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, 
     v.col("brief", ui.Box { w: .Fill, gap: 7.0 }) { mut v =>
         for i in 0..decision.fields.len() {
             let f = decision.fields[i]
-            if !aw_told_by_choices(decision, f.label) {
+            if !aw_told_by_choices(decision, f.label) && !aw_told_above(f.values, above) {
                 if f.gap { v.spacer("gap${i}", .Fill, .Fixed { pt: 2.0 }) }
                 let value: str = std.text.join(f.values, "\n")
                 if i == 0u64 {
@@ -1320,6 +1326,17 @@ priv fn aw_decision_brief(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, 
     }
 }
 
+/// The question of a decision: the first field of its brief. "" when the brief has a part this app does not read.
+fn aw_decision_ask(decision: AwDecision) -> str {
+    if decision.unreadable is .Some(_) || decision.fields.is_empty() { return "" }
+    std.text.join(decision.fields[0].values, " ")
+}
+
+/// Only a field that is word for word the same: one that was cut or adds anything stays.
+fn aw_told_above(values: Vec<str>, above: str) -> bool {
+    !above.is_empty() && values.len() == 1u64 && values[0].trim() == above.trim()
+}
+
 priv fn aw_told_by_choices(decision: AwDecision, label: str) -> bool {
     if decision.choices.is_empty() { return false }
     if label == "Choices" { return true }
@@ -1328,7 +1345,7 @@ priv fn aw_told_by_choices(decision: AwDecision, label: str) -> bool {
 }
 
 /// `answer_to` is the read task when the choices this app can send get a button, as in the Evidence view.
-priv fn aw_detail_decision(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, decision: AwDecision, answer_to: Option<(AwTaskStatus, str)> = .None) {
+priv fn aw_detail_decision(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, decision: AwDecision, answer_to: Option<(AwTaskStatus, str)> = .None, above: str = "") {
     aw_section(mut v, pal, "decision", "Decision needed", if decision.kind.is_empty() { "agent-loop" } else { "agent-loop · ${aw_line(decision.kind)}" })
     if decision.unreadable is .Some(reason) {
         v.col("decision_unreadable", aw_banner_box(mut v, pal, .Attention)) { mut v =>
@@ -1337,7 +1354,7 @@ priv fn aw_detail_decision(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette,
             aw_lines(mut v, "why", reason, aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR))
         }
     } else {
-        aw_decision_brief(mut v, m, pal, decision)
+        aw_decision_brief(mut v, m, pal, decision, above)
         if !decision.choices.is_empty() {
             v.col("choices", ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 for i in 0..decision.choices.len() {

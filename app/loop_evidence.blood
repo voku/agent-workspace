@@ -340,7 +340,8 @@ priv fn aw_ev_decision(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, dat
                 }),
             }) { mut v =>
                 aw_ev_findings(mut v, m, pal, status.review_findings)
-                aw_detail_decision(mut v, m, pal, decision, .Some((status.clone(), data.task_id.clone())))
+                let goal: str = match data.report.result { .Ok(r) => r.goal.clone(), .Err(_) => "" }
+                aw_detail_decision(mut v, m, pal, decision, .Some((status.clone(), data.task_id.clone())), goal)
             }
         },
     }
@@ -372,7 +373,8 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
         v.row("title", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
             v.text("id", aw_fit_id(mut v, id, 12.5, inner * 0.6), ch_text_style(mut v, ch_ink(pal), 12.5, ui.FACE_MONO))
             if data.status.result is .Ok(s) { aw_pill(mut v, "state", pal, ch_truncate_utf8(aw_line(s.state), 30u64), aw_tone(s.state)) }
-            if data.report.result is .Ok(r) {
+            // "none" is the owner's word for a task that has no pipeline.
+            if (data.report.result is .Ok(r)) && r.pipeline != "none" {
                 v.text("pipeline", "pipeline ${aw_line(r.pipeline)}", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
             }
             if !narrow {

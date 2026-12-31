@@ -467,7 +467,8 @@ test "aw view: the detail panel of a human decision shows the brief and the choi
         assert spoken.contains(decision.choices[i].effect)
     }
     assert spoken.contains("agent-loop · contract_approval")
-    assert spoken.contains("Open this task in the Evidence view")
+    // The way to answer stands above the decision, where it stays in sight.
+    assert awv_at(spoken, "Open this task in the Evidence view") < awv_at(spoken, "Close details")
     assert spoken.contains("A human decision is required before this can run.")
     assert !spoken.contains("workflow approve")
     assert !spoken.contains("--contract-sha256")

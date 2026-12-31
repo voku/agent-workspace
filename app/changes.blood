@@ -34,6 +34,8 @@ priv struct AwChgRow {
     hot_to: u64,
     /// For a row that says something about the line above it (`line_notes.blood`).
     remark: Option<AwRemarkRow> = .None,
+    /// For a line that was only moved (`moved_code.blood`).
+    moved: Option<AwMoved> = .None,
 }
 
 priv struct AwChgFile {
@@ -385,6 +387,7 @@ priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std
     for i in 0..files.len() { if !files[i].status.is_empty() && !files[i].path.starts_with(AW_RECORDS_DIR) { ordered.push(files[i].clone()) } }
     for i in 0..files.len() { if !files[i].status.is_empty() && files[i].path.starts_with(AW_RECORDS_DIR) { ordered.push(files[i].clone()) } }
     for i in 0..files.len() { if files[i].status.is_empty() { ordered.push(files[i].clone()) } }
+    aw_mark_moves(mut ordered)
     AwChanges { root, branch, base, files: ordered, error: "", digest, head, ref, push, shared }
 }
 

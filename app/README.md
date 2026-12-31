@@ -89,7 +89,9 @@ numbers leaves them out. An agent that waits in a terminal has its own hint in t
   *Uncommitted* compares with the last commit and includes files Git does not know yet; *Branch* compares with
   where the branch left `main` or `master` (the default branch of `origin` when it is known). Code has syntax
   colours, and the words that differ in a changed line are marked. **◫** shows old and new lines side by side; the app remembers it. The arrows go to the previous and next
-  change, also across files. A click on a line shows the file there in the Code view, **Open** opens it in your editor. Agent Loop's own records
+  change, also across files. A block of three lines or more that only moved, also to another file or with another
+  indentation, is blue instead of red and green, and its first line says where it went or came from. A click on that
+  shows the other place. A line that changed on the way stays red and green. A click on a line shows the file there in the Code view, **Open** opens it in your editor. Agent Loop's own records
   are listed after the code. What changes on disk shows within about half a second, and reading writes nothing, not even
   Git's index. **Commit…** and **Push…** are for a person (below).
 
@@ -893,6 +895,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `watching.blood` | Noticing changes on disk with Blood's `watch`, so that a shown checkout is read when something happened |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
 | `changes_view.blood` | Drawing of the Changes panel |
+| `moved_code.blood` | Finding blocks that only moved, their label and the way to the other place |
 | `line_notes.blood` | Notes and problems on lines: decoding, reading and checking in the background, their rows, list and sheets |
 | `commit.blood` | Committing and pushing: what is chosen, the check against what was shown, the Git commands, their sheets |
 | `changes_app.blood` | The panel's reads in the background, its clicks and keys, opening the editor |

@@ -302,6 +302,7 @@ priv fn aw_chg_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
             aw_chg_clamp(mut m)
         },
         .ChgStep(forward) => aw_chg_step(mut m, forward),
+        .ChgFollow(row) => aw_chg_follow(mut m, row),
         .ChgPick(i) => if m.chg.data is .Some(d) {
             if i < d.files.len() { aw_set_pick(mut m.chg.picks, d.files[i].path, !aw_is_picked(m.chg.picks, d.files[i])) }
         },
@@ -351,6 +352,11 @@ priv fn aw_chg_ink(pal: ChPalette, tone: syntax.Tone) -> ui.Color {
         .Operator | .Punctuation => ch_quiet(pal),
         _ => ch_ink(pal),
     }
+}
+
+/// What only moved is no new text to read, so it is not green or red.
+priv fn aw_chg_row_wash(pal: ChPalette, row: AwChgRow) -> ui.Color {
+    if row.moved is .Some(_) { aw_moved_ink(pal).with_alpha(if pal.is_dark { 0.07 } else { 0.11 }) } else { aw_chg_wash(pal, row.kind, false) }
 }
 
 priv fn aw_chg_wash(pal: ChPalette, kind: AwChgKind, strong: bool) -> ui.Color {
@@ -697,7 +703,7 @@ priv fn aw_draw_chg_row(m: BtWinModel, pal: ChPalette, f: AwChgFile, i: u64, c: 
     let base: ui.Color = match row.kind {
         .Hunk => ch_tone(pal, 0x93C8FF, 0x125490).with_alpha(if pal.is_dark { 0.022 } else { 0.06 }),
         .Remark => aw_tone_ink(pal, aw_remark_tone(aw_row_is_check(row))).with_alpha(if pal.is_dark { 0.10 } else { 0.08 }),
-        _ => aw_chg_wash(pal, row.kind, false),
+        _ => aw_chg_row_wash(pal, row),
     }
     v.row_ix(i, ui.Box {
         w: .Fill, h: .Fixed { pt: AW_CHG_ROW_H },
@@ -721,7 +727,10 @@ priv fn aw_draw_chg_row(m: BtWinModel, pal: ChPalette, f: AwChgFile, i: u64, c: 
                     at: ui.Rect.new(words, y, std.f32.max(1.0, c.width - c.text_x), AW_CHG_ROW_H), color: ch_muted(pal), font: ui.Font.sized(AW_CHG_FONT_PT, ui.FACE_REGULAR),
                 })
             },
-            _ => aw_paint_chg_line(m, pal, row, i, true, c, mut v),
+            _ => {
+                aw_paint_chg_line(m, pal, row, i, true, c, mut v)
+                if c.live { aw_draw_moved(mut v, pal, f.path, row, i) }
+            },
         }
     }
 }
@@ -736,11 +745,12 @@ priv fn aw_draw_chg_side(m: BtWinModel, pal: ChPalette, f: AwChgFile, i: u64, ne
     let row = f.rows[i]
     v.row(key, ui.Box {
         w: .Fixed { pt: c.width }, h: .Fill,
-        style: v.style(ui.Style { bg: .Some(aw_chg_wash(pal, row.kind, false)), hover_bg: .Some(ui.Color.over_srgb(ch_bg(pal, 1.0), ch_ink(pal), 0.10)), clip_children: true }),
+        style: v.style(ui.Style { bg: .Some(aw_chg_row_wash(pal, row)), hover_bg: .Some(ui.Color.over_srgb(ch_bg(pal, 1.0), ch_ink(pal), 0.10)), clip_children: true }),
     }) { mut v =>
         if c.live { v.on_click(.ChgOpen(i)) }
         v.describe_label("${aw_chg_row_word(row.kind)} line ${row.new_line}: ${row.text}")
         aw_paint_chg_line(m, pal, row, i, new, c, mut v)
+        if c.live { aw_draw_moved(mut v, pal, f.path, row, i) }
     }
 }
 
@@ -749,7 +759,7 @@ priv fn aw_paint_chg_line(m: BtWinModel, pal: ChPalette, row: AwChgRow, i: u64, 
     let y: f32 = 0.5
     let right: ui.Font = ui.Font.aligned(AW_CHG_FONT_PT - 1.0, ui.FACE_MONO, .Right)
     let shift: f32 = c.left.to_f32() * c.adv
-    if row.hot_to > row.hot_from {
+    if row.hot_to > row.hot_from && (row.moved is .None) {
         let from: f32 = c.text_x + aw_cells(row.text, 0u64, row.hot_from) * c.adv - shift
         let wide: f32 = aw_cells(row.text, row.hot_from, row.hot_to) * c.adv
         let cut: f32 = std.f32.max(0.0, c.text_x - from)

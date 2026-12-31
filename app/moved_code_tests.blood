@@ -1,0 +1,107 @@
+namespace agent_workspace
+
+// Code that moved. The cases for blocks that are in place, short, copied or begin alike are those of Diffglass (MIT, see
+// THIRD-PARTY-NOTICES.md).
+
+priv fn awmv_files(patch: str) -> Vec<AwChgFile> {
+    let files: Vec<AwChgFile> = aw_patch_files(patch)
+    aw_mark_moves(mut files)
+    files
+}
+
+/// Every moved row: file, row, and the line of its other end.
+priv fn awmv_found(patch: str) -> Vec<(u64, u64, u64)> {
+    let files: Vec<AwChgFile> = awmv_files(patch)
+    let out: Vec<(u64, u64, u64)> = []
+    for f in 0..files.len() {
+        for r in 0..files[f].rows.len() {
+            if files[f].rows[r].moved is .Some(m) { out.push((f, r, m.line)) }
+        }
+    }
+    out
+}
+
+priv fn awmv_patch(file: str, old: u64, new: u64, body: str) -> str {
+    "diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1,${old} +1,${new} @@\n${body}"
+}
+
+priv fn awmv_two_files() -> str {
+    "${awmv_patch("src/a.go", 7u64, 2u64, " a\n-fn first() {\n-    let one = 1\n-\n-    give(one)\n-}\n b\n")}${awmv_patch("src/b.go", 1u64, 7u64, " a\n+new\n+  fn first() {\n+\tlet one = 1\n+\n+      give(one)\n+  }\n")}"
+}
+
+test "moved code: a block that went to another file is found on both sides, indented or not" {
+    // Rows 2 to 6 of the first file, lines 2 to 6, came back as rows 3 to 7 of the second one, lines 3 to 7.
+    assert awmv_found(awmv_two_files()) == [
+        (0u64, 2u64, 3u64), (0u64, 3u64, 4u64), (0u64, 4u64, 5u64), (0u64, 5u64, 6u64), (0u64, 6u64, 7u64),
+        (1u64, 3u64, 2u64), (1u64, 4u64, 3u64), (1u64, 5u64, 4u64), (1u64, 6u64, 5u64), (1u64, 7u64, 6u64),
+    ]
+    let files = awmv_files(awmv_two_files())
+    let .Some(there) = files[0].rows[2].moved else { assert false; return }
+    let .Some(inside) = files[0].rows[3].moved else { assert false; return }
+    assert there.first && !inside.first && there.path == "src/b.go"
+    assert aw_moved_words(files[0].path, files[0].rows[2], there) == "moved to b.go:3"
+    assert aw_moved_words("src/b.go", files[0].rows[2], there) == "moved to line 3"
+}
+
+test "moved code: a line that changed on the way stays marked as deleted and added" {
+    let files = awmv_files("${awmv_patch("a", 8u64, 1u64, "-one of the lines\n-two of the lines\n-three of the lines\n-price = net * 1\n-five of the lines\n-six of the lines\n-seven of the lines\n x\n")}${awmv_patch("b", 1u64, 8u64, " x\n+one of the lines\n+two of the lines\n+three of the lines\n+price = net * 2\n+five of the lines\n+six of the lines\n+seven of the lines\n")}")
+    let kept: Vec<u64> = []
+    for r in 0..files[1].rows.len() { if (files[1].rows[r].kind is .Add) && (files[1].rows[r].moved is .None) { kept.push(r) } }
+    assert kept.len() == 1u64 && files[1].rows[kept[0]].text == "price = net * 2"
+}
+
+test "moved code: a short head and end come along when only the lines beside them changed" {
+    let (head, body): (str, str) = ("fn tax(rate) {", "if rate < 0 { fail(rate) }")
+    let files = awmv_files("${awmv_patch("a", 9u64, 1u64, "-other = 1\n-${head}\n-total = this.total()\n-${body}\n-tax = total * rate\n-give round(tax)\n-old end\n-done(tax)\n x\n")}${awmv_patch("b", 1u64, 9u64, " x\n+another = 2\n+${head}\n+total = order.total()\n+${body}\n+tax = total * rate\n+give round(tax)\n+new end\n+done(tax)\n")}")
+    let moved: Vec<u64> = []
+    let named: Vec<u64> = []
+    for r in 0..files[0].rows.len() {
+        if files[0].rows[r].moved is .Some(m) {
+            moved.push(files[0].rows[r].old_line)
+            if m.first { named.push(files[0].rows[r].old_line) }
+        }
+    }
+    assert moved == [2u64, 4u64, 5u64, 6u64, 8u64]
+    // One move has one label, at its top.
+    assert named == [2u64]
+}
+
+test "moved code: indenting in place and short or common lines are no moves" {
+    assert awmv_found(awmv_patch("x", 3u64, 4u64, "-alpha beta gamma\n-delta epsilon\n-zeta eta theta\n+if x {\n+  alpha beta gamma\n+  delta epsilon\n+  zeta eta theta\n")).is_empty()
+    assert awmv_found(awmv_patch("x", 3u64, 4u64, "-alpha beta gamma delta\n-epsilon zeta eta theta\n a\n+alpha beta gamma delta\n+epsilon zeta eta theta\n+other\n")).is_empty()
+    assert awmv_found(awmv_patch("x", 4u64, 4u64, "-else\n-}\n-}\n a\n+else\n+}\n+}\n")).is_empty()
+    assert awmv_found(awmv_patch("x", 3u64, 3u64, "-alpha beta gamma\n-delta epsilon\n-zeta eta theta\n\\ No newline at end of file\n+  alpha beta gamma\n+  delta epsilon\n+  zeta eta theta\n")).is_empty()
+    assert awmv_found("").is_empty()
+}
+
+test "moved code: a copy of a part does not cut a move short, and what stayed is not called moved" {
+    let (a, b, c, d): (str, str, str, str) = ("fn first_of_all() {", "let one = compute(1);", "send(one);", "return one;")
+    // Rows 1 to 3 are the copy, 5 to 8 the block, 10 to 13 where it went.
+    let long = awmv_found(awmv_patch("x", 6u64, 9u64, "+${a}\n+${b}\n+${c}\n x\n-${a}\n-${b}\n-${c}\n-${d}\n x\n+${a}\n+${b}\n+${c}\n+${d}\n"))
+    assert long.len() == 8u64 && long[0] == (0u64, 5u64, 6u64) && long[4] == (0u64, 10u64, 2u64)
+    // Indented where it was, and copied to another place: it is still there.
+    assert awmv_found(awmv_patch("x", 4u64, 7u64, "-${a}\n-${b}\n-${c}\n+  ${a}\n+  ${b}\n+  ${c}\n x\n+${a}\n+${b}\n+${c}\n")).is_empty()
+    // Twice deleted and twice added: the first goes with the first.
+    let (old, new): (str, str) = ("-${a}\n-${b}\n-${c}\n x\n", "+${a}\n+${b}\n+${c}\n x\n")
+    let twice = awmv_found(awmv_patch("x", 10u64, 10u64, "${old}${old}${new}${new}"))
+    assert twice.len() == 12u64 && twice[0] == (0u64, 1u64, 3u64) && twice[3] == (0u64, 5u64, 7u64)
+}
+
+test "moved code: the records of Agent Loop are left out" {
+    let body: str = awmv_two_files()
+    assert awmv_found(body.replace("src/a.go", ".agent-loop/a.json")).is_empty()
+}
+
+test "moved code: a click on the label shows the other end, from both sides" {
+    let m = chgt_model()
+    m.chg.data = .Some(AwChanges { root: "/w", branch: "", base: "last commit", files: awmv_files(awmv_two_files()), error: "", digest: 3u64 })
+    m.chg.file = "src/a.go"
+    assert aw_chg_index(m) == 0u64
+    let _ = aw_chg_apply(mut m, .ChgFollow(2u64))
+    assert m.chg.file == "src/b.go"
+    let _ = aw_chg_apply(mut m, .ChgFollow(3u64))
+    assert m.chg.file == "src/a.go"
+    // A row that did not move leads nowhere.
+    let _ = aw_chg_apply(mut m, .ChgFollow(1u64))
+    assert m.chg.file == "src/a.go"
+}

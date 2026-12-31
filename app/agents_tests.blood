@@ -112,6 +112,22 @@ test "agents: the bar and the tab say who waits, and a click leads to its pane" 
 
         aw_apply_agents(mut app, awag_list([here.clone(), there.clone()]) ?? AwAgentList { agents: [], error: "" })
         assert aw_agents_waiting(app.wins[0].model) == 1u64 && bar_metrics(app.wins[0].model).hint_width == AW_AGENT_HINT_W_PT
+        // Without the bar it is said, and can be clicked, at the top right.
+        app.wins[0].model.focus_mode = true
+        let scene = ui.Scene.open<BtMsg>(2048u64, app.wins[0].model.win_w, app.wins[0].model.win_h)
+        defer scene.close()
+        let shell = ui.Window.headless(.Dark)
+        let _ = scene.step_with(app.wins[0].model, mut shell, ui.OutlineText {}, bt_draw_window)
+        assert bt_chrome_bar_height(app.wins[0].model) == 0.0 && awo_spoken(app.wins[0].model).contains("1 agent needs you")
+        let hint = ui.key("bt_root").child("bt_toast_wrap").child("aw_waits").child("aw_agent_hint")
+        let .Some(r) = scene.rect_of(hint) else { std.test.assert_msg(false, "the hint is not drawn"); return }
+        let before: u64 = app.wins[0].model.pending_msgs.len()
+        scene.input_with(mut app.wins[0].model, .Down { x: r.x + 8.0, y: r.y + 8.0 }, bt_draw_window, bt_on_msg)
+        scene.input_with(mut app.wins[0].model, .Up { x: r.x + 8.0, y: r.y + 8.0 }, bt_draw_window, bt_on_msg)
+        let after = app.wins[0].model.pending_msgs
+        std.test.assert_msg(after.len() == before + 1u64 && after[before] == BtMsg.AwAgentNext, "the hint takes no click")
+        app.wins[0].model.pending_msgs = []
+        app.wins[0].model.focus_mode = false
         assert awo_spoken(app.wins[0].model).contains("1 agent needs you")
         assert aw_tab_waits(app.wins[0].model, app.wins[0].model.ws.tabs[1]) && aw_tab_waits(app.wins[0].model, app.wins[0].model.ws.tabs[0])
         // From another view the click brings the terminal back.

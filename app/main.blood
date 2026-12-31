@@ -4671,6 +4671,8 @@ priv fn bt_exec_action(
         .Go(go) => aw_go(mut app, win_id, go, mux, now_ns),
         .ToggleOverview => aw_toggle_overview(mut app, win_id, mux, now_ns),
         .NextAgent => aw_go_next_agent(mut app, win_id, mux, now_ns),
+        .NextNamed => aw_next_named(mut app, win_id, true, mux, now_ns),
+        .PrevNamed => aw_next_named(mut app, win_id, false, mux, now_ns),
         .ToggleChanges => aw_toggle_changes(mut app, win_id, mux, now_ns),
         .ToggleFocus => aw_toggle_focus(mut app, win_id, mux, now_ns),
         .ToggleSplitChanges => aw_toggle_split(mut app, win_id, mux, now_ns),

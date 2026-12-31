@@ -434,6 +434,8 @@ priv struct AwAgentOut {
 
 priv struct BtWinModel {
     win_id: u64,
+    /// The place of the last output that was shown (`term_links.blood`).
+    trail: AwTrail = AwTrail {},
     is_quick: bool,
     is_focused: bool,
     win_w: f32,
@@ -2190,6 +2192,8 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .RefreshLoopData => "arrow.clockwise",
         .ToggleOverview => "sidebar.left",
         .NextAgent => "bell",
+        .NextNamed => "arrow.down",
+        .PrevNamed => "arrow.up",
         .ToggleChanges => "sidebar.right",
         .ToggleFocus => "arrow.up.left.and.arrow.down.right",
         .ToggleSplitChanges => "rectangle.split.2x1",

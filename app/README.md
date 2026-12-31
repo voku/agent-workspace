@@ -177,6 +177,11 @@ patch, `a.php on line 12`, `Edit(src/a.go)` of an agent. It is looked up from th
 and is a link only when the file exists. A file name without its directory, as in a stack trace, counts when only one file of
 the project has it. A program that reads the mouse itself, such as `vim`, does not get a Ctrl+click on such a path.
 
+**Ctrl+Shift+F8** goes to the next line of a file that the last command named, such as the next failed test or the next error of a
+compiler, and **Ctrl+Shift+F7** to the previous one, from the terminal and from any view. Below the code stands which one it is and what
+was printed. Another command starts at its first place again, and one that names no line of a file leads nowhere. Of a shell
+that does not mark its commands the whole text counts, and of a program that uses the whole screen, or a kept session, what is shown.
+
 **Find** (`Ctrl+F`) looks in the file that is shown, **Ctrl+Shift+F** in all files. From one field to the other the text you type
 goes along. All files are those of the checkout that Git tracks or would track; the lines appear while you type. The text is taken as it
 is, in any case, from two characters on. The lines are listed by file, Agent Loop's own records last; a click or `Enter` goes
@@ -272,6 +277,8 @@ configuration, PhpStorm unless you choose).
 | Read the data of Agent Loop again | `Ctrl+Shift+R` | `Ctrl+Shift+R` | `F5` | `Ctrl+Shift+R` | `F5` | `refresh_agent_loop` |
 | Commit the files chosen in the Changes panel | `Ctrl+K` | `Ctrl+K` | `Ctrl+Alt+K` | `Ctrl+K` | `Ctrl+K` | `commit` |
 | Back to the terminal | `Alt+F12` | ``Ctrl+` `` | `Ctrl+Shift+Y` | `Ctrl+Shift+Y` | ``Ctrl+` `` | `show_terminal` |
+| Next line of a file that the last output of the terminal names | `Ctrl+Alt+Down` | `F8` | `Ctrl+.` | `Ctrl+.` | `F8` | `next_place` |
+| Previous line of a file in the last output | `Ctrl+Alt+Up` | `Shift+F8` | `Ctrl+Shift+F7` | `Ctrl+Shift+F7` | `Shift+F8` | `previous_place` |
 | Files: go to the tree, again to hide it | `Alt+1` | `Ctrl+Shift+E` | `Alt+1` | `Ctrl+1` | `Alt+1` | `show_file_tree` |
 | Structure: the declarations of this file | `Alt+7`, `Ctrl+F12` | `Ctrl+Shift+O` | `Ctrl+O` | `Ctrl+7` | `Ctrl+R` | `show_structure` |
 | Go to line | `Ctrl+G` | `Ctrl+G` | `Ctrl+L` | `Ctrl+G` | `Ctrl+G` | `go_to_line` |
@@ -668,6 +675,7 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+R` | Refresh Agent Loop Data | `refresh_agent_loop` |
 | `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
 | `Ctrl+Shift+I` | Go to Agent That Needs You | `next_agent` |
+| `Ctrl+Shift+F8`, `Ctrl+Shift+F7` | Next Place in the Last Output, Previous Place | `next_place`, `previous_place` |
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
 | `Ctrl+Shift+F12` | Focus Mode | `toggle_focus_mode` |
 | none | Changes Side by Side | `toggle_split_changes` |

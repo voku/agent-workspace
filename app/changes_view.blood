@@ -27,6 +27,8 @@ priv struct AwChgView {
     priv dir: str = "",
     priv data: Option<AwChanges> = .None,
     priv loading: bool = false,
+    /// Something in the checkout changed since the last read was started.
+    priv stale: bool = false,
     priv asked_ns: u64 = 0u64,
     priv pane: Option<PaneId> = .None,
     /// Path of the selected file, so that the selection survives a refresh.

@@ -83,8 +83,8 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
   where the branch left `main` or `master` (the default branch of `origin` when it is known). Code has syntax
   colours, and the words that differ in a changed line are marked. The arrows go to the previous and next
   change, also across files. A click on a line shows the file there in the Code view, **Open** opens it in your editor. Agent Loop's own records
-  are listed after the code. The panel is read again while it is open, and reading writes nothing, not even Git's
-  index. **Commit…** and **Push…** are for a person (below).
+  are listed after the code. What changes on disk shows within about half a second, and reading writes nothing, not even
+  Git's index. **Commit…** and **Push…** are for a person (below).
 
 ### Searching and filtering
 
@@ -306,6 +306,11 @@ The Code view reads the file itself, and adds:
     agent-loop map symbols <name> --limit=60 --format=json        # only while a name is typed in Search everywhere
 
 The links need agent-map 0.26.26 or newer; with an older one the view says so and shows the file without them.
+
+The kernel reports changes in a checkout that is shown (`inotify` on Linux), so it is read when something happened and
+otherwise every 15 seconds. What `.gitignore` names is not watched. Where watching does not work, as on some network drives, when
+the system's limit for watched directories is reached, or in a linked worktree, whose index lies elsewhere, it is read every three
+seconds. To watch more directories, raise `fs.inotify.max_user_watches`.
 
 While the Changes panel or the Code view is open, these are read for the project, every five seconds and after a change:
 
@@ -753,6 +758,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `code_search.blood` | The search in all files: asking Git, its list, drawing |
 | `everywhere.blood` | Search everywhere: the two presses of Shift, asking for names, the list, going there |
 | `code_app.blood` | The view's reads in the background, going to a place, its keys |
+| `watching.blood` | Noticing changes on disk with Blood's `watch`, so that a shown checkout is read when something happened |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
 | `changes_view.blood` | Drawing of the Changes panel |
 | `line_notes.blood` | Notes and problems on lines: decoding, reading and checking in the background, their rows, list and sheets |

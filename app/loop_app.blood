@@ -41,6 +41,8 @@ priv struct AwAppState {
     priv answers: Vec<AwAnswerReq> = [],
     /// Reads of the Changes panel the worker has not been given yet.
     priv changes: Vec<AwChgReq> = [],
+    /// Checkouts whose changes are reported, so that they are read less often.
+    priv watched: Vec<str> = [],
     /// Reads of the Learning view, at most one per window.
     priv learn: Vec<AwLearnReq> = [],
     /// Reads and previews of the Setup view.
@@ -116,6 +118,11 @@ priv struct AwShared {
     check_done: Option<str>,
     /// The analyzers have a worker of their own.
     own_checker: bool,
+    /// Checkouts that are shown, those whose changes the kernel reports, and those it reported (`watching.blood`).
+    watching: Vec<str>,
+    watched: Vec<str>,
+    touched: Vec<str>,
+    watch_hosts: Vec<u64>,
     shutdown: bool,
     inline_fallback: bool,
 }
@@ -138,7 +145,7 @@ priv enum AwLink {
 priv fn aw_new_shared() -> std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> {
     let boxed: Vec<AwShared> = Vec.with_capacity<AwShared>(1u64)
     boxed.push(AwShared {
-        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], setup: [], set_up: [], code: [], coded: [], agents: .None, agents_read: .None, notes: .None, notes_read: .None, check: .None, check_done: .None, own_checker: false, shutdown: false, inline_fallback: false,
+        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], setup: [], set_up: [], code: [], coded: [], agents: .None, agents_read: .None, notes: .None, notes_read: .None, check: .None, check_done: .None, own_checker: false, watching: [], watched: [], touched: [], watch_hosts: [], shutdown: false, inline_fallback: false,
     })
     std.sync.Shared.new_mutex<Vec<AwShared>>(move boxed)
 }
@@ -594,6 +601,7 @@ priv fn aw_drain_tasks(mut app: BtApp, link: view AwLink, now_ns: u64) {
 priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Env } {
     let _ = aw_drain_results(mut app, link, now_ns)
     aw_drain_tasks(mut app, link, now_ns)
+    aw_pump_watch(mut app, link)
     aw_pump_changes(mut app, link, now_ns)
     aw_pump_learning(mut app, link)
     aw_pump_setup(mut app, link)

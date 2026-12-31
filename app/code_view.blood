@@ -31,6 +31,8 @@ priv struct AwCodeView {
     /// The links, with the digest of the text they are for.
     priv links: Option<(u64, AwSource<AwCodeLinks>)> = .None,
     priv loading: bool = false,
+    /// Something in the checkout changed since the last read was started.
+    priv stale: bool = false,
     priv asked_ns: u64 = 0u64,
     /// When the links were last asked for without a new text.
     priv linked_ns: u64 = 0u64,

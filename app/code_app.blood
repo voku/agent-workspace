@@ -145,6 +145,7 @@ priv fn aw_ask_code(mut app: BtApp, wi: u64, links: bool, now_ns: u64) {
     app.aw.code = aw_code_join(app.aw.code, AwCodeReq { win_id: app.wins[wi].model.win_id, root: at.root.clone(), path: at.path.clone(), executable: "", known, links, books, hosts: [] })
     if !at.path.is_empty() { app.wins[wi].model.code.loading = true }
     app.wins[wi].model.code.asked_ns = now_ns
+    app.wins[wi].model.code.stale = false
     if links { app.wins[wi].model.code.linked_ns = now_ns }
 }
 
@@ -194,7 +195,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
         if app.wins[wi].model.any.ask { aw_ask_names(mut app, wi) }
         if !aw_code_watched(app.wins[wi].model) { continue }
         let since: u64 = dm_elapsed_ns(app.wins[wi].model.code.asked_ns, now_ns)
-        if since >= (if app.wins[wi].model.code.loading { AW_CHG_GIVE_UP_NS } else { AW_CHG_PERIOD_NS }) { aw_ask_code(mut app, wi, false, now_ns) }
+        if since >= aw_code_after_ns(app, wi) { aw_ask_code(mut app, wi, false, now_ns) }
     }
     if app.aw.code.is_empty() { return }
     let asked: Vec<AwCodeReq> = std.mem.replace(mut app.aw.code, Vec.new<AwCodeReq>())
@@ -232,7 +233,7 @@ priv fn aw_code_deadline_ns(app: BtApp) -> Option<u64> {
     let next: Option<u64> = .None
     for wi in 0..app.wins.len() {
         if !aw_code_watched(app.wins[wi].model) { continue }
-        let due: u64 = app.wins[wi].model.code.asked_ns.saturating_add(if app.wins[wi].model.code.loading { AW_CHG_GIVE_UP_NS } else { AW_CHG_PERIOD_NS })
+        let due: u64 = app.wins[wi].model.code.asked_ns.saturating_add(aw_code_after_ns(app, wi))
         next = match next {
             .Some(n) => .Some(if due < n { due } else { n }),
             .None => .Some(due),

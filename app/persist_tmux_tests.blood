@@ -149,15 +149,17 @@ priv fn awpx_first_run(dir: str, socket: str, mux: view BtMux) -> (str, str)
     assert awpx_option(app.aw.ps, "-s", "terminal-overrides").split("xterm-256color:Tc").len() == 2u64
     assert awp_tmux(app.aw.ps, ["display-message", "-p", "-t", "=${s_left}:", "#{history_limit}"]) is .Ok(limit) && limit.trim() == "50000"
 
-    // An agent in a persistent pane is found by the terminal tmux gave that pane, not by the one tmux itself runs in.
-    let shell_pid: u64 = match awp_tmux(app.aw.ps, ["display-message", "-p", "-t", "=${s_right}:", "#{pane_pid}"]) {
-        .Ok(text) => dm_parse_u64(text.trim()) ?? 0u64,
-        _ => 0u64,
+    // An agent in a persistent pane is found by the terminal tmux gave that pane, not by the one tmux itself runs in. Only Linux tells.
+    if std.os.target() is .Linux {
+        let shell_pid: u64 = match awp_tmux(app.aw.ps, ["display-message", "-p", "-t", "=${s_right}:", "#{pane_pid}"]) {
+            .Ok(text) => dm_parse_u64(text.trim()) ?? 0u64,
+            _ => 0u64,
+        }
+        let agents: Vec<AwAgent> = [awag_agent(7u64, "", "waiting")]
+        agents[0].pid = shell_pid
+        aw_place_agents(mut agents, app.aw.ps)
+        assert agents[0].session == s_right && aw_agent_pane(app.wins[0].model, agents[0]) == .Some(right)
     }
-    let agents: Vec<AwAgent> = [awag_agent(7u64, "", "waiting")]
-    agents[0].pid = shell_pid
-    aw_place_agents(mut agents, app.aw.ps)
-    assert agents[0].session == s_right && aw_agent_pane(app.wins[0].model, agents[0]) == .Some(right)
 
     // tmux is where the directory of a pane comes from: both sessions started in the directory given, and a
     // `cd` in the right pane is seen although no OSC 7 reaches the app.

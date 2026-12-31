@@ -97,6 +97,11 @@ test "agents: the bar and the tab say who waits, and a click leads to its pane" 
         away.tty = .Some(99u64)
         away.name = "somewhere"
 
+        // A pane opened after the list was asked for got the terminal of a closed one, so the agent is not in it.
+        let old: AwAgent = there.clone()
+        old.panes = app.wins[0].model.panes[1].mux_id
+        assert (aw_agent_pane(app.wins[0].model, old) is .None) && aw_agent_pane(app.wins[0].model, there) == .Some(other)
+
         // One in sight needs no hint.
         aw_apply_agents(mut app, awag_list([here.clone()]) ?? AwAgentList { agents: [], error: "" })
         assert app.wins[0].model.dirty && aw_agents_waiting(app.wins[0].model) == 0u64 && bar_metrics(app.wins[0].model).hint_width == 0.0
@@ -142,6 +147,12 @@ test "agents: the bar and the tab say who waits, and a click leads to its pane" 
         aw_apply_agents(mut app, AwAgentList { agents: [], error: "it took too long" })
         bt_exec_action(mut app, 1u64, BtAction.NextAgent, mux, 12u64)
         assert app.wins[0].model.toast == "Not known whether an agent waits. it took too long"
+        // Without `claude` the last list goes, and a run without a worker does not promise to read one.
+        app.wins[0].model.dirty = false
+        aw_forget_agents(mut app)
+        assert (app.aw.agents is .None) && (app.wins[0].model.agents is .None) && app.wins[0].model.dirty
+        bt_exec_action(mut app, 1u64, BtAction.NextAgent, mux, 13u64)
+        assert app.wins[0].model.toast == "No notification came. The list of agents cannot be read in this run."
 
         // An ended pane is not where an agent runs, although its number is used again.
         app.wins[0].model.panes[1].running = false

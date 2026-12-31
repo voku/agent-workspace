@@ -29,6 +29,9 @@ priv struct AwAgent {
     pid: u64,
     /// Number of its terminal (`/dev/pts/<n>`), when it has one.
     priv tty: Option<u64> = .None,
+    /// Panes from this number on were opened after the list was asked for. The system gives the terminal of a closed pane
+    /// to the next one, so such a pane is not the one the agent was seen in.
+    priv panes: u64 = std.u64.MAX,
     /// The persistent session of this app whose terminal that is; else empty.
     priv session: str = "",
 }
@@ -231,7 +234,7 @@ priv fn aw_fetch_agents(home: str, ps: AwpRuntime, timeout_ms: u64, bin: str = A
 
 // --- worker ------------------------------------------------------------------------------------------------------
 
-priv struct AwAgentsReq { home: str, ps: AwpRuntime, hosts: Vec<u64> }
+priv struct AwAgentsReq { home: str, ps: AwpRuntime, panes: u64, hosts: Vec<u64> }
 
 /// Reads the list when it was asked for. Whichever worker is free does it.
 priv fn aw_serve_agents(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>) needs { std.sys.Process, std.sys.Fs, DmHostPostSys } {
@@ -241,6 +244,7 @@ priv fn aw_serve_agents(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared
     let .Some(req) = move waiting else { return }
     if aw_worker_stopping(shared) { return }
     let list: AwAgentList = aw_fetch_agents(req.home, req.ps, AW_AGENTS_TIMEOUT_MS)
+    for i in 0..list.agents.len() { list.agents[i].panes = req.panes }
     std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].agents_read = .Some(move list) })
     aw_wake_hosts(req.hosts)
 }
@@ -253,6 +257,16 @@ priv fn aw_apply_agents(mut app: BtApp, list: AwAgentList) {
     for wi in 0..app.wins.len() {
         if app.wins[wi].model.agents == .Some(list.clone()) { continue }
         app.wins[wi].model.agents = .Some(list.clone())
+        app.wins[wi].model.dirty = true
+    }
+}
+
+/// Without `claude` nothing is known any more, and the last list would stay for good.
+priv fn aw_forget_agents(mut app: BtApp) {
+    if app.aw.agents is .None { return }
+    app.aw.agents = .None
+    for wi in 0..app.wins.len() {
+        app.wins[wi].model.agents = .None
         app.wins[wi].model.dirty = true
     }
 }
@@ -305,10 +319,13 @@ priv fn aw_pump_agents(mut app: BtApp, link: view AwLink, now_ns: u64) needs { u
     if app.aw.agents_busy || !(due || app.aw.want_agents) { return }
     app.aw.want_agents = false
     app.aw.agents_ns = now_ns
-    if app.home.is_empty() || !aw_on_path(AW_AGENTS_BIN, std.sys.Env.var("PATH") ?? "") { return }
+    if app.home.is_empty() || !aw_on_path(AW_AGENTS_BIN, std.sys.Env.var("PATH") ?? "") {
+        aw_forget_agents(mut app)
+        return
+    }
     match link {
         .Active { shared, chg_wake, .. } => {
-            let req: AwAgentsReq = AwAgentsReq { home: app.home.clone(), ps: AwpRuntime { enabled: app.aw.ps.enabled, tmux: app.aw.ps.tmux.clone(), socket: app.aw.ps.socket.clone() }, hosts: aw_host_handles(app) }
+            let req: AwAgentsReq = AwAgentsReq { home: app.home.clone(), ps: AwpRuntime { enabled: app.aw.ps.enabled, tmux: app.aw.ps.tmux.clone(), socket: app.aw.ps.socket.clone() }, panes: app.next_mux_id, hosts: aw_host_handles(app) }
             std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].agents = .Some(move req) })
             app.aw.agents_busy = true
             let _ = std.sync.Sink.send(chg_wake, 1u64)
@@ -324,7 +341,7 @@ priv fn aw_agent_pane(m: BtWinModel, a: AwAgent) -> Option<PaneId> {
         if !p.running { continue }
         if !a.id.is_empty() && p.agent == a.id { return .Some(p.id) }
         if !a.session.is_empty() && p.session == a.session { return .Some(p.id) }
-        if (a.tty is .Some(_)) && p.tty == a.tty { return .Some(p.id) }
+        if (a.tty is .Some(_)) && p.tty == a.tty && p.mux_id < a.panes { return .Some(p.id) }
     }
     .None
 }
@@ -478,7 +495,9 @@ priv fn aw_go_next_agent(
         } else {
             aw_waiting_elsewhere(app.wins[wi].model, list) ?? "No other agent is waiting for you."
         },
-        .None => if aw_on_path(AW_AGENTS_BIN, std.sys.Env.var("PATH") ?? "") { "The list of agents was not read yet. It is read now." } else { "No notification came. Claude Code was not found, so no agents are listed." },
+        .None => if !(app.aw.worker is AwWorker.Running) {
+            "No notification came. The list of agents cannot be read in this run."
+        } else if aw_on_path(AW_AGENTS_BIN, std.sys.Env.var("PATH") ?? "") { "The list of agents was not read yet. It is read now." } else { "No notification came. Claude Code was not found, so no agents are listed." },
     }
     if aw_agents_waiting(app.wins[wi].model) > 0u64 && !app.wins[wi].model.overview_open { aw_toggle_overview(mut app, win_id, mux, now_ns) }
     bt_set_toast(mut app, win_id, say, now_ns)
@@ -568,8 +587,9 @@ priv const AW_AGENT_HINT_W_PT: f32 = 128.0
 /// Only the number, where the tabs need the room.
 priv const AW_AGENT_HINT_SMALL_PT: f32 = 26.0
 
-/// How wide the hint is with `room` for it and the tabs together. It never moves a tab out of the bar, and a bar with
-/// more tabs than fit keeps room for one.
+/// How wide the hint is with `room` for it and the tabs together. It never moves a tab out of the bar that
+/// would fit without it. A bar with more tabs than fit keeps room for one tab and
+/// shows the number.
 priv fn aw_agent_hint_width(room: f32, tabs: u64) -> f32 {
     if room - AW_AGENT_HINT_W_PT >= tabs.to_f32() * (TAB_MIN_WIDTH_PT + TAB_SLOT_GAP_PT) { return AW_AGENT_HINT_W_PT }
     if room - AW_AGENT_HINT_SMALL_PT >= TAB_MIN_WIDTH_PT { AW_AGENT_HINT_SMALL_PT } else { 0.0 }

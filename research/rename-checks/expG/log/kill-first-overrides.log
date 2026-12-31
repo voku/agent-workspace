@@ -1,0 +1,66 @@
+PHPUnit 12.5.52 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.6
+Configuration: /tmp/claude-0/s/784279712180/scratchpad/expG/f/first-overrides/phpunit.xml
+
+...............................................................  63 / 249 ( 25%)
+............................................................... 126 / 249 ( 50%)
+......................................................Repairing 1 stale file(s) in /tmp/agent-map-relation-free-1be1583f1ca2/map.json before answering.
+.....S..S 189 / 249 ( 75%)
+.....................................F
+
+Time: 03:29.415, Memory: 116.50 MB
+
+There was 1 failure:
+
+1) voku\AgentMap\Tests\TraitMemberTest::testAMethodFromElsewhereOverridesWhatTheClassPromises
+Failed asserting that two arrays are identical.
+--- Expected
++++ Actual
+@@ @@
+ Array &0 [
+-    0 => 'src/Users.php:6 method:App\T::label method:App\Named::label',
+-    1 => 'src/Users.php:7 method:App\T::label method:App\Named::label',
+-    2 => 'src/Users.php:9 method:App\T::label method:App\Printed::label',
+-    3 => 'src/Users.php:10 method:App\Base::title method:App\Titled::title',
+-    4 => 'src/Users.php:11 method:App\Base::title method:App\Needs::title',
+-    5 => 'src/Users.php:12 method:App\Both::label method:App\Named::label',
+-    6 => 'src/Users.php:12 method:App\Both::title method:App\Titled::title',
+-    7 => 'src/Users.php:13 method:App\T::label method:App\Named::label',
+-    8 => 'src/Users.php:14 method:ArrayObject::count method:App\Sized::count',
+-    9 => 'src/Users.php:17 method:App\Mode::cases method:App\Cased::cases',
+-    10 => 'src/Users.php:21 method:App\Closed::title method:App\NeedsBoth::title',
+-    11 => 'src/Users.php:21 method:App\Closed::title method:App\Titled::title',
+-    12 => 'src/Users.php:21 method:App\T::label method:App\Named::label',
+-    13 => 'src/Users.php:21 method:App\T::label method:App\NeedsLabel::label',
+-    14 => 'src/Users.php:22 method:App\Own::title method:App\Base::title',
+-    15 => 'src/Users.php:22 method:App\Own::title method:App\Titled::title',
+-    16 => 'src/Users.php:24 method:App\Shown::label method:App\Named::label',
+-    17 => 'src/Users.php:25 method:App\Direct::label method:App\NeedsLabel::label',
+-    18 => 'src/Users.php:25 method:App\Direct::title method:App\NeedsBoth::title',
+-    19 => 'src/Users.php:29 method:App\Level::from method:App\Parsed::from',
+-    20 => 'src/Users.php:31 method:App\Grade::from method:App\Parsed::from',
++    0 => 'src/Users.php:7 method:App\T::label method:App\Named::label',
++    1 => 'src/Users.php:9 method:App\T::label method:App\Printed::label',
++    2 => 'src/Users.php:10 method:App\Base::title method:App\Titled::title',
++    3 => 'src/Users.php:11 method:App\Base::title method:App\Needs::title',
++    4 => 'src/Users.php:12 method:App\Both::label method:App\Named::label',
++    5 => 'src/Users.php:12 method:App\Both::title method:App\Titled::title',
++    6 => 'src/Users.php:14 method:ArrayObject::count method:App\Sized::count',
++    7 => 'src/Users.php:17 method:App\Mode::cases method:App\Cased::cases',
++    8 => 'src/Users.php:21 method:App\Closed::title method:App\NeedsBoth::title',
++    9 => 'src/Users.php:21 method:App\Closed::title method:App\Titled::title',
++    10 => 'src/Users.php:21 method:App\T::label method:App\NeedsLabel::label',
++    11 => 'src/Users.php:22 method:App\Own::title method:App\Base::title',
++    12 => 'src/Users.php:22 method:App\Own::title method:App\Titled::title',
++    13 => 'src/Users.php:24 method:App\Shown::label method:App\Named::label',
++    14 => 'src/Users.php:25 method:App\Direct::label method:App\NeedsLabel::label',
++    15 => 'src/Users.php:25 method:App\Direct::title method:App\NeedsBoth::title',
++    16 => 'src/Users.php:29 method:App\Level::from method:App\Parsed::from',
++    17 => 'src/Users.php:31 method:App\Grade::from method:App\Parsed::from',
+ ]
+
+/tmp/claude-0/s/784279712180/scratchpad/expG/f/first-overrides/tests/TraitMemberTest.php:476
+
+FAILURES!
+Tests: 227, Assertions: 1140, Failures: 1, Skipped: 2.

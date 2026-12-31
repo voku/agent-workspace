@@ -1,0 +1,53 @@
+training 2877 rows, holdout 51096 rows; 16 faulty versions, 5 of them break nothing in training
+A all S                       63 carry checked  50990  saves   0.3%  missed rows      0 of 46477 in  0 of 16 versions; versions found 16, of those new 5  
+A all S                       63 one   checked  22399  saves  51.5%  missed rows   3497 of 46477 in 14 of 16 versions; versions found 15, of those new 4  worst p4-true-plan:54 1176
+C all pairs S                 51 carry checked  50990  saves   0.3%  missed rows      0 of 46477 in  0 of 16 versions; versions found 16, of those new 5  
+C all pairs S                 51 one   checked  22399  saves  51.5%  missed rows   3497 of 46477 in 14 of 16 versions; versions found 15, of those new 4  worst p4-true-plan:54 1176
+D all pairs S                 51 carry checked  50990  saves   0.3%  missed rows      0 of 46477 in  0 of 16 versions; versions found 16, of those new 5  
+D all pairs S                 51 one   checked  22399  saves  51.5%  missed rows   3497 of 46477 in 14 of 16 versions; versions found 15, of those new 4  worst p4-true-plan:54 1176
+C only broken S                8 carry checked   2074  saves  94.5%  missed rows    921 of 46477 in 16 of 16 versions; versions found 12, of those new 1  worst old 360
+C only broken S                8 one   checked    377  saves  99.0%  missed rows  33713 of 46477 in 16 of 16 versions; versions found 12, of those new 1  worst p4-true-plan:54 7439
+D only broken S                9 carry checked   3533  saves  91.6%  missed rows    987 of 46477 in 16 of 16 versions; versions found 13, of those new 2  worst old 360
+D only broken S                9 one   checked    502  saves  98.7%  missed rows  35328 of 46477 in 16 of 16 versions; versions found 12, of those new 1  worst p4-true-plan:54 9676
+E exact only broken S          8 carry checked   2074  saves  94.5%  missed rows    921 of 46477 in 16 of 16 versions; versions found 12, of those new 1  worst old 360
+E exact only broken S          8 one   checked    377  saves  99.0%  missed rows  33713 of 46477 in 16 of 16 versions; versions found 12, of those new 1  worst p4-true-plan:54 7439
+A all S+P                     69 carry checked  50995  saves   0.2%  missed rows      0 of 46477 in  0 of 16 versions; versions found 16, of those new 5  
+A all S+P                     69 one   checked  24642  saves  46.9%  missed rows   2690 of 46477 in 13 of 16 versions; versions found 15, of those new 4  worst p4-true-plan:54 729
+C all pairs S+P               54 carry checked  50969  saves   0.3%  missed rows      0 of 46477 in  0 of 16 versions; versions found 16, of those new 5  
+C all pairs S+P               54 one   checked  24591  saves  47.0%  missed rows   2699 of 46477 in 13 of 16 versions; versions found 15, of those new 4  worst p4-true-plan:54 729
+D all pairs S+P               54 carry checked  50969  saves   0.3%  missed rows      0 of 46477 in  0 of 16 versions; versions found 16, of those new 5  
+D all pairs S+P               54 one   checked  24591  saves  47.0%  missed rows   2699 of 46477 in 13 of 16 versions; versions found 15, of those new 4  worst p4-true-plan:54 729
+C only broken S+P              8 carry checked   2786  saves  92.6%  missed rows   1212 of 46477 in 16 of 16 versions; versions found 13, of those new 2  worst old 360
+C only broken S+P              8 one   checked    377  saves  99.0%  missed rows  32821 of 46477 in 16 of 16 versions; versions found 12, of those new 1  worst p4-true-plan:54 10256
+D only broken S+P              9 carry checked   3879  saves  90.4%  missed rows   1307 of 46477 in 16 of 16 versions; versions found 13, of those new 2  worst old 359
+D only broken S+P              9 one   checked    650  saves  98.3%  missed rows  25730 of 46477 in 16 of 16 versions; versions found 12, of those new 1  worst p10-true-family:245 5118
+E exact only broken S+P        8 carry checked   2074  saves  94.5%  missed rows    921 of 46477 in 16 of 16 versions; versions found 12, of those new 1  worst old 360
+E exact only broken S+P        8 one   checked    377  saves  99.0%  missed rows  33713 of 46477 in 16 of 16 versions; versions found 12, of those new 1  worst p4-true-plan:54 7439
+A all S+P+R                   72 carry checked  50995  saves   0.2%  missed rows      0 of 46477 in  0 of 16 versions; versions found 16, of those new 5  
+A all S+P+R                   72 one   checked  25859  saves  44.7%  missed rows   1661 of 46477 in 12 of 16 versions; versions found 15, of those new 4  worst p10-true-family:245 452
+C all pairs S+P+R             54 carry checked  50969  saves   0.3%  missed rows      0 of 46477 in  0 of 16 versions; versions found 16, of those new 5  
+C all pairs S+P+R             54 one   checked  25804  saves  44.8%  missed rows   1675 of 46477 in 12 of 16 versions; versions found 15, of those new 4  worst p10-true-family:245 454
+D all pairs S+P+R             54 carry checked  50969  saves   0.3%  missed rows      0 of 46477 in  0 of 16 versions; versions found 16, of those new 5  
+D all pairs S+P+R             54 one   checked  25804  saves  44.8%  missed rows   1675 of 46477 in 12 of 16 versions; versions found 15, of those new 4  worst p10-true-family:245 454
+C only broken S+P+R            6 carry checked   1806  saves  95.3%  missed rows   1023 of 46477 in 12 of 16 versions; versions found 13, of those new 2  worst old 372
+C only broken S+P+R            6 one   checked    339  saves  99.1%  missed rows  25189 of 46477 in 16 of 16 versions; versions found 11, of those new 0  worst p10-true-family:245 5256
+D only broken S+P+R            6 carry checked   1806  saves  95.3%  missed rows   1023 of 46477 in 12 of 16 versions; versions found 13, of those new 2  worst old 372
+D only broken S+P+R            6 one   checked    339  saves  99.1%  missed rows  25189 of 46477 in 16 of 16 versions; versions found 11, of those new 0  worst p10-true-family:245 5256
+E exact only broken S+P+R      6 carry checked   1806  saves  95.3%  missed rows   1023 of 46477 in 12 of 16 versions; versions found 13, of those new 2  worst old 372
+E exact only broken S+P+R      6 one   checked    339  saves  99.1%  missed rows  25189 of 46477 in 16 of 16 versions; versions found 11, of those new 0  worst p10-true-family:245 5256
+B random S                    51 carry 20 draws: saves 2.7..36.8%, missed rows 352..5769, versions found 16..16
+B random S                    51 one   20 draws: saves 55.9..76.6%, missed rows 4542..12353, versions found 14..15
+B random S+P                  54 carry 20 draws: saves 4.1..35.4%, missed rows 440..4403, versions found 16..16
+B random S+P                  54 one   20 draws: saves 54.3..73.5%, missed rows 3869..11497, versions found 14..15
+B random S+P+R                54 carry 20 draws: saves 6.3..34.2%, missed rows 104..3587, versions found 16..16
+B random S+P+R                54 one   20 draws: saves 53.4..70.0%, missed rows 2220..8597, versions found 15..15
+F whole structure              - carry checked  51096  saves   0.0%  missed rows      0 of 46477 in  0 of 16 versions; versions found 16, of those new 5  
+F whole structure              - one   checked  49747  saves   2.4%  missed rows     13 of 46477 in  3 of 16 versions; versions found 16, of those new 5  worst r-first-overrides-class-interface 9
+F without idle types           - carry checked  34417  saves  35.1%  missed rows    478 of 46477 in  5 of 16 versions; versions found 16, of those new 5  worst p10-true-family:245 456
+F without idle types           - one   checked  32669  saves  38.1%  missed rows    417 of 46477 in 10 of 16 versions; versions found 16, of those new 5  worst p10-true-family:245 373
+structural classes 6s
+3-type test alone finds 11 of 16 versions
+
+real	0m21.547s
+user	0m21.124s
+sys	0m0.420s

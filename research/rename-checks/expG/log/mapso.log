@@ -1,0 +1,12 @@
+all.ser 1000: 500 programs, 864 renames {"safe":864}, broken 0; map 5.5 plan 7.5 php 0.2 whole 13.2
+all.ser 0: 500 programs, 946 renames {"safe":462,"blocked":484}, broken 12; map 6.4 plan 7.0 php 0.3 whole 13.8
+all.ser 500: 500 programs, 899 renames {"blocked":214,"safe":685}, broken 8; map 7.0 plan 6.9 php 0.3 whole 14.2
+all.ser 1500: 500 programs, 1087 renames {"safe":590,"blocked":497}, broken 10; map 7.1 plan 8.8 php 0.4 whole 16.3
+all.ser 5000: 500 programs, 1024 renames {"safe":1024}, broken 0; map 5.9 plan 6.2 php 0.1 whole 12.2
+all.ser 9000: 500 programs, 1078 renames {"blocked":188,"safe":890}, broken 0; map 5.2 plan 8.5 php 0.1 whole 13.8
+all.ser 13000: 500 programs, 1367 renames {"blocked":552,"safe":815}, broken 27; map 7.1 plan 6.5 php 1.1 whole 14.7
+all.ser 17000: 500 programs, 1372 renames {"blocked":697,"safe":675}, broken 61; map 5.9 plan 8.6 php 1.9 whole 16.4
+all.ser 21000: 500 programs, 1418 renames {"blocked":944,"safe":474}, broken 26; map 4.0 plan 6.6 php 0.7 whole 11.4
+all.ser 25000: 500 programs, 1215 renames {"safe":607,"blocked":608}, broken 0; map 3.6 plan 5.7 php 0.1 whole 9.3
+all.ser 29000: 500 programs, 959 renames {"blocked":54,"safe":905}, broken 2; map 3.6 plan 4.7 php 0.2 whole 8.5
+all.ser 33000: 500 programs, 1272 renames {"blocked":568,"safe":704}, broken 54; map 3.3 plan 5.1 php 1.3 whole 9.7

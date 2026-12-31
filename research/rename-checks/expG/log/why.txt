@@ -1,0 +1,40 @@
+not seen by the 3-type test: r-first-uses_trait-class-trait (83x)
+not seen by the 3-type test: p6-drop-plan:62 = p7-false-plan:61 (127x)
+not seen by the 3-type test: p21-left-uncoveredTraitMethodBlockers:375 (11x)
+not seen by the 3-type test: r-drop-extends-class-class (12x)
+not seen by the 3-type test: r-drop-uses_trait-trait-trait (10x)
+not seen by the 3-type test: p21-right-uncoveredTraitMethodBlockers:375 (1x)
+not seen by the 3-type test: r-first-overrides-trait-interface (1x)
+A all S                      one per class:  13809 rows,  162 s of cpu, finds 15 of 18 versions by itself, 4 of 7 new | random programs of equal cost, 200 draws: 15.7 (90%: 14..17), new 4.7 (3..6)
+A all S+P                    one per class:  16869 rows,  200 s of cpu, finds 16 of 18 versions by itself, 5 of 7 new | random programs of equal cost, 200 draws: 15.7 (90%: 14..17), new 4.7 (3..6)
+A all S+P+R                  one per class:  19502 rows,  232 s of cpu, finds 16 of 18 versions by itself, 5 of 7 new | random programs of equal cost, 200 draws: 16.1 (90%: 15..17), new 5.1 (4..6)
+E exact only broken S        one per class:    246 rows,    3 s of cpu, finds 7 of 18 versions by itself, 1 of 7 new | random programs of equal cost, 200 draws: 9.7 (90%: 8..11), new 0.5 (0..2)
+E exact only broken S+P+R    one per class:    244 rows,    3 s of cpu, finds 4 of 18 versions by itself, 1 of 7 new | random programs of equal cost, 200 draws: 9.7 (90%: 8..12), new 0.5 (0..2)
+F without idle types         one per class:  84602 rows,  786 s of cpu, finds 17 of 18 versions by itself, 6 of 7 new | random programs of equal cost, 200 draws: 17.2 (90%: 16..18), new 6.2 (5..7)
+structural classes without idle types, carried over from 3 types, miss:
+  p4-true-plan:54                                42 of 43321
+  p9-true-family:240                             3 of 6704
+  p10-true-family:245                            170 of 4956
+  p10-false-family:245                           1 of 3849
+  r-drop-overrides-class-interface               2 of 3130
+  r-drop-overrides-trait-interface               1 of 73
+  r-first-uses_trait-class-trait                 83 of 83
+A all S, up to 3 types: 1278 classes, 26 with broken and other rows of the old planner
+  broken: trait T0 { abstract public function m(); } trait T1 { private function m() { return 'T1#m'; } } abstract class C0 { use T0; use T1; abstract public function m(); } | rename C0
+  other:  trait T0 { abstract public function m(); } trait T1 { use T0; private function m() { return 'T1#m'; } } abstract class C0 { use T1; abstract public function m(); } | rename C0
+A all S, up to 4 types: 14894 classes, 835 with broken and other rows of the old planner
+A all S+P, up to 3 types: 1472 classes, 26 with broken and other rows of the old planner
+  broken: trait T0 { abstract public function m(); } trait T1 { private function m() { return 'T1#m'; } } abstract class C0 { use T0; use T1; abstract public function m(); } | rename C0
+  other:  trait T0 { abstract public function m(); } trait T1 { use T0; private function m() { return 'T1#m'; } } abstract class C0 { use T1; abstract public function m(); } | rename C0
+A all S+P, up to 4 types: 18115 classes, 865 with broken and other rows of the old planner
+A all S+P+R, up to 3 types: 1562 classes, 0 with broken and other rows of the old planner
+A all S+P+R, up to 4 types: 20826 classes, 310 with broken and other rows of the old planner
+  broken: interface I0 { public function m(); } interface I1 { public function m(); } trait T0 { private function m() { return 'T0#m'; } } abstract class C0 implements I0, I1 { use T0; abstract public function m(); } | rename C0
+  other:  interface I0 { public function m(); } interface I1 extends I0 { public function m(); } trait T0 { private function m() { return 'T0#m'; } } abstract class C0 implements I1 { use T0; abstract public function m(); } | rename C0
+shows p21-left-uncoveredTraitMethodBlockers:375, r-drop-extends-class-class: trait T0 { public function m() { return 'T0#m'; } } trait T1 { use T0; abstract public function m(); } class C0 { private function m() { return 'C0#m'; } } class C1 extends C0 { use T1; } | rename C0
+shows r-first-overrides-trait-interface: interface I0 { public function m(); } interface I1 { public function m(); } trait T0 { public function m() { return 'T0#m'; } } class C0 implements I0, I1 { use T0; } | rename I1
+shows p6-drop-plan:62: trait T0 { abstract public function m(); } trait T1 { use T0; private function m() { return 'T1#m'; } } trait T2 { use T0; use T1; abstract public function m(); } class C0 { use T1; } | rename T0
+shows r-first-uses_trait-class-trait: trait T0 { } trait T1 { public function m() { return 'T1#m'; } } trait T2 { public function m() { return 'T2#m'; } } class C0 { use T0; use T1; use T2; public function m() { return 'C0#m'; } } | rename C0
+shows r-drop-uses_trait-trait-trait: trait T0 { public function m() { return 'T0#m'; } } trait T1 { use T0; } class C0 { use T1; private function m() { return 'C0#m'; } } abstract class C1 extends C0 { abstract public function m(); } | rename C0
+shows p21-right-uncoveredTraitMethodBlockers:375: trait T0 { private function m() { return 'T0#m'; } } trait T1 { use T0; abstract public function m(); } abstract class C0 { use T1; } class C1 extends C0 { public function m() { return 'C1#m'; } } | rename C1
+6 renames show all 7

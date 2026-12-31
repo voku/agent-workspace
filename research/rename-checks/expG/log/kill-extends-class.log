@@ -1,0 +1,24 @@
+PHPUnit 12.5.52 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.6
+Configuration: /tmp/claude-0/s/784279712180/scratchpad/expG/f/extends-class/phpunit.xml
+
+............F
+
+Time: 00:14.826, Memory: 36.00 MB
+
+There was 1 failure:
+
+1) voku\AgentMap\Tests\AnonymousClassRenameFamilyTest::testAMethodTheAnonymousClassInheritsIsACollision
+{"type":"method_rename_plan","contract_version":"1.0","status":"safe","target_id":"method:Shop\\Provider::collect","original_name":"collect","replacement_name":"gather","provenance":{"map_digest":"sha256:ddfa8f21b5f734fcae307def4aa8b57011efe847486860279204f30b4c520812","backend":"simple-php-code-parser+phpstan","analysis_fingerprint":{"phpstan_version":"2.4.1","phpstan_reference":"bbf7021779e4d878e07921175373886dc8464944","phpstan_config_sha256":"sha256:297a4ef95b2499cd8665fc045831525aa52db5670b2fb87b40470349edd88487","composer_lock_sha256":"sha256:none","source_digest":"sha256:6c0a79939b2456fd7e313cfdf89c35871fc2ee59a43c6467937d974814d38413","builder_digest":"sha256:9db260bba18ccd9fc387c08a5c4166b78e90141f098c4d050c083f9c8241a0cb","semantic_scope":{"paths":["src"],"excludes":[],"scan_directories":[],"identity_sha256":"sha256:68ba77f9840c0d1f2b4499f318f8a915bc220e0729b68b13de855d5fec33b277"}}},"family":["method:AnonymousClassbc8326a292fa08d88af86ccf6243e92b::collect","method:Shop\\Provider::collect","method:Shop\\RealProvider::collect"],"edits":[{"path":"src\/Provider.php","source_sha256":"sha256:f257fda52a2626a0e78948a623de1e4ee5ff1a94aca17f33cb1f54dfb836aa00","start_file_pos":65,"end_file_pos":71,"line_start":7,"line_end":7,"expected":"collect","replacement":"gather","role":"declaration","symbol_id":"method:Shop\\Provider::collect","resolution":"phpstan_resolved"},{"path":"src\/Provider.php","source_sha256":"sha256:f257fda52a2626a0e78948a623de1e4ee5ff1a94aca17f33cb1f54dfb836aa00","start_file_pos":151,"end_file_pos":157,"line_start":12,"line_end":15,"expected":"collect","replacement":"gather","role":"declaration","symbol_id":"method:Shop\\RealProvider::collect","resolution":"phpstan_resolved"},{"path":"src\/Usage.php","source_sha256":"sha256:3e5c172ab40e608f75e4dfd7027e2f6375f5afdcde8a4d8519170dddaf8fe9a6","start_file_pos":190,"end_file_pos":196,"line_start":10,"line_end":13,"expected":"collect","replacement":"gather","role":"declaration","symbol_id":"method:AnonymousClassbc8326a292fa08d88af86ccf6243e92b::collect","resolution":"phpstan_resolved"},{"path":"src\/Usage.php","source_sha256":"sha256:3e5c172ab40e608f75e4dfd7027e2f6375f5afdcde8a4d8519170dddaf8fe9a6","start_file_pos":297,"end_file_pos":303,"line_start":16,"line_end":16,"expected":"collect","replacement":"gather","role":"call","symbol_id":"method:Shop\\Provider::collect","resolution":"phpstan_resolved"},{"path":"src\/Usage.php","source_sha256":"sha256:3e5c172ab40e608f75e4dfd7027e2f6375f5afdcde8a4d8519170dddaf8fe9a6","start_file_pos":318,"end_file_pos":324,"line_start":16,"line_end":16,"expected":"collect","replacement":"gather","role":"call","symbol_id":"method:AnonymousClassbc8326a292fa08d88af86ccf6243e92b::collect","resolution":"phpstan_resolved"}],"blind_spots":[],"stale_evidence":[],"blockers":[],"not_observable":["String callbacks, reflection and framework configuration outside PHPStan call relations are not automatically rewritten.","Dynamically constructed method names whose receiver type does not resolve to the rename family are outside the observable envelope.","PHP source outside the indexed map scope is outside the observable envelope."]}
+Failed asserting that two strings are identical.
+--- Expected
++++ Actual
+@@ @@
+-'blocked'
++'safe'
+
+/tmp/claude-0/s/784279712180/scratchpad/expG/f/extends-class/tests/AnonymousClassRenameFamilyTest.php:159
+
+FAILURES!
+Tests: 13, Assertions: 69, Failures: 1.

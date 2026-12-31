@@ -1,0 +1,26 @@
+1-0-0.ser: 81 versions, 4 rows, slim planner differs from the real one in 0, hang , errors 8, 0s
+2-0-0.ser: 81 versions, 85 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 170, 4s
+4-0-0.ser: 81 versions, 2277 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 4554, 14s
+4-0-1000.ser: 81 versions, 2483 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 4966, 16s
+4-0-2000.ser: 81 versions, 3511 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 7022, 19s
+4-0-3000.ser: 81 versions, 3584 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 7168, 19s
+4-0-4000.ser: 81 versions, 3519 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 7038, 19s
+4-0-5000.ser: 81 versions, 3376 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 6752, 19s
+4-0-6000.ser: 81 versions, 3378 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 6756, 19s
+4-0-7000.ser: 81 versions, 2950 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 5900, 16s
+4-0-8000.ser: 81 versions, 2131 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 4262, 16s
+4-0-9000.ser: 81 versions, 2214 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 4428, 16s
+4-0-10000.ser: 81 versions, 3058 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 6116, 16s
+4-0-11000.ser: 81 versions, 3328 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 6656, 18s
+4-0-12000.ser: 81 versions, 3178 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 6356, 18s
+4-0-13000.ser: 81 versions, 3136 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 6272, 17s
+4-0-15000.ser: 81 versions, 2793 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 5586, 14s
+4-0-14000.ser: 81 versions, 3096 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 6192, 18s
+4-0-16000.ser: 81 versions, 2213 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 4426, 11s
+4-0-17000.ser: 81 versions, 2043 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 4086, 17s
+4-0-18000.ser: 81 versions, 2729 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 5458, 14s
+4-0-19000.ser: 81 versions, 2753 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 5506, 16s
+4-0-20000.ser: 81 versions, 2738 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 5476, 15s
+4-0-23000.ser: 81 versions, 707 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 1414, 6s
+4-0-21000.ser: 81 versions, 2141 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 4282, 11s
+4-0-22000.ser: 81 versions, 2270 rows, slim planner differs from the real one in 0, hang p11-right-family:252 p12-false-family:252, errors 4540, 17s

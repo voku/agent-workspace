@@ -1,0 +1,2 @@
+<?php // slim.php <out dir> <maps glob> <tag>: the answers and times of the real planner without the maps, which build again from the programs
+ini_set('memory_limit','8G'); [, $o,$g,$tag]=$argv; $r=$t=[]; foreach(glob($g) as $f){ $x=unserialize(file_get_contents($f)); if(!$x) continue; $r+=$x['rows']; $t[basename($f,'.ser')]=$x['t']; } file_put_contents("$o/$tag-rows.ser",serialize($r)); file_put_contents("$o/$tag-times.json",json_encode($t)); echo "$tag: ",count($r)," rows, ",count($t)," parts\n";

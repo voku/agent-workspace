@@ -1,0 +1,35 @@
+PHPUnit 12.5.52 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.6
+Configuration: /tmp/claude-0/s/784279712180/scratchpad/expG/f/traits-of-traits/phpunit.xml
+
+...............................................................  63 / 249 ( 25%)
+............................................................... 126 / 249 ( 50%)
+......................................................Repairing 1 stale file(s) in /tmp/agent-map-relation-free-ebc9755ead62/map.json before answering.
+.....S..S 189 / 249 ( 75%)
+.......................................F
+
+Time: 03:39.754, Memory: 114.50 MB
+
+There was 1 failure:
+
+1) voku\AgentMap\Tests\TraitMemberTest::testAMethodThatHidesOneOfATraitIsNotRenamedAwayFromIt
+Failed asserting that two arrays are identical.
+--- Expected
++++ Actual
+@@ @@
+     'Direct::hook' => Array &1 [
+         0 => 'The rename would uncover a method of a trait with the old name: method:App\Inner::hook.',
+     ],
+-    'Nested::Hook' => Array &2 [
+-        0 => 'The rename would uncover a method of a trait with the old name: method:App\Inner::hook.',
+-    ],
++    'Nested::Hook' => Array &2 [],
+     'Aliased::hook' => Array &3 [
+         0 => 'The rename would uncover a trait alias with the old name in App\Aliased.',
+     ],
+
+/tmp/claude-0/s/784279712180/scratchpad/expG/f/traits-of-traits/tests/TraitMemberTest.php:575
+
+FAILURES!
+Tests: 229, Assertions: 1154, Failures: 1, Skipped: 2.

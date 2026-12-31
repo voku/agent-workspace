@@ -1,0 +1,56 @@
+training 2877 rows, holdout 132444 rows; 18 faulty versions, 7 of them break nothing in training
+  S: patterns 1278, classes with broken and other rows in training 26, exact minimum 8, 9s
+  S+P: patterns 1472, classes with broken and other rows in training 26, exact minimum 8, 12s
+  S+P+R: patterns 1562, classes with broken and other rows in training 0, exact minimum 6, 12s
+A all S                       63 carry checked 130688  saves   1.4%  missed rows      0 of 80078 in  0 of 18 versions; versions found 18, of those new 7  
+A all S                       63 one   checked  13809  saves  87.3%  missed rows   6683 of 80078 in 18 of 18 versions; versions found 15, of those new 4  worst p4-true-plan:54 3374
+C all pairs S                 51 carry checked 130688  saves   1.4%  missed rows      0 of 80078 in  0 of 18 versions; versions found 18, of those new 7  
+C all pairs S                 51 one   checked  13809  saves  87.3%  missed rows   6683 of 80078 in 18 of 18 versions; versions found 15, of those new 4  worst p4-true-plan:54 3374
+D all pairs S                 51 carry checked 130688  saves   1.4%  missed rows      0 of 80078 in  0 of 18 versions; versions found 18, of those new 7  
+D all pairs S                 51 one   checked  13809  saves  87.3%  missed rows   6683 of 80078 in 18 of 18 versions; versions found 15, of those new 4  worst p4-true-plan:54 3374
+C only broken S                8 carry checked   4348  saves  95.3%  missed rows   1508 of 80078 in 18 of 18 versions; versions found 11, of those new 0  worst old 497
+C only broken S                8 one   checked    246  saves  99.7%  missed rows  43709 of 80078 in 18 of 18 versions; versions found 12, of those new 1  worst p4-true-plan:54 16057
+D only broken S                9 carry checked  10069  saves  90.4%  missed rows   1582 of 80078 in 18 of 18 versions; versions found 11, of those new 0  worst old 497
+D only broken S                9 one   checked    307  saves  99.7%  missed rows  32443 of 80078 in 18 of 18 versions; versions found 12, of those new 1  worst p4-true-plan:54 15161
+E exact only broken S          8 carry checked   4348  saves  95.3%  missed rows   1508 of 80078 in 18 of 18 versions; versions found 11, of those new 0  worst old 497
+E exact only broken S          8 one   checked    246  saves  99.7%  missed rows  43709 of 80078 in 18 of 18 versions; versions found 12, of those new 1  worst p4-true-plan:54 16057
+A all S+P                     69 carry checked 130770  saves   1.3%  missed rows      0 of 80078 in  0 of 18 versions; versions found 18, of those new 7  
+A all S+P                     69 one   checked  16869  saves  84.3%  missed rows   5774 of 80078 in 16 of 18 versions; versions found 16, of those new 5  worst p4-true-plan:54 2556
+C all pairs S+P               54 carry checked 130628  saves   1.4%  missed rows      0 of 80078 in  0 of 18 versions; versions found 18, of those new 7  
+C all pairs S+P               54 one   checked  16849  saves  84.3%  missed rows   5775 of 80078 in 16 of 18 versions; versions found 16, of those new 5  worst p4-true-plan:54 2556
+D all pairs S+P               54 carry checked 130628  saves   1.4%  missed rows      0 of 80078 in  0 of 18 versions; versions found 18, of those new 7  
+D all pairs S+P               54 one   checked  16849  saves  84.3%  missed rows   5775 of 80078 in 16 of 18 versions; versions found 16, of those new 5  worst p4-true-plan:54 2556
+C only broken S+P              8 carry checked   5928  saves  93.7%  missed rows   1798 of 80078 in 18 of 18 versions; versions found 11, of those new 0  worst p4-true-plan:54 514
+C only broken S+P              8 one   checked    234  saves  99.7%  missed rows  25388 of 80078 in 18 of 18 versions; versions found 12, of those new 1  worst p4-true-plan:54 6966
+D only broken S+P              9 carry checked  10122  saves  90.1%  missed rows   1974 of 80078 in 18 of 18 versions; versions found 11, of those new 0  worst p4-true-plan:54 653
+D only broken S+P              9 one   checked    402  saves  99.6%  missed rows  27867 of 80078 in 18 of 18 versions; versions found 12, of those new 1  worst p4-true-plan:54 7750
+E exact only broken S+P        8 carry checked   4348  saves  95.3%  missed rows   1508 of 80078 in 18 of 18 versions; versions found 11, of those new 0  worst old 497
+E exact only broken S+P        8 one   checked    246  saves  99.7%  missed rows  43709 of 80078 in 18 of 18 versions; versions found 12, of those new 1  worst p4-true-plan:54 16057
+A all S+P+R                   72 carry checked 130770  saves   1.3%  missed rows      0 of 80078 in  0 of 18 versions; versions found 18, of those new 7  
+A all S+P+R                   72 one   checked  19502  saves  81.8%  missed rows   2260 of 80078 in 13 of 18 versions; versions found 16, of those new 5  worst p10-true-family:245 606
+C all pairs S+P+R             54 carry checked 130578  saves   1.4%  missed rows     70 of 80078 in  3 of 18 versions; versions found 18, of those new 7  worst p18-drop-family:268 25
+C all pairs S+P+R             54 one   checked  19412  saves  81.9%  missed rows   2264 of 80078 in 13 of 18 versions; versions found 16, of those new 5  worst p10-true-family:245 610
+D all pairs S+P+R             54 carry checked 130578  saves   1.4%  missed rows     70 of 80078 in  3 of 18 versions; versions found 18, of those new 7  worst p18-drop-family:268 25
+D all pairs S+P+R             54 one   checked  19412  saves  81.9%  missed rows   2264 of 80078 in 13 of 18 versions; versions found 16, of those new 5  worst p10-true-family:245 610
+C only broken S+P+R            6 carry checked   3775  saves  96.0%  missed rows   1826 of 80078 in 14 of 18 versions; versions found 11, of those new 0  worst old 546
+C only broken S+P+R            6 one   checked    244  saves  99.7%  missed rows  38474 of 80078 in 18 of 18 versions; versions found 12, of those new 1  worst p4-true-plan:54 9116
+D only broken S+P+R            6 carry checked   3775  saves  96.0%  missed rows   1826 of 80078 in 14 of 18 versions; versions found 11, of those new 0  worst old 546
+D only broken S+P+R            6 one   checked    244  saves  99.7%  missed rows  38474 of 80078 in 18 of 18 versions; versions found 12, of those new 1  worst p4-true-plan:54 9116
+E exact only broken S+P+R      6 carry checked   3775  saves  96.0%  missed rows   1826 of 80078 in 14 of 18 versions; versions found 11, of those new 0  worst old 546
+E exact only broken S+P+R      6 one   checked    244  saves  99.7%  missed rows  38474 of 80078 in 18 of 18 versions; versions found 12, of those new 1  worst p4-true-plan:54 9116
+B random S                    51 carry 20 draws: saves 15.6..59.8%, missed rows 1258..13335, versions found 15..18
+B random S                    51 one   20 draws: saves 90.0..94.9%, missed rows 10321..26261, versions found 13..15
+B random S+P                  54 carry 20 draws: saves 15.6..52.7%, missed rows 1172..15460, versions found 16..18
+B random S+P                  54 one   20 draws: saves 87.7..94.3%, missed rows 5122..24151, versions found 15..16
+B random S+P+R                54 carry 20 draws: saves 16.9..51.3%, missed rows 427..9744, versions found 15..18
+B random S+P+R                54 one   20 draws: saves 86.3..93.3%, missed rows 3272..20338, versions found 15..16
+F whole structure              - carry checked 132444  saves   0.0%  missed rows      0 of 80078 in  0 of 18 versions; versions found 18, of those new 7  
+F whole structure              - one   checked 130382  saves   1.2%  missed rows      6 of 80078 in  3 of 18 versions; versions found 17, of those new 6  worst r-first-overrides-class-interface 3
+F without idle types           - carry checked  84734  saves  38.5%  missed rows    302 of 80078 in  7 of 18 versions; versions found 17, of those new 6  worst p10-true-family:245 170
+F without idle types           - one   checked  84602  saves  38.3%  missed rows    289 of 80078 in  9 of 18 versions; versions found 17, of those new 6  worst p10-true-family:245 170
+structural classes 13s
+3-type test alone finds 11 of 18 versions
+
+real	1m41.638s
+user	1m39.671s
+sys	0m1.788s

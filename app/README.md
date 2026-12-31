@@ -159,6 +159,11 @@ review findings with their line, changed files, what a scope reaches, a card, a 
 the terminal, Ctrl+click on a path (Cmd+click on macOS) does the same. A name that is not a file of the project stays plain text, and so does a
 bare word in lower case, such as `test`, inside a sentence.
 
+In a terminal a path is a link in whatever a program prints: `src/a.go:12:5: undefined`, a line of `grep -n`, `git status` or a
+patch, `a.php on line 12`, `Edit(src/a.go)` of an agent. It is looked up from the directory of the pane, then from the project,
+and is a link only when the file exists. A file name without its directory, as in a stack trace, counts when only one file of
+the project has it. A program that reads the mouse itself, such as `vim`, does not get a Ctrl+click on such a path.
+
 **Ctrl+Shift+F** searches all files of the checkout, those Git tracks or would track, while you type. The text is taken as it
 is, in any case, from two characters on. The lines are listed by file, Agent Loop's own records last; a click or `Enter` goes
 to one, marks the text in that file, and `F3` goes on from there. Pressed again, the list is back where you left it, and typing starts
@@ -790,6 +795,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `file_history.blood` | The history of a file: asking Git, the list of commits, the lines of the chosen one |
 | `code_search.blood` | The search in all files: asking Git, its list, drawing |
 | `everywhere.blood` | Search everywhere: the two presses of Shift, asking for names, the list, going there |
+| `term_links.blood` | Which word of a terminal is a file, the line it names, and the click on it |
 | `code_app.blood` | The view's reads in the background, going to a place, its keys |
 | `watching.blood` | Noticing changes on disk with Blood's `watch`, so that a shown checkout is read when something happened |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |

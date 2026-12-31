@@ -108,7 +108,7 @@ libraries are loaded from the system and are not bundled.
 SHA-256 are in `blood-pins.env`. The archive holds `agent-loop.phar` with its Composer packages and a static PHP. Their
 licences and notices, with those of the libraries linked into that PHP, are in its own `THIRD_PARTY_NOTICES.md`, which
 stays beside them in `agent-workspace-runtime/`. That file does not name everything yet: the texts of PCRE2, libmagic,
-libmbfl and LLVM's libc++abi, which are part of that PHP, are missing in 0.26.8. They have to be added to agent-loop's
+libmbfl and LLVM's libc++abi, which are part of that PHP, are missing in 0.26.9. They have to be added to agent-loop's
 archive before a binary is distributed. `voku/portable-utf8` and `voku/portable-utf8-emoji-data` are
 dual-licensed; they are taken under Apache-2.0.
 

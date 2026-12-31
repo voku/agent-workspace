@@ -1317,6 +1317,8 @@ priv struct BarMetrics {
     priv drag_gap: f32,
     priv pill_height: f32,
     priv actions_width: f32,
+    /// The part of it for the number at the Changes button.
+    priv problems_width: f32,
     /// Width of the view switcher and of the hint about agents, each with the gap after it; zero without both.
     priv views_width: f32,
     priv has_views: bool,
@@ -1359,7 +1361,12 @@ priv fn bar_metrics(m: BtWinModel) -> BarMetrics {
     } else {
         BAR_GAP_PT
     }
-    let used = left_padding + pill_height * buttons + right_padding
+    // The number at the Changes button gives way to the views, as their own numbers do.
+    let plain: f32 = left_padding + pill_height * buttons + right_padding
+    let number: f32 = if compact || m.is_quick { 0.0 } else { aw_badge_width(aw_badges(m).changes) }
+    let problems_width: f32 = if aw_bar_has_views(m, plain) == aw_bar_has_views(m, plain + number) { number } else { 0.0 }
+    let actions_width: f32 = pill_height * buttons + problems_width
+    let used = left_padding + actions_width + right_padding
     let has_views = aw_bar_has_views(m, used)
     let badges = aw_badges_width(aw_badges(m))
     let badges_width: f32 = if has_views && (!width_known(m) || m.win_w - used >= AW_VIEWS_W_PT + badges + BAR_GAP_PT) { badges } else { 0.0 }
@@ -1376,7 +1383,8 @@ priv fn bar_metrics(m: BtWinModel) -> BarMetrics {
         right_padding,
         drag_gap,
         pill_height,
-        actions_width: pill_height * buttons,
+        actions_width,
+        problems_width,
         views_width: views + (if hint_width > 0.0 { hint_width + BAR_GAP_PT } else { 0.0 }),
         has_views,
         badges_width,
@@ -1420,14 +1428,12 @@ priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette, bar: BarMetri
             ch_bar_button(mut v, "open_settings", pal, "gearshape", "Open Settings", .OpenSettings, size, 13.0, face, ink)
             if changes is .Some(open) {
                 let label: str = if open { "Close the Changes panel" } else { "Open the Changes panel" }
-                v.stack("changes_wrap", ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size } }) { mut v =>
-                    // The sign makes room for the number beside it.
-                    let sign: f32 = if problems is .Some(_) { size - 8.0 } else { size }
-                    v.row("sign", ui.Box { w: .Fill, h: .Fill, align: .End }) { mut v =>
-                        ch_bar_button(mut v, "changes", pal, "sidebar.right", if problems is .Some(b) { "${label}, ${b.says}" } else { label }, .ChgToggle, sign, 13.0, face, if open { ch_accent(pal, 1.0) } else { ink })
-                    }
-                    if problems is .Some(b) {
-                        v.row("at", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .End }) { mut v => aw_draw_badge(mut v, pal, b) }
+                ch_bar_button(mut v, "changes", pal, "sidebar.right", if problems is .Some(b) { "${label}, ${b.says}" } else { label }, .ChgToggle, size, 13.0, face, if open { ch_accent(pal, 1.0) } else { ink })
+                // The number stands beside its sign, as in the views.
+                if (problems is .Some(b)) && bar.problems_width > 0.0 {
+                    v.row("problems", ui.Box { w: .Fixed { pt: bar.problems_width - 2.0 * ACTION_INSET_PT }, h: .Fill, align: .Center, justify: .End }) { mut v =>
+                        v.on_click(.ChgToggle)
+                        aw_draw_badge(mut v, pal, b)
                     }
                 }
             }

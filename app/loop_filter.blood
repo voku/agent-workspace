@@ -471,7 +471,8 @@ priv fn aw_board_lanes(m: BtWinModel, snap: AwSnapshot, main_w: f32) -> AwLanes 
 priv fn aw_hidden_lanes_note(m: BtWinModel, drawn: Vec<u64>) -> str {
     let out: str = ""
     for c in 0..m.loop_cols.len() {
-        if !drawn.contains(c) {
+        // A lane without cards is not missed.
+        if !drawn.contains(c) && !(m.loop_cols[c].cards.is_empty() && aw_column_count(m, m.loop_cols[c]) == "0") {
             out.push("${if out.is_empty() { "Not shown, widen the window:" } else { "," }} ${aw_line(m.loop_cols[c].lane)} ${aw_column_count(m, m.loop_cols[c])}")
         }
     }

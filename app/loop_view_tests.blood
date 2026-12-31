@@ -174,7 +174,7 @@ test "aw view: cards keep the owner's order inside a lane and a lane outside the
     let .Some(second) = scene.rect_of(awv_card(0u64, 1u64)) else { assert false; return }
     assert second.y > first.y
     assert node_text_equals(scene, awv_card(0u64, 1u64).child("top").child("id"), "DEMO-2")
-    assert node_text_equals(scene, awv_lane(1u64).child("cards").child("empty"), "No cards")
+    assert scene.rect_of(awv_lane(1u64).child("cards").child("empty")) is .None
     assert node_text_equals(scene, awv_card(5u64, 2u64).child("top").child("id"), "DEMO-3")
 }
 
@@ -315,7 +315,7 @@ test "aw view: no project, not fetched, refreshing and an empty board are each s
         assert found < empty.len() && found >= at
         at = found
     }
-    assert empty.contains("No cards")
+    assert !empty.contains("Not shown")
     assert !empty.contains("no workflow projection")
     let flow = awv_workflow_spoken(m)
     assert flow.contains("0 tasks") && flow.contains("agent-loop reported no tasks.")

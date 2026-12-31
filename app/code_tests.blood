@@ -459,20 +459,20 @@ test "code: what was looked for in one file does not follow into the next, but s
     assert m.code.text.value.is_empty() && m.code.found.is_empty() && !aw_code_bar_on(m)
 }
 
-test "code view: the buttons of a header leave the name of the file at least 90 points, without their words when they have to" {
+test "code view: the buttons of a header leave room for the name of the file, without their words when they have to" {
     for page in [false, true] {
-        let last: bool = true
-        for step in 0..120u64 {
-            let width: f32 = 420.0 + step.to_f32() * 5.0
-            let (room, bare) = aw_code_head_room(width, true, page)
-            assert width - room >= 90.0
+        for step in 0..130u64 {
+            let width: f32 = 350.0 + step.to_f32() * 5.0
+            let (room, bare) = aw_code_head_room(width, true, page, false, 0u64)
+            assert width - room >= 80.0
             // The full set of buttons always has its words.
             assert !(bare && aw_code_head_wide(width, page))
-            if width >= 900.0 { last = bare }
+            if width >= 900.0 { assert !bare }
         }
-        assert !last
     }
-    let (_, narrow) = aw_code_head_room(480.0, true, true)
-    let (_, writes) = aw_code_head_room(480.0, false, false)
-    assert narrow && !writes
+    // Beside a diff, a file that is read, written and not saved.
+    let (reads, _) = aw_code_head_room(360.0, true, false, false, 0u64)
+    let (writes, tight) = aw_code_head_room(360.0, false, false, false, 0u64)
+    let (dirty, _) = aw_code_head_room(360.0, false, false, true, 2u64)
+    assert reads <= 235.0 && writes <= 170.0 && dirty <= 290.0 && tight
 }

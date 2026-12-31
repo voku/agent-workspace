@@ -189,6 +189,7 @@ priv struct AwTaskRef { group: u64, index: u64 }
 
 priv const AW_SRC_SUMMARY: str = "board summary"
 priv const AW_SRC_CARDS: str = "board render"
+priv const AW_SRC_BOARD: str = "board summary and board render"
 priv const AW_SRC_WORKFLOW: str = "workflow status"
 
 priv fn aw_failure(kind: AwFailKind, message: str) -> AwFailure {

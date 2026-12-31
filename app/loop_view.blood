@@ -580,9 +580,21 @@ priv fn aw_body_tells_board(snap: AwSnapshot, view: AwView, archive: bool) -> bo
     view == .Board && !archive && snap.summary.result is .Err(_) && snap.cards.result is .Err(_)
 }
 
+/// True when both reads of the board failed. A view that is not about the board says so in one line then.
+priv fn aw_no_board_read(snap: AwSnapshot) -> bool {
+    let (.Some(a), .Some(b)) = (aw_summary_failure(snap), aw_cards_failure(snap)) else { return false }
+    !aw_is_not_run(a) && !aw_is_not_run(b)
+}
+
+/// True when both reads of the board failed in the same way, which is told once.
+priv fn aw_board_failed_alike(snap: AwSnapshot) -> bool {
+    let (.Some(a), .Some(b)) = (aw_summary_failure(snap), aw_cards_failure(snap)) else { return false }
+    a.kind == b.kind && a.message == b.message && snap.summary.exit == snap.cards.exit && snap.summary.stderr == snap.cards.stderr
+}
+
 priv fn aw_banner_failures(snap: AwSnapshot, view: AwView, archive: bool) -> u64 {
     let n: u64 = 0u64
-    if !aw_body_tells_board(snap, view, archive) {
+    if !aw_body_tells_board(snap, view, archive) && !(view != .Board && aw_no_board_read(snap)) {
         if snap.summary.result is .Err(f) { if !aw_is_not_run(f) { n += 1u64 } }
         if snap.cards.result is .Err(f) { if !aw_is_not_run(f) { n += 1u64 } }
     }
@@ -613,8 +625,10 @@ priv fn aw_draw_banner(snap: AwSnapshot, pal: ChPalette, w: f32, mut v: ui.View<
     let text_w: f32 = std.f32.max(120.0, w - AW_PAD * 2.0 - 24.0)
     let unreadable: u64 = if view == .Board { aw_unreadable_count(snap) } else { 0u64 }
     let failures: u64 = aw_banner_failures(snap, view, archive)
-    let board_in_body: bool = aw_body_tells_board(snap, view, archive)
-    if failures == 0u64 && unreadable == 0u64 && (snap.vendored_unused is .None) { return }
+    let elsewhere: bool = view != .Board && aw_no_board_read(snap)
+    let board_in_body: bool = elsewhere || aw_body_tells_board(snap, view, archive)
+    let alike: bool = aw_board_failed_alike(snap)
+    if failures == 0u64 && unreadable == 0u64 && !elsewhere && (snap.vendored_unused is .None) { return }
     v.col("banner", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_GAP } }) { mut v =>
         if snap.vendored_unused is .Some(vendored) {
             v.col("vendored", aw_banner_box(mut v, pal, .Attention)) { mut v =>
@@ -629,13 +643,19 @@ priv fn aw_draw_banner(snap: AwSnapshot, pal: ChPalette, w: f32, mut v: ui.View<
                 }
             }
         }
+        if elsewhere {
+            v.row("no_board", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                v.text("t", "The board of this project could not be read.", ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
+                draw_small_button(mut v, pal, "Show why", "Show why the board could not be read", .SetView(.Board))
+            }
+        }
         if failures > 0u64 {
             v.col("failed", aw_banner_box(mut v, pal, .Blocked)) { mut v =>
                 if snap.summary.result is .Err(f) {
-                    if !aw_is_not_run(f) && !board_in_body { aw_banner_failure(mut v, pal, "summary", AW_SRC_SUMMARY, snap.summary.exit, f, text_w) }
+                    if !aw_is_not_run(f) && !board_in_body { aw_banner_failure(mut v, pal, "summary", if alike { AW_SRC_BOARD } else { AW_SRC_SUMMARY }, snap.summary.exit, f, text_w) }
                 }
                 if snap.cards.result is .Err(f) {
-                    if !aw_is_not_run(f) && !board_in_body { aw_banner_failure(mut v, pal, "cards", AW_SRC_CARDS, snap.cards.exit, f, text_w) }
+                    if !aw_is_not_run(f) && !board_in_body && !alike { aw_banner_failure(mut v, pal, "cards", AW_SRC_CARDS, snap.cards.exit, f, text_w) }
                 }
                 if snap.workflow.result is .Err(f) {
                     if !aw_is_not_run(f) && view != .Workflow { aw_banner_failure(mut v, pal, "workflow", AW_SRC_WORKFLOW, snap.workflow.exit, f, text_w) }
@@ -1017,14 +1037,15 @@ priv fn aw_board_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f
                 aw_waiting_state(m, mut v, pal, "board")
             } else {
                 v.scroll("state", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.xy(AW_PAD + 12.0, 12.0) }) { mut v =>
+                    let alike: bool = aw_board_failed_alike(snap)
                     v.text("title", "No board to show", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
                     // The board that was asked for can be gone, and without its summary there is no list to choose from.
                     if !snap.board.is_empty() { draw_small_button(mut v, pal, "Show the default board", "Show the project's default board", .AwShowDefaultBoard) }
                     if snap.summary.result is .Err(f) {
-                        aw_failure_block(mut v, pal, "summary", AW_SRC_SUMMARY, snap.summary.exit, snap.summary.stderr, f)
+                        aw_failure_block(mut v, pal, "summary", if alike { AW_SRC_BOARD } else { AW_SRC_SUMMARY }, snap.summary.exit, snap.summary.stderr, f)
                     }
                     if snap.cards.result is .Err(f) {
-                        aw_failure_block(mut v, pal, "cards", AW_SRC_CARDS, snap.cards.exit, snap.cards.stderr, f)
+                        if !alike { aw_failure_block(mut v, pal, "cards", AW_SRC_CARDS, snap.cards.exit, snap.cards.stderr, f) }
                     }
                 }
             }

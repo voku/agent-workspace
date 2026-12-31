@@ -358,6 +358,24 @@ test "aw view: no project, not fetched, refreshing and an empty board are each s
     assert flow.contains("0 tasks") && flow.contains("agent-loop reported no tasks.")
 }
 
+test "aw view: a project without a board says so once on the board and in one line elsewhere" {
+    let m = awv_model(1200.0, 700.0)
+    let snap = awt_snapshot(awfx_no_project_summary(), awfx_no_project_summary(), awfx_empty_workflow())
+    snap.summary.exit = .Code(5u8)
+    snap.cards.exit = .Code(5u8)
+    aw_set_snapshot(mut m, .Some(snap.clone()))
+    let board = awv_board_spoken(m)
+    assert board.contains("board summary and board render · Owner reported an error · exit code 5")
+    assert board.split("Could not determine the project prefix.").len() == 2u64
+    let flow = awv_workflow_spoken(m)
+    assert flow.contains("The board of this project could not be read.") && !flow.contains("project prefix")
+
+    // Two different failures stay two.
+    snap.cards.stderr = "something else"
+    aw_set_snapshot(mut m, .Some(snap))
+    assert awv_board_spoken(m).contains("board render · Owner reported an error · exit code 5")
+}
+
 test "aw view: each kind of failed source shows its kind, its exit and the owner's words" {
     let m = awv_model(876.0, 516.0)
     let snap = awt_snapshot(awfx_no_project_summary(), "{\"schemaVersion\": 2, \"type\": \"card-list\"}", "not json at all")
@@ -378,7 +396,8 @@ test "aw view: each kind of failed source shows its kind, its exit and the owner
     assert flow.contains("No workflow status to show")
     assert flow.contains("workflow status · Invalid JSON · exit code 0")
     assert flow.contains("workflow status did not print valid JSON")
-    assert flow.contains("board summary · Owner reported an error · exit code 5")
+    assert flow.contains("The board of this project could not be read.") && flow.contains("Show why the board could not be read")
+    assert !flow.contains("board summary ·") && !flow.contains("board render ·")
 
     // A failed workflow source leaves the board usable and makes no claim about the cards' tasks.
     aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), "{\"schema_version\": \"2.0\"}")))

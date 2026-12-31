@@ -16,7 +16,7 @@ priv enum AwChgScope {
 }
 
 @derive(Copy, Eq, Show)
-priv enum AwChgKind { Hunk, Same, Add, Del, Note }
+priv enum AwChgKind { Hunk, Same, Add, Del, Note, Remark }
 
 @derive(Copy)
 priv struct AwChgSpan { start: u64, end: u64, tone: syntax.Tone }
@@ -32,6 +32,8 @@ priv struct AwChgRow {
     /// Byte range that differs from the paired line, empty when the whole line does.
     hot_from: u64,
     hot_to: u64,
+    /// For a row that says something about the line above it (`line_notes.blood`).
+    remark: Option<AwRemarkRow> = .None,
 }
 
 priv struct AwChgFile {

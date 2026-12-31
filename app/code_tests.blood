@@ -195,6 +195,16 @@ test "code: a click on a name, on a line and on a declaration asks for what stan
     assert m.pending_msgs == [BtMsg.CodeLink(0u64), BtMsg.CodeLine(4u64), BtMsg.CodeGo(4u64)]
     // The names stand where the text is painted.
     assert name.w > 15.0 && name.w < 30.0 && name.y == line.y
+    // With an agent-loop that keeps notes, the line number writes one, and the names stay where they are.
+    m.pending_msgs = []
+    m.remarks.data = .Some(AwRemarks { list: [], checks: [] })
+    scene.invalidate()
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+    let .Some(after) = scene.rect_of(row.child("k27")) else { assert false; return }
+    assert after.x == name.x && after.w == name.w
+    cdt_click(mut scene, mut m, line)
+    cdt_click(mut scene, mut m, name)
+    assert m.pending_msgs == [BtMsg.NoteOnLine(4u64), BtMsg.CodeLink(0u64)]
 }
 
 test "code: files named in the other views open there, and a click on an outdated list does nothing" {

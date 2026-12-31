@@ -1,0 +1,217 @@
+namespace agent_workspace
+
+// Tests for the notes on lines and the problems of the analyzers (`line_notes.blood`).
+
+priv const LNT_NOTES: str = r#"{"schema_version":"1.0","command":"line-notes list","task":null,"status":"ok","authority":"none","notes":[
+{"id":"n-0febe563","status":"open","task":"SHOP-1","workspace":"/work/shop","removed_workspace":null,"file":"src/Price.php","side":"new","line":9,"current_line":10,"place":"moved","quote":"$b = 2;","text":"Why two?","by":"Ann","at":"2026-12-31T04:14:18+00:00","answer":null},
+{"id":"n-11111111","status":"done","task":null,"workspace":"/work/shop","removed_workspace":null,"file":"src/Price.php","side":"new","line":9,"current_line":10,"place":"same","quote":"","text":"Dealt with","by":"Ann","at":"","answer":"yes"},
+{"id":"n-22222222","status":"open","task":null,"workspace":"/work/shop","removed_workspace":"/work/gone","file":"src/Old.php","side":"new","line":4,"current_line":null,"place":"missing","quote":"x","text":"Gone","by":"Ann","at":"","answer":null}]}"#
+
+priv const LNT_CHECKS: str = r#"{"schema_version":"1.0","command":"analyzers list","task":null,"status":"ok","authority":"none","workspace":"/work/shop","analyzers":[
+{"name":"tsc","command":["tsc"],"directory":".","format":"lines","source":"detected","result":{"at":"","stale":true,"exit_code":2,"status":"ok","message":null,"total":2,"general":["No inputs were found."],"problems":[
+{"file":"src/Price.php","line":11,"current_line":11,"place":"same","severity":"warning","text":"Not used.","rule":"TS6133","tip":"Remove it."},
+{"file":"web/a.ts","line":3,"current_line":null,"place":"changed","severity":"error","text":"No b.","rule":null,"tip":null}]}},
+{"name":"stylelint","command":["stylelint"],"directory":".","format":"stylelint","source":"detected","result":{"at":"","stale":false,"exit_code":127,"status":"failed","message":"stylelint is not installed.","total":0,"general":[],"problems":[]}},
+{"name":"go/go-vet","command":["go","vet"],"directory":"go","format":"lines","source":"detected","result":null}]}"#
+
+priv fn lnt_read() -> AwRemarks {
+    let read: AwRemarks = aw_decode_remarks(LNT_NOTES)
+    aw_decode_checks(LNT_CHECKS, "", mut read)
+    read.project = "/work/shop"
+    read
+}
+
+priv fn lnt_model() -> BtWinModel {
+    let m = chgt_model()
+    m.remarks.data = .Some(lnt_read())
+    aw_chg_remark(mut m)
+    m
+}
+
+priv fn lnt_rows(m: BtWinModel) -> Vec<AwChgRow> {
+    match m.chg.data {
+        .Some(d) => d.files[0].rows.clone(),
+        .None => [],
+    }
+}
+
+test "line notes: notes and the problems of every analyzer are read, and a check that did not run is no clean one" {
+    let read = lnt_read()
+    assert read.error.is_empty() && !read.too_old
+    // The note that is dealt with is not among them.
+    assert read.list.len() == 4u64
+    assert read.list[0].id == "n-0febe563" && read.list[0].line == 10u64 && read.list[0].was == 9u64 && read.list[0].task == "SHOP-1" && !read.list[0].moved
+    assert read.list[1].moved && read.list[1].line == 0u64 && read.list[1].place == "missing"
+    assert read.list[2].who == "tsc" && read.list[2].id.is_empty() && read.list[2].text == "Warning: Not used. [TS6133]\nRemove it."
+    assert read.list[3].text == "No b." && read.list[3].line == 0u64
+    assert read.checks.len() == 3u64
+    assert read.checks[0].ok && read.checks[0].stale && read.checks[0].total == 2u64 && read.checks[0].general == ["No inputs were found."]
+    assert read.checks[1].ran && !read.checks[1].ok && read.checks[1].message == "stylelint is not installed."
+    assert !read.checks[2].ran && read.checks[2].name == "go/go-vet"
+}
+
+test "line notes: an answer that is no list is an error and never no notes" {
+    assert aw_decode_remarks("oops").error.contains("line-notes list")
+    assert aw_decode_remarks("[]").error.contains("not a JSON object")
+    assert aw_decode_remarks("{\"schema_version\":\"2.0\",\"notes\":[]}").error.contains("schema_version 2.0")
+    assert aw_decode_remarks("{\"schema_version\":\"1.0\"}").error.contains("unexpected shape")
+    assert aw_decode_remarks("{\"schema_version\":\"1.0\",\"error\":\"No project here.\"}").error == "No project here."
+    // Analyzers that cannot be read leave the notes, and are shown as failed.
+    let read = aw_decode_remarks(LNT_NOTES)
+    aw_decode_checks("{\"schema_version\":\"1.0\",\"workspace\":\"/work/shop\",\"analyzers\":[{\"name\":\"tsc\",\"result\":{}}]}", "", mut read)
+    assert read.error.is_empty() && read.list.len() == 2u64
+    assert read.checks.len() == 1u64 && read.checks[0].ran && !read.checks[0].ok && read.checks[0].message.contains("unexpected shape")
+    // A checkout of another repository has no notes here, which is no failure.
+    aw_decode_checks("{\"schema_version\":\"1.0\",\"error\":\"/work/other is no worktree of the repository in /work/shop.\"}", "/work/other", mut read)
+    assert !read.checks[1].ran
+    read.project = "/work/shop"
+    let m = chgt_model()
+    m.chg.data = .Some(aw_no_changes("/work/other", "", "", ""))
+    m.remarks.data = .Some(read.clone())
+    assert aw_remark_said(m) == ("/work/other is no worktree of the repository in /work/shop.", false)
+}
+
+test "line notes: a note stands below its line in the patch, and reading again adds none twice" {
+    let m = lnt_model()
+    let rows = lnt_rows(m)
+    let before: u64 = aw_patch_files(CHGT_PATCH)[0].rows.len()
+    // One row for the note, and two for the problem with its tip.
+    assert rows.len() == before + 3u64
+    for i in 0..rows.len() {
+        if !(rows[i].kind is .Remark) { continue }
+        let .Some(at) = rows[i].remark else { assert false; return }
+        assert if at.check { rows[i].new_line == 11u64 } else { rows[i].new_line == 10u64 && rows[i - 1u64].kind is .Add && rows[i].text == "Why two?" }
+    }
+    aw_chg_remark(mut m)
+    assert lnt_rows(m).len() == before + 3u64
+    // The change that was accepted is no longer the files on disk, so nothing is put on its lines.
+    m.chg.scope = .Task
+    aw_chg_remark(mut m)
+    assert lnt_rows(m).len() == before && !aw_remark_bar_on(m)
+}
+
+test "line notes: a removed line is found by its old number and its text" {
+    let rows = aw_patch_files(CHGT_PATCH)[0].rows.clone()
+    let at = rows[3].clone()
+    let note: AwRemark = AwRemark { id: "n-1", task: "", root: "/work/shop", path: "src/Price.php", old: true, was: at.old_line, line: 0u64, place: "removed", quote: at.text.clone(), who: "Ann", text: "Why?" }
+    assert aw_remark_after(rows, note) == .Some(3u64)
+    note.quote = "another line"
+    assert aw_remark_after(rows, note) is .None
+}
+
+test "line notes: the strip counts, names what failed, and is not there with an older agent-loop" {
+    let m = lnt_model()
+    assert aw_remark_said(m) == ("stylelint failed · 2 notes · 2 problems · files changed since the check", true)
+    let said = awo_spoken(m)
+    assert said.contains("Run the analyzers") && said.contains("into the terminal of the agent") && said.contains("Note on line 10: Why two?")
+    m.remarks.listed = true
+    said = awo_spoken(m)
+    assert said.contains("stylelint is not installed.") && said.contains("No inputs were found.") && said.contains("web/a.ts") && said.contains("written in a checkout that was removed")
+    m.remarks.running = true
+    assert awo_spoken(m).contains("Checks run") && !awo_spoken(m).contains("Run the analyzers")
+    // The problems of another checkout are not those of this one.
+    m.remarks.listed = false
+    m.chg.data = .Some(AwChanges { root: "/work/tree", branch: "b", base: "last commit", files: aw_patch_files(CHGT_PATCH), error: "", digest: 8u64 })
+    assert aw_remark_counts(m) == (2u64, 0u64) && aw_remark_said(m) == ("2 notes", false)
+    m.remarks.data = .Some(aw_remarks_failed("old", true))
+    assert !aw_remark_bar_on(m) && !awo_spoken(m).contains("Run the analyzers")
+}
+
+test "line notes: the Code view says at a line what is written about it" {
+    let m = lnt_model()
+    let said = aw_code_remarks(m, "/work/shop/src/Price.php", 8u64, 12u64)
+    assert said.len() == 4u64 && said[0].0.is_empty() && said[3].0.is_empty()
+    assert said[1] == ("Ann: Why two?", false) && said[2] == ("tsc: Warning: Not used. [TS6133]", true)
+}
+
+test "line notes: only the text and the name come from the person, and no value can become an option" {
+    let at: AwNoteAt = AwNoteAt { id: "", task: "SHOP-1", root: "/work/shop", path: "--help", old: false, line: 9u64, quote: "--by=x" }
+    let form = aw_note_form(at, "Ann")
+    assert !aw_answer_missing(form).is_empty()
+    aw_answer_type(mut form, "--text; rm -rf /")
+    assert aw_answer_missing(form).is_empty()
+    assert aw_form_args(form) == .Some([
+        "line-notes", "add", "--file=--help", "--line=9", "--side=new", "--quote=--by=x", "--text=--text; rm -rf /", "--by=Ann", "--workspace=/work/shop", "--task=SHOP-1",
+    ])
+    let bad: AwRemark = lnt_read().list[0].clone()
+    assert aw_form_args(aw_remove_note_form(bad)) == .Some(["line-notes", "remove", "n-0febe563"])
+    bad.id = "--all"
+    assert aw_form_args(aw_remove_note_form(bad)) is .None
+}
+
+test "line notes: the agent gets a fixed sentence with paths and never the text of a note" {
+    let said = aw_notes_prompt("/work/my shop", "/opt/agent-loop", "/work/tree", 2u64, 3u64)
+    assert said.contains("In '/work/my shop', run `/opt/agent-loop line-notes list`") && said.contains("analyzers list --workspace=/work/tree") && !said.contains("Why two?")
+    assert !said.contains("\n")
+    assert !aw_notes_prompt("/work/shop", "agent-loop", "", 1u64, 0u64).contains("analyzers")
+    assert !aw_notes_prompt("/work/shop", "agent-loop", "", 0u64, 1u64).contains("line-notes")
+}
+
+test "line notes: checks run only on a click, and once at a time" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.project = .Some("/work/shop")
+        app.aw.worker = .Running
+        app.wins[0].model.chg.open = true
+        app.wins[0].model.chg.data = .Some(aw_no_changes("/work/tree", "", "", ""))
+        let shared = aw_new_shared()
+        let wake: std.sync.Channel<u64> = std.sync.Channel.new(0u64)
+        let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake), chg_wake: std.sync.Channel.sink(wake), check_wake: std.sync.Channel.sink(wake) }
+        aw_pump_notes(mut app, link, AW_NOTES_PERIOD_NS)
+        // An open panel reads the notes and the last results of the checkout it shows, and starts no check.
+        let (asked, checks): (Option<AwNotesReq>, bool) = std.sync.Shared.with_mutex<Vec<AwShared>, (Option<AwNotesReq>, bool)>(shared, |mut stb: Vec<AwShared>| -> (Option<AwNotesReq>, bool) {
+            (stb[0u64].notes.clone(), stb[0u64].check is .Some(_))
+        })
+        assert !checks
+        match asked {
+            .Some(r) => assert r.workspaces == ["/work/tree"],
+            .None => assert false,
+        }
+        bt_handle_msg(mut app, 1u64, .NoteCheck, mux, 5u64)
+        assert app.aw.want_check == .Some("/work/tree") && app.aw.check_busy && app.wins[0].model.remarks.running
+        aw_pump_notes(mut app, link, AW_NOTES_PERIOD_NS)
+        assert app.aw.want_check is .None
+        bt_handle_msg(mut app, 1u64, .NoteCheck, mux, 6u64)
+        assert app.aw.want_check is .None
+        // The end of a run asks for the results.
+        std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
+            stb[0u64].check_done = .Some("")
+            stb[0u64].notes_read = .Some(lnt_read())
+        })
+        aw_pump_notes(mut app, link, AW_NOTES_PERIOD_NS + 1u64)
+        assert !app.aw.check_busy && !app.wins[0].model.remarks.running && (app.wins[0].model.remarks.data is .Some(_))
+        aw_release_link(move link)
+        std.sync.Channel.release(move wake)
+        aw_release_shared(move shared)
+    }
+}
+
+/// Run by tests/acceptance/run.sh with the real agent-loop; run.sh then asks it for the note.
+@timeout(ms: 120000)
+test "aw owner notes: a note is kept on its line and removed, and a check says what it found" {
+    provide { AwTaskLayers } {
+        let exe: str = std.sys.Env.var_non_empty("AW_OWNER_BIN") ?? ""
+        let root: str = std.sys.Env.var_non_empty("AW_OWNER_PROJECT") ?? ""
+        if exe.is_empty() || root.is_empty() { return () }
+        let req: AwNotesReq = AwNotesReq { project_root: root.clone(), executable: exe.clone(), workspaces: [""], hosts: [] }
+        let form = aw_note_form(AwNoteAt { id: "", task: "", root: root.clone(), path: "web/cart.ts", old: false, line: 2u64, quote: "let b = a;" }, "Acceptance Person")
+        aw_answer_type(mut form, "Remove this")
+        for _ in 0u64..2u64 {
+            let done = awtt_send_card(root, exe, form)?
+            std.test.assert_msg(done.accepted, done.message)
+        }
+        let read = aw_fetch_remarks(req, 60_000u64)
+        std.test.assert_msg(read.error.is_empty(), read.error)
+        assert read.list.len() == 2u64 && read.list[0].line == 2u64 && read.list[0].who == "Acceptance Person" && read.list[0].text == "Remove this"
+        assert read.checks.len() == 1u64 && read.checks[0].name == "words" && !read.checks[0].ran
+        let gone = awtt_send_card(root, exe, aw_remove_note_form(read.list[0]))?
+        std.test.assert_msg(gone.accepted, gone.message)
+        assert aw_run_checks(req).is_empty()
+        let after = aw_fetch_remarks(req, 60_000u64)
+        assert after.list.len() == 2u64 && after.list[1].who == "words" && after.list[1].line == 1u64 && after.list[1].text == "Unknown word."
+        assert after.checks[0].ok && after.checks[0].total == 1u64
+    }
+}

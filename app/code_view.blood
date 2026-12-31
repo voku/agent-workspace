@@ -840,6 +840,8 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
     let fit: u64 = (h / AW_CHG_ROW_H).to_u64() + 1u64
     let end: u64 = if first + fit > f.rows.len() { f.rows.len() } else { first + fit }
     let marks: Vec<AwChgKind> = aw_code_marks(m, first, end)
+    let notes: bool = aw_notes_known(m)
+    let said: Vec<(str, bool)> = aw_code_remarks(m, std.path.join(f.root, f.path), first, end)
     let spots: Vec<AwCodeSpot> = match m.code.links {
         .Some((digest, source)) => if digest == f.digest {
             match source.result {
@@ -873,7 +875,9 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
                 })
                 aw_draw_found(m, mut v, pal, row, i, text_x, adv, skip)
                 aw_paint_code(mut v, pal, row, mono, adv, text_x, y, width, skip)
-                aw_draw_spots(mut v, pal, f, spots, i, text_x, adv, skip, m)
+                aw_draw_code_remark(mut v, pal, said[i - first], std.f32.max(text_x, text_x + (aw_cells(row.text, 0u64, row.text.len()) - skip.to_f32()) * adv) + 3.0 * adv, width)
+                if notes { aw_draw_note_gutter(mut v, pal, num_w + 8.0, "Write a note on line ${i + 1u64}", .NoteOnLine(i + 1u64)) }
+                aw_draw_spots(mut v, pal, f, spots, i, text_x, adv, skip, m, if notes { num_w + 8.0 } else { 0.0 })
             }
         }
     }
@@ -899,8 +903,8 @@ priv fn aw_draw_found(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, row:
 
 /// Lays a button over each name of a row that leads somewhere. A name is only marked while the pointer is on it, as in an
 /// editor; the text itself keeps its colours.
-priv fn aw_draw_spots(mut v: ui.View<BtMsg>, pal: ChPalette, f: AwCodeFile, spots: Vec<AwCodeSpot>, at: u64, text_x: f32, adv: f32, skip: u64, m: BtWinModel) {
-    let cursor: f32 = 0.0
+priv fn aw_draw_spots(mut v: ui.View<BtMsg>, pal: ChPalette, f: AwCodeFile, spots: Vec<AwCodeSpot>, at: u64, text_x: f32, adv: f32, skip: u64, m: BtWinModel, left: f32) {
+    let cursor: f32 = left
     let i: u64 = aw_spots_from(spots, at)
     while i < spots.len() && spots[i].row == at {
         let s = spots[i]

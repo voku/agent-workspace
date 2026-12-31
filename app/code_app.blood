@@ -555,6 +555,7 @@ priv fn aw_headless_code(mut app: BtApp, win_id: u64, place: Option<str>, now_ns
     if !path.is_empty() { let _ = aw_code_goto(mut app.wins[wi].model, AwPlace { root: root.clone(), path: path.clone(), line }) }
     let got: Vec<AwCodeDone> = aw_code_answers(AwCodeReq { win_id, root: root.clone(), path, executable: exe, known: 0u64, links: true, books: [(root.clone(), 0u64)], hosts: [] })
     for i in 0..got.len() { aw_code_take(mut app.wins[wi].model, got[i].clone()) }
+    aw_headless_remarks(mut app)
 }
 
 /// `--headless-mode search`: the lines that have the text of `--task`.

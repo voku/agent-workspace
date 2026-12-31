@@ -57,6 +57,16 @@ priv struct AwAppState {
     priv agents_busy: bool = false,
     /// When the last read was started or finished; 0 before the first one.
     priv agents_ns: u64 = 0u64,
+    /// Notes on lines (`line_notes.blood`), kept so that a window opened later starts with them.
+    priv notes: Option<AwRemarks> = .None,
+    priv want_notes: bool = false,
+    priv notes_busy: bool = false,
+    priv notes_ns: u64 = 0u64,
+    /// The checkout the analyzers are to run in; empty for the project.
+    priv want_check: Option<str> = .None,
+    priv check_busy: bool = false,
+    /// The window that asked for it.
+    priv check_win: u64 = 0u64,
     /// Persistent sessions; see `persist.blood`.
     priv ps: AwpRuntime = AwpRuntime {},
 }
@@ -99,6 +109,13 @@ priv struct AwShared {
     /// The list of agents, for the whole app.
     agents: Option<AwAgentsReq>,
     agents_read: Option<AwAgentList>,
+    /// The notes on lines, for the whole app, and a run of the analyzers with how it ended.
+    notes: Option<AwNotesReq>,
+    notes_read: Option<AwRemarks>,
+    check: Option<AwNotesReq>,
+    check_done: Option<str>,
+    /// The analyzers have a worker of their own.
+    own_checker: bool,
     shutdown: bool,
     inline_fallback: bool,
 }
@@ -111,6 +128,8 @@ priv enum AwLink {
         wake: std.sync.Sink<u64>,
         /// Wakes whoever reads the changes: a worker of its own, because agent-loop can be busy for minutes.
         chg_wake: std.sync.Sink<u64>,
+        /// Wakes whoever runs the analyzers.
+        check_wake: std.sync.Sink<u64>,
     },
 }
 
@@ -119,7 +138,7 @@ priv enum AwLink {
 priv fn aw_new_shared() -> std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> {
     let boxed: Vec<AwShared> = Vec.with_capacity<AwShared>(1u64)
     boxed.push(AwShared {
-        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], setup: [], set_up: [], code: [], coded: [], agents: .None, agents_read: .None, shutdown: false, inline_fallback: false,
+        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], setup: [], set_up: [], code: [], coded: [], agents: .None, agents_read: .None, notes: .None, notes_read: .None, check: .None, check_done: .None, own_checker: false, shutdown: false, inline_fallback: false,
     })
     std.sync.Shared.new_mutex<Vec<AwShared>>(move boxed)
 }
@@ -131,7 +150,8 @@ priv fn aw_release_shared(move shared: std.sync.Shared<std.sync.Mutex<Vec<AwShar
 priv fn aw_release_link(move link: AwLink) {
     match move link {
         .None => {}
-        .Active { shared, wake, chg_wake } => {
+        .Active { shared, wake, chg_wake, check_wake } => {
+            std.sync.Sink.release(move check_wake)
             std.sync.Sink.release(move wake)
             std.sync.Sink.release(move chg_wake)
             aw_release_shared(move shared)
@@ -216,6 +236,7 @@ priv fn aw_worker_main(
         aw_serve_learning(shared, timeout_ms)
         aw_serve_setup(shared, timeout_ms)
         aw_serve_agents(shared)
+        aw_serve_notes(shared, timeout_ms)
         let answers: Vec<AwAnswerReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwAnswerReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwAnswerReq> {
             std.mem.replace(mut stb[0u64].answers, Vec.new<AwAnswerReq>())
         })
@@ -278,6 +299,8 @@ priv fn aw_worker_main(
                 aw_wake_hosts(r.hosts)
             }
             .None => {
+                // Last, because it can take minutes on a machine without a thread to spare for it.
+                aw_serve_checks(shared, false)
                 let _ = std.sync.Channel.recv(wake) catch { std.sync.ChannelClosed { .. } => break }
             }
         }
@@ -317,6 +340,8 @@ priv fn aw_init_window_model(app: BtApp, mut m: BtWinModel) {
         },
     }
     m.agents = app.aw.agents.clone()
+    m.remarks.data = app.aw.notes.clone()
+    m.remarks.running = app.aw.check_busy
     m.loop_board = app.aw.board.clone()
     aw_set_snapshot(mut m, move snap)
     m.loop_refreshing = app.aw.in_flight
@@ -383,6 +408,12 @@ priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
     if (app.aw.want_fetch && !app.aw.in_flight) || (app.aw.want_agents && !app.aw.agents_busy) || !app.aw.answers.is_empty() { return .Some(now_ns) }
     let next: Option<u64> = aw_chg_deadline_ns(app)
     if aw_code_deadline_ns(app) is .Some(due) {
+        next = match next {
+            .Some(n) => .Some(if due < n { due } else { n }),
+            .None => .Some(due),
+        }
+    }
+    if aw_notes_deadline_ns(app) is .Some(due) {
         next = match next {
             .Some(n) => .Some(if due < n { due } else { n }),
             .None => .Some(due),
@@ -512,6 +543,7 @@ priv fn aw_apply_answer(mut app: BtApp, done: AwAnswerDone, now_ns: u64) {
             app.wins[wi].model.dirty = true
         }
     }
+    app.aw.want_notes = true
     let _ = aw_request_refresh(mut app)
     let in_sheet: bool = false
     let said: str = done.message.clone()
@@ -567,6 +599,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
     aw_pump_setup(mut app, link)
     aw_pump_code(mut app, link, now_ns)
     aw_pump_agents(mut app, link, now_ns)
+    aw_pump_notes(mut app, link, now_ns)
     aw_see_notices(mut app)
     let answers: Vec<AwAnswerReq> = std.mem.replace(mut app.aw.answers, Vec.new<AwAnswerReq>())
     for i in 0..answers.len() {
@@ -857,15 +890,20 @@ priv fn aw_is_plain_id(id: str) -> bool {
     true
 }
 
-/// What the agent is asked. It names the owner's entry point, not a next action: agent-loop tells the agent what
-/// to do, and every decision stays with the person.
-priv fn aw_agent_prompt(task_id: str, path: str) -> str {
+/// A path as a shell reads it, quoted only when it has to be.
+priv fn aw_plain_path(path: str) -> str {
     let plain: bool = !path.is_empty()
     for i in 0..path.len() {
         let b: u8 = path.byte(i)
         if !(b == '/' || b == '.' || b == '-' || b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')) { plain = false }
     }
-    let executable: str = if plain { path.clone() } else { awp_sh_quote(path) }
+    if plain { path.clone() } else { awp_sh_quote(path) }
+}
+
+/// What the agent is asked. It names the owner's entry point, not a next action: agent-loop tells the agent what
+/// to do, and every decision stays with the person.
+priv fn aw_agent_prompt(task_id: str, path: str) -> str {
+    let executable: str = aw_plain_path(path)
     "Work on Agent Loop task ${task_id}. Run `${executable} enter ${task_id} --format=json` and follow the next action it returns, until a human decision is required or the task is complete. Never decide for me: I answer decisions in agent-workspace. If the task has no Contract yet, plan one from its card first."
 }
 

@@ -692,6 +692,26 @@ ac28_commit() {
   [ "$(git -C "$dir" status --porcelain -- other.txt)" = "?? other.txt" ]
 }
 
+# A note written in the app is agent-loop's, and an analyzer that is no PHP tool is run and read like any other.
+ac31_known() { (cd "$P" && "$AL" analyzers list --format=json) 2> /dev/null | jq -e '.schema_version == "1.0"' > /dev/null; }
+ac31_notes() {
+  local dir="$WORK/notes"
+  cp -a "$P" "$dir"
+  mkdir -p "$dir/web" && printf 'let a = 1;\nlet b = a;\n' > "$dir/web/cart.ts" || return 1
+  jq '.analyzers = [{name: "words", command: ["printf", "web/cart.ts:1:5: error: Unknown word.\\n"]}]' "$dir/.agent-loop/init.json" > "$WORK/init.json" \
+    && cp "$WORK/init.json" "$dir/.agent-loop/init.json" || return 1
+  (cd "$dir" && git init -q . && git config user.name "Demo Dev" && git config user.email demo@example.invalid && git config commit.gpgsign false \
+    && git add -A && git commit -qm base && echo 'let c = b;' >> web/cart.ts) || return 1
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_PROJECT="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner notes") 2>&1 \
+    | tee "$OUT/logs/blood-owner-notes.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-notes.txt" || return 1
+  (cd "$dir" && "$AL" line-notes list --format=json) > "$OUT/json/ac31-owner-notes.json" || return 1
+  jq -e '[.notes[] | [.by, .text, .file, .current_line]] == [["Acceptance Person", "Remove this", "web/cart.ts", 2]]' "$OUT/json/ac31-owner-notes.json" || return 1
+  # Notes and results stay out of Git.
+  [ "$(git -C "$dir" status --porcelain)" = " M web/cart.ts" ] || { git -C "$dir" status --porcelain; return 1; }
+  shot "$dir" "$WORK/real.toml" changes "$OUT/screenshots/ac31-changes.png" && is_png "$OUT/screenshots/ac31-changes.png"
+}
+
 # A project with a second board: each is shown as the owner prints it, and a board that does not exist is an error.
 ac22_boards() {
   local dir="$WORK/boards" config=.agent-loop/todo/kanban.config.json
@@ -741,6 +761,11 @@ if command -v blood > /dev/null; then
   else
     skip AC-29 "this agent-loop has no 'setup apply --answers'"
   fi
+  if ac31_known; then
+    check AC-31 "a note on a line is kept by agent-loop, and the problem an analyzer reports is on its line" ac31_notes
+  else
+    skip AC-31 "this agent-loop has no 'analyzers'"
+  fi
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"
@@ -753,6 +778,7 @@ elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-27 "blood is not on PATH, so the links of a file were not read"
   fail AC-28 "blood is not on PATH, so nothing was committed"
   fail AC-29 "blood is not on PATH, so no project was set up"
+  fail AC-31 "blood is not on PATH, so no note was written"
 else
   skip AC-18 "blood is not on PATH"
   skip AC-19 "blood is not on PATH"
@@ -764,6 +790,7 @@ else
   skip AC-27 "blood is not on PATH"
   skip AC-28 "blood is not on PATH"
   skip AC-29 "blood is not on PATH"
+  skip AC-31 "blood is not on PATH"
 fi
 
 # ---- AC-01 and AC-03: the build and the whole test suite, which run before this script -------------------------

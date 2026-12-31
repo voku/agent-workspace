@@ -41,7 +41,7 @@ priv struct AwHitAt { gen: u64, hit: u64 }
 
 /// What the window has of the search.
 priv struct AwFinder {
-    priv field: AwField = AwField { label: "Search all files", value: "", required: false, is_name: false, many_lines: false, caret: 0u64, option: "", was: "" },
+    priv field: AwField = AwField { label: "Find in all files", value: "", required: false, is_name: false, many_lines: false, caret: 0u64, option: "", was: "" },
     /// The text has to be looked for.
     priv ask: bool = false,
     priv got: Option<AwSearch> = .None,

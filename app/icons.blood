@@ -1,0 +1,109 @@
+namespace agent_workspace
+
+// The signs at the buttons. The same word has the same sign in every view: a button takes it from the table here and never
+// names one itself. Few fonts have such characters, so where the system has no symbols of its own they are drawn from
+// lines, on a square from 0 to 1.
+
+/// A line of a sign, or with `round` the circle or the rounded box between its two corners.
+@derive(Copy)
+priv struct ChStroke { x0: f32, y0: f32, x1: f32, y1: f32, round: f32 = -1.0 }
+
+/// The sign of a button by its word; empty for a word that needs none.
+priv fn ch_button_sign(label: str) -> str {
+    match label {
+        "Find" => "magnifyingglass",
+        "History" => "clock",
+        "Authors" | "Hide authors" => "person",
+        "Code" => "chevron.left.forwardslash.chevron.right",
+        "Open in editor" | "Open" => "arrow.up.right.square",
+        "Keys" => "keyboard",
+        "Edit" | "Edit card" => "pencil",
+        "Archive" => "archivebox",
+        "Back to the board" => "arrow.left",
+        "New card" => "plus",
+        "Setup" => "gearshape",
+        "Start agent" => "play",
+        "Done" | "Commit…" => "checkmark",
+        _ => if label.starts_with("Sync board") { "arrow.left.arrow.right" } else if label.starts_with("Push ") { "arrow.up" } else { "" },
+    }
+}
+
+/// The lines of a sign that is drawn; none for one that a character stands for.
+priv fn ch_sign_strokes(symbol: str) -> Vec<ChStroke> {
+    match symbol {
+        "magnifyingglass" => [ChStroke { x0: 0.02, y0: 0.02, x1: 0.72, y1: 0.72, round: 0.35 }, ChStroke { x0: 0.64, y0: 0.64, x1: 0.96, y1: 0.96 }],
+        "clock" => [
+            ChStroke { x0: 0.02, y0: 0.02, x1: 0.98, y1: 0.98, round: 0.48 }, ChStroke { x0: 0.5, y0: 0.26, x1: 0.5, y1: 0.54 },
+            ChStroke { x0: 0.5, y0: 0.54, x1: 0.7, y1: 0.54 },
+        ],
+        "person" => [
+            ChStroke { x0: 0.28, y0: 0.02, x1: 0.72, y1: 0.46, round: 0.22 }, ChStroke { x0: 0.08, y0: 0.96, x1: 0.22, y1: 0.7 },
+            ChStroke { x0: 0.22, y0: 0.7, x1: 0.78, y1: 0.7 }, ChStroke { x0: 0.78, y0: 0.7, x1: 0.92, y1: 0.96 },
+        ],
+        "chevron.left.forwardslash.chevron.right" => [
+            ChStroke { x0: 0.3, y0: 0.2, x1: 0.02, y1: 0.5 }, ChStroke { x0: 0.02, y0: 0.5, x1: 0.3, y1: 0.8 },
+            ChStroke { x0: 0.7, y0: 0.2, x1: 0.98, y1: 0.5 }, ChStroke { x0: 0.98, y0: 0.5, x1: 0.7, y1: 0.8 },
+        ],
+        "arrow.up.right.square" => [
+            ChStroke { x0: 0.4, y0: 0.1, x1: 0.04, y1: 0.1 }, ChStroke { x0: 0.04, y0: 0.1, x1: 0.04, y1: 0.96 },
+            ChStroke { x0: 0.04, y0: 0.96, x1: 0.9, y1: 0.96 }, ChStroke { x0: 0.9, y0: 0.96, x1: 0.9, y1: 0.6 },
+            ChStroke { x0: 0.45, y0: 0.55, x1: 0.96, y1: 0.04 }, ChStroke { x0: 0.62, y0: 0.04, x1: 0.96, y1: 0.04 },
+            ChStroke { x0: 0.96, y0: 0.04, x1: 0.96, y1: 0.38 },
+        ],
+        "keyboard" => [
+            ChStroke { x0: 0.0, y0: 0.16, x1: 1.0, y1: 0.84, round: 0.14 }, ChStroke { x0: 0.24, y0: 0.4, x1: 0.24, y1: 0.4 },
+            ChStroke { x0: 0.5, y0: 0.4, x1: 0.5, y1: 0.4 }, ChStroke { x0: 0.76, y0: 0.4, x1: 0.76, y1: 0.4 },
+            ChStroke { x0: 0.32, y0: 0.62, x1: 0.68, y1: 0.62 },
+        ],
+        "pencil" => [
+            ChStroke { x0: 0.06, y0: 0.94, x1: 0.12, y1: 0.68 }, ChStroke { x0: 0.12, y0: 0.68, x1: 0.74, y1: 0.06 },
+            ChStroke { x0: 0.74, y0: 0.06, x1: 0.94, y1: 0.26 }, ChStroke { x0: 0.94, y0: 0.26, x1: 0.32, y1: 0.88 },
+            ChStroke { x0: 0.32, y0: 0.88, x1: 0.06, y1: 0.94 },
+        ],
+        "archivebox" => [
+            ChStroke { x0: 0.0, y0: 0.08, x1: 1.0, y1: 0.36, round: 0.06 }, ChStroke { x0: 0.09, y0: 0.36, x1: 0.09, y1: 0.94 },
+            ChStroke { x0: 0.09, y0: 0.94, x1: 0.91, y1: 0.94 }, ChStroke { x0: 0.91, y0: 0.94, x1: 0.91, y1: 0.36 },
+            ChStroke { x0: 0.38, y0: 0.58, x1: 0.62, y1: 0.58 },
+        ],
+        "arrow.left.arrow.right" => [
+            ChStroke { x0: 0.04, y0: 0.3, x1: 0.96, y1: 0.3 }, ChStroke { x0: 0.96, y0: 0.3, x1: 0.72, y1: 0.08 },
+            ChStroke { x0: 0.96, y0: 0.72, x1: 0.04, y1: 0.72 }, ChStroke { x0: 0.04, y0: 0.72, x1: 0.28, y1: 0.94 },
+        ],
+        "play" => [
+            ChStroke { x0: 0.18, y0: 0.08, x1: 0.18, y1: 0.92 }, ChStroke { x0: 0.18, y0: 0.08, x1: 0.88, y1: 0.5 },
+            ChStroke { x0: 0.88, y0: 0.5, x1: 0.18, y1: 0.92 },
+        ],
+        _ => [],
+    }
+}
+
+/// Draws a sign in the middle of a box. A slanted line is made of dots that lie so close that they read as one.
+priv fn ch_draw_strokes(mut v: ui.View<BtMsg>, strokes: Vec<ChStroke>, box_pt: f32, pt_size: f32, ink: ui.Color) {
+    v.row("ic", ui.Box { w: .Fixed { pt: box_pt }, h: .Fixed { pt: box_pt } }) { mut v =>
+        let line: f32 = std.f32.max(1.2, pt_size * 0.1)
+        let size: f32 = pt_size * 0.86 - line
+        let from: f32 = (box_pt - pt_size * 0.86) / 2.0
+        for i in 0..strokes.len() {
+            let s = strokes[i]
+            let (x, y): (f32, f32) = (from + s.x0 * size, from + s.y0 * size)
+            let (w, h): (f32, f32) = ((s.x1 - s.x0) * size, (s.y1 - s.y0) * size)
+            if s.round >= 0.0 {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w + line, h + line), fill: ui.Color.clear(), radius: s.round * size + line / 2.0, border_w: line, border_color: ink })
+            } else if s.x0 == s.x1 || s.y0 == s.y1 {
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(std.f32.min(x, x + w), std.f32.min(y, y + h), std.f32.abs(w) + line, std.f32.abs(h) + line), fill: ink, radius: line / 2.0 })
+            } else {
+                let dots: u64 = (std.f32.max(std.f32.abs(w), std.f32.abs(h)) / (line * 0.45)).to_u64() + 1u64
+                for d in 0..dots + 1u64 {
+                    let part: f32 = d.to_f32() / dots.to_f32()
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x + w * part, y + h * part, line, line), fill: ink, radius: line / 2.0 })
+                }
+            }
+        }
+    }
+}
+
+/// The sign of a button with this word, before the word.
+priv fn ch_draw_button_sign(mut v: ui.View<BtMsg>, label: str, ink: ui.Color) {
+    let sign: str = ch_button_sign(label)
+    if !sign.is_empty() { ch_symbol(mut v, sign, 14.0, 13.0, ink, false) }
+}

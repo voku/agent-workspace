@@ -177,7 +177,8 @@ patch, `a.php on line 12`, `Edit(src/a.go)` of an agent. It is looked up from th
 and is a link only when the file exists. A file name without its directory, as in a stack trace, counts when only one file of
 the project has it. A program that reads the mouse itself, such as `vim`, does not get a Ctrl+click on such a path.
 
-**Ctrl+Shift+F** searches all files of the checkout, those Git tracks or would track, while you type. The text is taken as it
+**Find** (`Ctrl+F`) looks in the file that is shown, **Ctrl+Shift+F** in all files. From one field to the other the text you type
+goes along. All files are those of the checkout that Git tracks or would track; the lines appear while you type. The text is taken as it
 is, in any case, from two characters on. The lines are listed by file, Agent Loop's own records last; a click or `Enter` goes
 to one, marks the text in that file, and `F3` goes on from there. Pressed again, the list is back where you left it, and typing starts
 a new search. With a name chosen by `Tab` it starts with that name. It shows the first 1000 lines.
@@ -266,7 +267,7 @@ configuration, PhpStorm unless you choose).
 | Go to file | `Ctrl+N`, `Ctrl+Shift+N` | `Ctrl+P` | `Ctrl+Shift+R` | `Alt+Shift+O` | `Ctrl+P` | `go_to_file` |
 | Files opened before | `Ctrl+E` | `Ctrl+E` | `Ctrl+E` | `Ctrl+Shift+E` | `Ctrl+E` | `recent_files` |
 | Search everywhere: classes, methods, files, tasks and actions | `Ctrl+Alt+Shift+N` | `Ctrl+T` | `Ctrl+Shift+T` | `Ctrl+O` | `Ctrl+Shift+R` | `search_everywhere` |
-| Search all files, first for the chosen name | `Ctrl+Shift+F` | `Ctrl+Shift+F` | `Ctrl+H` | `Ctrl+Shift+F` | `Ctrl+Shift+F` | `search_all_files` |
+| Find in all files, first for the chosen name | `Ctrl+Shift+F` | `Ctrl+Shift+F` | `Ctrl+H` | `Ctrl+Shift+F` | `Ctrl+Shift+F` | `search_all_files` |
 | Every action by its name | `Ctrl+Shift+A` | `Ctrl+Shift+P`, `F1` | `Ctrl+3` | `Ctrl+I` | `Ctrl+Shift+P` | `toggle_command_palette` |
 | Read the data of Agent Loop again | `Ctrl+Shift+R` | `Ctrl+Shift+R` | `F5` | `Ctrl+Shift+R` | `F5` | `refresh_agent_loop` |
 | Commit the files chosen in the Changes panel | `Ctrl+K` | `Ctrl+K` | `Ctrl+Alt+K` | `Ctrl+K` | `Ctrl+K` | `commit` |
@@ -844,6 +845,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `board_sync.blood` | The board in line with the workflow: the plan of agent-loop, its sheet, the way to a conflict |
 | `loop_archive.blood` | The archive of the shown board: its list, archiving and restoring |
 | `agents.blood` | The agents of Claude Code: decoding their list, finding their panes, the hint in the bar, going to one |
+| `icons.blood` | The signs at the buttons: one table from the word to its sign, and how a sign is drawn without a font |
 | `badges.blood` | The numbers at the views in the bar |
 | `notices.blood` | Bells and notifications of programs in panes, and the tab a task was started in |
 | `loop_overview.blood` | The left overview: sections from the owner JSON, drawing, dock versus overlay |

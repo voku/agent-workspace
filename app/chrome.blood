@@ -1148,8 +1148,8 @@ priv fn ch_symbol(
         v.icon_styled("ic", symbol, ui.Size { w: box_pt, h: box_pt }, ui.IconSpec {
             kind: .Symbol, weight: 1u8, pt_size, tint: .StyleInk, overlay,
         }, v.style(ui.Style { color: .Some(ink), hover_color: hover, inherit_hover: true }))
-    } else if symbol == "magnifyingglass" {
-        ch_magnifier(mut v, box_pt, pt_size, ink)
+    } else if !ch_sign_strokes(symbol).is_empty() {
+        ch_draw_strokes(mut v, ch_sign_strokes(symbol), box_pt, pt_size, ink)
     } else {
         // Keep icon-only actions legible on hosts without a symbols atlas.
         let glyph: str = match symbol {
@@ -1161,7 +1161,7 @@ priv fn ch_symbol(
             "exclamationmark.triangle.fill" => "!",
             "info.circle.fill" => "i",
             "return" => "↩",
-            "command" | "keyboard" => "⌘",
+            "command" => "⌘",
             "textformat" | "textformat.size" | "textformat.size.larger" | "textformat.size.smaller" => "A",
             "terminal" => ">",
             "doc.on.clipboard" | "doc" | "doc.text" => "▤",
@@ -1196,21 +1196,6 @@ priv fn ch_symbol(
         }))
     }
     v.decorative()
-}
-
-/// A magnifying glass from shapes: few fonts have a character for it.
-priv fn ch_magnifier(mut v: ui.View<BtMsg>, box_pt: f32, pt_size: f32, ink: ui.Color) {
-    v.row("ic", ui.Box { w: .Fixed { pt: box_pt }, h: .Fixed { pt: box_pt } }) { mut v =>
-        let size: f32 = pt_size * 0.86
-        let from: f32 = (box_pt - size) / 2.0
-        let lens: f32 = size * 0.72
-        let line: f32 = std.f32.max(1.4, size * 0.12)
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(from, from, lens, lens), fill: ui.Color.clear(), radius: lens / 2.0, border_w: line, border_color: ink })
-        for i in 0..5u64 {
-            let at: f32 = from + lens * 0.86 + (size - lens * 0.86 - line) * i.to_f32() / 4.0
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(at, at, line, line), fill: ink, radius: line / 2.0 })
-        }
-    }
 }
 
 /// Full-window dimmer behind a sheet. It takes every click that misses the sheet.
@@ -2844,19 +2829,21 @@ priv fn draw_small_button(mut v: ui.View<BtMsg>, pal: ChPalette, label: str, spo
     v.row(label, small_button_box(mut v, pal)) { mut v =>
         v.on_click(msg)
         v.describe_label(spoken)
+        ch_draw_button_sign(mut v, label, ch_ink(pal))
         v.text("label", label, ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
         v.decorative()
     }
 }
 
-/// A button for something that is not the next step: only its word, until the pointer is on it.
+/// A button for something that is not the next step: only its sign and its word, until the pointer is on it.
 priv fn draw_quiet_button(mut v: ui.View<BtMsg>, pal: ChPalette, label: str, spoken: str, msg: BtMsg) {
     v.row(label, ui.Box {
-        w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, pad: ui.Insets.xy(8.0, 0.0),
+        w: .Hug, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, justify: .Center, pad: ui.Insets.xy(8.0, 0.0),
         style: v.style(ui.Style { corners: .Squircle, radius: 6.5, ..press_fills(pal, card_fill(pal), .Idle) }),
     }) { mut v =>
         v.on_click(msg)
         v.describe_label(spoken)
+        ch_draw_button_sign(mut v, label, ch_quiet(pal))
         v.text("label", label, ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
         v.decorative()
     }

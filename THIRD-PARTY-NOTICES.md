@@ -38,12 +38,42 @@ What the adapted sources contain, checked against that commit:
 
 - Blood's own [THIRD-PARTY-NOTICES.md](https://github.com/anomalyco/blood/blob/b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3/THIRD-PARTY-NOTICES.md) lists no file under `apps/bterm`.
   The works it covers are in Blood's `std`, compiler and `pkg/`, none of which is committed here.
-  So the notice above is the only one that the source in this repository needs.
+  So the notice above is the only one that the source taken from Blood needs.
 - `app/themes.blood` holds colour values for well-known community themes (Catppuccin, Dracula,
   Gruvbox, Nord, Solarized, Tokyo Night and others) as upstream ships them. Upstream names no
   separate source or licence for them. The theme names belong to their projects.
 - Blood's icons and its product name "Blood Terminal" are not used. The icons are in the history
   only, in the unchanged baseline commit. The MIT License covers copyright, not names or marks.
+
+## Diffglass: finding moved code
+
+`app/moved_code.blood` and some cases in `app/moved_code_tests.blood` are adapted from `src/core/moved.blood` and
+`moved_tests.blood` of [codeatspeed/diffglass](https://github.com/codeatspeed/diffglass) at commit
+`b2522299c61110d44171994fc3e1934df8632e3e`, and have been modified. Diffglass is under the MIT License:
+
+```
+MIT License
+
+Copyright (c) 2026 codeatspeed
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Blood: `pkg/` and what is compiled into a binary
 

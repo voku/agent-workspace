@@ -1004,7 +1004,11 @@ priv fn aw_diff_args(base: str, tree: str) -> Vec<str> { aw_patch_args([base.clo
 
 priv fn aw_fetch_diff(project_root: str, base: str, tree: str, timeout_ms: u64) -> Result<Vec<AwChgFile>, str> needs { std.sys.Process } {
     match aw_git(project_root, aw_diff_args(base, tree), timeout_ms) {
-        .Ok(text) => .Ok(aw_patch_files(text)),
+        .Ok(text) => {
+            let files: Vec<AwChgFile> = aw_patch_files(text)
+            aw_mark_moves(mut files)
+            .Ok(files)
+        },
         .Err(why) => .Err("git cannot compare the accepted state here: ${why}"),
     }
 }

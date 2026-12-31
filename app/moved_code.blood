@@ -1,0 +1,318 @@
+namespace agent_workspace
+
+// Code that moved: blocks of deleted lines that were added again somewhere else, in the same file or another one of the
+// change. Blanks do not count, so a block that was indented on the way is found too. How a block is found is adapted from
+// `moved.blood` of Diffglass (MIT, see THIRD-PARTY-NOTICES.md). It only compares the lines of the patch: a line inside a
+// moved block that is not the same stays marked as deleted and added.
+
+/// Where the other end of a moved line stands, in the file of the change with this path.
+priv struct AwMoved {
+    path: str,
+    /// On a deleted line the number it has now, on an added one the number it had.
+    line: u64,
+    /// The first line of its block says so in words.
+    first: bool,
+}
+
+/// Lines `from..from + n` were deleted and came back as `to..to + n`. `head` for the uppermost part of a move, which lines
+/// that changed on the way may cut into several.
+@derive(Copy, Eq, Show)
+priv struct AwMove { from: u64, to: u64, n: u64, head: bool }
+
+/// A block on both sides that may have moved. `stays` is what only changed where it was, as when it was indented.
+@derive(Copy)
+priv struct AwMoveTry { from: u64, to: u64, n: u64, stays: bool, far: bool }
+
+/// The lines of all files after each other, with a line of none between two files.
+priv struct AwMoveLines {
+    kinds: Vec<AwChgKind>,
+    /// The sum of its text; 0 for a line that did not change, or is part of a move already.
+    sums: Vec<u64>,
+    /// Letters and digits in it.
+    letters: Vec<u64>,
+    /// Whether it is blank or starts with a bracket that closes something above it.
+    closes: Vec<bool>,
+    /// The file and the row of each line.
+    places: Vec<(u64, u64)>,
+}
+
+/// Fewer lines with something on them, or fewer letters and digits, are too common to mean a move.
+priv const AW_MOVE_LINES: u64 = 3u64
+priv const AW_MOVE_LETTERS: u64 = 20u64
+/// A line with fewer letters does not begin a block; it can only be part of one.
+priv const AW_MOVE_SEED: u64 = 4u64
+/// Equal deleted lines that are tried for an added one.
+priv const AW_MOVE_TRIES: u64 = 8u64
+/// Lines that changed on the way, between two parts of one move.
+priv const AW_MOVE_GAP: u64 = 3u64
+/// The sum of a line without a character.
+priv const AW_MOVE_BLANK: u64 = 0xCBF29CE484222325u64
+
+/// Marks the rows that moved. Agent Loop's own records are left out: they repeat themselves by design.
+priv fn aw_mark_moves(mut files: Vec<AwChgFile>) {
+    let lines: AwMoveLines = aw_move_lines(files)
+    let moves: Vec<AwMove> = aw_find_moves(mut lines)
+    for k in 0..moves.len() {
+        for i in 0..moves[k].n {
+            let (from_file, from_row) = lines.places[moves[k].from + i]
+            let (to_file, to_row) = lines.places[moves[k].to + i]
+            let was: u64 = files[from_file].rows[from_row].old_line
+            let now: u64 = files[to_file].rows[to_row].new_line
+            let there: str = files[to_file].path.clone()
+            let here: str = files[from_file].path.clone()
+            files[from_file].rows[from_row].moved = .Some(AwMoved { path: there, line: now, first: moves[k].head && i == 0u64 })
+            files[to_file].rows[to_row].moved = .Some(AwMoved { path: here, line: was, first: moves[k].head && i == 0u64 })
+        }
+    }
+}
+
+priv fn aw_move_lines(files: Vec<AwChgFile>) -> AwMoveLines {
+    let out: AwMoveLines = AwMoveLines { kinds: [], sums: [], letters: [], closes: [], places: [] }
+    for f in 0..files.len() {
+        for r in 0..files[f].rows.len() {
+            let row = files[f].rows[r]
+            let kind: AwChgKind = row.kind
+            let (sum, letters, closes): (u64, u64, bool) = if (kind is .Add | .Del) && !files[f].path.starts_with(AW_RECORDS_DIR) { aw_move_sum(row.text) } else { (0u64, 0u64, false) }
+            out.kinds.push(kind)
+            out.sums.push(sum)
+            out.letters.push(letters)
+            out.closes.push(closes)
+            out.places.push((f, r))
+        }
+        out.kinds.push(.Hunk)
+        out.sums.push(0u64)
+        out.letters.push(0u64)
+        out.closes.push(false)
+        out.places.push((f, 0u64))
+    }
+    out
+}
+
+/// The sum of a line without its blanks, how many letters and digits it has, and whether it only ends something.
+priv fn aw_move_sum(text: str) -> (u64, u64, bool) {
+    let sum: u64 = AW_MOVE_BLANK
+    let letters: u64 = 0u64
+    let closes: bool = true
+    let begun: bool = false
+    for i in 0..text.len() {
+        let c: u8 = text.byte(i)
+        if c == 0x20u8 { continue }
+        if !begun { closes = c == 0x7du8 || c == 0x29u8 || c == 0x5du8 }
+        begun = true
+        sum = (sum ^ c.to_u64()).wrapping_mul(0x100000001B3u64)
+        if c >= 0x30u8 && c <= 0x39u8 || c >= 0x41u8 && c <= 0x5au8 || c >= 0x61u8 && c <= 0x7au8 || c >= 0x80u8 { letters += 1u64 }
+    }
+    (if sum == 0u64 { 1u64 } else { sum }, letters, closes)
+}
+
+/// The moves, the longest first. Each line is part of one move at most.
+priv fn aw_find_moves(mut lines: AwMoveLines) -> Vec<AwMove> {
+    let out: Vec<AwMove> = []
+    let tries: Vec<AwMoveTry> = aw_move_tries(lines)
+    let next: u64 = 0u64
+    while next < tries.len() {
+        let x: AwMoveTry = tries[next]
+        next += 1u64
+        // What longer moves left of it.
+        let k: u64 = 0u64
+        while k < x.n {
+            while k < x.n && !aw_move_free(lines, x, k) { k += 1u64 }
+            let first: u64 = k
+            while k < x.n && aw_move_free(lines, x, k) { k += 1u64 }
+            if k - first == x.n {
+                for i in 0..x.n {
+                    lines.sums[x.from + i] = 0u64
+                    lines.sums[x.to + i] = 0u64
+                }
+                if !x.stays { out.push(AwMove { from: x.from, to: x.to, n: x.n, head: true }) }
+                break
+            }
+            let .Some(rest) = aw_move_trim(lines, AwMoveTry { from: x.from + first, to: x.to + first, n: k - first, stays: x.stays, far: x.far }) else { continue }
+            // It is shorter, so its turn comes later.
+            let (low, high): (u64, u64) = (next, tries.len())
+            while low < high {
+                let mid: u64 = (low + high) / 2u64
+                if aw_move_order(tries[mid], rest) == .Less { low = mid + 1u64 } else { high = mid }
+            }
+            try { tries.insert(low, rest)? } catch { _ => () }
+        }
+    }
+    for k in 0..out.len() { aw_move_widen(mut lines, mut out, k) }
+    // A part that goes on below another one, after a few changed lines, is no move of its own.
+    let ends: Map<u64, u64> = Map.new()
+    for x in out { ends.insert(x.from + x.n, x.to + x.n) }
+    for k in 0..out.len() {
+        for gap in 0u64..AW_MOVE_GAP + 1u64 {
+            if gap > out[k].from || gap > out[k].to { break }
+            if (ends.get(out[k].from - gap) ?? std.u64.MAX) == out[k].to - gap { out[k].head = false }
+        }
+    }
+    out
+}
+
+/// Takes the equal lines beyond a few that changed on the way, above and below a move: the head of a function whose first
+/// line changed came along with it, however short it is.
+priv fn aw_move_widen(mut lines: AwMoveLines, mut moves: Vec<AwMove>, k: u64) {
+    for up in [true, false] {
+        let part: AwMove = moves[k]
+        let (from, to): (u64, u64) = if up { (part.from, part.to) } else { (part.from + part.n, part.to + part.n) }
+        let changed: u64 = 0u64
+        loop {
+            if up && (from == 0u64 || to == 0u64) || !up && (from >= lines.sums.len() || to >= lines.sums.len()) { break }
+            let (a, b): (u64, u64) = if up { (from - 1u64, to - 1u64) } else { (from, to) }
+            // Another part of the change begins here, or another move has the line.
+            if !(lines.kinds[a] is .Del) || !(lines.kinds[b] is .Add) || lines.sums[a] == 0u64 || lines.sums[b] == 0u64 { break }
+            if lines.sums[a] != lines.sums[b] {
+                changed += 1u64
+                if changed > AW_MOVE_GAP { break }
+                from = if up { a } else { a + 1u64 }
+                to = if up { b } else { b + 1u64 }
+                continue
+            }
+            // The equal lines from here on.
+            let (n, letters): (u64, u64) = (0u64, 0u64)
+            while (if up { n <= a && n <= b } else { a + n < lines.sums.len() && b + n < lines.sums.len() }) {
+                let (i, j): (u64, u64) = if up { (b - n, a - n) } else { (b + n, a + n) }
+                if !aw_move_pair(lines, i, j) { break }
+                letters += lines.letters[j]
+                n += 1u64
+            }
+            if letters < AW_MOVE_SEED { break }
+            let (first_from, first_to): (u64, u64) = if up { (a + 1u64 - n, b + 1u64 - n) } else { (a, b) }
+            for i in 0..n {
+                lines.sums[first_from + i] = 0u64
+                lines.sums[first_to + i] = 0u64
+            }
+            moves.push(AwMove { from: first_from, to: first_to, n, head: true })
+            break
+        }
+    }
+}
+
+/// Every block that may have moved, the best first.
+priv fn aw_move_tries(lines: AwMoveLines) -> Vec<AwMoveTry> {
+    let out: Vec<AwMoveTry> = []
+    let all: u64 = lines.sums.len()
+    // Where each text was deleted.
+    let gone: Map<u64, Vec<u64>> = Map.new()
+    for i in 0..all {
+        if !(lines.kinds[i] is .Del) || lines.sums[i] == 0u64 || lines.letters[i] < AW_MOVE_SEED { continue }
+        let at: Vec<u64> = (gone.get(lines.sums[i]) ?? []).clone()
+        if at.len() < AW_MOVE_TRIES {
+            at.push(i)
+            gone.insert(lines.sums[i], at)
+        }
+    }
+    // Matches that go on: how far apart their two sides are, and where they end.
+    let going: Vec<(u64, u64)> = []
+    let (run_from, run_to): (u64, u64) = (0u64, 0u64)
+    for i in 0..all {
+        if !(lines.kinds[i] is .Add) || lines.sums[i] == 0u64 { continue }
+        let found: Vec<u64> = (gone.get(lines.sums[i]) ?? []).clone()
+        if found.is_empty() { continue }
+        if i >= run_to {
+            run_from = i
+            run_to = i + 1u64
+            while run_from > 0u64 && (lines.kinds[run_from - 1u64] is .Add | .Del | .Note) { run_from -= 1u64 }
+            while run_to < all && (lines.kinds[run_to] is .Add | .Del | .Note) { run_to += 1u64 }
+        }
+        going = going.filter(|g| { let (_, end) = g; end > i })
+        for j in found {
+            let apart: u64 = i.wrapping_sub(j)
+            // Part of a match that an earlier line began.
+            if going.any(|g| { let (by, _) = g; by == apart }) { continue }
+            let (up, down): (u64, u64) = (0u64, 1u64)
+            while up < i && up < j && aw_move_pair(lines, i - up - 1u64, j - up - 1u64) { up += 1u64 }
+            while i + down < all && j + down < all && aw_move_pair(lines, i + down, j + down) { down += 1u64 }
+            going.push((apart, i + down))
+            let (new_file, _) = lines.places[i]
+            let (old_file, _) = lines.places[j]
+            let x: AwMoveTry = AwMoveTry { from: j - up, to: i - up, n: up + down, stays: j >= run_from && j < run_to, far: new_file != old_file }
+            if aw_move_trim(lines, x) is .Some(good) { out.push(good) }
+        }
+    }
+    out.sort_unstable_by(|a, b| aw_move_order(a, b))
+    out
+}
+
+/// The longest first. Of equal ones what stayed in place, then what stayed in its file, then in order.
+priv fn aw_move_order(a: AwMoveTry, b: AwMoveTry) -> std.Ordering {
+    if a.n != b.n { return std.Ord.cmp(b.n, a.n) }
+    if a.stays != b.stays { return if a.stays { .Less } else { .Greater } }
+    if a.far != b.far { return if b.far { .Less } else { .Greater } }
+    if a.to != b.to { std.Ord.cmp(a.to, b.to) } else { std.Ord.cmp(a.from, b.from) }
+}
+
+priv fn aw_move_free(lines: AwMoveLines, x: AwMoveTry, k: u64) -> bool { lines.sums[x.from + k] != 0u64 && lines.sums[x.to + k] != 0u64 }
+
+/// Whether the added line `i` is the deleted line `j`.
+priv fn aw_move_pair(lines: AwMoveLines, i: u64, j: u64) -> bool {
+    lines.sums[i] != 0u64 && lines.sums[i] == lines.sums[j] && (lines.kinds[i] is .Add) && (lines.kinds[j] is .Del)
+}
+
+/// A match without what says nothing at its ends: blank lines, and what closes something above it that did not come
+/// along. Nothing when the rest is too short to mean something.
+priv fn aw_move_trim(lines: AwMoveLines, whole: AwMoveTry) -> Option<AwMoveTry> {
+    let x: AwMoveTry = whole
+    while x.n > 0u64 && lines.closes[x.to] {
+        x.to += 1u64
+        x.from += 1u64
+        x.n -= 1u64
+    }
+    while x.n > 0u64 && lines.sums[x.to + x.n - 1u64] == AW_MOVE_BLANK { x.n -= 1u64 }
+    let (telling, letters): (u64, u64) = (0u64, 0u64)
+    for i in x.to..x.to + x.n {
+        if lines.sums[i] != AW_MOVE_BLANK { telling += 1u64 }
+        letters += lines.letters[i]
+    }
+    if telling >= AW_MOVE_LINES && letters >= AW_MOVE_LETTERS { .Some(x) } else { .None }
+}
+
+/// The words at the first line of a moved block.
+priv fn aw_moved_words(path: str, row: AwChgRow, m: AwMoved) -> str {
+    let place: str = if m.path == path { "line ${m.line}" } else { "${aw_line(aw_base_name(m.path))}:${m.line}" }
+    if row.kind is .Del { "moved to ${place}" } else { "moved from ${place}" }
+}
+
+/// The row of a file that is the other end of a moved line: `now` for the line as it is now, else as it was.
+priv fn aw_moved_row(rows: Vec<AwChgRow>, line: u64, now: bool) -> Option<u64> {
+    for i in 0..rows.len() {
+        if now && (rows[i].kind is .Add) && rows[i].new_line == line { return .Some(i) }
+        if !now && (rows[i].kind is .Del) && rows[i].old_line == line { return .Some(i) }
+    }
+    .None
+}
+
+/// Shows the other end of the moved line in `row` of the shown file.
+priv fn aw_chg_follow(mut m: BtWinModel, row: u64) {
+    let at: u64 = aw_chg_index(m)
+    let .Some(d) = m.chg.data else { return }
+    if at >= d.files.len() || row >= d.files[at].rows.len() { return }
+    let .Some(to) = d.files[at].rows[row].moved.clone() else { return }
+    let now: bool = d.files[at].rows[row].kind is .Del
+    for i in 0..d.files.len() {
+        if d.files[i].path != to.path { continue }
+        let .Some(there) = aw_moved_row(d.files[i].rows, to.line, now) else { continue }
+        aw_chg_select(mut m, i)
+        aw_chg_show_row(mut m, if there > AW_CHG_LEAD { there - AW_CHG_LEAD } else { 0u64 })
+        return
+    }
+}
+
+/// The label at the right end of the first line of a moved block. A click shows its other end.
+priv fn aw_draw_moved(mut v: ui.View<BtMsg>, pal: ChPalette, path: str, row: AwChgRow, i: u64) {
+    let .Some(m) = row.moved else { return }
+    if !m.first { return }
+    let words: str = aw_moved_words(path, row, m)
+    v.rect("moved_gap", ui.Box { w: .Fill, h: .Fill })
+    v.row("moved", ui.Box {
+        w: .Hug, h: .Fixed { pt: AW_CHG_ROW_H }, align: .Center, pad: ui.Insets.xy(6.0, 0.0),
+        style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), hover_bg: .Some(ui.Color.over_srgb(ch_bg(pal, 1.0), ch_ink(pal), 0.12)), corners: .Squircle, radius: 3.0 }),
+    }) { mut v =>
+        v.on_click(.ChgFollow(i))
+        v.describe_label("${words}: show the other place")
+        v.text("words", words, ch_text_style(mut v, aw_moved_ink(pal), 11.0, ui.FACE_REGULAR))
+    }
+}
+
+priv fn aw_moved_ink(pal: ChPalette) -> ui.Color { ch_tone(pal, 0x9DB9D8, 0x3E6187) }

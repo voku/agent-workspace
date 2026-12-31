@@ -299,6 +299,8 @@ priv enum BtMsg {
     ChgFilesScroll(f32),
     /// Next (true) or previous change.
     ChgStep(bool),
+    /// Shows the other end of the moved line in this row.
+    ChgFollow(u64),
     ChgSplit,
     /// The left edge was dragged to this x.
     ChgEdge(f32),

@@ -21,6 +21,10 @@ test "terminal links: what compilers, grep, git and stack traces print" {
     assert tlt("#0 /srv/a.php(34): run()", "a.php") == "/srv/a.php|34|/srv/a.php"
     assert tlt("at shop.Cart.add(Cart.java:42)", "Cart.java") == "Cart.java|42|Cart.java:42"
     assert tlt("Edit(app/code.blood)", "code") == "app/code.blood|0|app/code.blood" && tlt("Read README.md.", "README") == "README.md|0|README.md"
+    // The frame of an error, as Blood and others draw it.
+    assert tlt("    ╭╴app/main.blood:3:40 ╶──── type_mismatch", "main") == "app/main.blood|3|app/main.blood:3:40"
+    assert tlt("│src/a.rs:7│", "src") == "src/a.rs|7|src/a.rs:7" && tlt("    ╭╴app/main.blood:3:40", "╴") == "-"
+    assert tlt("docs/größe—neu.md:2", "neu") == "docs/größe—neu.md|2|docs/größe—neu.md:2"
     assert tlt("run the test now", "test") == "-" && tlt("", "x") == "-" && tlt("a ( b", "(") == "-"
 }
 
@@ -105,7 +109,7 @@ test "last output: its places are the lines of files that are there, each once, 
             defer { let _ = ciot_remove_tree(dir) }
             for name in ["a.c", "b.c"] { std.sys.write_text(std.path.join(dir, name), "x")? }
             let a: str = std.path.join(dir, "a.c")
-            let list: Vec<AwOutPlace> = aw_named_in(["a.c:3: error: no", "in b.c, see a.c:3 and (b.c:7)", "a.c gone.c:4 12:30:01", "${a}:3"], [dir.clone()], .None)
+            let list: Vec<AwOutPlace> = aw_named_in(["a.c:3: error: no", "in b.c, see a.c:3 and (b.c:7)", "a.c gone.c:4 12:30:01", "${a}:3", "  ╭╴b.c:7:2 ╶──"], [dir.clone()], .None)
             assert list.len() == 2u64 && list[0] == AwOutPlace { path: a.clone(), line: 3u64, text: "a.c:3: error: no" }
             assert list[1].path == std.path.join(dir, "b.c") && list[1].line == 7u64
             let at: AwTrail = AwTrail { pane: 1u64, output: 5u64, path: a.clone(), line: 3u64 }

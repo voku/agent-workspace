@@ -11,8 +11,15 @@ priv const AW_WORD_MAX: u64 = 1_024u64
 @derive(Eq, Show)
 priv struct AwTermWord { path: str, line: u64, from: u64, to: u64 }
 
-/// Ends a word that names a file.
-priv fn aw_word_break(b: u8) -> bool {
+/// Whether the byte at `at` ends a word that names a file. The frame that a compiler draws around an error does too: Blood
+/// prints `╭╴app/main.blood:3:1` without a space. These are the characters from U+2500 to U+25FF, in UTF-8 E2 94 to E2 97.
+priv fn aw_word_break(text: str, at: u64) -> bool {
+    let b: u8 = text.byte(at)
+    if b >= 0x80u8 {
+        let lead: u64 = at
+        while lead > 0u64 && text.byte(lead) < 0xc0u8 { lead -= 1u64 }
+        return text.byte(lead) == 0xe2u8 && lead + 1u64 < text.len() && text.byte(lead + 1u64) >= 0x94u8 && text.byte(lead + 1u64) <= 0x97u8
+    }
     b <= 0x20u8 || b == '"' || b == '\'' || b == '`' || b == '(' || b == ')' || b == '[' || b == ']' || b == '{' || b == '}' || b == '<' || b == '>'
         || b == ',' || b == ';' || b == '|' || b == '=' || b == '*'
 }
@@ -30,11 +37,11 @@ priv fn aw_digits_at(text: str, from: u64) -> (u64, u64) {
 /// The word at byte `at`, with the line it names: `src/a.go:12`, `src/a.go:12:5: text`, `src/a.php(12)`, `src/a.php on line
 /// 12`, `src/a.php#L12`. `.None` behind these, and for a word that reads like one of a sentence.
 priv fn aw_term_word(text: str, at: u64) -> Option<AwTermWord> {
-    if at >= text.len() || aw_word_break(text.byte(at)) { return .None }
+    if at >= text.len() || aw_word_break(text, at) { return .None }
     let from: u64 = at
-    while from > 0u64 && !aw_word_break(text.byte(from - 1u64)) { from -= 1u64 }
+    while from > 0u64 && !aw_word_break(text, from - 1u64) { from -= 1u64 }
     let to: u64 = at
-    while to < text.len() && !aw_word_break(text.byte(to)) { to += 1u64 }
+    while to < text.len() && !aw_word_break(text, to) { to += 1u64 }
     if to - from > AW_WORD_MAX { return .None }
     let word: str = text[from..to].clone()
     let (path, line): (str, u64) = aw_split_line(word)
@@ -257,12 +264,12 @@ priv fn aw_named_in(lines: Vec<str>, dirs: Vec<str>, book: Option<AwBook>) -> Ve
         let text: str = lines[l].clone()
         let at: u64 = 0u64
         while at < text.len() {
-            if aw_word_break(text.byte(at)) {
+            if aw_word_break(text, at) {
                 at += 1u64
                 continue
             }
             let word: Option<AwTermWord> = aw_term_word(text, at)
-            while at < text.len() && !aw_word_break(text.byte(at)) { at += 1u64 }
+            while at < text.len() && !aw_word_break(text, at) { at += 1u64 }
             let .Some(w) = word else { continue }
             if w.line == 0u64 { continue }
             let file: Option<str> = .None

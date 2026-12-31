@@ -226,19 +226,22 @@ priv fn aw_mention(book: AwBook, word: str, at: u64, alone: bool) -> Option<AwMe
     .Some(AwMention { file, line, from: at + from, to: at + (if to > word.len() { word.len() } else { to }) })
 }
 
-/// The files that fit what was typed, best first. The name of a file counts more than its directory.
+/// The files that fit what was typed, best first. The name of a file counts more than its directory. Letters of a word that
+/// are only scattered over the path, as they are over many long names, count when nothing else fits.
 priv fn aw_find_files(book: AwBook, query: str, most: u64) -> Vec<u64> {
     let out: Vec<u64> = []
     let (wanted, _): (str, u64) = aw_split_line(query.trim())
     if wanted.is_empty() { return out }
     let matcher: fuzzy.Matcher = fuzzy.Matcher.new(.Smart)
     let words = wanted.split(" ")
-    let found: Vec<(i64, u64)> = []
+    let near: Vec<(i64, u64)> = []
+    let scattered: Vec<(i64, u64)> = []
     for i in 0..book.paths.len() {
         let path: str = book.paths[i].clone()
         let name: str = aw_base_name(path)
         let total: i64 = 0i64
         let all: bool = true
+        let loose: bool = false
         for w in 0..words.len() {
             if words[w].is_empty() { continue }
             let word: str = words[w].clone()
@@ -247,14 +250,16 @@ priv fn aw_find_files(book: AwBook, query: str, most: u64) -> Vec<u64> {
             if matcher.score_only(needle.view_of(), hay.view_of()) is .Some(score) {
                 total += score
                 let short: Vec<u8> = std.bytes.of_str(name)
-                if matcher.score_only(needle.view_of(), short.view_of()) is .Some(more) { total += more * 2i64 }
+                if matcher.score_only(needle.view_of(), short.view_of()) is .Some(more) { total += more * 2i64 } else { loose = loose || !aw_fold(path).contains(aw_fold(word)) }
             } else {
                 all = false
                 break
             }
         }
-        if all { found.push((total * 1000i64 - path.len().to_i64(), i)) }
+        if !all { continue }
+        if loose { scattered.push((total * 1000i64 - path.len().to_i64(), i)) } else { near.push((total * 1000i64 - path.len().to_i64(), i)) }
     }
+    let found: Vec<(i64, u64)> = if near.is_empty() { scattered } else { near }
     found.sort_by { (a: (i64, u64), b: (i64, u64)) -> Ordering =>
         let (sa, ia) = a
         let (sb, ib) = b

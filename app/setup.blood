@@ -671,7 +671,7 @@ priv fn aw_ask_setup(mut m: BtWinModel) {
 /// Reads the settings of the project, or without one the place where a project would be.
 priv fn aw_read_setup(mut app: BtApp, wi: u64) needs { std.sys.Process, std.sys.Fs } {
     match app.aw.project.clone() {
-        .Some(root) => aw_setup_send(mut app, wi, .None, root, true),
+        .Some(root) => aw_setup_send(mut app, wi, .None, root, !aw_is_bare(root)),
         .None => {
             let win_id: u64 = app.wins[wi].model.win_id
             let dir: str = aw_chg_directory(app, win_id)
@@ -812,7 +812,7 @@ priv fn aw_after_setup(mut app: BtApp, done: AwAnswerDone) {
     let .Some(form) = app.wins[wi].model.loop_answer else { return }
     let .Some(job) = form.setup.clone() else { return }
     if job.write == .Settings { app.wins[wi].model.setup.drafts = [] }
-    if job.write == .Project && (app.aw.project is .None) {
+    if job.write == .Project {
         app.aw.project = .Some(job.dir.clone())
         for i in 0..app.wins.len() { aw_set_snapshot(mut app.wins[i].model, .Some(aw_snapshot_not_run(job.dir, "", app.aw.board))) }
     }
@@ -866,8 +866,9 @@ priv fn aw_handle_setup_msg(mut app: BtApp, win_id: u64, msg: BtMsg) needs { ui.
 priv fn aw_headless_setup(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock } {
     aw_headless_show(mut app, win_id, AwView.Setup, .None, now_ns)
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
-    let .Some(root) = app.aw.project.clone() else {
-        let dir: str = aw_absolute(app.initial_cwd)
+    let root: str = app.aw.project.clone() ?? ""
+    if root.is_empty() || aw_is_bare(root) {
+        let dir: str = if root.is_empty() { aw_absolute(app.initial_cwd) } else { root.clone() }
         let top: str = aw_git_line(dir, ["rev-parse", "--show-toplevel"], AW_FETCH_TIMEOUT_MS)
         aw_setup_take(mut app, wi, AwSetupDone { win_id, seq: 0u64, place: .Some(if top.is_empty() { (dir, false) } else { (top, true) }), last: true })
         return

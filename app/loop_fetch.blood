@@ -74,6 +74,11 @@ priv fn aw_project_root(project_flag: Option<str>, start_dir: str) -> Option<str
     aw_find_project_root(start_dir)
 }
 
+/// Whether a directory named with `--project` has no Agent Loop yet. One that does not exist is an error of the owner.
+priv fn aw_is_bare(root: str) -> bool needs { std.sys.Fs } {
+    aw_is_dir(root) && !aw_is_dir(std.path.join(root, AW_PROJECT_MARKER))
+}
+
 /// The project's own `vendor/bin/agent-loop`, when that file exists.
 priv fn aw_vendored_bin(project_root: str) -> Option<str> needs { std.sys.Fs } {
     let vendored: str = std.path.join(std.path.join(std.path.join(project_root, "vendor"), "bin"), AW_DEFAULT_BIN)
@@ -241,7 +246,7 @@ priv fn aw_fetch_snapshot(
     timeout_ms: u64,
     board: str = "",
     with_archive: bool = false,
-) -> AwSnapshot needs { std.sys.Process, std.sys.Clock } {
+) -> AwSnapshot needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
     let summary: AwSource<AwBoardSummary> = aw_fetch_summary(project_root, executable, board, timeout_ms)
     let shown: str = aw_board_after(board, summary)
     let cards: AwSource<AwCardList> = aw_fetch_cards(project_root, executable, shown, timeout_ms)
@@ -262,6 +267,7 @@ priv fn aw_fetch_snapshot(
         git_user: aw_git_user(project_root, timeout_ms),
         board: board.clone(),
         archive: if with_archive && has_archive { .Some(aw_fetch_archive(project_root, executable, shown, timeout_ms)) } else { .None },
+        bare: aw_is_bare(project_root),
     }
 }
 

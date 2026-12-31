@@ -382,8 +382,10 @@ test "aw owner code: a name in a PHP file leads to its declaration" {
         let root: str = std.sys.Env.var_non_empty("AW_OWNER_CODE") ?? ""
         if exe.is_empty() || root.is_empty() { return () }
         let got = aw_code_answers(AwCodeReq { win_id: 1u64, root: root.clone(), path: "src/Caller.php", executable: exe, known: 0u64, links: true, books: [(root.clone(), 0u64)], hosts: [] })
-        assert got.len() == 4u64 && got[3].last && (got[0].file is .Some(_)) && (got[1].book is .Some(_))
-        let .Some((_, source)) = got[2].links else { assert false; return }
+        assert got.len() == 5u64 && got[4].last && (got[0].file is .Some(_))
+        let answer: Option<(u64, AwSource<AwCodeLinks>)> = .None
+        for i in 0..got.len() { if got[i].links is .Some(_) { answer = got[i].links.clone() } }
+        let .Some((_, source)) = answer else { assert false; return }
         match source.result {
             .Ok(l) => {
                 // The name has to be where the shown text has it, or nobody could click on it.

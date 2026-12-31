@@ -41,6 +41,8 @@ priv struct AwAppState {
     priv answers: Vec<AwAnswerReq> = [],
     /// Reads of the Changes panel the worker has not been given yet.
     priv changes: Vec<AwChgReq> = [],
+    /// Where the beginnings of turns are kept (`turns.blood`); empty when no state directory exists.
+    priv turn_store: str = "",
     /// Checkouts whose changes are reported, so that they are read less often.
     priv watched: Vec<str> = [],
     /// Reads of the Learning view, at most one per window.
@@ -102,6 +104,8 @@ priv struct AwShared {
     /// Reads of the Changes panel, at most one per window.
     changes: Vec<AwChgReq>,
     changed: Vec<AwChgDone>,
+    /// Checkouts in which an agent began to work.
+    turns: Vec<AwTurnReq>,
     /// Reads of the Learning view, at most one per window.
     learn: Vec<AwLearnReq>,
     learned: Vec<AwLearnDone>,
@@ -148,7 +152,7 @@ priv enum AwLink {
 priv fn aw_new_shared() -> std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> {
     let boxed: Vec<AwShared> = Vec.with_capacity<AwShared>(1u64)
     boxed.push(AwShared {
-        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], setup: [], set_up: [], code: [], coded: [], agents: .None, agents_read: .None, notes: .None, notes_read: .None, check: .None, check_done: .None, own_checker: false, watching: [], watched: [], touched: [], watch_hosts: [], shutdown: false, inline_fallback: false,
+        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], turns: [], learn: [], learned: [], setup: [], set_up: [], code: [], coded: [], agents: .None, agents_read: .None, notes: .None, notes_read: .None, check: .None, check_done: .None, own_checker: false, watching: [], watched: [], touched: [], watch_hosts: [], shutdown: false, inline_fallback: false,
     })
     std.sync.Shared.new_mutex<Vec<AwShared>>(move boxed)
 }
@@ -241,6 +245,7 @@ priv fn aw_worker_main(
         return
     }
     while !aw_worker_stopping(shared) {
+        aw_serve_turns(shared, timeout_ms)
         aw_serve_code(shared, timeout_ms)
         aw_serve_changes(shared, timeout_ms)
         aw_serve_learning(shared, timeout_ms)
@@ -616,6 +621,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
     let _ = aw_drain_results(mut app, link, now_ns)
     aw_drain_tasks(mut app, link, now_ns)
     aw_pump_watch(mut app, link)
+    aw_pump_turns(mut app, link)
     aw_pump_changes(mut app, link, now_ns)
     aw_pump_learning(mut app, link)
     aw_pump_setup(mut app, link)
@@ -825,6 +831,7 @@ priv fn aw_panel_pointer(
 priv fn aw_trust_init(mut app: BtApp) needs { std.sys.Env, std.sys.Fs } {
     app.aw.trust_path = awtr_path(std.sys.Env.var_non_empty("XDG_STATE_HOME"), app.home) ?? ""
     app.aw.trusted_roots = awtr_load(app.aw.trust_path)
+    app.aw.turn_store = match awp_state_dir(std.sys.Env.var_non_empty("XDG_STATE_HOME"), app.home) { .Some(dir) => std.path.join(dir, "turns"), .None => "" }
 }
 
 /// Runs the Trust action: records the project as trusted and fetches with its vendored executable. Failures

@@ -1,0 +1,90 @@
+namespace agent_workspace
+
+// The bracket that belongs to the one beside the caret. It is looked for in the shown rows, whose colours say which
+// brackets are text of a string or a comment.
+
+/// A bracket: its row and its byte in the shown text of that row.
+@derive(Copy, Eq, Show)
+priv struct AwBracket { row: u64, at: u64 }
+
+/// Rows that are looked through at most, in one direction.
+priv const AW_BRACKET_ROWS: u64 = 20_000u64
+
+/// The other bracket of a pair and whether this one opens it, or zero.
+priv fn aw_bracket_other(b: u8) -> (u8, bool) {
+    match b {
+        '(' => (')', true),
+        '[' => (']', true),
+        '{' => ('}', true),
+        ')' => ('(', false),
+        ']' => ('[', false),
+        '}' => ('{', false),
+        _ => (0u8, false),
+    }
+}
+
+/// Bytes of a row that are brackets of the code.
+priv fn aw_row_brackets(r: AwChgRow) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let span: u64 = 0u64
+    for i in 0..r.text.len() {
+        if aw_bracket_other(r.text.byte(i)).0 == 0u8 { continue }
+        while span < r.spans.len() && r.spans[span].end <= i { span += 1u64 }
+        if span < r.spans.len() && r.spans[span].start <= i && ((r.spans[span].tone is .StringLit) || (r.spans[span].tone is .Comment)) { continue }
+        out.push(i)
+    }
+    out
+}
+
+/// The one right of the caret first, then the one left of it, and its other half.
+priv fn aw_bracket_pair(e: AwEdit, f: AwCodeFile) -> Option<(AwBracket, AwBracket)> {
+    let row: u64 = aw_caret_row(e)
+    if row >= f.rows.len() { return .None }
+    let text: str = f.rows[row].text
+    let at: u64 = aw_code_line(e.doc.text()[e.starts[row]..e.sel.caret].clone()).len()
+    let here: Vec<u64> = aw_row_brackets(f.rows[row])
+    for from in [at, at.wrapping_sub(1u64)] {
+        if from < text.len() && here.contains(from) { return aw_bracket_from(f, AwBracket { row, at: from }) }
+    }
+    .None
+}
+
+priv fn aw_bracket_from(f: AwCodeFile, one: AwBracket) -> Option<(AwBracket, AwBracket)> {
+    let mine: u8 = f.rows[one.row].text.byte(one.at)
+    let (other, opens) = aw_bracket_other(mine)
+    let depth: u64 = 0u64
+    let row: u64 = one.row
+    for _ in 0..AW_BRACKET_ROWS {
+        let list: Vec<u64> = aw_row_brackets(f.rows[row])
+        for k in 0..list.len() {
+            let at: u64 = if opens { list[k] } else { list[list.len() - 1u64 - k] }
+            if row == one.row && (if opens { at < one.at } else { at > one.at }) { continue }
+            let b: u8 = f.rows[row].text.byte(at)
+            if b == mine { depth += 1u64 } else if b == other {
+                depth -= 1u64
+                if depth == 0u64 { return .Some((one, AwBracket { row, at })) }
+            }
+        }
+        if opens { row += 1u64 } else if row > 0u64 { row -= 1u64 } else { break }
+        if row >= f.rows.len() { break }
+    }
+    .None
+}
+
+/// Takes the caret in front of the other bracket, so that the same key leads back.
+priv fn aw_edit_bracket(mut e: AwEdit, f: AwCodeFile) -> bool {
+    let .Some((_, there)) = aw_bracket_pair(e, f) else { return false }
+    aw_edit_to(mut e, aw_byte_at(e, there.row, aw_cells(f.rows[there.row].text, 0u64, there.at)), false)
+    true
+}
+
+/// A ground behind the brackets of the pair in one row, below its text.
+priv fn aw_draw_brackets(pair: Option<(AwBracket, AwBracket)>, mut v: ui.View<BtMsg>, pal: ChPalette, r: AwChgRow, row: u64, text_x: f32, adv: f32, skip: u64) {
+    let .Some((one, two)) = pair else { return }
+    for b in [one, two] {
+        if b.row != row { continue }
+        let x: f32 = text_x + (aw_cells(r.text, 0u64, b.at) - skip.to_f32()) * adv
+        if x < text_x - 0.5 { continue }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 0.5, 1.5, adv + 1.0, AW_CHG_ROW_H - 3.0), fill: ch_ink(pal).with_alpha(if pal.is_dark { 0.11 } else { 0.14 }), radius: 2.0 })
+    }
+}

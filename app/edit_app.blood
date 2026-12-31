@@ -484,6 +484,7 @@ priv fn aw_edit_go(mut m: BtWinModel, go: AwGo, now_ns: u64) {
             .DropLine => aw_edit_drop_lines(mut e, mut f, now_ns),
             .LineUp => aw_edit_shift(mut e, mut f, false, now_ns),
             .LineDown => aw_edit_shift(mut e, mut f, true, now_ns),
+            .Bracket => aw_edit_bracket(mut e, f),
             _ => false,
         }
     })

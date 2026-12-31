@@ -1020,6 +1020,7 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
         l.spots[aw_spots_from(l.spots, first)..aw_spots_from(l.spots, end)].to_vec()
     })
     let faults: Vec<AwProblem> = aw_lang_faults(m, first, end)
+    let pair: Option<(AwBracket, AwBracket)> = if !on { .None } else { match m.code.edit { .Some(e) => aw_bracket_pair(e, f), .None => .None } }
     let ground: ui.Color = ch_bg(pal, 1.0)
     let skip: u64 = m.code.left.to_u64()
     let y: f32 = 0.5
@@ -1044,6 +1045,7 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
                 })
                 aw_draw_found(m, mut v, pal, row, i, text_x, adv, skip)
                 if on { if m.code.edit is .Some(e) { aw_draw_selected(e, mut v, pal, i, text_x, adv, skip, caret) } }
+                aw_draw_brackets(pair, mut v, pal, row, i, text_x, adv, skip)
                 aw_paint_code(mut v, pal, row, mono, adv, text_x, y, width, skip)
                 aw_draw_faults(mut v, pal, faults, row, i, text_x, adv, skip)
                 aw_draw_code_remark(mut v, pal, said[i - first], std.f32.max(text_x, text_x + (aw_cells(row.text, 0u64, row.text.len()) - skip.to_f32()) * adv) + 3.0 * adv, width)

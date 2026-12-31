@@ -37,6 +37,7 @@ priv enum AwGo {
     DropLine,
     LineUp,
     LineDown,
+    Bracket,
     Keys,
 }
 
@@ -53,7 +54,7 @@ priv const AW_KEY_PRESETS: [(AwKeyPreset, str, str); 5] = [
 /// and `|` before those of macOS where they are others. `Primary` is Cmd on macOS and Ctrl elsewhere.
 priv struct AwPresetRow { action: BtAction, what: str, keys: [str; 5] }
 
-priv const AW_PRESET_ROWS: [AwPresetRow; 36] = [
+priv const AW_PRESET_ROWS: [AwPresetRow; 37] = [
     AwPresetRow { action: .Go(.File), what: "Go to file", keys: ["Primary+N Primary+Shift+N | Cmd+O Cmd+Shift+O", "Primary+P", "Primary+Shift+R", "Alt+Shift+O", "Primary+P"] },
     AwPresetRow { action: .Go(.Recent), what: "Files opened before", keys: ["Primary+E", "Primary+E", "Primary+E", "Primary+Shift+E", "Primary+E"] },
     AwPresetRow { action: .SearchEverywhere, what: "Search everywhere: classes, methods, files, tasks and actions", keys: ["Primary+Alt+Shift+N | Cmd+Alt+O", "Primary+T", "Primary+Shift+T", "Primary+O", "Primary+Shift+R"] },
@@ -89,6 +90,7 @@ priv const AW_PRESET_ROWS: [AwPresetRow; 36] = [
     AwPresetRow { action: .Go(.DropLine), what: "Delete the line", keys: ["Primary+Y | Cmd+Backspace", "Primary+Shift+K", "Primary+D", "Primary+E", "Primary+Shift+K"] },
     AwPresetRow { action: .Go(.LineUp), what: "Move the line up", keys: ["Alt+Shift+Up", "Alt+Up", "Alt+Up", "Alt+Shift+Up", "Primary+Shift+Up"] },
     AwPresetRow { action: .Go(.LineDown), what: "Move the line down", keys: ["Alt+Shift+Down", "Alt+Down", "Alt+Down", "Alt+Shift+Down", "Primary+Shift+Down"] },
+    AwPresetRow { action: .Go(.Bracket), what: "Go to the bracket that belongs to this one", keys: ["Primary+Shift+M | Ctrl+M", "Primary+Shift+\\", "Primary+Shift+P", "Primary+[", "Primary+M | Ctrl+M"] },
     AwPresetRow { action: .Go(.Keys), what: "Show these shortcuts", keys: ["F1", "Shift+F1", "Primary+Shift+L F1", "F1", "F1"] },
 ]
 
@@ -156,7 +158,7 @@ priv fn aw_go_fits(m: BtWinModel, action: BtAction) -> bool {
         .Back | .Forward => !m.code.typing,
         .Declaration | .Uses | .NextDeclaration | .PrevDeclaration | .Reveal | .History | .Authors | .Edit | .Editor => file && !m.code.typing,
         .Save => m.code.edit is .Some(_),
-        .Undo | .Redo | .Comment | .Double | .DropLine | .LineUp | .LineDown => caret,
+        .Undo | .Redo | .Comment | .Double | .DropLine | .LineUp | .LineDown | .Bracket => caret,
     }
 }
 

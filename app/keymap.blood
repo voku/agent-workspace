@@ -136,7 +136,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 }
 
 /// Single source of truth for canonical Ghostty-compatible action names, read by `km_parse_action`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 96] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 97] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.CloseTab, "close_tab"),
@@ -231,6 +231,7 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 96] = [
     (BtAction.Go(.DropLine), "delete_line"),
     (BtAction.Go(.LineUp), "move_line_up"),
     (BtAction.Go(.LineDown), "move_line_down"),
+    (BtAction.Go(.Bracket), "go_to_bracket"),
     (BtAction.Go(.Keys), "show_shortcuts"),
     (BtAction.SendText(0u64), "text:..."),
 ]

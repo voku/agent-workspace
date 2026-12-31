@@ -242,7 +242,8 @@ marks what changed within the last minute while you watch. **5 changed** above t
 **Edit**, `F4` or a double click on the text puts a caret into the file. What you know from other editors works: marking with the
 mouse or with Shift, a double click for a word and a triple click for a line, copy, cut and paste (without a mark they take the
 whole line), undo and redo. A new line keeps the depth and is one step deeper after an opening bracket, `Tab` and `Shift+Tab`
-move lines in and out by the step the file uses, and an opening bracket brings its closing one. `Ctrl+click` follows a name. `Esc`
+move lines in and out by the step the file uses, and an opening bracket brings its closing one. The bracket beside the caret and
+the one that belongs to it are marked; those in strings and comments do not count. `Ctrl+click` follows a name. `Esc`
 or **Done** goes back to reading; what is not saved stays.
 
 `Ctrl+S` saves. Line breaks, the mode of the file and links stay as they were. A dot after the name marks a file with unsaved
@@ -315,6 +316,7 @@ configuration, PhpStorm unless you choose).
 | Delete the line | `Ctrl+Y` | `Ctrl+Shift+K` | `Ctrl+D` | `Ctrl+E` | `Ctrl+Shift+K` | `delete_line` |
 | Move the line up | `Alt+Shift+Up` | `Alt+Up` | `Alt+Up` | `Alt+Shift+Up` | `Ctrl+Shift+Up` | `move_line_up` |
 | Move the line down | `Alt+Shift+Down` | `Alt+Down` | `Alt+Down` | `Alt+Shift+Down` | `Ctrl+Shift+Down` | `move_line_down` |
+| Go to the bracket that belongs to this one | `Ctrl+Shift+M` | `Ctrl+Shift+\` | `Ctrl+Shift+P` | `Ctrl+[` | `Ctrl+M` | `go_to_bracket` |
 | Show these shortcuts | `F1` | `Shift+F1` | `Ctrl+Shift+L`, `F1` | `F1` | `F1` | `show_shortcuts` |
 
 These are the same in every preset:
@@ -894,6 +896,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
 | `code.blood` | The Code view: reading a file and the list of files, decoding the links, finding file names in texts |
 | `code_view.blood` | Drawing of the Code view, and the links in the other views |
+| `brackets.blood` | The bracket that belongs to the one beside the caret |
 | `key_presets.blood` | The shortcuts of other editors: one table, and which key wins where |
 | `code_tree.blood` | The left column of the view, its lists, and moving in the view with the keyboard |
 | `strip.blood` | The strip at the right of a file and of a diff: what is where, going there |

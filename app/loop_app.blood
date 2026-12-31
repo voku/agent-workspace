@@ -41,6 +41,8 @@ priv struct AwAppState {
     priv answers: Vec<AwAnswerReq> = [],
     /// Reads of the Changes panel the worker has not been given yet.
     priv changes: Vec<AwChgReq> = [],
+    /// The copies of text that is not saved (`unsaved.blood`).
+    priv keeper: AwKeeper = AwKeeper {},
     /// Where the beginnings of turns are kept (`turns.blood`); empty when no state directory exists.
     priv turn_store: str = "",
     /// Checkouts whose changes are reported, so that they are read less often.
@@ -433,6 +435,12 @@ priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
             .None => .Some(due),
         }
     }
+    if aw_keep_deadline_ns(app) is .Some(due) {
+        next = match next {
+            .Some(n) => .Some(if due < n { due } else { n }),
+            .None => .Some(due),
+        }
+    }
     if aw_lang_deadline_ns(app, now_ns) is .Some(due) {
         next = match next {
             .Some(n) => .Some(if due < n { due } else { n }),
@@ -626,6 +634,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
     aw_pump_learning(mut app, link)
     aw_pump_setup(mut app, link)
     aw_pump_code(mut app, link, now_ns)
+    aw_pump_unsaved(mut app, now_ns)
     aw_pump_langs(mut app, now_ns)
     aw_pump_agents(mut app, link, now_ns)
     aw_pump_notes(mut app, link, now_ns)

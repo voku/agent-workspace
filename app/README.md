@@ -255,6 +255,11 @@ When an agent or another program changes the file while you edit it, its changes
 back. When it changed the same lines, nothing is taken and nothing is overwritten: a line above the text lets you choose
 between your text and the one on disk. Before writing, the file is read once more, so a save never replaces something you did not see.
 
+When the app ends without being asked to, by a crash or with the desktop session, unsaved text is back at the next start in the same
+project: a note names the files, and the Code view starts with one of them. Nothing is saved for you, and what changed on disk in the
+meantime is handled as above. For this a copy of unsaved text is written once a second at most to
+`$XDG_STATE_HOME/agent-workspace/unsaved`, which only you can read. It goes when you save, undo or close without saving.
+
 For a new file, type its path into **Go to file** and press `Enter`; it is written with the first save, with the directories it
 needs. Files that are not UTF-8 text, are larger than 2 MB or have lines of more than 4,000 bytes open in your own editor
 instead, with `Shift+F4`.
@@ -906,6 +911,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `code_app.blood` | The view's reads in the background, going to a place, its keys |
 | `watching.blood` | Noticing changes on disk with Blood's `watch`, so that a shown checkout is read when something happened |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
+| `unsaved.blood` | Copies of unsaved text in the state directory, and taking them back after a crash |
 | `changes_view.blood` | Drawing of the Changes panel |
 | `turns.blood` | What an agent changed since it was last sent off: remembering the files of a checkout and comparing with them |
 | `moved_code.blood` | Finding blocks that only moved, their label and the way to the other place |

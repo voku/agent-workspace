@@ -49,6 +49,8 @@ priv enum BtAction {
     ShowEvidence,
     ShowLearning,
     ShowSetup,
+    /// Open the sheet for a new card, on the board.
+    NewCard,
     ShowCode,
     SearchEverywhere,
     RefreshLoopData,
@@ -128,7 +130,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 79] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 80] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.CloseTab, "close_tab"),
@@ -180,6 +182,7 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 79] = [
     (BtAction.ShowEvidence, "show_evidence"),
     (BtAction.ShowLearning, "show_learning"),
     (BtAction.ShowSetup, "show_setup"),
+    (BtAction.NewCard, "new_card"),
     (BtAction.ShowCode, "show_code"),
     (BtAction.SearchEverywhere, "search_everywhere"),
     (BtAction.RefreshLoopData, "refresh_agent_loop"),
@@ -703,6 +706,7 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .ShowEvidence
         | .ShowLearning
         | .ShowSetup
+        | .NewCard
         | .ShowCode
         | .SearchEverywhere
         | .RefreshLoopData
@@ -1067,6 +1071,7 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, bindings, platform, "Show Learning", "View", .ShowLearning)
     km_push_palette_cmd(mut out, bindings, platform, "Show Code", "View", .ShowCode)
     km_push_palette_cmd(mut out, bindings, platform, "Set Up Agent Loop", "View", .ShowSetup)
+    km_push_palette_cmd(mut out, bindings, platform, "New Card", "Board", .NewCard)
     km_push_palette_cmd(mut out, bindings, platform, "Search Everywhere", "View", .SearchEverywhere)
     // No chord by default: Shift pressed twice opens it.
     if out[out.len() - 1u64].shortcut.is_empty() { out[out.len() - 1u64].shortcut = if platform is .MacOs { "\u{21E7}\u{21E7}" } else { "Shift+Shift" } }

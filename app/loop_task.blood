@@ -434,7 +434,7 @@ priv fn aw_edit_form(card: AwCard, board: str) -> AwAnswerForm {
         bound: aw_no_status(), card: .Some(aw_card_bound(card, "", board)),
         fields: [
             aw_card_field("title", "Title", card.title),
-            aw_card_field("brief", "What is to be done", card.task_brief),
+            aw_card_field("brief", "What is to be done (task brief)", card.task_brief),
             aw_card_field("summary", "Summary", card.summary),
             aw_card_field("next", "Next step", card.next_action),
             aw_card_field("validation", "Validation", card.validation),
@@ -462,7 +462,7 @@ priv fn aw_new_card_form(board: str, name: str) -> AwAnswerForm {
         bound: aw_no_status(), card: .Some(AwCardBound { id: "", to: "", revision: "", board: board.clone() }),
         fields: [
             aw_card_field("title", "Title", ""),
-            aw_card_field("brief", "What is to be done", ""),
+            aw_card_field("brief", "What is to be done (task brief)", ""),
         ],
         at: 0u64, sending: false, error: "",
     }

@@ -310,6 +310,20 @@ priv fn aw_time(at: str) -> str {
 }
 
 /// `s` on one line, cut with an ellipsis to at most `max_pt` wide.
+/// An id cut in its middle, because ids of one project start alike and differ at their end.
+priv fn aw_fit_id(mut v: ui.View<BtMsg>, id: str, size: f32, max_pt: f32) -> str {
+    let clean: str = aw_line(id)
+    let font = ui.Font.sized(size, ui.FACE_MONO)
+    if !aw_is_plain_id(clean) || clean.len() > 80u64 || v.measure_text(clean, font) <= max_pt { return aw_fit(mut v, id, size, ui.FACE_MONO, max_pt) }
+    let kept: u64 = clean.len() - 1u64
+    while kept > 2u64 {
+        let shown: str = "${clean[0u64..(kept + 1u64) / 2u64]}…${clean[clean.len() - kept / 2u64..clean.len()]}"
+        if v.measure_text(shown, font) <= max_pt { return shown }
+        kept -= 1u64
+    }
+    aw_fit(mut v, id, size, ui.FACE_MONO, max_pt)
+}
+
 priv fn aw_fit(mut v: ui.View<BtMsg>, s: str, size: f32, face: u8, max_pt: f32) -> str {
     let clean: str = ch_truncate_utf8(aw_line(s), 400u64)
     if clean.is_empty() { return clean }
@@ -425,14 +439,18 @@ priv fn aw_section(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, title: str, 
     aw_rule(mut v, "${key}_line", pal)
 }
 
-/// The title of the card with this id, or empty when the board lists none.
+/// The title of the card with this id, or what agent-loop calls the task when the board lists none. Empty when neither does.
 priv fn aw_card_title(snap: AwSnapshot, id: str) -> str {
     match snap.cards.result {
         .Ok(list) => match aw_card_index(list, id) {
-            .Some(i) => list.cards[i].title.clone(),
-            .None => "",
+            .Some(i) => return list.cards[i].title.clone(),
+            .None => {},
         },
-        .Err(_) => "",
+        .Err(_) => {},
+    }
+    match aw_find_task(snap, id) {
+        .Some((_, task)) => task.title,
+        .None => "",
     }
 }
 
@@ -862,7 +880,7 @@ priv fn aw_card_tile(
             },
         }
         v.row("top", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-            v.text("id", aw_fit(mut v, card.id, 11.0, ui.FACE_MONO, text_w * 0.6), ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_MONO))
+            v.text("id", aw_fit_id(mut v, card.id, 11.0, text_w * 0.6), ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_MONO))
             if card.priority is .Some(p) {
                 v.text("prio", "P${p}", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_MEDIUM))
             }
@@ -998,7 +1016,7 @@ priv fn aw_board_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f
             let note_box = ui.Box { w: .Fill, pad: ui.Insets { left: AW_PAD + 2.0, top: 0.0, right: AW_PAD, bottom: AW_GAP } }
             if snap.cards.result is .Ok(list) {
                 if list.cards.is_empty() {
-                    v.col("no_cards", note_box) { mut v => v.text("t", "This board has no cards yet.", quiet) }
+                    v.col("no_cards", note_box) { mut v => v.text("t", "This board has no open cards.", quiet) }
                 }
             }
             aw_draw_no_match(m, pal, mut v, .Board)
@@ -1401,7 +1419,7 @@ priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str,
                 w: .Fill, h: .Fixed { pt: 44.0 }, gap: 8.0, align: .Center,
                 pad: ui.Insets { left: AW_DETAIL_PAD, top: 0.0, right: 10.0, bottom: 0.0 },
             }) { mut v =>
-                v.text("id", aw_fit(mut v, id, 12.5, ui.FACE_MONO, detail_w - 190.0), ch_text_style(mut v, ch_ink(pal), 12.5, ui.FACE_MONO))
+                v.text("id", aw_fit_id(mut v, id, 12.5, detail_w - 190.0), ch_text_style(mut v, ch_ink(pal), 12.5, ui.FACE_MONO))
                 v.describe_heading()
                 v.space()
                 if task_at is .Some(_) { draw_small_button(mut v, pal, "Evidence", "Open the evidence of this task", .SetView(.Evidence)) }
@@ -1423,19 +1441,27 @@ priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str,
                 if card_ix is .Some(ci) {
                     if snap.cards.result is .Ok(list) {
                         v.text("title", aw_line(list.cards[ci].title), aw_para(mut v, ch_ink(pal), 14.0, ui.FACE_SEMIBOLD))
-                        if !list.cards[ci].summary.is_empty() { aw_linked(mut v, m, pal, "summary", list.cards[ci].summary, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR)) }
-                        if !list.cards[ci].task_brief.is_empty() { aw_linked(mut v, m, pal, "brief", list.cards[ci].task_brief, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR)) }
                     }
                 }
-                if archived is .None {
+                let over: bool = aw_is_completed(m.loop_snap, id)
+                if card_ix is .None && task_at is .Some(_) {
+                    let title: str = aw_card_title(snap, id)
+                    if !title.is_empty() { v.text("title", aw_line(title), aw_para(mut v, ch_ink(pal), 14.0, ui.FACE_SEMIBOLD)) }
+                }
+                if archived is .None && (!over || (card_ix is .Some(_))) {
                     v.row("start", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-                        draw_small_button(mut v, pal, "Start agent", "Open a tab with a coding agent that works on this task", .AwStartAgent)
+                        if !over { draw_small_button(mut v, pal, "Start agent", "Open a tab with a coding agent that works on this task", .AwStartAgent) }
                         if card_ix is .Some(_) { draw_small_button(mut v, pal, "Edit card", "Change what this card says", .AwCardEdit) }
                     }
                 }
                 if card_ix is .Some(ci) {
                     if snap.cards.result is .Ok(list) { aw_detail_moves(mut v, pal, aw_card_targets(snap, list.cards[ci].lane)) }
                     if aw_has_archive(snap) { aw_detail_archive(mut v, pal) }
+                    // Below the buttons, so that these stay where they are whatever the card says.
+                    if snap.cards.result is .Ok(list) {
+                        if !list.cards[ci].summary.is_empty() { aw_linked(mut v, m, pal, "summary", list.cards[ci].summary, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR)) }
+                        if !list.cards[ci].task_brief.is_empty() { aw_linked(mut v, m, pal, "brief", list.cards[ci].task_brief, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR)) }
+                    }
                 }
                 // A pending decision comes first: it is what the human opened the panel for.
                 match snap.workflow.result {

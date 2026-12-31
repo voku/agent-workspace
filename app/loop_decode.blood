@@ -429,6 +429,7 @@ priv fn awd_task(t: std.json.DocNode, ctx: str) -> AwTask fails { AwShape } {
     }
     AwTask {
         task_id,
+        title: awd_opt_str(t, ctx, "title")? ?? "",
         run_id: awd_opt_str(t, ctx, "run_id")?,
         contract_revision: awd_opt_i64(t, ctx, "contract_revision")?,
         board,

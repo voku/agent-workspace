@@ -516,7 +516,8 @@ This needs an agent-loop with `line-notes` and `analyzers`. With an older one th
 
 **Start agent** opens a tab in the project and runs your agent there with one prompt: work on this task, follow
 what `agent-loop enter` returns, and never decide for you. The prompt has the task's id and nothing else from the
-card. The agent is `agent` from the config, else the first of `claude`, `codex`, `opencode`, `gemini`, `copilot` on `PATH`.
+card. The agent is `agent` from the config. Without it, the app looks for `claude`, `codex`, `agy`, `opencode`, `pi`, `gemini`
+and `copilot` on `PATH`: a single one is started at once, and of several you choose one in the row that opens below the button.
 It runs with your permissions and its own settings, like one you start yourself. The app does not read what
 it prints. When it ends, your shell starts in the tab, without the app's shell integration: the Changes panel
 stays on the project there when you change the directory.
@@ -732,7 +733,7 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 | Key | Default | Meaning |
 |---|---|---|
 | `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else the installed bundle or `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
-| `agent` | `""` | Command of the coding agent that **Start agent** runs, for example `claude --model opus`. The prompt is added as one argument. Empty means: the first known one on `PATH`. |
+| `agent` | `""` | Command of the coding agent that **Start agent** runs, for example `claude --model opus`. The prompt is added as one argument. Empty means: a known one on `PATH`, and you choose when there are several. |
 | `language_servers` | `[]` | Language servers that start with the first file of their kind, as endings and command: `["go: gopls", "py pyi: pylsp"]`. They come before the known ones, which start on a click. |
 | `editor` | `""` | Command that opens a file from the Code view or the Changes panel, for example `code` or `phpstorm`. Empty means `$VISUAL`, `$EDITOR`, then `vi`. A terminal editor opens in a tab. |
 | `changes_split` | `false` | The Changes panel shows old and new lines side by side. The button **◫** in the panel changes it. |

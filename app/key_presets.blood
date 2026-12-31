@@ -26,6 +26,7 @@ priv enum AwGo {
     Forward,
     Reveal,
     History,
+    Authors,
     Edit,
     Editor,
     Save,
@@ -52,7 +53,7 @@ priv const AW_KEY_PRESETS: [(AwKeyPreset, str, str); 5] = [
 /// and `|` before those of macOS where they are others. `Primary` is Cmd on macOS and Ctrl elsewhere.
 priv struct AwPresetRow { action: BtAction, what: str, keys: [str; 5] }
 
-priv const AW_PRESET_ROWS: [AwPresetRow; 32] = [
+priv const AW_PRESET_ROWS: [AwPresetRow; 33] = [
     AwPresetRow { action: .Go(.File), what: "Go to file", keys: ["Primary+N Primary+Shift+N | Cmd+O Cmd+Shift+O", "Primary+P", "Primary+Shift+R", "Alt+Shift+O", "Primary+P"] },
     AwPresetRow { action: .Go(.Recent), what: "Files opened before", keys: ["Primary+E", "Primary+E", "Primary+E", "Primary+Shift+E", "Primary+E"] },
     AwPresetRow { action: .SearchEverywhere, what: "Search everywhere: classes, methods, files, tasks and actions", keys: ["Primary+Alt+Shift+N | Cmd+Alt+O", "Primary+T", "Primary+Shift+T", "Primary+O", "Primary+Shift+R"] },
@@ -74,6 +75,7 @@ priv const AW_PRESET_ROWS: [AwPresetRow; 32] = [
     AwPresetRow { action: .Go(.Forward), what: "Forward", keys: ["Alt+Right Primary+Alt+Right", "Alt+Right Ctrl+Shift+-", "Alt+Right", "Alt+Right", "Alt+Right Alt+Shift+-"] },
     AwPresetRow { action: .Go(.Reveal), what: "Show this file in the tree", keys: ["Alt+F1", "Alt+F1", "Alt+Shift+W", "Primary+Shift+1", "Alt+F1"] },
     AwPresetRow { action: .Go(.History), what: "History of this file, again for its code", keys: ["Alt+9 | Cmd+9", "Alt+9 | Cmd+9", "Alt+9 | Cmd+9", "Alt+9 | Cmd+9", "Alt+9 | Cmd+9"] },
+    AwPresetRow { action: .Go(.Authors), what: "Who changed each line, again to hide it", keys: ["Alt+8 | Cmd+8", "Alt+8 | Cmd+8", "Alt+8 | Cmd+8", "Alt+8 | Cmd+8", "Alt+8 | Cmd+8"] },
     AwPresetRow { action: .Go(.Edit), what: "Edit this file here, again to stop", keys: ["F4", "F4", "F4", "F4", "F4"] },
     AwPresetRow { action: .Go(.Editor), what: "Open in your own editor at the current line", keys: ["Shift+F4", "Shift+F4", "Shift+F4", "Shift+F4", "Shift+F4"] },
     AwPresetRow { action: .Go(.Save), what: "Save the file that is edited", keys: ["Primary+S", "Primary+S", "Primary+S", "Primary+S", "Primary+S"] },
@@ -149,7 +151,7 @@ priv fn aw_go_fits(m: BtWinModel, action: BtAction) -> bool {
         .File | .Recent | .AllFiles | .NextMatch | .PrevMatch | .Tree | .Outline | .Keys => true,
         .Line | .Text => file,
         .Back | .Forward => !m.code.typing,
-        .Declaration | .Uses | .NextDeclaration | .PrevDeclaration | .Reveal | .History | .Edit | .Editor => file && !m.code.typing,
+        .Declaration | .Uses | .NextDeclaration | .PrevDeclaration | .Reveal | .History | .Authors | .Edit | .Editor => file && !m.code.typing,
         .Save => m.code.edit is .Some(_),
         .Undo | .Redo | .Comment | .Double | .DropLine | .LineUp | .LineDown => caret,
     }

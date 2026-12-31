@@ -360,6 +360,10 @@ priv enum BtMsg {
     PastScroll(f32, f32),
     PastSeek(f32),
     PastCopy,
+    /// Show who changed each line, or hide it.
+    AuthorShow,
+    /// Open the history of the file at the commit this line comes from.
+    AuthorOpen(u64),
     CodeEdit,
     CodeWrite,
     CodeWriteAt(u64, f32),

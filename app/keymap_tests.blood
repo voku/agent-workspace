@@ -300,8 +300,8 @@ test "km_palette_entries_for includes all built-in themes and km_filter_palette 
     let mac_entries = km_palette_entries_for(.MacOs, km_default(.MacOs))
     let other_entries = km_palette_entries_for(.Other, km_default(.Other))
     // 34 upstream, plus Show Terminal, Show Board, Show Workflow, Show Evidence, Refresh Agent Loop Data, Toggle Overview, Go to Agent That Needs You, Search Everywhere, Set Up Agent Loop, New Card, the three of the Changes panel, Edit File and Save File.
-    assert mac_entries.len() == 71 + BT_THEME_NAMES.len()
-    assert other_entries.len() == 71 + BT_THEME_NAMES.len()
+    assert mac_entries.len() == 72 + BT_THEME_NAMES.len()
+    assert other_entries.len() == 72 + BT_THEME_NAMES.len()
     assert mac_entries[0u64].shortcut == "⌘T"
     assert other_entries[0u64].shortcut == "Ctrl+Shift+T"
 

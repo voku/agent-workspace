@@ -1,0 +1,142 @@
+namespace agent_workspace
+
+// Tests of who changed a line: git's answer, which text it is for, and the way into the history.
+
+test "authors: a day is the one the author had" {
+    assert aw_day_of("0", "+0000") == "1970-01-01"
+    assert aw_day_of("951782399", "+0000") == "2000-02-28" && aw_day_of("951782400", "+0000") == "2000-02-29" && aw_day_of("951868800", "+0000") == "2000-03-01"
+    assert aw_day_of("1798761599", "+0000") == "2026-12-31" && aw_day_of("1798761599", "+0100") == "2027-01-01"
+    assert aw_day_of("1798761600", "-0030") == "2026-12-31"
+    assert aw_day_of("x", "+0000").is_empty() && aw_day_of("0", "-0100").is_empty()
+}
+
+test "authors: git names the commit of every line, through a new name of the file, and what is not committed" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("authors")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let made = awt_run("/bin/sh", ["-c", r#"set -e
+git init -qb main . && git config user.name 'Ada L' && git config user.email t@example.org && git config commit.gpgsign false
+export GIT_COMMITTER_DATE='2026-03-01T10:00:00Z' GIT_AUTHOR_DATE='2026-03-01T10:00:00Z'
+printf 'one\ntwo\nthree\nfour\n' > old.txt; echo x > gone; git add -A; git commit -qm 'Start'
+printf 'one\nTWO\nthree\nfour\n' > old.txt; git -c user.name='filename x' commit -qam 'author of it'
+git mv old.txt ':(top)new [1].txt'; git commit -qm 'A better name'
+printf 'one\nTWO\nthree\nnew\nfour\n' > ':(top)new [1].txt'; echo a > unknown
+"#], dir)?
+            std.test.assert_msg(awt_ok(made), made.stderr)
+            let path: str = ":(top)new [1].txt"
+            let asked: AwAuthorsReq = AwAuthorsReq { head: "", known: 0u64 }
+            let .Some(l) = aw_read_authors(dir, path, asked, 20_000u64) else { assert false; return }
+            std.test.assert_msg(l.error.is_empty(), l.error)
+            assert l.commits.len() == 3u64 && l.lines.len() == 5u64 && l.lines[0] == l.lines[2] && l.lines[2] == l.lines[4]
+            let start = l.commits[l.lines[0] - 1u64]
+            let louder = l.commits[l.lines[1] - 1u64]
+            assert start.who == "Ada L" && start.when == "2026-03-01" && start.subject == "Start"
+            assert louder.who == "filename x" && louder.subject == "author of it"
+            assert l.commits[l.lines[3] - 1u64].id.is_empty()
+
+            // Nothing is read again for the same text and commit.
+            assert aw_read_authors(dir, path, AwAuthorsReq { head: l.head, known: l.digest }, 20_000u64) is .None
+            // git does not know this file, and that is no error.
+            let .Some(none) = aw_read_authors(dir, "unknown", asked, 20_000u64) else { assert false; return }
+            assert none.commits.is_empty() && none.error.is_empty()
+            // The ids are those of the history.
+            let .Some(past) = aw_read_past(dir, path, "", 20_000u64) else { assert false; return }
+            assert past.commits[1].id == louder.id && past.commits[2].id == start.id
+        } catch { _ => assert false }
+    }
+}
+
+priv fn lat_list(digest: u64) -> AwAuthorList {
+    AwAuthorList {
+        root: "/work/shop", path: "src/A.php", head: "h", digest, error: "", lines: [1u64, 1u64, 2u64, 3u64],
+        commits: [
+            AwAuthor { id: "aaaaaaaaaa", who: "Ada", when: "2026-03-01", subject: "Start" },
+            AwAuthor { id: "bbbbbbbbbb", who: "Ben", when: "2026-03-02", subject: "Louder" },
+            AwAuthor { id: "", who: "", when: "", subject: "" },
+        ],
+    }
+}
+
+priv fn lat_past(ids: [str; 2]) -> AwPastList {
+    let commits: Vec<AwPastCommit> = []
+    for i in 0..ids.len() { commits.push(AwPastCommit { id: ids[i].clone(), short: ids[i][0u64..7u64].clone(), parent: "", who: "Ada", when: "", subject: "", said: "", status: "M", path: "src/A.php", was: "" }) }
+    AwPastList { root: "/work/shop", path: "src/A.php", head: "h", commits, more: false, error: "" }
+}
+
+priv fn lat_model() -> BtWinModel {
+    let m: BtWinModel = cdt_model()
+    m.win_w = 1200.0
+    m.win_h = 700.0
+    m.code.at = AwPlace { root: "/work/shop", path: "src/A.php", line: 3u64 }
+    m.code.file = .Some(aw_code_file("/work/shop", "src/A.php", "<?php\n$$a = 1;\n$$b = 2;\n$$c = 3;\n"))
+    m
+}
+
+test "authors: they stand only beside the text they were read for" {
+    let m: BtWinModel = lat_model()
+    let cols: f32 = aw_code_cols(m)
+    assert aw_who_w(m) == 0.0 && (aw_authors_said(m) is .None)
+    assert aw_code_apply(mut m, .AuthorShow) && m.code.authors.on && m.code.authors.ask && aw_who_w(m) > 0.0 && aw_code_cols(m) < cols
+    let .Some(digest) = aw_code_digest(m) else { assert false; return }
+    aw_authors_take(mut m, lat_list(digest + 1u64))
+    assert !aw_authors_fit(m)
+    aw_authors_take(mut m, lat_list(digest))
+    assert aw_authors_fit(m)
+    let .Some((said, _)) = aw_authors_said(m) else { assert false; return }
+    assert said == "Ben, 2026-03-02: Louder"
+    m.code.at.line = 4u64
+    let .Some((none, _)) = aw_authors_said(m) else { assert false; return }
+    assert none == "This line is not committed."
+    // The answer for another file is dropped.
+    let other: AwAuthorList = lat_list(digest)
+    other.path = "src/B.php"
+    aw_authors_take(mut m, other)
+    assert aw_authors_fit(m)
+    // An agent writes: the text changes and the authors are asked for again.
+    m.code.authors.ask = false
+    aw_code_take(mut m, AwCodeDone { win_id: 1u64, root: "/work/shop", path: "src/A.php", file: .Some(aw_code_file("/work/shop", "src/A.php", "<?php\n")), links: .None, book: .None, last: false })
+    assert !aw_authors_fit(m) && m.code.authors.ask
+    // A narrow window keeps the room for the code.
+    m.win_w = 500.0
+    assert aw_who_w(m) == 0.0
+}
+
+test "authors: a click opens the history at that commit, also when the list comes later or lacks it" {
+    let m: BtWinModel = lat_model()
+    let _ = aw_code_apply(mut m, .AuthorShow)
+    let .Some(digest) = aw_code_digest(m) else { assert false; return }
+    aw_authors_take(mut m, lat_list(digest))
+    let scene = ui.Scene.open<BtMsg>(2048u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+    let row = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").child("aw_code").child("body").child("text").child("code").index(1u64)
+    let .Some(at) = scene.rect_of(row.child("who")) else { assert false; return }
+    cdt_click(mut scene, mut m, at)
+    assert m.pending_msgs == [BtMsg.AuthorOpen(2u64)]
+
+    // The line that is not committed leads nowhere.
+    let _ = aw_code_apply(mut m, .AuthorOpen(4u64))
+    assert !aw_past_on(m)
+    let _ = aw_code_apply(mut m, .AuthorOpen(2u64))
+    assert aw_past_on(m) && m.code.past.ask && m.code.at.line == 2u64
+    aw_past_take(mut m, lat_past(["bbbbbbbbbb", "aaaaaaaaaa"]))
+    assert m.code.past.rail.at == 1u64 && m.code.past.want.is_empty()
+    // Back in the code the authors are still there, and the list is known.
+    aw_past_toggle(mut m)
+    assert aw_who_w(m) > 0.0
+    let _ = aw_code_apply(mut m, .AuthorOpen(3u64))
+    assert m.code.past.rail.at == 0u64
+    aw_past_toggle(mut m)
+    aw_past_take(mut m, lat_past(["cccccccccc", "dddddddddd"]))
+    let _ = aw_code_apply(mut m, .AuthorOpen(3u64))
+    let (said, _) = aw_past_said(m)
+    assert said.contains("bbbbbbbb is not in this list")
+    assert aw_code_apply(mut m, .PastPick(m.code.past.gen, 1u64)) && m.code.past.want.is_empty()
+    // From the history its key leads to the code with the authors, not to the code without them.
+    let _ = aw_code_apply(mut m, .AuthorShow)
+    assert m.code.authors.on && !aw_past_on(m)
+}

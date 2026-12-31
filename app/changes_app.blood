@@ -36,11 +36,13 @@ priv fn aw_serve_changes(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShare
 
 /// Everything the worker of the changes was asked for.
 priv fn aw_serve_reads(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>) needs { std.sys.Process, std.sys.Fs, DmHostPostSys } {
+    aw_serve_turns(shared, AW_CHG_TIMEOUT_MS)
     aw_serve_code(shared, AW_FETCH_TIMEOUT_MS)
     aw_serve_changes(shared, AW_CHG_TIMEOUT_MS)
     aw_serve_learning(shared, AW_FETCH_TIMEOUT_MS)
     aw_serve_setup(shared, AW_FETCH_TIMEOUT_MS)
     aw_serve_agents(shared)
+    aw_serve_turns(shared, AW_CHG_TIMEOUT_MS)
     aw_serve_notes(shared, AW_FETCH_TIMEOUT_MS)
 }
 
@@ -93,7 +95,7 @@ priv fn aw_ask_changes(mut app: BtApp, wi: u64, fresh: bool, now_ns: u64) {
     let kept: Vec<AwChgReq> = []
     for i in 0..app.aw.changes.len() { if app.aw.changes[i].win_id != win_id { kept.push(app.aw.changes[i].clone()) } }
     kept.push(AwChgReq { win_id, dir: app.wins[wi].model.chg.dir.clone(), scope: app.wins[wi].model.chg.scope, known, hosts: [],
-        session: aw_chg_session(app, app.wins[wi].model), tmux: app.aw.ps.tmux.clone(), socket: app.aw.ps.socket.clone() })
+        session: aw_chg_session(app, app.wins[wi].model), tmux: app.aw.ps.tmux.clone(), socket: app.aw.ps.socket.clone(), turns: app.aw.turn_store.clone() })
     app.aw.changes = move kept
 }
 

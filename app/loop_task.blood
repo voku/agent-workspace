@@ -100,7 +100,7 @@ priv struct AwTaskData {
 
 /// The answers this app can send. Everything else a decision offers stays in the terminal.
 @derive(Copy, Eq, Show)
-priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge, Pause, Continue, AbandonRun, AbandonContract, MoveCard, NewCard, EditCard, ArchiveCard, RestoreCard, WriteContract, PlanAgain, ApproveProposal, RejectProposal, CloseProposal, ChangeFinding, Commit, Push, SetValue, SaveSetup, SetUpProject, InstallAgent, NoteLine, RemoveNote }
+priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge, Pause, Continue, AbandonRun, AbandonContract, MoveCard, NewCard, EditCard, ArchiveCard, RestoreCard, WriteContract, PlanAgain, ApproveProposal, RejectProposal, CloseProposal, ChangeFinding, Commit, Push, SetValue, SaveSetup, SetUpProject, InstallAgent, SyncBoard, NoteLine, RemoveNote }
 
 /// One line of the sheet. The last field of a decision is the person's name.
 priv struct AwField {
@@ -146,6 +146,8 @@ priv struct AwAnswerForm {
     setup: Option<AwSetupJob> = .None,
     /// For a note on a line.
     note: Option<AwNoteAt> = .None,
+    /// For the board: the tasks it leaves to a person, each with the reason.
+    conflicts: Vec<AwSyncConflict> = [],
 }
 
 priv struct AwAnswerReq {
@@ -295,7 +297,7 @@ priv fn aw_answer_args(task_id: str, bound: AwTaskStatus, answer: AwAnswer, acto
             if answer == .Repair { out.push("--repair") }
         },
         .Acknowledge | .Pause | .Continue | .MoveCard | .NewCard | .EditCard | .ArchiveCard | .RestoreCard | .WriteContract | .PlanAgain
-        | .ApproveProposal | .RejectProposal | .CloseProposal | .ChangeFinding | .Commit | .Push | .SetValue | .SaveSetup | .SetUpProject | .InstallAgent | .NoteLine | .RemoveNote => return .None,
+        | .ApproveProposal | .RejectProposal | .CloseProposal | .ChangeFinding | .Commit | .Push | .SetValue | .SaveSetup | .SetUpProject | .InstallAgent | .SyncBoard | .NoteLine | .RemoveNote => return .None,
     }
     .Some(out)
 }

@@ -13,7 +13,7 @@ priv const AW_BADGE_GAP_PT: f32 = 4.0
 @derive(Eq)
 priv struct AwBadge { text: str, says: str, you: bool }
 
-priv struct AwBadges { workflow: Option<AwBadge>, evidence: Option<AwBadge>, learning: Option<AwBadge>, changes: Option<AwBadge> }
+priv struct AwBadges { board: Option<AwBadge>, workflow: Option<AwBadge>, evidence: Option<AwBadge>, learning: Option<AwBadge>, changes: Option<AwBadge> }
 
 priv fn aw_badge(n: u64, one: str, many: str, you: bool) -> Option<AwBadge> {
     if n == 0u64 { return .None }
@@ -40,6 +40,16 @@ priv fn aw_shown_task_waits(m: BtWinModel) -> bool {
     }
 }
 
+/// The cards of the shown board that are not done, as the board counts its lanes.
+priv fn aw_cards_open(m: BtWinModel) -> u64 {
+    let .Some(snap) = m.loop_snap else { return 0u64 }
+    let n: u64 = 0u64
+    if snap.summary.result is .Ok(s) {
+        for i in 0..s.lanes.len() { if s.lanes[i].lane != AW_DONE_LANE { n += s.lanes[i].count } }
+    }
+    n
+}
+
 /// The records that wait for a decision, and all that are open.
 priv fn aw_records_open(m: BtWinModel) -> (u64, u64) {
     let decide: u64 = 0u64
@@ -59,6 +69,7 @@ priv fn aw_badges(m: BtWinModel) -> AwBadges {
     let (_, problems) = aw_remark_counts(m)
     let (decide, open) = aw_records_open(m)
     AwBadges {
+        board: aw_badge(aw_cards_open(m), "open card", "open cards", false),
         workflow: aw_badge(aw_tasks_waiting(m), "task needs you", "tasks need you", true),
         evidence: if aw_shown_task_waits(m) { .Some(AwBadge { text: "!", says: "the shown task needs you", you: true }) } else { .None },
         learning: if decide > 0u64 { aw_badge(decide, "record waits for your decision", "records wait for your decision", true) } else { aw_badge(open, "open record", "open records", false) },
@@ -76,7 +87,7 @@ priv fn aw_badge_width(b: Option<AwBadge>) -> f32 {
 /// What the badges add to the view switcher.
 priv fn aw_badges_width(b: AwBadges) -> f32 {
     let sum: f32 = 0.0
-    for w in [aw_badge_width(b.workflow), aw_badge_width(b.evidence), aw_badge_width(b.learning)] { if w > 0.0 { sum += w + AW_BADGE_GAP_PT } }
+    for w in [aw_badge_width(b.board), aw_badge_width(b.workflow), aw_badge_width(b.evidence), aw_badge_width(b.learning)] { if w > 0.0 { sum += w + AW_BADGE_GAP_PT } }
     sum
 }
 

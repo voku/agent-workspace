@@ -1031,7 +1031,7 @@ priv fn aw_send_from_sheet(mut app: BtApp, win_id: u64, then_push: bool = false)
             app.wins[wi].model.overlay = BtOverlay.None
             return
         }
-    } else if !form.sending {
+    } else if !form.sending && !aw_nothing_to_send(form) {
         form.error = aw_answer_missing(form)
         if form.error.is_empty() && !(app.aw.worker is AwWorker.Running) { form.error = AW_ANSWER_OFF.clone() }
         if form.error.is_empty() && (form.git is .Some(_)) {
@@ -1153,6 +1153,21 @@ priv fn aw_handle_view_msg(
         },
         .AwCardMove(ix) => {
             aw_open_move(mut app, win_id, ix)
+            return
+        },
+        .AwBoardSync => {
+            aw_check_board(mut app, wi)
+            return
+        },
+        .AwBoardConflict(i) => {
+            if app.wins[wi].model.loop_answer is .Some(form) {
+                if !form.sending && i < form.conflicts.len() {
+                    let id: str = form.conflicts[i].id.clone()
+                    aw_cancel_answer(mut app.wins[wi])
+                    app.wins[wi].model.loop_selected = .Some(id)
+                    aw_show_view(mut app, win_id, .Evidence, mux, now_ns)
+                }
+            }
             return
         },
         .AwCardNew => {

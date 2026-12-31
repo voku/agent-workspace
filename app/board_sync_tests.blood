@@ -1,0 +1,87 @@
+namespace agent_workspace
+
+// The board in line with the workflow: the plan of agent-loop, its confirmation, and the way to a conflict.
+
+priv const BST_PLAN: str = r#"{"schema_version":"1.0","command":"workflow sync-board","status":"planned","plan_sha256":"d1","results":null,
+"steps":[{"task_id":"DEMO-1","title":"Greet","action":"start","from":"READY","to":"DOING","archives":false,"run_status":null,"decided_by":null},
+{"task_id":"DEMO-2","title":null,"action":"complete","from":"VERIFY","to":"VERIFY","archives":true,"run_status":null,"decided_by":null},
+{"task_id":"DEMO-4","title":null,"action":"end_run","from":null,"to":null,"archives":false,"run_status":"board_completed","decided_by":"Ann"}],
+"conflicts":[{"task_id":"DEMO-3","title":"Wave","code":"board.task_card_paused","lane":"BLOCKED","needs_decision":true,"summary":"Ann moved the card.","message":"long"}]}"#
+
+priv fn bst_end(ok: bool, stdout: str, stderr: str = "") -> AwEnded { AwEnded { ok, text: "exit code 1", stdout: stdout.clone(), stderr: stderr.clone() } }
+
+test "aw sync: the plan says what happens to each card and what stays for a person" {
+    let .Ok(plan) = aw_sync_plan(bst_end(true, BST_PLAN)) else { assert false; return }
+    std.test.assert_msg(plan.lines == [
+        "DEMO-1 Greet: READY → DOING, its work is going on",
+        "DEMO-2: VERIFY → archive, its work is done",
+        "DEMO-4: its Run ends as board completed, Ann archived the card",
+    ], std.text.join(plan.lines, "\n"))
+    assert plan.digest == "d1" && plan.conflicts.len() == 1u64 && plan.conflicts[0].name == "DEMO-3 Wave" && plan.conflicts[0].why == "Ann moved the card."
+    assert aw_sync_args("") == ["workflow", "sync-board", "--format=json"] && aw_sync_args(plan.digest) == ["workflow", "sync-board", "--apply=d1", "--format=json"]
+}
+
+test "aw sync: without a plan the reason is said, and an older agent-loop is named as one" {
+    let cases: Vec<(bool, str, str, str)> = [
+        (true, r#"{"plan_sha256":"d","steps":[],"conflicts":[]}"#, "", "The board and the workflow agree."),
+        (false, "Usage:\n  agent-loop workflow help", "Unknown workflow command: sync-board\n\n", "This agent-loop cannot sync the board yet. Update it to use this button."),
+        (false, r#"{"status":"error","error":"The board is broken."}"#, "", "The board is broken."),
+        (false, "", "", "agent-loop ended with exit code 1 and said nothing."),
+        (true, r#"{"plan_sha256":"d"}"#, "", "workflow sync-board has an unexpected shape: sync.steps: expected a list, but the key is missing."),
+    ]
+    for c in cases {
+        let (ok, out, err, want): (bool, str, str, str) = c.clone()
+        let .Err(why) = aw_sync_plan(bst_end(ok, out, err)) else { assert false; return }
+        std.test.assert_msg(why == want, why)
+    }
+}
+
+test "aw sync: a refused card is an error in the owner's words, and an exit code alone is no success" {
+    assert aw_sync_done(bst_end(true, r#"{"results":[{"task_id":"A-1","status":"done","message":null},{"task_id":"A-2","status":"unchanged","message":null}]}"#)) == (true, "1 task is in line again")
+    assert aw_sync_done(bst_end(false, r#"{"results":[{"task_id":"A-1","status":"done","message":null},{"task_id":"A-2","status":"refused","message":"held"}]}"#)) == (false, "A-2: held")
+    assert aw_sync_done(bst_end(false, r#"{"status":"error","error":"The board changed."}"#)) == (false, "The board changed.")
+    assert !aw_sync_done(bst_end(true, "done")).0
+}
+
+test "aw sync: the button is there only for a difference, and nothing is sent before the plan was confirmed" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.worker = AwWorker.Running
+        app.aw.project = .Some("/work/shop")
+        app.wins[0].model = awv_demo_model()
+        app.wins[0].model.win_id = 1u64
+        app.wins[0].model.view = .Board
+        let .Some(snap) = app.wins[0].model.loop_snap else { assert false; return }
+        assert aw_board_off(snap) > 0u64 && awv_board_spoken(app.wins[0].model).contains("Show what agent-loop would do")
+        let calm = awv_model(1200.0, 900.0)
+        assert !awv_board_spoken(calm).contains("Show what agent-loop would do")
+        bt_handle_msg(mut app, 1u64, .AwBoardSync, mux, 5u64)
+        bt_handle_msg(mut app, 1u64, .AwBoardSync, mux, 5u64)
+        assert app.aw.setup.len() == 1u64 && app.aw.answers.is_empty()
+        let .Some(job) = app.aw.setup[0].job.clone() else { assert false; return }
+        assert job.write == .Board
+        let .Ok(plan) = aw_sync_plan(bst_end(true, BST_PLAN)) else { assert false; return }
+        aw_setup_take(mut app, 0u64, AwSetupDone { win_id: 1u64, seq: 0u64, plan: .Some((job.clone(), .Ok(plan.clone()))) })
+        assert app.wins[0].model.overlay is BtOverlay.Answer
+        aw_send_from_sheet(mut app, 1u64)
+        assert app.aw.answers.len() == 1u64
+        let .Some(sent) = app.aw.answers[0].setup.clone() else { assert false; return }
+        assert sent.write == .Board && sent.digest == "d1"
+        // While it runs, the way to a conflict waits; from an open sheet it leads to the task.
+        bt_handle_msg(mut app, 1u64, .AwBoardConflict(0u64), mux, 6u64)
+        assert app.wins[0].model.view == .Board
+        aw_cancel_answer(mut app.wins[0])
+        aw_apply_answer(mut app, AwAnswerDone { win_id: 1u64, task_id: "", accepted: true, message: "ok" }, 7u64)
+        // Only conflicts: there is nothing to send, also not with the keys.
+        app.aw.answers = []
+        plan.lines = []
+        aw_show_sheet(mut app.wins[0], aw_setup_plan_form(job, plan))
+        aw_send_from_sheet(mut app, 1u64)
+        assert app.aw.answers.is_empty()
+        bt_handle_msg(mut app, 1u64, .AwBoardConflict(0u64), mux, 8u64)
+        assert app.wins[0].model.view == .Evidence && app.wins[0].model.loop_selected == .Some("DEMO-3") && (app.wins[0].model.loop_answer is .None)
+    }
+}

@@ -516,7 +516,7 @@ priv fn aw_answer_binding(form: AwAnswerForm) -> str {
             .Some(at) => aw_line(at.quote.trim()),
             .None => "",
         },
-        .NewCard | .EditCard | .SetValue | .SetUpProject | .InstallAgent => "",
+        .NewCard | .EditCard | .SetValue | .SetUpProject | .InstallAgent | .SyncBoard => "",
         .SaveSetup => match form.setup {
             .Some(job) => "Digest ${aw_line(job.digest)}",
             .None => "",
@@ -620,11 +620,13 @@ priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                             .SetUpProject => "Set up Agent Loop",
                             .InstallAgent => if form.label == "Install" { "Install the workflow files" } else { "Rules for the agent" },
                             .SaveSetup => "Save the settings",
+                            .SyncBoard => "Board and workflow",
                             _ => aw_line(form.label),
                         }
                         v.text("heading", if form.task_id.is_empty() { heading } else { "${heading} · ${aw_line(form.task_id)}" }, aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
                         if !form.question.is_empty() { aw_lines(mut v, "question", form.question, aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_REGULAR)) }
-                        aw_lines(mut v, "effect", form.effect, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
+                        if !form.effect.is_empty() { aw_lines(mut v, "effect", form.effect, aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR)) }
+                        aw_draw_conflicts(mut v, pal, form.conflicts)
                         let binding: str = aw_answer_binding(form)
                         if !binding.is_empty() { aw_lines(mut v, "binding", binding, aw_para(mut v, ch_muted(pal), 10.5, ui.FACE_MONO)) }
                         for i in 0..form.fields.len() {
@@ -646,16 +648,16 @@ priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                         } else if !form.error.is_empty() {
                             aw_lines(mut v, "error", form.error, aw_para(mut v, aw_tone_ink(pal, .Blocked), 12.0, ui.FACE_MEDIUM))
                         } else {
-                            v.text("keys", if form.fields.is_empty() { "Enter alone sends nothing: use the button or Ctrl+Enter." } else if form.answer == .Commit { "Enter starts a new line. Commit with the button or Ctrl+Enter, with a push after it Ctrl+Shift+Enter." } else if form.fields[form.at].many_lines { "Tab changes the field, Enter starts a new line. Send with the button or Ctrl+Enter." } else { "Tab changes the field. Enter alone sends nothing: use the button or Ctrl+Enter." }, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                            if !aw_nothing_to_send(form) { v.text("keys", if form.fields.is_empty() { "Enter alone sends nothing: use the button or Ctrl+Enter." } else if form.answer == .Commit { "Enter starts a new line. Commit with the button or Ctrl+Enter, with a push after it Ctrl+Shift+Enter." } else if form.fields[form.at].many_lines { "Tab changes the field, Enter starts a new line. Send with the button or Ctrl+Enter." } else { "Tab changes the field. Enter alone sends nothing: use the button or Ctrl+Enter." }, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
                         }
                     }
                     v.row("actions", ui.Box { h: .Fixed { pt: 64.0 }, gap: 8.0, pad: ui.Insets.all(16.0) }) { mut v =>
-                        v.button_box("cancel", "Cancel", .Fill, .Fill, ch_confirm_button(mut v, pal, .Cancel), .AwAnswerCancel)
+                        v.button_box("cancel", if aw_nothing_to_send(form) { "Close" } else { "Cancel" }, .Fill, .Fill, ch_confirm_button(mut v, pal, .Cancel), .AwAnswerCancel)
                         let role: ConfirmRole = if form.answer == .Reject || form.answer == .RejectProposal || form.answer == .AbandonRun || form.answer == .AbandonContract { .Destroy } else { .Proceed }
                         if form.answer == .Commit && aw_can_push(form) {
                             v.button_box("push", "Commit and push", .Fill, .Fill, ch_confirm_button(mut v, pal, .Cancel), .AwCommitPush)
                         }
-                        v.button_box("accept", aw_line(form.label), .Fill, .Fill, ch_confirm_button(mut v, pal, role), .AwAnswerSend)
+                        if !aw_nothing_to_send(form) { v.button_box("accept", aw_line(form.label), .Fill, .Fill, ch_confirm_button(mut v, pal, role), .AwAnswerSend) }
                     }
                 }
             }

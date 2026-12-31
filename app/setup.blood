@@ -48,14 +48,14 @@ priv struct AwSetupAgent { name: str, host: AwSource<AwSetupHost> }
 priv struct AwSetupDraft { id: str, value: Vec<str> }
 
 @derive(Copy, Eq, Show)
-priv enum AwSetupWrite { Settings, Project, Agent, Rules }
+priv enum AwSetupWrite { Settings, Project, Agent, Rules, Board }
 
 /// One command that writes. `word` is the answers as JSON, the prefix of the cards or the name of the agent. `digest` is
 /// the one of the preview the person saw; only `Settings` has one.
 priv struct AwSetupJob { write: AwSetupWrite, dir: str, word: str, file: str = "", digest: str = "", count: u64 = 0u64 }
 
 /// What a command would do, in the words of its own preview.
-priv struct AwSetupPlan { lines: Vec<str>, notes: Vec<str>, digest: str }
+priv struct AwSetupPlan { lines: Vec<str>, notes: Vec<str>, digest: str, conflicts: Vec<AwSyncConflict> = [] }
 
 priv struct AwSetupView {
     priv list: Option<AwSource<Vec<AwSetupQuestion>>> = .None,
@@ -283,6 +283,7 @@ priv fn aw_setup_job_args(job: AwSetupJob, confirmed: bool) -> Vec<str> {
             if !confirmed { out.push("--dry-run") }
             out
         },
+        .Board => aw_sync_args(if confirmed { job.digest } else { "" }),
         .Agent | .Rules => {
             let out: Vec<str> = ["setup", if job.write == .Agent { "install-assets" } else { "sync-policy" }, "--agent=${job.word}"]
             if !confirmed { out.push("--dry-run") }
@@ -348,6 +349,7 @@ priv fn aw_plan_setup(job: AwSetupJob, executable: str, timeout_ms: u64) -> Resu
         .Ok(e) => e,
         .Err(why) => return .Err(if why.is_empty() { "agent-loop did not finish in time." } else { why }),
     }
+    if job.write == .Board { return aw_sync_plan(end) }
     if !end.ok {
         let said: str = std.text.concat(end.stderr, end.stdout).trim().clone()
         return .Err(if said.is_empty() { "agent-loop ended with ${end.text} and said nothing." } else { said })
@@ -379,6 +381,12 @@ priv fn aw_run_setup(req: AwAnswerReq, job: AwSetupJob, timeout_ms: u64) -> AwAn
     if job.write == .Settings { aw_setup_forget(job.file) }
     match ran {
         .Ok(end) => {
+            if job.write == .Board {
+                let (ok, said) = aw_sync_done(end)
+                done.accepted = ok
+                done.message = said
+                return done
+            }
             done.accepted = end.ok
             let said: str = std.text.concat(end.stderr, end.stdout).trim().clone()
             done.message = if end.ok { aw_setup_done(job) } else if said.is_empty() { "agent-loop ended with ${end.text} and said nothing." } else { said }
@@ -395,6 +403,7 @@ priv fn aw_setup_done(job: AwSetupJob) -> str {
         .Settings => "Saved ${aw_setup_count(job.count)} in .agent-loop/init.json. Agent Loop reads them once that file is committed.",
         .Project => "Agent Loop is set up in ${aw_line(job.dir)}",
         .Agent => "The workflow files of ${aw_line(job.word)} are installed. Start a fresh session of it.",
+        .Board => "",
         .Rules => "The rules of ${aw_line(job.word)} are written. Start a fresh session of it.",
     }
 }
@@ -621,11 +630,13 @@ priv fn aw_setup_plan_form(job: AwSetupJob, plan: AwSetupPlan) -> AwAnswerForm {
         .Settings => (.SaveSetup, "Save", "agent-loop would write this in .agent-loop/init.json:"),
         .Project => (.SetUpProject, "Set up", "agent-loop would do this in ${aw_line(job.dir)}:"),
         .Agent => (.InstallAgent, "Install", "agent-loop would do this for ${aw_line(job.word)}:"),
+        .Board => (.SyncBoard, "Sync board", if plan.lines.is_empty() { "" } else { "agent-loop would do this:" }),
         .Rules => (.InstallAgent, "Write the rules", "agent-loop would write rules that block git push, gh pr create and gh pr merge for ${aw_line(job.word)}. They grant nothing, and tasks also work without them."),
     }
     let form: AwAnswerForm = aw_setup_form(answer, label)
     form.question = what
     form.effect = std.text.join(plan.lines, "\n")
+    form.conflicts = plan.conflicts.clone()
     if !plan.notes.is_empty() { form.effect.push("\n\n${std.text.join(plan.notes, "\n")}") }
     let ready: AwSetupJob = job.clone()
     ready.digest = plan.digest.clone()
@@ -709,7 +720,7 @@ priv fn aw_setup_planned(mut app: BtApp, wi: u64, job: AwSetupJob, plan: Result<
     match plan {
         .Ok(p) => {
             // Someone who went on to something else in the meantime is not interrupted.
-            let here: bool = in_sheet || ((app.wins[wi].model.overlay is BtOverlay.None) && (app.wins[wi].model.view is AwView.Setup) && job.write != .Project)
+            let here: bool = in_sheet || ((app.wins[wi].model.overlay is BtOverlay.None) && (app.wins[wi].model.view == (if job.write == .Board { AwView.Board } else { AwView.Setup })) && job.write != .Project)
             if here { aw_show_sheet(mut app.wins[wi], aw_setup_plan_form(job, p)) }
         },
         .Err(why) => {
@@ -719,6 +730,9 @@ priv fn aw_setup_planned(mut app: BtApp, wi: u64, job: AwSetupJob, plan: Result<
                 form.sending = false
                 form.error = why.clone()
                 app.wins[wi].model.loop_answer = .Some(move form)
+            } else if job.write == .Board {
+                let (win_id, now): (u64, u64) = (app.wins[wi].model.win_id, app.wins[wi].model.loop_now_ns)
+                bt_set_toast(mut app, win_id, why, now)
             } else {
                 app.wins[wi].model.setup.problem = why.clone()
             }

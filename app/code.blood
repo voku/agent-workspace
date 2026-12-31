@@ -232,7 +232,8 @@ priv fn aw_find_files(book: AwBook, query: str, most: u64) -> Vec<u64> {
     let out: Vec<u64> = []
     let (wanted, _): (str, u64) = aw_split_line(query.trim())
     if wanted.is_empty() { return out }
-    let matcher: fuzzy.Matcher = fuzzy.Matcher.new(.Smart)
+    // `Normalize` is the name in the code, normalize.go the file it is in.
+    let matcher: fuzzy.Matcher = fuzzy.Matcher.new(.Insensitive)
     let words = wanted.split(" ")
     let near: Vec<(i64, u64)> = []
     let scattered: Vec<(i64, u64)> = []

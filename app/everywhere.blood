@@ -176,6 +176,7 @@ priv fn aw_names_reason(reason: str, omitted: u64) -> str {
     match reason {
         "" => if omitted == 0u64 { "" } else { "More names fit. Type more to narrow it down." },
         "no_map" => "No class names yet: `agent-loop map build` makes the map.",
+        "empty_map" => "The map of this project is empty, so there are no names to find.",
         "map_of_other_builder" => "Names may be missing: `agent-loop map refresh` renews the map.",
         "too_many_files" => "Many names have changed since the map was made: `agent-loop map refresh` renews it.",
         "structural_only_map" => "Properties are not in the map, and constants of PHP are not either.",

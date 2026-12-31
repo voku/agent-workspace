@@ -556,7 +556,8 @@ Before each of these writes agent-loop makes a preview, and the sheet shows it: 
 after, or every file. Saving settings is bound to the digest of that preview, so agent-loop refuses when
 `.agent-loop/init.json` or the result changed in the meantime. Agent Loop reads most settings from the committed file:
 commit it with the Changes panel. The personal language is shown only, because it is not part of the project. The view
-needs agent-loop 0.26.12 in the project; with another version of the settings it says which one it found.
+needs agent-loop 0.26.12, whether it is the one of the project, the configured or the bundled one; with another version of
+the settings it says which one it found.
 
 ### Trusting a project's own agent-loop
 

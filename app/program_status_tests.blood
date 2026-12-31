@@ -1,0 +1,166 @@
+namespace agent_workspace
+
+// Reports as Claude Code 2.1.358 and pi 1.12.0 sent them on 2026-12-31, and the id Codex uses for its start dialogs.
+
+priv const AWPS_ASKS: str = "\x1b]7501;state=blocked:app=claude-code:kind=permission:msg=YXBwcm92ZSBCYXNoOiB0b3VjaCBwcm9iZS1maWxl\x1b\\"
+
+/// Output of a pane, on the way it takes in the app.
+priv fn awps_say(mut app: BtApp, mux: view BtMux, pi: u64, text: str) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.Log } {
+    bt_apply_mux_events(mut app, [BtMuxEvent.Output { mux_id: app.wins[0].model.panes[pi].mux_id, bytes: std.bytes.Bytes.from_vec(std.bytes.of_str(text)) }], mux, 5u64)
+    aw_see_notices(mut app)
+}
+
+/// Two tabs with one pane each; the first one is in front.
+priv fn awps_app() -> Option<BtApp> needs { ui.WindowHost } {
+    let .Some(app) = dmtm_bt_app() else { return .None }
+    app.wins[0].model.win_w = 1400.0
+    app.wins[0].model.is_focused = true
+    app.wins[0].visible = true
+    for i in 0..2u64 {
+        app.wins[0].model.panes[i].running = true
+        app.wins[0].model.panes[i].mux_id = i + 1u64
+    }
+    let _ = ly_new_tab(mut app.wins[0].model.ws)
+    app.wins[0].model.panes[1].id = ly_active_pane(app.wins[0].model.ws) ?? app.wins[0].model.panes[1].id
+    let _ = ly_select_tab(mut app.wins[0].model.ws, 0u64)
+    .Some(move app)
+}
+
+test "program status: an agent that waits in another tab is named with what for, and the shortcut leads there" {
+    provide { MultiPaneLayers, ui.terminal.KittyTransferSys } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = awps_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.overview_open = true
+
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=idle:app=claude-code\x1b\\")
+        assert aw_bar_hint(app.wins[0].model).1 == 0u64 && awo_spoken(app.wins[0].model).contains("idle · claude-code")
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=working:app=claude-code\x1b\\")
+        assert aw_bar_hint(app.wins[0].model).1 == 0u64 && awo_spoken(app.wins[0].model).contains("working · claude-code")
+
+        awps_say(mut app, mux, 1u64, AWPS_ASKS)
+        assert aw_bar_hint(app.wins[0].model) == ("1 agent needs you", 1u64)
+        assert aw_tab_waits(app.wins[0].model, app.wins[0].model.ws.tabs[1]) && !aw_tab_waits(app.wins[0].model, app.wins[0].model.ws.tabs[0])
+        let said: str = awo_spoken(app.wins[0].model)
+        assert said.contains("needs you: permission · claude-code") && said.contains("approve Bash: touch probe-file")
+        // The bell that comes with it is the same call.
+        awps_say(mut app, mux, 1u64, "\x07")
+        assert aw_bar_hint(app.wins[0].model) == ("1 agent needs you", 1u64)
+        assert aw_pane_needs_person(app.wins[0].model, app.wins[0].model.panes[1].id)
+
+        bt_exec_action(mut app, 1u64, BtAction.NextAgent, mux, 9u64)
+        aw_see_notices(mut app)
+        // In sight it needs no hint, and looking at it answers nothing.
+        assert app.wins[0].model.ws.active == 1u64 && aw_bar_hint(app.wins[0].model).1 == 0u64 && aw_program_waits(app.wins[0].model, 1u64)
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=working:app=claude-code\x1b\\")
+        assert !aw_program_waits(app.wins[0].model, 1u64) && !aw_pane_needs_person(app.wins[0].model, app.wins[0].model.panes[1].id)
+    }
+}
+
+test "program status: a turn that ended out of sight marks its tab until it is looked at" {
+    provide { MultiPaneLayers, ui.terminal.KittyTransferSys } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = awps_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.overview_open = true
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=done:app=claude-code\x1b\\")
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=done:app=claude-code:msg=cmVwbGllZCAnb2snIGFzIHJlcXVlc3RlZA==\x1b\\")
+        assert aw_bar_hint(app.wins[0].model) == ("1 finished", 1u64) && aw_tab_noticed(app.wins[0].model, app.wins[0].model.ws.tabs[1])
+        assert awo_spoken(app.wins[0].model).contains("done · claude-code") && awo_spoken(app.wins[0].model).contains("replied 'ok' as requested")
+        let _ = ly_select_tab(mut app.wins[0].model.ws, 1u64)
+        aw_see_notices(mut app)
+        let _ = ly_select_tab(mut app.wins[0].model.ws, 0u64)
+        assert aw_bar_hint(app.wins[0].model).1 == 0u64
+        // The words that come after the end was seen are no second end.
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=done:app=claude-code:msg=b2s=\x1b\\")
+        assert aw_bar_hint(app.wins[0].model).1 == 0u64
+        // The next turn is one again, also when it fails.
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=working:app=pi\x1b\\")
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=error:app=pi:msg=dG9rZW4gaXMgaW52YWxpZA==\x1b\\")
+        assert aw_bar_hint(app.wins[0].model).1 == 1u64 && awo_spoken(app.wins[0].model).contains("failed · pi") && awo_spoken(app.wins[0].model).contains("token is invalid")
+        // One in sight is no news at all.
+        awps_say(mut app, mux, 0u64, "\x1b]7501;state=done:app=pi\x1b\\")
+        assert !aw_pane_notice(app.wins[0].model, 0u64)
+    }
+}
+
+test "program status: a part that waits counts for its program, and clear takes the parts below along" {
+    provide { MultiPaneLayers, ui.terminal.KittyTransferSys } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = awps_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=blocked:kind=permission:id=startup/trust:app=codex\x1b\\\x1b]7501;state=idle:app=codex\x1b\\")
+        let .Some(p) = aw_pane_program(app.wins[0].model, 1u64) else { assert false; return }
+        assert p.id == "startup/trust" && aw_program_word(p) == "needs you: permission"
+        // `start` is not above `startup`.
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=clear:id=start\x1b\\")
+        assert aw_program_waits(app.wins[0].model, 1u64)
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=clear:id=startup\x1b\\")
+        assert app.wins[0].model.panes[1].programs.len() == 1u64 && !aw_program_waits(app.wins[0].model, 1u64)
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=clear\x1b\\")
+        assert app.wins[0].model.panes[1].programs.is_empty()
+        // What the parser refuses changes nothing, and no program can fill the memory.
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=waiting\x1b\\\x1b]7501;state=blocked:id=/x\x1b\\")
+        assert app.wins[0].model.panes[1].programs.is_empty()
+        for i in 0..100u64 { awps_say(mut app, mux, 1u64, "\x1b]7501;state=working:id=t${i}\x1b\\") }
+        assert app.wins[0].model.panes[1].programs.len() == AW_PROGRAM_MAX && app.wins[0].model.panes[1].programs[AW_PROGRAM_MAX - 1u64].id == "t99"
+    }
+}
+
+test "program status: the prompt of the shell and the end of the pane take away what worked or waited" {
+    provide { MultiPaneLayers, ui.terminal.KittyTransferSys } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = awps_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let prompt: str = "\x1b]133;A\x07$$ \x1b]133;B\x07"
+        awps_say(mut app, mux, 1u64, prompt)
+        // On a screen of its own, and back without a prompt, as after an editor the agent opened.
+        awps_say(mut app, mux, 1u64, "\x1b[?1049h${AWPS_ASKS}")
+        assert aw_program_waits(app.wins[0].model, 1u64)
+        awps_say(mut app, mux, 1u64, "\x1b[?1049l")
+        assert aw_program_waits(app.wins[0].model, 1u64)
+        awps_say(mut app, mux, 1u64, "\r\n${prompt}")
+        assert app.wins[0].model.panes[1].programs.is_empty()
+        // An end nobody saw stays until it is looked at. After a reset the marks count from one again.
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=done:app=cargo\x1b\\\r\n${prompt}")
+        assert aw_program_ended(app.wins[0].model, 1u64)
+        awps_say(mut app, mux, 1u64, "\x1bc${prompt}${AWPS_ASKS}")
+        awps_say(mut app, mux, 1u64, "\r\n${prompt}")
+        assert !aw_program_waits(app.wins[0].model, 1u64)
+
+        awps_say(mut app, mux, 1u64, AWPS_ASKS)
+        app.wins[0].model.panes[1].running = false
+        assert aw_bar_hint(app.wins[0].model).1 == 0u64 && !aw_pane_row(app.wins[0].model, 1u64)
+    }
+}
+
+test "program status: the agent list shows at once what the program of its pane says, and names it only there" {
+    provide { MultiPaneLayers, ui.terminal.KittyTransferSys } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = awps_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.overview_open = true
+        app.wins[0].model.panes[1].tty = .Some(21u64)
+        app.wins[0].model.panes[1].task = "SHOP-12"
+        let a: AwAgent = awag_agent(2u64, "", "busy")
+        a.tty = .Some(21u64)
+        aw_apply_agents(mut app, awag_list([a.clone()]) ?? AwAgentList { agents: [], error: "" })
+        awps_say(mut app, mux, 1u64, AWPS_ASKS)
+        // Once, not as an agent and as a program.
+        assert aw_agents_waiting(app.wins[0].model) == 1u64 && aw_next_waiting(app.wins[0].model) == .Some(2u64)
+        let said: str = awo_spoken(app.wins[0].model)
+        assert said.contains("needs you: permission") && said.contains("approve Bash: touch probe-file") && said.contains("SHOP-12") && !said.contains("In your tabs")
+        // The list is older than the answer that was just given.
+        a.status = "waiting"
+        aw_apply_agents(mut app, awag_list([a.clone()]) ?? AwAgentList { agents: [], error: "" })
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=working:app=claude-code\x1b\\")
+        assert aw_agents_waiting(app.wins[0].model) == 0u64 && !aw_tab_waits(app.wins[0].model, app.wins[0].model.ws.tabs[1])
+        // Text is not written into a terminal while one of the two still says that it waits.
+        assert aw_pane_needs_person(app.wins[0].model, app.wins[0].model.panes[1].id)
+    }
+}

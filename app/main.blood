@@ -3282,7 +3282,9 @@ priv fn bt_dispatch_pane_actions(
                 }
             }
             .OscExt(ext) => {
-                if !apply_workspace_osc_ext(mut app.wins[wi].model, pane_id, pi, ext, mut sync_cursor) {
+                if ext is .ProgramStatus { status: .Report { state, fields }, .. } {
+                    aw_take_program(mut app.wins[wi].model, pi, state, fields.view_of())
+                } else if !apply_workspace_osc_ext(mut app.wins[wi].model, pane_id, pi, ext, mut sync_cursor) {
                     if dm_handle_osc_ext(ext, mut app.wins[wi].model.panes[pi].notif_buf) is .Some(said) { aw_take_notice(mut app.wins[wi].model, pi, said) }
                 }
             }
@@ -6451,6 +6453,9 @@ priv fn bt_apply_mux_events(
                     }
                     if actions.len() > 0u64 {
                         bt_dispatch_pane_actions(mut app, win_id, pane_id, mut actions, mux, now_ns, false, false)
+                    }
+                    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi2) {
+                        if bt_find_pane_idx(app.wins[wi2].model.panes.view_of(), pane_id) is .Some(pi2) { aw_watch_prompt(mut app.wins[wi2].model, pi2) }
                     }
                 }
             }

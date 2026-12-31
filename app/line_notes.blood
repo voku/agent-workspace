@@ -630,7 +630,9 @@ priv fn aw_notes_pane(m: BtWinModel) -> Option<PaneId> {
     if m.panes[pi].running { .Some(pane) } else { .None }
 }
 
+/// Nothing is written into a terminal that waits for an answer, whichever source says so first.
 priv fn aw_pane_needs_person(m: BtWinModel, pane: PaneId) -> bool {
+    if bt_find_pane_idx(m.panes.view_of(), pane) is .Some(pi) && aw_program_waits(m, pi) { return true }
     if m.agents is .Some(list) {
         for i in 0..list.agents.len() { if aw_agent_group(list.agents[i]) == .Needs && aw_agent_pane(m, list.agents[i]) == .Some(pane) { return true } }
     }

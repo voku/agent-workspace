@@ -1,0 +1,222 @@
+namespace agent_workspace
+
+// What a program in a pane says about itself with the Program Status Protocol (OSC 7501): it works, it waits for the
+// person, it is done. Claude Code, Codex, Antigravity CLI, pi, OpenCode, GitHub Copilot CLI and others send it once the terminal answered
+// their question whether it is read, which Blood's `pkg/vt` does. So every agent has the same source, at once and without a connection of
+// its own. It is the program's word about its own pane, never read from the text on the screen, and no state of a task.
+
+/// More records than this in one pane replace the oldest one.
+priv const AW_PROGRAM_MAX: u64 = 64u64
+/// Longest text of a report that is shown, in characters.
+priv const AW_PROGRAM_TEXT: u64 = 200u64
+
+/// And in a row of the overview.
+priv const AW_PROGRAM_ROW: u64 = 120u64
+
+/// The last report of a program, or of the part of it that `id` names.
+@derive(Eq)
+priv struct AwProgram {
+    id: str,
+    app: str,
+    state: vt.ProgramState,
+    /// What it waits for: permission, question or auth.
+    kind: str,
+    /// Its own words. Another program wrote them, so they are only shown.
+    msg: str,
+    /// The end of a turn was in sight, so it is no news.
+    priv seen: bool = false,
+}
+
+priv fn aw_program_field(fields: [vt.KittyKv], key: str) -> str {
+    for i in 0..fields.len { if fields[i].key == key { return fields[i].value.clone() } }
+    ""
+}
+
+/// The parser checked size, base64 and characters already; what cannot be read all the same is left out.
+priv fn aw_program_text(encoded: str) -> str {
+    if encoded.is_empty() { return "" }
+    let bytes = std.enc.base64_decode_vec_with(encoded, .Standard, .Lenient) catch { std.Malformed { .. } => return "" }
+    let text: str = std.text.from_utf8(bytes) catch { std.Malformed { .. } => return "" }
+    ch_truncate_utf8(aw_line(text).trim(), AW_PROGRAM_TEXT)
+}
+
+/// Whether record `id` is `parent` or below it.
+priv fn aw_program_within(id: str, parent: str) -> bool { parent.is_empty() || id == parent || id.starts_with("${parent}/") }
+
+/// Takes one report. A report replaces the whole record of its id, and `clear` takes the ones below it along.
+priv fn aw_take_program(mut m: BtWinModel, pi: u64, state: vt.ProgramState, fields: [vt.KittyKv]) {
+    let id: str = aw_program_field(fields, "id")
+    let next: Vec<AwProgram> = []
+    let clear: bool = state is .Clear
+    let old: Vec<AwProgram> = m.panes[pi].programs.clone()
+    let said: AwProgram = AwProgram {
+        id: id.clone(), app: aw_program_field(fields, "app"), state, kind: aw_program_field(fields, "kind"), msg: aw_program_text(aw_program_field(fields, "msg")),
+        seen: m.is_focused && aw_pane_shown(m, m.panes[pi].id),
+    }
+    if said.msg.is_empty() { said.msg = aw_program_text(aw_program_field(fields, "title")) }
+    for i in 0..old.len() {
+        if if clear { aw_program_within(old[i].id, id) } else { old[i].id == id } {
+            // A done that says more than the one before is the same end, which was looked at.
+            if !clear && old[i].seen && old[i].state == state { said.seen = true }
+        } else { next.push(old[i].clone()) }
+    }
+    if !clear {
+        if next.len() >= AW_PROGRAM_MAX { let _ = next.try_remove(0u64) }
+        next.push(said)
+    }
+    if next == old { return }
+    // What it called for before is answered by what it says now.
+    m.panes[pi].notice = .None
+    m.panes[pi].programs = next
+    m.dirty = true
+}
+
+/// The shell shows its prompt again, or the pane ended: what worked or waited there is gone. An end nobody saw stays.
+priv fn aw_end_programs(mut m: BtWinModel, pi: u64) {
+    let next: Vec<AwProgram> = []
+    for i in 0..m.panes[pi].programs.len() {
+        let p: AwProgram = m.panes[pi].programs[i].clone()
+        if ((p.state is .Done) || (p.state is .Failed)) && !p.seen { next.push(p) }
+    }
+    if next == m.panes[pi].programs { return }
+    m.panes[pi].programs = next
+    m.dirty = true
+}
+
+/// Number of the newest prompt mark on the screen of a pane: a shell with integration sets one at each prompt.
+priv fn aw_prompt_seq(p: BtPaneEntry) -> Option<u64> {
+    let marks = p.state.term.prompt_marks()
+    let newest: Option<u64> = .None
+    // They stand in the order of the rows, so the newest one is among the last few.
+    for back in 1u64..(std.num.min(marks.len(), 8u64) + 1u64) {
+        let at: u64 = marks.len() - back
+        if marks.get(at) is .Some(mark) && (mark.phase is .Prompt) {
+            if marks.sequence_at(at) is .Some(seq) && seq > (newest ?? 0u64) { newest = .Some(seq) }
+        }
+    }
+    newest
+}
+
+/// Called after output of a pane was taken in. The numbers start again when the terminal is reset, and a program with a
+/// screen of its own has no marks there.
+priv fn aw_watch_prompt(mut m: BtWinModel, pi: u64) {
+    let .Some(seq) = aw_prompt_seq(m.panes[pi]) else { return }
+    if seq == m.panes[pi].prompt_seq { return }
+    m.panes[pi].prompt_seq = seq
+    aw_end_programs(mut m, pi)
+}
+
+priv fn aw_program_rank(p: AwProgram) -> u64 {
+    match p.state {
+        .Waiting => 5u64,
+        .Failed => if p.seen { 1u64 } else { 4u64 },
+        .Working => 3u64,
+        .Done => if p.seen { 1u64 } else { 2u64 },
+        .Idle | .Clear => 0u64,
+    }
+}
+
+/// What counts for a pane: a part that waits comes before one that works, and the newest first among equals.
+priv fn aw_pane_program(m: BtWinModel, pi: u64) -> Option<AwProgram> {
+    let best: Option<AwProgram> = .None
+    if !m.panes[pi].running { return best }
+    for i in 0..m.panes[pi].programs.len() {
+        let p: AwProgram = m.panes[pi].programs[i].clone()
+        let better: bool = match best {
+            .Some(b) => aw_program_rank(p) >= aw_program_rank(b),
+            .None => true,
+        }
+        if better { best = .Some(p) }
+    }
+    best
+}
+
+priv fn aw_program_waits(m: BtWinModel, pi: u64) -> bool {
+    let .Some(p) = aw_pane_program(m, pi) else { return false }
+    p.state is .Waiting
+}
+
+/// A turn that ended, well or not, while nobody looked.
+priv fn aw_program_ended(m: BtWinModel, pi: u64) -> bool {
+    let .Some(p) = aw_pane_program(m, pi) else { return false }
+    ((p.state is .Done) || (p.state is .Failed)) && !p.seen
+}
+
+/// How it is, with what it waits for.
+priv fn aw_program_head(p: AwProgram) -> str {
+    match p.state {
+        .Waiting => match p.kind {
+            "" => "needs you",
+            "permission" => "needs you: permission",
+            "question" => "needs you: a question",
+            "auth" => "needs you: signing in",
+            _ => "needs you: ${p.kind}",
+        },
+        .Failed => "failed",
+        .Working => "working",
+        .Done => "done",
+        .Idle | .Clear => "idle",
+    }
+}
+
+/// The same with its own words, on one line.
+priv fn aw_program_word(p: AwProgram) -> str {
+    if p.msg.is_empty() { aw_program_head(p) } else { "${aw_program_head(p)}: ${p.msg}" }
+}
+
+/// The words of a program below its row, whole: what it asks for is what the person has to know.
+priv fn aw_draw_program_text(mut v: ui.View<BtMsg>, pal: ChPalette, p: AwProgram) {
+    if p.msg.is_empty() { return }
+    let text: str = ch_truncate_utf8(p.msg, AW_PROGRAM_ROW)
+    v.text("said", text, aw_para(mut v, if p.state is .Waiting { ch_ink(pal) } else { ch_muted(pal) }, 11.0, ui.FACE_REGULAR))
+}
+
+priv fn aw_program_tone(p: AwProgram) -> AwTone {
+    match p.state {
+        .Waiting => .Attention,
+        .Failed => .Blocked,
+        .Working => .Ok,
+        _ => .Neutral,
+    }
+}
+
+/// Whether the agent list has the program of this pane, so that it is listed there and not a second time.
+priv fn aw_pane_listed(m: BtWinModel, pi: u64) -> bool {
+    let .Some(list) = m.agents else { return false }
+    for i in 0..list.agents.len() { if aw_agent_pane(m, list.agents[i]) == .Some(m.panes[pi].id) { return true } }
+    false
+}
+
+/// What the program of an agent's own pane says. It comes at once, where the list is only read every few seconds.
+priv fn aw_agent_program(m: BtWinModel, a: AwAgent) -> Option<AwProgram> {
+    let .Some(pane) = aw_agent_pane(m, a) else { return .None }
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { return .None }
+    aw_pane_program(m, pi)
+}
+
+/// How an agent of the list is, as this window knows it.
+priv fn aw_agent_now(m: BtWinModel, a: AwAgent) -> AwAgentGroup {
+    let .Some(p) = aw_agent_program(m, a) else { return aw_agent_group(a) }
+    match p.state { .Waiting => .Needs, .Working => .Working, _ => .Idle }
+}
+
+/// Programs that wait, are not in the agent list and not in sight.
+priv fn aw_programs_waiting(m: BtWinModel) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..m.panes.len() { if aw_program_waits(m, i) && !aw_pane_listed(m, i) && !aw_pane_shown(m, m.panes[i].id) { n += 1u64 } }
+    n
+}
+
+/// The next pane whose program waits out of sight, around the panes from the one in use.
+priv fn aw_next_program(m: BtWinModel) -> Option<PaneId> {
+    let from: u64 = 0u64
+    for i in 0..m.panes.len() { if ly_active_pane(m.ws) == .Some(m.panes[i].id) { from = i + 1u64 } }
+    for k in 0..m.panes.len() {
+        let i: u64 = (from + k) % m.panes.len()
+        if aw_program_waits(m, i) && !aw_pane_shown(m, m.panes[i].id) { return .Some(m.panes[i].id) }
+    }
+    .None
+}
+
+/// Written by the shell after an agent the app started ended: that shell has no integration, so it sets no mark.
+priv const AW_PROGRAM_GONE: str = "printf '\\033]7501;state=clear\\033\\\\'"

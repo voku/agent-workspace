@@ -379,16 +379,17 @@ priv fn aw_agent_in_sight(m: BtWinModel, a: AwAgent) -> bool {
 priv fn aw_agents_waiting(m: BtWinModel) -> u64 {
     let n: u64 = 0u64
     if m.agents is .Some(list) {
-        for i in 0..list.agents.len() { if aw_agent_group(list.agents[i]) == .Needs && !aw_agent_in_sight(m, list.agents[i]) { n += 1u64 } }
+        for i in 0..list.agents.len() { if aw_agent_now(m, list.agents[i]) == .Needs && !aw_agent_in_sight(m, list.agents[i]) { n += 1u64 } }
     }
-    n
+    n + aw_programs_waiting(m)
 }
 
 /// Whether an agent in this tab needs the person.
 priv fn aw_tab_waits(m: BtWinModel, tab: LyTab) -> bool {
+    for i in 0..m.panes.len() { if aw_program_waits(m, i) && (ly_find_pane_in_tab(tab, m.panes[i].id) is .Some(_)) { return true } }
     let .Some(list) = m.agents else { return false }
     for i in 0..list.agents.len() {
-        if aw_agent_group(list.agents[i]) == .Needs {
+        if aw_agent_now(m, list.agents[i]) == .Needs {
             if aw_agent_pane(m, list.agents[i]) is .Some(pane) { if ly_find_pane_in_tab(tab, pane) is .Some(_) { return true } }
         }
     }
@@ -405,7 +406,7 @@ priv fn aw_next_waiting(m: BtWinModel) -> Option<u64> {
     }
     for k in 0..list.agents.len() {
         let a: AwAgent = list.agents[(from + k) % list.agents.len()].clone()
-        if aw_agent_group(a) == .Needs && !aw_agent_in_sight(m, a) && aw_agent_reachable(m, a) { return .Some(a.started) }
+        if aw_agent_now(m, a) == .Needs && !aw_agent_in_sight(m, a) && aw_agent_reachable(m, a) { return .Some(a.started) }
     }
     .None
 }
@@ -484,7 +485,9 @@ priv fn aw_go_next_agent(
         aw_go_agent(mut app, win_id, started, mux, now_ns)
         return
     }
-    if aw_next_notice(app.wins[wi].model) is .Some(pane) {
+    let next: Option<PaneId> = aw_next_program(app.wins[wi].model)
+    if next is .None { next = aw_next_notice(app.wins[wi].model) }
+    if next is .Some(pane) {
         aw_go_pane(mut app, win_id, pane, mux, now_ns)
         return
     }
@@ -507,7 +510,7 @@ priv fn aw_go_next_agent(
 priv fn aw_waiting_elsewhere(m: BtWinModel, list: AwAgentList) -> Option<str> {
     for i in 0..list.agents.len() {
         let a: AwAgent = list.agents[i].clone()
-        if aw_agent_group(a) == .Needs && !aw_agent_in_sight(m, a) { return .Some("${ch_truncate_utf8(aw_agent_title(a), 40u64)} waits in another terminal, in ${aw_line(a.cwd)}.") }
+        if aw_agent_now(m, a) == .Needs && !aw_agent_in_sight(m, a) { return .Some("${ch_truncate_utf8(aw_agent_title(a), 40u64)} waits in another terminal, in ${aw_line(a.cwd)}.") }
     }
     .None
 }
@@ -529,6 +532,10 @@ priv fn aw_agent_title(a: AwAgent) -> str {
 priv fn aw_agent_row(mut v: ui.View<BtMsg>, pal: ChPalette, m: BtWinModel, a: AwAgent, index: u64, panel_w: f32) {
     let text_w: f32 = std.f32.max(40.0, panel_w - 44.0)
     let go: bool = aw_agent_reachable(m, a)
+    let (word, tone): (str, AwTone) = match aw_agent_program(m, a) {
+        .Some(p) => (aw_program_head(p), aw_program_tone(p)),
+        .None => (aw_agent_word(a), aw_agent_tone(a)),
+    }
     let base: ui.Color = card_fill(pal)
     let st = v.style(ui.Style {
         corners: .Squircle, radius: 8.0, clip_children: true,
@@ -540,16 +547,17 @@ priv fn aw_agent_row(mut v: ui.View<BtMsg>, pal: ChPalette, m: BtWinModel, a: Aw
     v.row_ix(index, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(10.0, 8.0), style: st }) { mut v =>
         if go { v.on_click(BtMsg.AwAgentGo(a.started)) }
         v.col("mark", ui.Box { w: .Fixed { pt: 8.0 }, h: .Hug, pad: ui.Insets { left: 0.0, top: 5.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            ch_dot(mut v, "dot", 7.0, aw_tone_ink(pal, aw_agent_tone(a)))
+            ch_dot(mut v, "dot", 7.0, aw_tone_ink(pal, tone))
         }
         v.col("text", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
             v.text("title", aw_fit(mut v, aw_agent_title(a), 12.0, ui.FACE_MEDIUM, text_w), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
-            let line: str = if a.name.trim().is_empty() { aw_agent_word(a) } else { "${aw_agent_word(a)} · ${aw_project_title(a.cwd)}" }
+            let line: str = if a.name.trim().is_empty() { word } else { "${word} · ${aw_project_title(a.cwd)}" }
             if aw_agent_pane(m, a) is .Some(pane) {
                 if bt_find_pane_idx(m.panes.view_of(), pane) is .Some(pi) { if !m.panes[pi].task.is_empty() { line = "${line} · ${m.panes[pi].task}" } }
             }
-            let ink: ui.Color = if aw_agent_group(a) == .Needs { aw_tone_ink(pal, .Attention) } else { ch_muted(pal) }
+            let ink: ui.Color = if aw_agent_now(m, a) == .Needs { aw_tone_ink(pal, .Attention) } else { ch_muted(pal) }
             v.text("detail", aw_fit(mut v, line, 11.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ink, 11.0, ui.FACE_REGULAR))
+            if aw_agent_program(m, a) is .Some(p) { aw_draw_program_text(mut v, pal, p) }
         }
     }
 }

@@ -77,7 +77,7 @@ numbers leaves them out. An agent that waits in a terminal has its own hint in t
 - **Code:** a whole file with syntax colours and, for PHP, links between files (below).
 - **Setup:** the settings of the project and its coding agents (below). It has no place in the switch: open it with the
   **Setup** button of the Workflow, or "Set Up Agent Loop" in the command palette.
-- **Overview:** a toggleable left panel. At its top are the agents of Claude Code and which of them needs you
+- **Overview:** a toggleable left panel. At its top are the agents and which of them needs you
   ([below](#which-agent-needs-you)). Then it lists, from the same three JSON documents, tasks in
   `human_decision`, `blocked` and `runnable_or_repairable`, sessions nested on those tasks, and cards whose
   lane is `READY`. A click selects that card or task and opens its detail in the Board or Workflow, or in
@@ -525,41 +525,57 @@ the agent was started, not that it still works.
 
 ### Which agent needs you
 
-With Claude Code on `PATH`, the overview lists its sessions on this machine, whatever project they work in: first
-those that need you, with what for ("permission prompt", "input needed"), then the working and the idle ones, and the three
-newest finished ones. It works outside an Agent Loop project too.
+Run `claude`, `codex`, `agy`, `pi` or any other agent in a tab as you always do. Current versions tell the terminal how they
+are, and the app shows it without any setting:
 
-- While an agent needs you and its pane is not on the screen, the bar says **1 agent needs you**, or only the number
+- While an agent waits for you and its pane is not on the screen, the bar says **1 agent needs you**, or only the number
   where the tabs need the room. A click, or `Ctrl+Shift+I` (`Cmd+Shift+I` on macOS),
-  goes to it, and once more to the next one. The tab it runs in has a dot in the same colour. With several windows, an
-  agent that one of them shows is not counted, and going to one brings its tab to the front in its own window. For an
-  agent in another terminal program the app says where it runs.
-- A click on an agent in the list goes to its pane. A background session has none, so it opens in a new tab with
-  `claude attach <id>`. The app remembers that tab as this agent's, also when you look at another one inside it. An agent in
-  another terminal program is listed with its folder, and a click does nothing.
+  goes to it, and once more to the next one. The tab it runs in has a dot in the same colour.
+- When an agent is done, or failed, in a tab you do not see, that tab gets a ring and the bar says **1 finished**. Looking at the
+  pane removes the mark.
+- The overview lists the programs **In your tabs** with their state and, in their own words, what they ask for or did.
+- A task you started with **Start agent** has **Its agent needs you** instead of **Go to its tab** while that agent waits.
 
-The list is what `claude agents --json --all` prints, run without a shell in your home directory with 10 seconds. It is read
-every `loop_refresh_secs` seconds, when the overview is opened, when you go to an agent and with a refresh. The app reads neither the text in a
-terminal nor the files of Claude Code. A state it does not know is shown as it is, and a list it cannot read as
-an error. An agent is found in a pane by the terminal device both have, which only Linux tells: elsewhere the list is
-the same, but only a background session can be opened. Other coding agents print no such list, so they are not in it;
-they can call as described next.
+The programs say this with the [Program Status Protocol](https://www.superlogical.com/rex/docs/build/program-status) (OSC 7501).
+It has the states idle, working, waiting (for a permission, an answer or a login), done and failed, and the program decides which
+one is true. The app reads nothing from the text in a terminal. Build tools use it too, so a long
+`docker compose` in another tab is in the same list.
+
+| Agent | Reports since | Tried with this app |
+|---|---|---|
+| Claude Code | 2.1.295 | 2.1.358 |
+| Codex CLI | 0.163.0 | only its start |
+| Antigravity CLI (`agy`) | 1.4.0 | no |
+| pi | 1.1.0 | 1.12.0 |
+| OpenCode | 2.2.0 | no |
+| GitHub Copilot CLI | 1.0.106 | no |
+
+The middle column is from the list at [areweosc7501yet.com](https://areweosc7501yet.com/). In a persistent session tmux 3.4 does not
+pass the reports on; there the bell and the list below remain.
+
+What worked or waited is forgotten when the shell shows its next prompt, which needs the app's shell integration, or when the pane
+ends.
+
+**The sessions of Claude Code** are listed above the tabs, also those that run elsewhere, when `claude` is on `PATH`: first
+those that need you, then the working and the idle ones, and the three newest finished ones. It works outside an Agent Loop
+project too. With several windows, one that another window shows is not counted, and going to it brings its tab to the front
+there. A background session has no pane, so it opens in a new tab with
+`claude attach <id>`. The app remembers that tab as this agent's, also when you look at another one inside it. An agent in
+another terminal program is listed with its folder, and a click does nothing.
+
+This list is what `claude agents --json --all` prints, run without a shell in your home directory with 10 seconds. It is read
+every `loop_refresh_secs` seconds, when the overview is opened, when you go to an agent and with a refresh. Where the program in a
+pane reports itself, its word counts, because it comes at once. The app does not read
+the files of Claude Code. A state it does not know is shown as it is, and a list it cannot read as
+an error. A session is found in a pane by the terminal device both have, which only Linux tells: elsewhere the list is
+the same, but only a background session can be opened.
 
 ### Any program can call you
 
-Run `codex`, `gemini`, `opencode` or anything else in a pane as in every terminal. When a program rings the bell or
-sends a notification (OSC 9, OSC 777 or Kitty's) while its pane is not in front of you, its tab gets a ring, the bar says
-**1 notification**, and the overview lists the tab with the text. A click, or `Ctrl+Shift+I`, goes there, after the
-agents that are known to wait. Looking at the pane removes the mark. A notification with a text also goes to the desktop.
-
-It says that the program called, not that it still waits. For Claude Code the list above says how a session is, so its
-bell adds nothing.
-
-| Agent | What to set |
-|---|---|
-| Codex | Nothing: it rings when it waits or is done and its pane is not in front. With `notification_method = "osc9"` under `[tui]` in its `config.toml` the overview also shows what for. |
-| Gemini CLI | "Enable Terminal Notifications" in its `/settings`; it is off by default. Not tried with this app yet. |
-| OpenCode | "Notifications" in its settings; it is off by default. Not tried with this app yet. |
+A program that does not report itself can still ring the bell or send a notification (OSC 9, OSC 777 or Kitty's). While its
+pane is not in front of you, its tab gets a ring, the bar says **1 notification**, and the overview lists the tab with the text. A click,
+or `Ctrl+Shift+I`, goes there, after the agents that wait. Looking at the pane removes the mark. A notification with a text also goes
+to the desktop. It says that the program called, not that it still waits.
 
 A program knows that nobody looks when the terminal tells it (focus reporting). The app does so for a pane in another
 tab, window or split, and behind the Board or any other view.

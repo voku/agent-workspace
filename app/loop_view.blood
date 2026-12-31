@@ -1035,6 +1035,8 @@ priv fn aw_board_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f
             let waiting: bool = !aw_has_failures(snap)
             if waiting {
                 aw_waiting_state(m, mut v, pal, "board")
+            } else if snap.bare {
+                aw_no_project(mut v, pal)
             } else {
                 v.scroll("state", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.xy(AW_PAD + 12.0, 12.0) }) { mut v =>
                     let alike: bool = aw_board_failed_alike(snap)

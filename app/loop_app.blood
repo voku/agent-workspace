@@ -309,6 +309,7 @@ priv fn aw_worker_main(
                     archive,
                     shared: if authority is .Some(_) { aw_git_shared(r.project_root, timeout_ms) } else { "" },
                     authority,
+                    bare: aw_is_bare(r.project_root),
                 }
                 std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
                     stb[0u64].results.push(move snap)

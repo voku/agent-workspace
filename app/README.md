@@ -693,7 +693,7 @@ agents](#which-agent-needs-you) is read as often as before.
 
 | Flag | Meaning |
 |---|---|
-| `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
+| `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. In a directory without `.agent-loop` the Board offers to set it up. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
 | `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `setup`, `code`, `edit`, `history`, `authors`, `page`, `search`, `everywhere`, `overview` or `changes`. The last fifteen read the project or its checkout once before drawing. |
 | `--board <id>` | The board to show first in a project with several. Default: the one shown last when sessions persist, else the project's default board. |

@@ -177,6 +177,8 @@ priv struct AwSnapshot {
     /// it was not read.
     authority: Option<AwSource<Vec<AwCommitWord>>> = .None,
     shared: str = "",
+    /// The directory has no Agent Loop yet, so the views offer to set it up.
+    bare: bool = false,
 }
 
 /// A board column. `cards` are indexes into the card list. `in_summary` is false for a lane the summary did

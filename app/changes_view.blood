@@ -357,7 +357,7 @@ priv fn aw_chg_removed_ink(pal: ChPalette) -> ui.Color { ch_tone_ink(pal, .Error
 priv fn aw_chg_status_ink(pal: ChPalette, status: str) -> ui.Color {
     match status {
         "A" => ch_tone_ink(pal, .Success),
-        "D" => ch_tone_ink(pal, .Error),
+        "D" | "U" => ch_tone_ink(pal, .Error),
         "R" => ch_tone_ink(pal, .Info),
         _ => ch_tone_ink(pal, .Warning),
     }

@@ -282,7 +282,8 @@ rm -f ran-*
             let before = awt_run("cksum", [".git/index"], top)?.stdout.clone()
             let .Some(c) = aw_fetch_changes(AwChgReq { win_id: 1u64, dir: top.clone(), scope: .Uncommitted, known: 0u64, hosts: [] }, 20_000u64) else { assert false; return }
             // The list of files for the Code view, from the same checkout.
-            assert aw_read_book(top, 20_000u64).paths.contains("a.txt")
+            let book = aw_read_book(top, 20_000u64)
+            assert book.paths.contains("a.txt") && !book.marks.is_empty()
             // And the search in its files.
             let found = aw_read_search(top, "t", 20_000u64)
             assert found.error.is_empty() && found.files.contains("a.txt")

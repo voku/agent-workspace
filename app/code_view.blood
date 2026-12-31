@@ -226,7 +226,7 @@ priv fn aw_code_settle(mut m: BtWinModel) {
 
 /// Takes what a worker read, if it is still what this window shows.
 priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone, now_ns: u64 = 0u64) {
-    if move done.book is .Some(book) { aw_code_take_book(mut m, move book) }
+    if move done.book is .Some(book) { aw_code_take_book(mut m, move book, now_ns) }
     if move done.search is .Some(found) { aw_search_take(mut m, move found) }
     if move done.names is .Some(names) { aw_any_take(mut m, move names) }
     if done.path.is_empty() || done.root != m.code.at.root || done.path != m.code.at.path { return }
@@ -269,15 +269,19 @@ priv fn aw_code_reveal_found(mut m: BtWinModel) {
     if m.code.at.top < 0.0 && row + 1u64 == m.code.at.line { aw_code_reveal_cells(mut m, row, from, to) }
 }
 
-priv fn aw_code_take_book(mut m: BtWinModel, move book: AwBook) {
+priv fn aw_code_take_book(mut m: BtWinModel, move book: AwBook, now_ns: u64 = 0u64) {
     m.code.gen += 1u64
     book.gen = m.code.gen
     let at: Option<u64> = .None
     for i in 0..m.code.books.len() { if m.code.books[i].root == book.root { at = .Some(i) } }
     match at {
-        .Some(i) => m.code.books[i] = move book,
+        .Some(i) => {
+            aw_marks_seen(mut book.marks, m.code.books[i].marks, now_ns)
+            m.code.books[i] = move book
+        },
         .None => m.code.books.push(move book),
     }
+    m.code.tree.now_ns = now_ns
     aw_tree_build(mut m)
     if at is .None { aw_tree_reveal(mut m) }
     aw_code_offer(mut m)

@@ -4920,7 +4920,7 @@ priv fn bt_handle_msg(
         }
         .NoteOnRow(_) | .NoteOnLine(_) | .NoteDrop(_) | .NoteGo(_) | .NoteList | .NoteCheck | .NoteSend => aw_handle_note_msg(mut app, win_id, msg, mux, now_ns),
         .CodeOpen(_) | .CodePick(_) | .CodeLink(_) | .CodeUses(_) | .CodeTo(_) | .CodeGo(_) | .CodeLine(_) | .CodeTurn(_) | .CodeScroll(_, _) | .CodeFind(_) | .CodeHit(_) | .CodeSeek(_) | .CodeStep(_)
-        | .CodeClose | .CodeTree(_) | .CodeRail(_, _) | .CodePane(_) | .CodeKeys | .CodeCopy | .CodeEdit
+        | .CodeClose | .CodeTree(_) | .CodeOnly | .CodeRail(_, _) | .CodePane(_) | .CodeKeys | .CodeCopy | .CodeEdit
         | .CodeWrite | .CodeWriteAt(_, _) | .CodePress(_, _, _, _, _) | .CodeLoose | .CodeSettle(_) | .CodeSave | .CodeKept => {
             aw_handle_code_msg(mut app, win_id, msg, mux, now_ns)
         }

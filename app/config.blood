@@ -53,7 +53,7 @@ priv struct BtConfig {
     priv agent_loop_bin: str = "",
     /// Command that opens a file from the Changes panel; empty means $VISUAL, $EDITOR, then vi.
     priv editor: str = "",
-    /// Command of the coding agent that "Start agent" opens; empty means the first known one on PATH.
+    /// Command of the coding agent that "Start agent" opens; empty means a known one on PATH, chosen by the person when there are several.
     priv agent: str = "",
     /// Language servers as `endings: command`, started without a click.
     priv language_servers: Vec<str> = [],

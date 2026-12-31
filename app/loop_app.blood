@@ -910,7 +910,7 @@ priv fn aw_open_move(mut app: BtApp, win_id: u64, ix: u64) needs { ui.WindowHost
 // --- the coding agent --------------------------------------------------------------------------------------------
 
 /// Agents looked for on PATH when the configuration names none.
-priv const AW_AGENTS: [str; 5] = ["claude", "codex", "opencode", "gemini", "copilot"]
+priv const AW_AGENTS: [str; 7] = ["claude", "codex", "agy", "opencode", "pi", "gemini", "copilot"]
 
 priv fn aw_on_path(name: str, path_var: str) -> bool needs { std.sys.Fs } {
     let dirs = path_var.split(":")
@@ -920,6 +920,9 @@ priv fn aw_on_path(name: str, path_var: str) -> bool needs { std.sys.Fs } {
     }
     false
 }
+
+/// Which of them are installed, as places in that list.
+priv fn aw_agents_on_path(path_var: str) -> Vec<u64> needs { std.sys.Fs } { [i for i in 0..AW_AGENTS.len() if aw_on_path(AW_AGENTS[i], path_var)] }
 
 /// An id that says what it is, and nothing else, inside a sentence for an agent.
 priv fn aw_is_plain_id(id: str) -> bool {
@@ -955,21 +958,70 @@ priv fn aw_agent_words(agent: str, prompt: str) -> Vec<str> {
     match aw_base_name(words[0]) {
         "gemini" | "copilot" => words.push("-i"),
         "opencode" => words.push("--prompt"),
+        "agy" => words.push("--prompt-interactive"),
         _ => {},
     }
     words.push(prompt.clone())
     words
 }
 
-/// Opens a tab in the project with the coding agent on the selected task. The agent asks for its own permissions
-/// there; when it ends, a shell stays so that its last words can be read.
-priv fn aw_start_agent(
+/// "Start agent": the one the configuration names, or the only one that is installed. Several are offered instead.
+priv fn aw_ask_agent(
     mut app: BtApp,
     win_id: u64,
     mux: view BtMux,
     now_ns: u64,
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let named: str = app.cfg.agent.trim().clone()
+    if !named.is_empty() {
+        aw_start_agent(mut app, win_id, named, mux, now_ns)
+        return
+    }
+    let found: Vec<u64> = aw_agents_on_path(std.sys.Env.var("PATH") ?? "")
+    if found.is_empty() {
+        bt_set_toast(mut app, win_id, "No coding agent was found. Set `agent` in the configuration.", now_ns)
+    } else if found.len() == 1u64 {
+        aw_start_agent(mut app, win_id, AW_AGENTS[found[0]], mux, now_ns)
+    } else {
+        // A second click takes the offer back.
+        let open: bool = !aw_agents_offered(app.wins[wi].model, app.wins[wi].model.loop_selected.clone() ?? "").is_empty()
+        app.wins[wi].model.agent_offer = if open { .None } else { .Some((app.wins[wi].model.loop_selected.clone() ?? "", found)) }
+        app.wins[wi].model.dirty = true
+    }
+}
+
+/// The agents offered for a task. The offer is for the task it was asked for, not for the next one that is selected.
+priv fn aw_agents_offered(m: BtWinModel, task_id: str) -> Vec<u64> {
+    if m.agent_offer is .Some(offer) && offer.0 == task_id { offer.1.clone() } else { [] }
+}
+
+/// The row to choose from, below the button.
+priv fn aw_draw_agent_offer(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, task_id: str) {
+    let found: Vec<u64> = aw_agents_offered(m, task_id)
+    let at: u64 = 0u64
+    while at < found.len() {
+        let first: u64 = at
+        let end: u64 = std.num.min(at + 4u64, found.len())
+        v.row("agents ${first}", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            if first == 0u64 { v.text("t", "Start with", ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)) }
+            for i in first..end { draw_small_button(mut v, pal, AW_AGENTS[found[i]], "Open a tab with ${AW_AGENTS[found[i]]} that works on this task", .AwStartAgentWith(found[i])) }
+        }
+        at = end
+    }
+}
+
+/// Opens a tab in the project with this coding agent on the selected task. The agent asks for its own permissions
+/// there; when it ends, a shell stays so that its last words can be read.
+priv fn aw_start_agent(
+    mut app: BtApp,
+    win_id: u64,
+    agent: str,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    app.wins[wi].model.agent_offer = .None
     let .Some(root) = app.aw.project.clone() else { return }
     let .Some(id) = app.wins[wi].model.loop_selected.clone() else { return }
     if !aw_is_plain_id(id) {
@@ -981,17 +1033,6 @@ priv fn aw_start_agent(
         .None => "",
     }
     if title.is_empty() { title = id.clone() }
-    let agent: str = app.cfg.agent.trim().clone()
-    if agent.is_empty() {
-        let path_var: str = std.sys.Env.var("PATH") ?? ""
-        for i in 0..AW_AGENTS.len() {
-            if agent.is_empty() && aw_on_path(AW_AGENTS[i], path_var) { agent = AW_AGENTS[i].clone() }
-        }
-    }
-    if agent.is_empty() {
-        bt_set_toast(mut app, win_id, "No coding agent was found. Set `agent` in the configuration.", now_ns)
-        return
-    }
     let trusted: bool = awtr_is_trusted(app.aw.trusted_roots.view_of(), root)
     let executable: str = aw_resolve_executable(app.cfg.agent_loop_bin, root, trusted)
     let command: str = "${aw_shell_words(aw_agent_words(agent, aw_agent_prompt(id, executable)))}; ${AW_PROGRAM_GONE}; exec \"$${SHELL:-/bin/sh}\""
@@ -1202,7 +1243,11 @@ priv fn aw_handle_view_msg(
             return
         },
         .AwStartAgent => {
-            aw_start_agent(mut app, win_id, mux, now_ns)
+            aw_ask_agent(mut app, win_id, mux, now_ns)
+            return
+        },
+        .AwStartAgentWith(ix) => {
+            if ix < AW_AGENTS.len() { aw_start_agent(mut app, win_id, AW_AGENTS[ix], mux, now_ns) }
             return
         },
         .AwLearnPick(k) => {

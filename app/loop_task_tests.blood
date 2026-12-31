@@ -422,8 +422,20 @@ test "aw agent: the prompt is one argument, and an id that is not plain is refus
     assert prompt.contains("agent-loop enter DEMO-2 --format=json") && prompt.contains("Never decide for me")
     assert aw_agent_words("claude --model x", "hi there") == ["claude", "--model", "x", "hi there"]
     assert aw_agent_words("/opt/gemini", "p") == ["/opt/gemini", "-i", "p"] && aw_agent_words("opencode", "p") == ["opencode", "--prompt", "p"]
+    assert aw_agent_words("agy", "p") == ["agy", "--prompt-interactive", "p"] && aw_agent_words("pi", "p") == ["pi", "p"]
     assert aw_agent_words("  ", "p").is_empty()
     assert aw_agent_prompt("DEMO-2", "/work/my repo/vendor/bin/agent-loop").contains("`'/work/my repo/vendor/bin/agent-loop' enter DEMO-2")
+}
+
+test "aw agent: several agents are offered for the task that was asked for, and for no other" {
+    let m: BtWinModel = awv_model(1200.0, 900.0)
+    aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_approval_workflow())))
+    m.loop_selected = .Some("DEMO-2")
+    m.agent_offer = .Some(("DEMO-2", [0u64, 1u64, 2u64, 3u64, 4u64]))
+    let said: str = awv_board_spoken(m)
+    assert said.contains("Start with") && said.contains("Open a tab with agy that works on this task") && said.contains("Open a tab with pi that")
+    m.loop_selected = .Some("DEMO-1")
+    assert !awv_board_spoken(m).contains("Start with") && awv_board_spoken(m).contains("Open a tab with a coding agent")
 }
 
 test "aw agent: only a file that can be run is an agent, also behind a link" {
@@ -433,6 +445,8 @@ test "aw agent: only a file that can be run is an agent, also behind a link" {
             defer { let _ = ciot_remove_tree(dir) }
             assert awt_ok(awt_run("/bin/sh", ["-c", "mkdir bin real && touch bin/claude real/tool && chmod +x real/tool && ln -s ../real/tool bin/codex && ln -s nowhere bin/gemini"], dir)?)
             let path: str = "relative:${std.path.join(dir, "bin")}"
+            // `codex` is the second one of the list, and the only one here that can run.
+            assert aw_agents_on_path(path) == [1u64]
             assert !aw_on_path("claude", path) && aw_on_path("codex", path) && !aw_on_path("gemini", path) && !aw_on_path("tool", path)
         } catch { _ => assert false }
     }

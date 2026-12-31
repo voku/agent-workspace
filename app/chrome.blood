@@ -247,6 +247,8 @@ priv enum BtMsg {
     AwCardRestore,
     /// Open a tab with the coding agent, asked to work on the selected task.
     AwStartAgent,
+    /// One of the agents that are installed, as its place in `AW_AGENTS`.
+    AwStartAgentWith(u64),
     /// An agent of the list, by the time it was started.
     AwAgentGo(u64),
     /// The next agent that needs the person.
@@ -490,6 +492,8 @@ priv struct BtWinModel {
     priv loop_archive_keys: Vec<AwItemKey> = [],
     /// Id of the card or task in the detail panel. Kept as an id so that it survives a refresh.
     priv loop_selected: Option<str> = .None,
+    /// The task "Start agent" was clicked for and the agents to choose from.
+    priv agent_offer: Option<(str, Vec<u64>)> = .None,
     /// Search and quick filter of the Board and Workflow views; change it with the functions of `loop_filter.blood`.
     priv loop_filter: AwFilter = AwFilter {},
     priv loop_refreshing: bool = false,

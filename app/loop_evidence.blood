@@ -383,6 +383,7 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
             }
         }
         if narrow { v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v => aw_ev_actions(mut v, m, pal, data) } }
+        aw_draw_agent_offer(mut v, m, pal, data.task_id)
         match data.report.result {
             .Err(f) => {
                 aw_ev_decision(mut v, m, pal, data)

@@ -458,3 +458,21 @@ test "code: what was looked for in one file does not follow into the next, but s
     assert aw_code_goto(mut m, AwPlace { root: here.root.clone(), path: "src/Other.php", line: 3u64 })
     assert m.code.text.value.is_empty() && m.code.found.is_empty() && !aw_code_bar_on(m)
 }
+
+test "code view: the buttons of a header leave the name of the file at least 90 points, without their words when they have to" {
+    for page in [false, true] {
+        let last: bool = true
+        for step in 0..120u64 {
+            let width: f32 = 420.0 + step.to_f32() * 5.0
+            let (room, bare) = aw_code_head_room(width, true, page)
+            assert width - room >= 90.0
+            // The full set of buttons always has its words.
+            assert !(bare && aw_code_head_wide(width, page))
+            if width >= 900.0 { last = bare }
+        }
+        assert !last
+    }
+    let (_, narrow) = aw_code_head_room(480.0, true, true)
+    let (_, writes) = aw_code_head_room(480.0, false, false)
+    assert narrow && !writes
+}

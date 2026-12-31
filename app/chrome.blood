@@ -2855,7 +2855,8 @@ priv fn draw_small_button(mut v: ui.View<BtMsg>, pal: ChPalette, label: str, spo
 }
 
 /// A button for something that is not the next step: only its sign and its word, until the pointer is on it.
-priv fn draw_quiet_button(mut v: ui.View<BtMsg>, pal: ChPalette, label: str, spoken: str, msg: BtMsg) {
+/// `bare` leaves the word out where there is no room for it.
+priv fn draw_quiet_button(mut v: ui.View<BtMsg>, pal: ChPalette, label: str, spoken: str, msg: BtMsg, bare: bool = false) {
     v.row(label, ui.Box {
         w: .Hug, h: .Fixed { pt: 26.0 }, gap: 5.0, align: .Center, justify: .Center, pad: ui.Insets.xy(8.0, 0.0),
         style: v.style(ui.Style { corners: .Squircle, radius: 6.5, ..press_fills(pal, card_fill(pal), .Idle) }),
@@ -2863,6 +2864,7 @@ priv fn draw_quiet_button(mut v: ui.View<BtMsg>, pal: ChPalette, label: str, spo
         v.on_click(msg)
         v.describe_label(spoken)
         ch_draw_button_sign(mut v, label, ch_quiet(pal))
+        if bare { return }
         v.text("label", label, ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
         v.decorative()
     }

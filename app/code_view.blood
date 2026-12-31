@@ -846,6 +846,21 @@ priv fn aw_draw_code(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
 /// Below this a header has no room for the button that shows the shortcuts.
 priv const AW_CODE_SMALL_W: f32 = 460.0
 
+/// The room that the button Page takes with its word.
+priv const AW_CODE_PAGE_W: f32 = 74.0
+
+/// Whether a header has room for the buttons that a narrower one leaves to their shortcuts.
+priv fn aw_code_head_wide(width: f32, page: bool) -> bool { width >= 740.0 + (if page { AW_CODE_PAGE_W } else { 0.0 }) }
+
+/// What the buttons of a header take, and whether they have to leave out their words, so that the name of the file stays readable.
+priv fn aw_code_head_room(width: f32, reads: bool, page: bool) -> (f32, bool) {
+    if !reads { return (280.0, false) }
+    let small: bool = width < AW_CODE_SMALL_W
+    let words: f32 = (if aw_code_head_wide(width, page) { 620.0 } else if small { 320.0 } else { 400.0 }) + (if page { AW_CODE_PAGE_W } else { 0.0 })
+    if width - words >= 90.0 { return (words, false) }
+    (210.0 + 36.0 * ((if small { 2.0 } else { 3.0 }) + (if page { 1.0 } else { 0.0 })), true)
+}
+
 priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
     v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: AW_CODE_HEAD_H }, gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: AW_PAD + 2.0, bottom: 0.0 } }) { mut v =>
         let face: ui.Color = ch_bg(pal, 1.0)
@@ -862,9 +877,9 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
         let path: str = aw_line(m.code.at.path)
         // A text that is written needs only the way out of it. A narrow view leaves the rest to the shortcuts.
         let reads: bool = !aw_editing(m)
-        let wide: bool = width >= 740.0
         let page: bool = reads && aw_page_fits(m)
-        let room: f32 = (if !reads { 280.0 } else if wide { 620.0 } else if width >= AW_CODE_SMALL_W { 400.0 } else { 320.0 }) + (if page { 74.0 } else { 0.0 })
+        let wide: bool = aw_code_head_wide(width, page)
+        let (room, bare): (f32, bool) = aw_code_head_room(width, reads, page)
         let name: str = aw_fit(mut v, if aw_code_dirty(m) { "${aw_base_name(path)} •" } else { aw_base_name(path) }, 15.0, ui.FACE_SEMIBOLD, std.f32.max(60.0, width - room))
         let quiet: ui.StyleId = v.style(ui.Style { corners: .Squircle, radius: 6.5, ..press_fills(pal, card_fill(pal), .Idle) })
         v.row("name", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: quiet }) { mut v =>
@@ -888,16 +903,16 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
             }
         }
         v.space()
-        if page { draw_quiet_button(mut v, pal, if aw_page_on(m) { "Text" } else { "Page" }, aw_with_key(m, if aw_page_on(m) { "Back to the text of ${path}" } else { "Show ${path} as a page" }, .Go(.Page)), .PageShow) }
+        if page { draw_quiet_button(mut v, pal, if aw_page_on(m) { "Text" } else { "Page" }, aw_with_key(m, if aw_page_on(m) { "Back to the text of ${path}" } else { "Show ${path} as a page" }, .Go(.Page)), .PageShow, bare) }
         if reads {
-            draw_quiet_button(mut v, pal, "Find", "${aw_with_key(m, "Find in this file", .Go(.Text))}, ${aw_with_key(m, "or in all files", .Go(.AllFiles))}", .CodeFind(.Text))
-            draw_quiet_button(mut v, pal, if aw_past_on(m) { "Code" } else { "History" }, if aw_past_on(m) { "Back to the code" } else { aw_with_key(m, "The commits that changed ${path}", .Go(.History)) }, .PastShow)
+            draw_quiet_button(mut v, pal, "Find", "${aw_with_key(m, "Find in this file", .Go(.Text))}, ${aw_with_key(m, "or in all files", .Go(.AllFiles))}", .CodeFind(.Text), bare)
+            draw_quiet_button(mut v, pal, if aw_past_on(m) { "Code" } else { "History" }, if aw_past_on(m) { "Back to the code" } else { aw_with_key(m, "The commits that changed ${path}", .Go(.History)) }, .PastShow, bare)
             if wide {
                 let on: bool = m.code.authors.on && !aw_past_on(m)
                 draw_quiet_button(mut v, pal, if on { "Hide authors" } else { "Authors" }, aw_with_key(m, if on { "Show the code without its authors" } else { "Who changed each line of ${path}" }, .Go(.Authors)), .AuthorShow)
                 draw_quiet_button(mut v, pal, "Open in editor", "Open ${path} in the editor at this line", .CodeEdit)
             }
-            if width >= AW_CODE_SMALL_W { draw_quiet_button(mut v, pal, "Keys", "Show the shortcuts of this view", .CodeKeys) }
+            if width >= AW_CODE_SMALL_W { draw_quiet_button(mut v, pal, "Keys", "Show the shortcuts of this view", .CodeKeys, bare) }
         }
         if aw_code_dirty(m) { draw_small_button(mut v, pal, "Save", "Save ${path}", .CodeSave) }
         draw_small_button(mut v, pal, if aw_editing(m) { "Done" } else { "Edit" }, if aw_editing(m) { "Stop editing and read" } else { "Edit ${path} here" }, .CodeWrite)

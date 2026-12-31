@@ -128,15 +128,80 @@ test "agents: the bar and the tab say who waits, and a click leads to its pane" 
         bt_handle_msg(mut app, 1u64, .AwAgentGo(77u64), mux, 9u64)
         assert app.wins[0].model.toast == "This agent is no longer listed."
 
+        // While one in the focused pane waits too, the hint still means the other one and the shortcut says where it is.
+        let _ = ly_select_tab(mut app.wins[0].model.ws, 0u64)
+        aw_apply_agents(mut app, awag_list([here.clone(), away.clone()]) ?? AwAgentList { agents: [], error: "" })
+        assert aw_agents_waiting(app.wins[0].model) == 1u64 && aw_next_waiting(app.wins[0].model) is .None
+        bt_exec_action(mut app, 1u64, BtAction.NextAgent, mux, 10u64)
+        assert app.wins[0].model.toast == "somewhere waits in another terminal, in /work/shop."
+        // Alone in sight there is nothing to go to.
+        aw_apply_agents(mut app, awag_list([here.clone()]) ?? AwAgentList { agents: [], error: "" })
+        bt_exec_action(mut app, 1u64, BtAction.NextAgent, mux, 11u64)
+        assert app.wins[0].model.toast == "No other agent is waiting for you."
+        // A list that could not be read does not say that nobody waits.
+        aw_apply_agents(mut app, AwAgentList { agents: [], error: "it took too long" })
+        bt_exec_action(mut app, 1u64, BtAction.NextAgent, mux, 12u64)
+        assert app.wins[0].model.toast == "Not known whether an agent waits. it took too long"
+
         // An ended pane is not where an agent runs, although its number is used again.
         app.wins[0].model.panes[1].running = false
         assert aw_agent_pane(app.wins[0].model, there) is .None
         // Where the tabs need the room it is only the number, and its whole text is still spoken.
+        aw_apply_agents(mut app, awag_list([away.clone()]) ?? AwAgentList { agents: [], error: "" })
         app.wins[0].model.win_w = 819.0
         assert bar_metrics(app.wins[0].model).hint_width == AW_AGENT_HINT_SMALL_PT && awo_spoken(app.wins[0].model).contains("1 agent needs you")
         // A bar with room for one tab only keeps the tab.
         app.wins[0].model.win_w = 200.0
         assert bar_metrics(app.wins[0].model).hint_width == 0.0
+    }
+}
+
+test "agents: one in another window is no news while that window shows it, and a click brings its tab there to the front" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let .Some(second) = dmtm_bt_multi_win() else { assert false; return }
+        second.model.win_id = 2u64
+        app.wins.push(move second)
+        app.wins[1].visible = true
+        app.wins[1].model.panes[0].running = true
+        app.wins[1].model.panes[0].tty = .Some(20u64)
+        app.wins[1].model.view = .Terminal
+        let there: AwAgent = awag_agent(1u64, "", "waiting")
+        there.tty = .Some(20u64)
+        aw_apply_agents(mut app, awag_list([there.clone()]) ?? AwAgentList { agents: [], error: "" })
+        aw_note_agents_out(mut app)
+        assert aw_agents_waiting(app.wins[0].model) == 0u64 && aw_agents_waiting(app.wins[1].model) == 0u64
+        app.wins[1].model.view = .Board
+        app.wins[0].model.dirty = false
+        aw_note_agents_out(mut app)
+        assert aw_agents_waiting(app.wins[0].model) == 1u64 && app.wins[0].model.dirty && aw_agent_reachable(app.wins[0].model, there)
+        bt_exec_action(mut app, 1u64, BtAction.NextAgent, mux, 5u64)
+        assert app.wins[1].model.view == AwView.Terminal && app.wins[0].model.toast.starts_with("This agent is in another window.")
+        aw_note_agents_out(mut app)
+        assert aw_agents_waiting(app.wins[0].model) == 0u64
+        // A hidden window shows nothing.
+        app.wins[1].visible = false
+        aw_note_agents_out(mut app)
+        assert aw_agents_waiting(app.wins[0].model) == 1u64
+    }
+}
+
+test "agents: a pane that was attached to one is still so after a restart, unless its session had ended" {
+    provide { MultiPaneLayers } {
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.panes[0].session = "aw-1"
+        app.wins[0].model.panes[0].agent = "9c1e"
+        let .Some(w) = awp_window_state(app, 0u64) else { assert false; return }
+        assert w.marks == [AwpMark { session: "aw-1", agent: "9c1e" }]
+        app.wins[0].model.panes[0].agent = ""
+        awp_apply_marks(mut app.wins[0].model, w.marks, ["aw-2"])
+        assert app.wins[0].model.panes[0].agent.is_empty()
+        awp_apply_marks(mut app.wins[0].model, w.marks, ["aw-1"])
+        assert app.wins[0].model.panes[0].agent == "9c1e"
     }
 }
 

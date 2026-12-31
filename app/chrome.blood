@@ -370,6 +370,14 @@ priv struct BtPaneEntry {
     priv agent: str = "",
 }
 
+/// An agent of the list whose pane is in another window of this app.
+@derive(Eq)
+priv struct AwAgentOut {
+    /// `AwAgent.started`
+    started: u64,
+    in_sight: bool,
+}
+
 priv struct BtWinModel {
     win_id: u64,
     is_quick: bool,
@@ -437,6 +445,7 @@ priv struct BtWinModel {
     priv overview_open: bool = false,
     /// Agents of Claude Code; `.None` when it is not installed or was not asked yet.
     priv agents: Option<AwAgentList> = .None,
+    priv agents_out: Vec<AwAgentOut> = [],
     /// The task last read for the Evidence view. Drawn only while it is the selected one.
     priv loop_task: Option<AwTaskData> = .None,
     priv loop_history_all: bool = false,

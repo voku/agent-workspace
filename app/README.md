@@ -382,12 +382,15 @@ newest finished ones. It works outside an Agent Loop project too.
 
 - While an agent needs you and its pane is not on the screen, the bar says **1 agent needs you**, or only the number
   where the tabs need the room. A click, or `Ctrl+Shift+I`,
-  goes to it, and once more to the next one. The tab it runs in has a dot in the same colour.
+  goes to it, and once more to the next one. The tab it runs in has a dot in the same colour. With several windows, an
+  agent that one of them shows is not counted, and going to one brings its tab to the front in its own window. For an
+  agent in another terminal program the app says where it runs.
 - A click on an agent in the list goes to its pane. A background session has none, so it opens in a new tab with
-  `claude attach <id>`. An agent in another terminal program is listed with its folder, and a click does nothing.
+  `claude attach <id>`. The app remembers that tab as this agent's, also when you look at another one inside it. An agent in
+  another terminal program is listed with its folder, and a click does nothing.
 
 The list is what `claude agents --json --all` prints, run without a shell in your home directory with 10 seconds. It is read
-every `loop_refresh_secs` seconds, when the overview is opened and with a refresh. The app reads neither the text in a
+every `loop_refresh_secs` seconds, when the overview is opened, when you go to an agent and with a refresh. The app reads neither the text in a
 terminal nor the files of Claude Code. A state it does not know is shown as it is, and a list it cannot read as
 an error. An agent is found in a pane by the terminal device both have, which only Linux tells: elsewhere the list is
 the same, but only a background session can be opened. Other coding agents print no such list, so they are not in it.
@@ -596,7 +599,7 @@ everything, close the tabs first, or end the server afterwards (below).
 
 Survives: the running programs, their screen and tmux's scrollback (50,000 lines per pane), each pane's
 directory, the windows' sizes in cells, tabs, tab names set by the app, splits with their ratios, the
-focused pane and selected tab, and which view each window showed. A restored view reads the
+focused pane and selected tab, which view each window showed, and which pane is attached to which background agent. A restored view reads the
 project again through the same owner commands. An answer that was not sent is not kept.
 
 Does not survive: a restart of the machine (tmux sessions live in memory; the layout comes back and the

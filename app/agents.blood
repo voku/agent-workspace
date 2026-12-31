@@ -264,6 +264,27 @@ priv fn aw_agents_deadline_ns(app: BtApp) -> Option<u64> {
     .Some(if app.aw.agents_ns == 0u64 { 0u64 } else { app.aw.agents_ns.saturating_add(period) })
 }
 
+/// Tells every window which agents are in the others. A window draws only from its own model.
+priv fn aw_note_agents_out(mut app: BtApp) {
+    for wi in 0..app.wins.len() {
+        let out: Vec<AwAgentOut> = []
+        if app.wins.len() > 1u64 && (app.wins[wi].model.agents is .Some(_)) {
+            let list: AwAgentList = app.wins[wi].model.agents.clone() ?? AwAgentList { agents: [], error: "" }
+            for i in 0..list.agents.len() {
+                for oi in 0..app.wins.len() {
+                    if oi != wi && (aw_agent_pane(app.wins[oi].model, list.agents[i]) is .Some(_)) {
+                        out.push(AwAgentOut { started: list.agents[i].started, in_sight: app.wins[oi].visible && aw_agent_shown(app.wins[oi].model, list.agents[i]) })
+                    }
+                }
+            }
+        }
+        if app.wins[wi].model.agents_out != out {
+            app.wins[wi].model.agents_out = move out
+            app.wins[wi].model.dirty = true
+        }
+    }
+}
+
 priv fn aw_pump_agents(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
     let done: Option<AwAgentList> = match link {
         .Active { shared, .. } => std.sync.Shared.with_mutex<Vec<AwShared>, Option<AwAgentList>>(shared, |mut stb: Vec<AwShared>| -> Option<AwAgentList> {
@@ -276,6 +297,7 @@ priv fn aw_pump_agents(mut app: BtApp, link: view AwLink, now_ns: u64) needs { u
         app.aw.agents_ns = now_ns
         aw_apply_agents(mut app, list)
     }
+    aw_note_agents_out(mut app)
     let due: bool = match aw_agents_deadline_ns(app) {
         .Some(at) => now_ns >= at,
         .None => false,
@@ -307,18 +329,33 @@ priv fn aw_agent_pane(m: BtWinModel, a: AwAgent) -> Option<PaneId> {
     .None
 }
 
-/// Whether a click can lead to it: its pane is here, or Claude Code can open it in a new tab.
-priv fn aw_agent_reachable(m: BtWinModel, a: AwAgent) -> bool {
-    (aw_agent_pane(m, a) is .Some(_)) || aw_is_plain_id(a.id)
+priv fn aw_agent_out(m: BtWinModel, a: AwAgent) -> bool {
+    for i in 0..m.agents_out.len() { if m.agents_out[i].started == a.started { return true } }
+    false
 }
 
-/// Its pane is on the screen of this window, so nobody has to be told.
-priv fn aw_agent_in_sight(m: BtWinModel, a: AwAgent) -> bool {
+/// Whether a click can lead to it: its pane is in this app, or Claude Code can open it in a new tab.
+priv fn aw_agent_reachable(m: BtWinModel, a: AwAgent) -> bool {
+    (aw_agent_pane(m, a) is .Some(_)) || aw_agent_out(m, a) || aw_is_plain_id(a.id)
+}
+
+/// Whether the terminal view of this window shows the pane now.
+priv fn aw_pane_shown(m: BtWinModel, pane: PaneId) -> bool {
     if !(m.view is AwView.Terminal) || m.ws.tabs.is_empty() { return false }
-    let .Some(pane) = aw_agent_pane(m, a) else { return false }
     let tab: LyTab = m.ws.tabs[m.ws.active]
     if tab.zoomed is .Some(z) { return z == pane }
     ly_find_pane_in_tab(tab, pane) is .Some(_)
+}
+
+priv fn aw_agent_shown(m: BtWinModel, a: AwAgent) -> bool {
+    let .Some(pane) = aw_agent_pane(m, a) else { return false }
+    aw_pane_shown(m, pane)
+}
+
+/// Its pane is on the screen, in this window or another one, so nobody has to be told.
+priv fn aw_agent_in_sight(m: BtWinModel, a: AwAgent) -> bool {
+    for i in 0..m.agents_out.len() { if m.agents_out[i].started == a.started && m.agents_out[i].in_sight { return true } }
+    aw_agent_shown(m, a)
 }
 
 /// Agents that need the person and are not in sight.
@@ -341,21 +378,34 @@ priv fn aw_tab_waits(m: BtWinModel, tab: LyTab) -> bool {
     false
 }
 
-/// The waiting agent to go to next: the first one after the one whose pane has the focus, around the list.
+/// The waiting agent to go to next: the first one out of sight after the one whose pane has the focus, around the
+/// list. An agent already in sight is never the answer: the hint does not count it either.
 priv fn aw_next_waiting(m: BtWinModel) -> Option<u64> {
     let .Some(list) = m.agents else { return .None }
-    let waiting: Vec<AwAgent> = []
-    for i in 0..list.agents.len() {
-        if aw_agent_group(list.agents[i]) == .Needs && aw_agent_reachable(m, list.agents[i]) { waiting.push(list.agents[i].clone()) }
-    }
-    if waiting.is_empty() { return .None }
+    let from: u64 = 0u64
     if (m.view is AwView.Terminal) && (ly_active_pane(m.ws) is .Some(_)) {
-        let focused: Option<PaneId> = ly_active_pane(m.ws)
-        for i in 0..waiting.len() {
-            if aw_agent_pane(m, waiting[i]) == focused { return .Some(waiting[(i + 1u64) % waiting.len()].started) }
-        }
+        for i in 0..list.agents.len() { if aw_agent_pane(m, list.agents[i]) == ly_active_pane(m.ws) { from = i + 1u64 } }
     }
-    .Some(waiting[0].started)
+    for k in 0..list.agents.len() {
+        let a: AwAgent = list.agents[(from + k) % list.agents.len()].clone()
+        if aw_agent_group(a) == .Needs && !aw_agent_in_sight(m, a) && aw_agent_reachable(m, a) { return .Some(a.started) }
+    }
+    .None
+}
+
+/// Brings a pane of a window to the front of that window.
+priv fn aw_go_pane(
+    mut app: BtApp,
+    win_id: u64,
+    pane: PaneId,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log } {
+    aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns)
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let _ = ly_focus_pane(mut app.wins[wi].model.ws, pane)
+    app.wins[wi].model.dirty = true
+    bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
 }
 
 /// Goes to an agent: to its pane, or for a background session to a new tab with `claude attach`.
@@ -375,16 +425,18 @@ priv fn aw_go_agent(
         bt_set_toast(mut app, win_id, "This agent is no longer listed.", now_ns)
         return
     }
+    // What it waits for may be over by now, and without the timer nothing else would say so.
+    app.aw.want_agents = true
     if aw_agent_pane(app.wins[wi].model, a) is .Some(pane) {
-        aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns)
-        let _ = ly_focus_pane(mut app.wins[wi].model.ws, pane)
-        app.wins[wi].model.dirty = true
-        bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+        aw_go_pane(mut app, win_id, pane, mux, now_ns)
         return
     }
     for oi in 0..app.wins.len() {
-        if oi != wi && (aw_agent_pane(app.wins[oi].model, a) is .Some(_)) {
-            bt_set_toast(mut app, win_id, "This agent runs in another window.", now_ns)
+        if aw_agent_pane(app.wins[oi].model, a) is .Some(pane) {
+            let other: u64 = app.wins[oi].model.win_id
+            if app.wins[oi].model.is_quick && !app.wins[oi].visible { bt_show_quick_terminal(mut app, other, mux, now_ns) }
+            aw_go_pane(mut app, other, pane, mux, now_ns)
+            bt_set_toast(mut app, win_id, "This agent is in another window. Its tab is in front there.", now_ns)
             return
         }
     }
@@ -392,7 +444,8 @@ priv fn aw_go_agent(
     aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns)
     let command: str = "exec ${aw_shell_words([AW_AGENTS_BIN, "attach", a.id.clone()])}"
     let title: str = ch_truncate_utf8(aw_line(aw_agent_title(a)), 40u64)
-    if !bt_open_tab(mut app, win_id, a.cwd, command, mux, now_ns) { return }
+    // Attaching needs only the id, and the folder of an old session may be gone.
+    if !bt_open_tab(mut app, win_id, if aw_is_dir(a.cwd) { a.cwd.clone() } else { app.home.clone() }, command, mux, now_ns) { return }
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(twi) {
         let active: u64 = app.wins[twi].model.ws.active
         let _ = ly_rename_tab(mut app.wins[twi].model.ws, active, .Some(title))
@@ -412,11 +465,28 @@ priv fn aw_go_next_agent(
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if aw_next_waiting(app.wins[wi].model) is .Some(started) {
         aw_go_agent(mut app, win_id, started, mux, now_ns)
-    } else if aw_agents_waiting(app.wins[wi].model) > 0u64 {
-        if !app.wins[wi].model.overview_open { aw_toggle_overview(mut app, win_id, mux, now_ns) }
-    } else {
-        bt_set_toast(mut app, win_id, if app.wins[wi].model.agents is .Some(_) { "No agent is waiting for you." } else { "Claude Code was not found, so no agents are listed." }, now_ns)
+        return
     }
+    app.aw.want_agents = true
+    let say: str = match app.wins[wi].model.agents {
+        .Some(list) => if !list.error.is_empty() {
+            "Not known whether an agent waits. ${aw_line(list.error)}"
+        } else {
+            aw_waiting_elsewhere(app.wins[wi].model, list) ?? "No other agent is waiting for you."
+        },
+        .None => if aw_on_path(AW_AGENTS_BIN, std.sys.Env.var("PATH") ?? "") { "The list of agents was not read yet. It is read now." } else { "Claude Code was not found, so no agents are listed." },
+    }
+    if aw_agents_waiting(app.wins[wi].model) > 0u64 && !app.wins[wi].model.overview_open { aw_toggle_overview(mut app, win_id, mux, now_ns) }
+    bt_set_toast(mut app, win_id, say, now_ns)
+}
+
+/// The first waiting agent that no click can lead to.
+priv fn aw_waiting_elsewhere(m: BtWinModel, list: AwAgentList) -> Option<str> {
+    for i in 0..list.agents.len() {
+        let a: AwAgent = list.agents[i].clone()
+        if aw_agent_group(a) == .Needs && !aw_agent_in_sight(m, a) { return .Some("${ch_truncate_utf8(aw_agent_title(a), 40u64)} waits in another terminal, in ${aw_line(a.cwd)}.") }
+    }
+    .None
 }
 
 /// `--headless-mode overview` reads the list once.

@@ -87,6 +87,8 @@ test "persist: another format version, another format and broken JSON are refuse
     assert awpt_rejects("[1,2,3]", "not valid JSON") || awpt_rejects("[1,2,3]", "not an Agent Workspace layout file")
     // The version is right and a field this version needs is gone.
     assert awpt_rejects(good.replace("\"next_session\":5,", ""), "next_session")
+    // Files written before panes had marks have none.
+    assert awp_decode(good.replace(",\"marks\":[]", "")) is .Ok(older) && older == awpt_state()
     // A newer writer may add fields; they are ignored.
     assert awp_decode(good.replace("\"next_session\":5,", "\"next_session\":5,\"later\":{\"x\":[1]},")) is .Ok(_)
 }

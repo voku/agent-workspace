@@ -1355,8 +1355,6 @@ priv fn width_known(m: BtWinModel) -> bool {
 priv fn bar_metrics(m: BtWinModel) -> BarMetrics {
     let right_cap = ch_has_right_caption(m)
     let pill_height: f32 = if m.is_quick || right_cap { 28.0 } else { 32.0 }
-    let compact = width_known(m) && m.win_w < BAR_COMPACT_WIDTH_PT
-    let buttons: f32 = if compact { 1.0 } else if m.is_quick { 3.0 } else { 4.0 }
     let left_padding = if !right_cap && m.top_inset > 0.0 && !m.is_quick {
         TRAFFIC_LIGHT_PADDING_PT
     } else {
@@ -1372,6 +1370,11 @@ priv fn bar_metrics(m: BtWinModel) -> BarMetrics {
     } else {
         BAR_GAP_PT
     }
+    // The buttons give way to the views, which would otherwise be gone here and back in a narrower window.
+    let many: f32 = if m.is_quick { 3.0 } else { 4.0 }
+    let pads: f32 = left_padding + right_padding
+    let compact = width_known(m) && (m.win_w < BAR_COMPACT_WIDTH_PT || !aw_bar_has_views(m, pads + pill_height * many) && aw_bar_has_views(m, pads + pill_height))
+    let buttons: f32 = if compact { 1.0 } else { many }
     // The number at the Changes button gives way to the views, as their own numbers do.
     let plain: f32 = left_padding + pill_height * buttons + right_padding
     let number: f32 = if compact || m.is_quick { 0.0 } else { aw_badge_width(aw_badges(m).changes) }

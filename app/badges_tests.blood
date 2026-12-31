@@ -63,6 +63,19 @@ test "badges: a bar without room for them keeps its views and drops the badges" 
     assert tight.has_views && tight.problems_width == 0.0
 }
 
+test "bar: a window that gets narrower loses the views once and for all" {
+    let m = bdt_model()
+    m.win_w = 1200.0
+    let had: bool = true
+    while m.win_w > 300.0 {
+        let has: bool = bar_metrics(m).has_views
+        assert had || !has
+        had = has
+        m.win_w -= 5.0
+    }
+    assert !had
+}
+
 priv fn bdt_draw(m: BtWinModel, mut v: ui.View<BtMsg>) {
     v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: 40.0 }, align: .Center }) { mut v =>
         aw_draw_view_switcher(m, awv_pal(m), bar_metrics(m), mut v)

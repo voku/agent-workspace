@@ -1,0 +1,174 @@
+namespace agent_workspace
+
+// Files in the text of a terminal. Blood's terminal makes a link of `path:12`, but not of `path:12:text`, as grep and most
+// compilers print it, nor of a path alone, as `git status` does. Here the word under the pointer is a link when it is a
+// file: looked up from the directory of the pane, then from the project.
+
+/// Longer words are no paths.
+priv const AW_WORD_MAX: u64 = 1_024u64
+
+/// A word of a line that can name a file, and the bytes of the line that become the link.
+@derive(Eq, Show)
+priv struct AwTermWord { path: str, line: u64, from: u64, to: u64 }
+
+/// Ends a word that names a file.
+priv fn aw_word_break(b: u8) -> bool {
+    b <= 0x20u8 || b == '"' || b == '\'' || b == '`' || b == '(' || b == ')' || b == '[' || b == ']' || b == '{' || b == '}' || b == '<' || b == '>'
+        || b == ',' || b == ';' || b == '|' || b == '=' || b == '*'
+}
+
+priv fn aw_digits_at(text: str, from: u64) -> (u64, u64) {
+    let n: u64 = 0u64
+    let at: u64 = from
+    while at < text.len() && text.byte(at) >= '0' && text.byte(at) <= '9' && n < 100_000_000u64 {
+        n = n * 10u64 + (text.byte(at) - '0').to_u64()
+        at += 1u64
+    }
+    (n, at)
+}
+
+/// The word at byte `at`, with the line it names: `src/a.go:12`, `src/a.go:12:5: text`, `src/a.php(12)`, `src/a.php on line
+/// 12`, `src/a.php#L12`. `.None` behind these, and for a word that reads like one of a sentence.
+priv fn aw_term_word(text: str, at: u64) -> Option<AwTermWord> {
+    if at >= text.len() || aw_word_break(text.byte(at)) { return .None }
+    let from: u64 = at
+    while from > 0u64 && !aw_word_break(text.byte(from - 1u64)) { from -= 1u64 }
+    let to: u64 = at
+    while to < text.len() && !aw_word_break(text.byte(to)) { to += 1u64 }
+    if to - from > AW_WORD_MAX { return .None }
+    let word: str = text[from..to].clone()
+    let (path, line): (str, u64) = aw_split_line(word)
+    let end: u64 = from + path.len()
+    if line > 0u64 {
+        let (_, past) = aw_digits_at(text, end + (if text.byte(end) == '#' { 2u64 } else { 1u64 }))
+        end = past
+        // The column belongs to the link, but only the line is used.
+        if end < to && text.byte(end) == ':' {
+            let (column, behind) = aw_digits_at(text, end + 1u64)
+            if column > 0u64 { end = behind }
+        }
+    } else {
+        while path.ends_with(".") || path.ends_with("!") || path.ends_with("?") { path = path[0u64..path.len() - 1u64].clone() }
+        end = from + path.len()
+        let rest: str = text[end..text.len()].clone()
+        let lead: u64 = if rest.starts_with("(") { 1u64 } else if rest.starts_with(" on line ") { 9u64 } else { 0u64 }
+        if lead > 0u64 {
+            let (n, past) = aw_digits_at(text, end + lead)
+            if n > 0u64 {
+                line = n
+                if lead == 9u64 { end = past }
+            }
+        }
+    }
+    if at >= end || path.is_empty() || aw_plain_word(path) { return .None }
+    .Some(AwTermWord { path, line, from, to: end })
+}
+
+/// The absolute path of the file a word names, if there is one.
+priv fn aw_term_file(path: str, dirs: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    let names: Vec<str> = [path.clone()]
+    // The two sides of a patch.
+    if path.starts_with("a/") || path.starts_with("b/") { names.push(path[2u64..path.len()].clone()) }
+    for name in names {
+        if name.starts_with("/") {
+            if aw_is_file(name) { return .Some(name.clone()) }
+            continue
+        }
+        for dir in dirs {
+            let full: str = std.path.normalize(std.path.join(dir, name))
+            if !dir.is_empty() && aw_is_file(full) { return .Some(full) }
+        }
+    }
+    .None
+}
+
+/// The only file of the list with this name: a stack trace of Java or Go names the file without its directory.
+priv fn aw_only_named(book: AwBook, name: str) -> Option<str> {
+    if name.contains("/") || !name.contains(".") { return .None }
+    let found: Option<str> = .None
+    for i in 0..book.paths.len() {
+        let p: str = book.paths[i].clone()
+        if p == name || (p.ends_with(name) && p.byte(p.len() - name.len() - 1u64) == '/') {
+            if found is .Some(_) { return .None }
+            found = .Some(std.path.join(book.root, p))
+        }
+    }
+    found
+}
+
+/// The line of a terminal that has this cell, joined where it was only wrapped, and for each byte its row and columns.
+priv struct AwTermLine { text: str, rows: Vec<u64>, starts: Vec<u64>, ends: Vec<u64>, at: u64 }
+
+priv fn aw_term_line(pane: ui.terminal.PaneState, row: u64, col: u64) -> Option<AwTermLine> {
+    if row >= pane.snap.rows.len() { return .None }
+    let first: u64 = row
+    while first > 0u64 && pane.snap.rows[first - 1u64].wrapped { first -= 1u64 }
+    let last: u64 = row
+    while last + 1u64 < pane.snap.rows.len() && pane.snap.rows[last].wrapped { last += 1u64 }
+    let out: AwTermLine = AwTermLine { text: "", rows: [], starts: [], ends: [], at: 0u64 }
+    for r in first..last + 1u64 {
+        ui.terminal.snap_row_text_and_cols(
+            pane.snap.rows[r], r, pane.snap.size.cols, pane.snap_width_method, pane.snap_unmerged_ri.view_of(), pane.snap_wide_pua.view_of(),
+            mut out.text, mut out.rows, mut out.starts, mut out.ends,
+        )
+    }
+    for i in 0..out.rows.len() {
+        if out.rows[i] == row && col >= out.starts[i] && col < out.ends[i] {
+            out.at = i
+            return .Some(out)
+        }
+    }
+    .None
+}
+
+/// The file at a cell of a pane, as the terminal shows a link. An address or a link that a program set stays its own.
+priv fn aw_term_link(m: BtWinModel, pi: u64, dirs: Vec<str>, project: str, row: u64, col: u64) -> Option<ui.terminal.HoverLink> needs { std.sys.Fs } {
+    if m.panes[pi].is_remote || m.is_quick || row >= m.panes[pi].state.snap.rows.len() { return .None }
+    let set = m.panes[pi].state.snap.rows[row]
+    for i in 0..set.links.len() { if col >= set.links[i].start_col && col < set.links[i].end_col { return .None } }
+    let line = aw_term_line(m.panes[pi].state, row, col) ?? return .None
+    if ui.terminal.detect_link_at(line.text, "", line.at) is .Some(own) { if own.target is .Url(_) { return .None } }
+    let word = aw_term_word(line.text, line.at) ?? return .None
+    let path: str = match aw_term_file(word.path, dirs) {
+        .Some(p) => p,
+        .None => {
+            let .Some(b) = aw_book_at(m, project) else { return .None }
+            aw_only_named(m.code.books[b], word.path) ?? return .None
+        },
+    }
+    // The part of the link that stands in this row.
+    let from: Option<u64> = .None
+    let to: u64 = 0u64
+    for i in word.from..word.to {
+        if line.rows[i] != row { continue }
+        if from is .None { from = .Some(line.starts[i]) }
+        to = line.ends[i]
+    }
+    .Some(ui.terminal.HoverLink { row, start_col: from ?? return .None, end_col: to, target: .File { path, line: if word.line > 0u64 { .Some(word.line) } else { .None }, col: .None } })
+}
+
+// --- app ---------------------------------------------------------------------------------------------------------
+
+/// Underlines the file under the pointer, and opens it on Ctrl+click (Cmd+click). True when the click was for the file, so
+/// that the program in the terminal does not get it.
+priv fn aw_term_pointer(mut app: BtApp, wi: u64, pi: u64, inp: ui.terminal.PaneInput) -> bool needs { std.sys.Fs } {
+    let (row, col, press): (u64, u64, bool) = match inp {
+        .PointerMove { row, col, .. } => (row, col, false),
+        .PointerDown { button, row, col, mods, .. } => if (button is .Left) && (mods.ctrl || mods.super_key) { (row, col, true) } else { return false },
+        _ => return false,
+    }
+    // While something is dragged, the pointer is not looking for a link.
+    if !press && (app.wins[wi].pane_buttons_down != 0u8 || app.wins[wi].model.panes[pi].state.hover is .Some(_)) { return false }
+    let project: str = match app.aw.project { .Some(root) => root.clone(), .None => "" }
+    let cwd: str = app.wins[wi].model.panes[pi].cwd.clone()
+    if cwd.is_empty() { cwd = app.initial_cwd.clone() }
+    let link = aw_term_link(app.wins[wi].model, pi, [cwd, project.clone()], project, row, col) ?? return false
+    if press {
+        let .File { path, line, .. } = link.target else { return false }
+        app.aw.clicked.push(AwClicked { win_id: app.wins[wi].model.win_id, path: path.clone(), line: line ?? 0u64 })
+        return true
+    }
+    app.wins[wi].model.panes[pi].state.hover = .Some(move link)
+    app.wins[wi].model.panes[pi].state.dirty = true
+    false
+}

@@ -221,6 +221,46 @@ priv fn aw_told_make(mut win: BtWin) needs { ui.WindowHost } {
     win.model.dirty = true
 }
 
+/// The page as it is laid out, when it is the one of this explanation.
+priv fn aw_told_page(m: BtWinModel, task_id: str, e: AwExplained) -> Option<AwPage> {
+    if m.told.key.starts_with("${task_id}\n${e.digest} ") { m.told.made.clone() } else { .None }
+}
+
+/// The pending decision while it stands below the explanation, where a window seldom reaches: its question and the answers
+/// that have a button there. The line stays in sight; the effect of each answer is said in its sheet.
+priv fn aw_ev_asked(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, width: f32) {
+    let .Some(data) = aw_loaded_task(m) else { return }
+    let .Some(e) = aw_explained_now(m) else { return }
+    if aw_told_page(m, data.task_id, e) is .None { return }
+    let .Ok(status) = data.status.result else { return }
+    let .Some(decision) = status.decision else { return }
+    let ask: str = aw_decision_ask(decision)
+    if ask.is_empty() { ask = "Decision needed" }
+    let send: Vec<(str, AwAnswer)> = []
+    for i in 0..decision.choices.len() {
+        if aw_answer_sent(status, data.task_id, decision.kind, decision.choices[i].id) is .Some(answer) {
+            send.push((aw_line(if decision.choices[i].label.is_empty() { decision.choices[i].id } else { decision.choices[i].label }), answer))
+        }
+    }
+    if send.is_empty() { return }
+    let inner: f32 = width - AW_PAD * 2.0
+    let most: u64 = if inner < 480.0 { 2u64 } else { send.len() }
+    let ink = ch_text_style(mut v, aw_tone_ink(pal, .Attention), 13.0, ui.FACE_SEMIBOLD)
+    aw_rule(mut v, "asked_line", pal)
+    v.col("asked", ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(AW_PAD, 9.0) }) { mut v =>
+        if inner < 820.0 { v.text("ask", aw_fit(mut v, ask, 13.0, ui.FACE_SEMIBOLD, inner), ink) }
+        v.row("answers", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            if inner >= 820.0 {
+                v.text("ask", aw_fit(mut v, ask, 13.0, ui.FACE_SEMIBOLD, inner - 460.0), ink)
+                v.space()
+            }
+            for i in 0..send.len() {
+                if i < most { draw_small_button(mut v, pal, "${send[i].0}…", "${send[i].0}, asks for confirmation", .AwAnswerOpen(send[i].1)) }
+            }
+        }
+    }
+}
+
 /// Where the reasons begin on the page.
 priv fn aw_told_cut(p: AwPage) -> f32 {
     for i in 0..p.places.len() { if p.places[i].0 == AW_TOLD_REASONS { return p.places[i].1 } }
@@ -240,8 +280,7 @@ priv fn aw_ev_told(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, data: A
             return
         },
     }
-    let .Some(p) = m.told.made else { return }
-    if !m.told.key.starts_with("${data.task_id}\n${e.digest} ") { return }
+    let .Some(p) = aw_told_page(m, data.task_id, e) else { return }
     let cut: f32 = aw_told_cut(p)
     if reasons {
         if cut < p.h {

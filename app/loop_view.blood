@@ -1365,6 +1365,12 @@ priv fn aw_told_by_choices(decision: AwDecision, label: str) -> bool {
     false
 }
 
+/// The answer this app can send for a choice of the pending decision.
+priv fn aw_answer_sent(status: AwTaskStatus, task_id: str, kind: str, choice: str) -> Option<AwAnswer> {
+    let answer: AwAnswer = aw_answer_for(kind, choice)?
+    if aw_answer_choice(status, task_id, answer) is .Some(_) { .Some(answer) } else { .None }
+}
+
 /// `answer_to` is the read task when the choices this app can send get a button, as in the Evidence view.
 priv fn aw_detail_decision(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, decision: AwDecision, answer_to: Option<(AwTaskStatus, str)> = .None, above: str = "") {
     aw_section(mut v, pal, "decision", "Decision needed", if decision.kind.is_empty() { "agent-loop" } else { "agent-loop · ${aw_line(decision.kind)}" })
@@ -1382,10 +1388,7 @@ priv fn aw_detail_decision(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette,
                     let choice = decision.choices[i]
                     let label: str = if choice.label.is_empty() { aw_line(choice.id) } else { aw_line(choice.label) }
                     let send: Option<AwAnswer> = match answer_to {
-                        .Some((status, task_id)) => match aw_answer_for(decision.kind, choice.id) {
-                            .Some(answer) => if aw_answer_choice(status, task_id, answer) is .Some(_) { .Some(answer) } else { .None },
-                            .None => .None,
-                        },
+                        .Some((status, task_id)) => aw_answer_sent(status, task_id, decision.kind, choice.id),
                         .None => .None,
                     }
                     v.row("choice${i}", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>

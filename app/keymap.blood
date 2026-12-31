@@ -55,6 +55,7 @@ priv enum BtAction {
     SearchEverywhere,
     RefreshLoopData,
     ToggleOverview,
+    NextAgent,
     ToggleChanges,
     /// Open the sheet that commits the chosen files, or the one that pushes.
     Commit,
@@ -130,7 +131,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 80] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 81] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.CloseTab, "close_tab"),
@@ -187,6 +188,7 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 80] = [
     (BtAction.SearchEverywhere, "search_everywhere"),
     (BtAction.RefreshLoopData, "refresh_agent_loop"),
     (BtAction.ToggleOverview, "toggle_overview"),
+    (BtAction.NextAgent, "next_agent"),
     (BtAction.ToggleChanges, "toggle_changes"),
     (BtAction.Commit, "commit"),
     (BtAction.Push, "push"),
@@ -497,6 +499,7 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Cmd+Shift+S", platform, .ShowCode)
             km_set_default(mut bindings, "Cmd+Shift+R", platform, .RefreshLoopData)
             km_set_default(mut bindings, "Cmd+Shift+L", platform, .ToggleOverview)
+            km_set_default(mut bindings, "Cmd+Shift+I", platform, .NextAgent)
             km_set_default(mut bindings, "Cmd+Shift+U", platform, .ToggleChanges)
         },
         .Other => {
@@ -548,6 +551,7 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Ctrl+Shift+S", platform, .ShowCode)
             km_set_default(mut bindings, "Ctrl+Shift+R", platform, .RefreshLoopData)
             km_set_default(mut bindings, "Ctrl+Shift+L", platform, .ToggleOverview)
+            km_set_default(mut bindings, "Ctrl+Shift+I", platform, .NextAgent)
             km_set_default(mut bindings, "Ctrl+Shift+D", platform, .ToggleChanges)
         },
     }
@@ -711,6 +715,7 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .SearchEverywhere
         | .RefreshLoopData
         | .ToggleOverview
+        | .NextAgent
         | .ToggleChanges
         | .Commit
         | .Push
@@ -1077,6 +1082,7 @@ priv fn km_palette_entries_for(
     if out[out.len() - 1u64].shortcut.is_empty() { out[out.len() - 1u64].shortcut = if platform is .MacOs { "\u{21E7}\u{21E7}" } else { "Shift+Shift" } }
     km_push_palette_cmd(mut out, bindings, platform, "Refresh Agent Loop Data", "View", .RefreshLoopData)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Overview", "View", .ToggleOverview)
+    km_push_palette_cmd(mut out, bindings, platform, "Go to Agent That Needs You", "View", .NextAgent)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Changes", "View", .ToggleChanges)
     km_push_palette_cmd(mut out, bindings, platform, "Push", "Git", .Push)
     let views = km.views.view_of()

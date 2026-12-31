@@ -70,7 +70,8 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
 - **Code:** a whole file with syntax colours and, for PHP, links between files (below).
 - **Setup:** the settings of the project and its coding agents (below). It has no place in the switch: open it with the
   **Setup** button of the Workflow, or "Set Up Agent Loop" in the command palette.
-- **Overview:** a toggleable left panel. It lists, from the same three JSON documents, tasks in
+- **Overview:** a toggleable left panel. At its top are the agents of Claude Code and which of them needs you
+  ([below](#which-agent-needs-you)). Then it lists, from the same three JSON documents, tasks in
   `human_decision`, `blocked` and `runnable_or_repairable`, sessions nested on those tasks, and cards whose
   lane is `READY`. A click selects that card or task and opens its detail in the Board or Workflow, or in
   Evidence when it waits for a decision. When the window is too narrow for the panel
@@ -373,6 +374,27 @@ It runs with your permissions and its own settings, like one you start yourself.
 it prints. When it ends, your shell starts in the tab, without the app's shell integration: the Changes panel
 stays on the project there when you change the directory.
 
+### Which agent needs you
+
+With Claude Code on `PATH`, the overview lists its sessions on this machine, whatever project they work in: first
+those that need you, with what for ("permission prompt", "input needed"), then the working and the idle ones, and the three
+newest finished ones. It works outside an Agent Loop project too.
+
+- While an agent needs you and its pane is not on the screen, the bar says **1 agent needs you**, or only the number
+  where the tabs need the room. A click, or `Ctrl+Shift+I`,
+  goes to it, and once more to the next one. The tab it runs in has a dot in the same colour. With several windows, an
+  agent that one of them shows is not counted, and going to one brings its tab to the front in its own window. For an
+  agent in another terminal program the app says where it runs.
+- A click on an agent in the list goes to its pane. A background session has none, so it opens in a new tab with
+  `claude attach <id>`. The app remembers that tab as this agent's, also when you look at another one inside it. An agent in
+  another terminal program is listed with its folder, and a click does nothing.
+
+The list is what `claude agents --json --all` prints, run without a shell in your home directory with 10 seconds. It is read
+every `loop_refresh_secs` seconds, when the overview is opened, when you go to an agent and with a refresh. The app reads neither the text in a
+terminal nor the files of Claude Code. A state it does not know is shown as it is, and a list it cannot read as
+an error. An agent is found in a pane by the terminal device both have, which only Linux tells: elsewhere the list is
+the same, but only a background session can be opened. Other coding agents print no such list, so they are not in it.
+
 ### Answering a decision
 
 In the Evidence view, a choice that the app can send has a button. It opens a sheet with the question, the
@@ -444,7 +466,8 @@ rule and never prompt; the snapshot JSON names the unused vendored executable in
 A background thread runs them, so the window never waits for a subprocess. Data is read when a view is
 opened, when the overview is opened, when you ask for a refresh, and every `loop_refresh_secs` seconds while
 any view but the terminal, or the overview, is open in any window. The periodic refresh does not run while
-every window shows its terminal with the overview closed. Refresh still reads then, and a read that is
+every window shows its terminal with the overview closed; only the [list of agents](#which-agent-needs-you) is read then,
+because the bar shows who needs you. Refresh still reads then, and a read that is
 already running finishes.
 
 ## Flags
@@ -482,6 +505,7 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+S` | Show Code, and in it Go to file | `show_code` |
 | `Ctrl+Shift+R` | Refresh Agent Loop Data | `refresh_agent_loop` |
 | `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
+| `Ctrl+Shift+I` | Go to Agent That Needs You | `next_agent` |
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
 | no key by default | Commit, Push | `commit`, `push` |
 | no key by default | Set Up Agent Loop | `show_setup` |
@@ -513,7 +537,7 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 | `agent` | `""` | Command of the coding agent that **Start agent** runs, for example `claude --model opus`. The prompt is added as one argument. Empty means: the first known one on `PATH`. |
 | `editor` | `""` | Command that opens a file from the Code view or the Changes panel, for example `code` or `phpstorm`. Empty means `$VISUAL`, `$EDITOR`, then `vi`. A terminal editor opens in a tab. |
 | `key_preset` | `"phpstorm"` | The editor whose shortcuts the views have: `phpstorm`, `vscode`, `eclipse`, `netbeans` or `sublime`. |
-| `loop_refresh_secs` | `5` | Seconds between refreshes while a view or the overview is open. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |
+| `loop_refresh_secs` | `5` | Seconds between refreshes while a view or the overview is open, and between reads of the list of agents. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |
 | `persist_sessions` | `false` | Keep sessions running when the app closes and restore the layout at the next start. Needs tmux. Read at start only. See [Persistent sessions](#persistent-sessions). |
 
 Shortcuts are set in a `[keys]` table, for example `"ctrl+shift+b" = "show_board"`. All other keys (theme,
@@ -575,7 +599,7 @@ everything, close the tabs first, or end the server afterwards (below).
 
 Survives: the running programs, their screen and tmux's scrollback (50,000 lines per pane), each pane's
 directory, the windows' sizes in cells, tabs, tab names set by the app, splits with their ratios, the
-focused pane and selected tab, and which view each window showed. A restored view reads the
+focused pane and selected tab, which view each window showed, and which pane is attached to which background agent. A restored view reads the
 project again through the same owner commands. An answer that was not sent is not kept.
 
 Does not survive: a restart of the machine (tmux sessions live in memory; the layout comes back and the
@@ -641,6 +665,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_filter.blood` | Search and quick filters of the Board and Workflow views |
 | `loop_boards.blood` | The configured boards and the switcher in the header of the Board view |
 | `loop_archive.blood` | The archive of the shown board: its list, archiving and restoring |
+| `agents.blood` | The agents of Claude Code: decoding their list, finding their panes, the hint in the bar, going to one |
 | `loop_overview.blood` | The left overview: sections from the owner JSON, drawing, dock versus overlay |
 | `loop_app.blood` | The background refresh thread, view switching, input routing, `--snapshot-json` |
 | `code.blood` | The Code view: reading a file and the list of files, decoding the links, finding file names in texts |

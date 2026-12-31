@@ -42,6 +42,14 @@ priv struct AwpTab {
     nodes: Vec<AwpNode>,
 }
 
+/// What a pane was opened for, which neither tmux nor the program in it could say after a restart.
+@derive(std.Json, Eq, Show)
+priv struct AwpMark {
+    session: str,
+    /// The background agent it is attached to.
+    agent: str = "",
+}
+
 @derive(std.Json, Eq, Show)
 priv struct AwpWindow {
     cols: u64,
@@ -57,6 +65,8 @@ priv struct AwpWindow {
     changes_width: f32 = 0.0,
     active_tab: u64,
     tabs: Vec<AwpTab>,
+    /// Missing in older files.
+    marks: Vec<AwpMark> = [],
 }
 
 @derive(std.Json, Eq, Show)

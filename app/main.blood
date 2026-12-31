@@ -3429,8 +3429,10 @@ priv fn bt_spawn_pane_in(
     }
     let mux_id: u64 = 0u64
     let is_running: bool = false
+    let tty: Option<u64> = .None
     match move tr {
         .Local(local) | .LocalDraining(local) => {
+            tty = aw_pane_tty(local)
             mux_id = app.next_mux_id
             app.next_mux_id += 1u64
             is_running = true
@@ -3463,6 +3465,7 @@ priv fn bt_spawn_pane_in(
         notif_buf: Vec.new<DmNotifPending>(),
         a11y_tracker: DmA11yTracker {},
         session: pane_session,
+        tty,
     })
     if actions.len() > 0u64 {
         bt_dispatch_pane_actions(mut app, win_id, pane_id, mut actions, mux, now_ns, false, false)
@@ -4648,6 +4651,7 @@ priv fn bt_exec_action(
         .RefreshLoopData => aw_exec_refresh(mut app, win_id, now_ns),
         .Go(go) => aw_go(mut app, win_id, go, mux, now_ns),
         .ToggleOverview => aw_toggle_overview(mut app, win_id, mux, now_ns),
+        .NextAgent => aw_go_next_agent(mut app, win_id, mux, now_ns),
         .ToggleChanges => aw_toggle_changes(mut app, win_id, mux, now_ns),
         .Commit => aw_start_commit(mut app, win_id, false, mux, now_ns),
         .Push => aw_start_commit(mut app, win_id, true, mux, now_ns),
@@ -4890,6 +4894,8 @@ priv fn bt_handle_msg(
         | .AwContractWrite | .AwLearnPick(_) | .AwLearnOnly(_) | .AwLearnTask(_) | .AwLearnDecide(_) => {
             aw_handle_view_msg(mut app, win_id, msg, mux, now_ns)
         }
+        .AwAgentGo(started) => aw_go_agent(mut app, win_id, started, mux, now_ns),
+        .AwAgentNext => aw_go_next_agent(mut app, win_id, mux, now_ns),
         .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgEdge(_) | .ChgOpen(_) | .ChgEdit | .ChgTask(_) | .ChgPick(_) | .ChgPickAll(_) | .ChgCommit | .ChgPush => {
             aw_handle_changes_msg(mut app, win_id, msg, mux, now_ns)
         }
@@ -6639,7 +6645,10 @@ priv fn bt_run_headless_demo(
         .Code => aw_headless_code(mut app, win_id, parsed.task, now0),
         .Search => aw_headless_search(mut app, win_id, parsed.task ?? "", now0),
         .Everywhere => aw_headless_everywhere(mut app, win_id, parsed.task ?? "", now0),
-        .Overview => aw_headless_overview(mut app, win_id, now0),
+        .Overview => {
+            aw_headless_overview(mut app, win_id, now0)
+            aw_headless_agents(mut app)
+        },
         .Changes => aw_headless_changes(mut app, win_id, parsed.cwd ?? "", now0),
         .Splits => {
             bt_exec_new_tab(mut app, win_id, mux, now0)

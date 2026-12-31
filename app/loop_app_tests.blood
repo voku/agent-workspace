@@ -411,6 +411,8 @@ test "aw app: a worker result reaches every window model and marks each one dirt
         let wake: std.sync.Channel<u64> = std.sync.Channel.new(0u64)
         let link: AwLink = AwLink.Active { shared: aw_new_shared(), wake: std.sync.Channel.sink(wake), chg_wake: std.sync.Channel.sink(wake) }
 
+        // The list of agents is read all the time (`agents_tests.blood`); this test is about the data of agent-loop.
+        app.aw.agents_busy = true
         // Nothing is asked for while every window shows its terminal.
         let second: u64 = 1_000_000_000u64
         aw_pump(mut app, link, second)

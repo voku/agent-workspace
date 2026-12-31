@@ -214,6 +214,9 @@ priv fn aw_code_place(mut m: BtWinModel, to: AwPlace) -> bool {
         m.code.file = .None
         m.code.links = .None
         m.code.places = .None
+        // What was looked for in the file before says nothing about this one.
+        m.code.text.value = ""
+        m.code.text.caret = 0u64
         m.code.found = []
         let seen: Vec<AwPlace> = if to.path.is_empty() { [] } else { [AwPlace { root: to.root.clone(), path: to.path.clone(), line: 0u64 }] }
         for i in 0..m.code.seen.len() {
@@ -1184,7 +1187,8 @@ priv fn aw_code_said(m: BtWinModel) -> (str, AwTone) {
         } else if l.reason == "loaded_files_only" {
             ("${if l.links.is_empty() { "" } else { aw_links_reason(l.reason) }}${aw_open_said(l.open)}".trim().clone(), .Neutral)
         } else {
-            (if l.reason.is_empty() { aw_line(l.status) } else { aw_links_reason(l.reason) }, .Attention)
+            // Without a map it is so for every file, and nothing is wrong with this one.
+            (if l.reason.is_empty() { aw_line(l.status) } else { aw_links_reason(l.reason) }, if l.reason == "no_map" { .Neutral } else { .Attention })
         },
     }
 }

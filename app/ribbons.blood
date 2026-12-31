@@ -1,0 +1,179 @@
+namespace agent_workspace
+
+// Two columns of a patch without holes: each side has only its own lines, and a ribbon between them leads from the lines
+// that were there to the ones that came in their place. Both sides scroll together: while one has nothing for what the
+// other shows, it waits. What the panel scrolls by stays the pairs of `aw_chg_pairs`.
+
+priv const AW_RIBBON_W: f32 = 28.0
+/// Pieces a curve is made of.
+priv const AW_RIBBON_STEPS: u64 = 12u64
+
+/// Lines of the old side and those that stand for them on the new one, as places on their side.
+@derive(Copy, Eq)
+priv struct AwBand { a0: u64, a1: u64, b0: u64, b1: u64 }
+
+priv struct AwSides {
+    /// The rows of the patch on each side, from the top.
+    old: Vec<u64>,
+    new: Vec<u64>,
+    /// How many rows of each side come before a pair, and at the end how many there are.
+    old_at: Vec<u64>,
+    new_at: Vec<u64>,
+    bands: Vec<AwBand>,
+}
+
+priv fn aw_sides(rows: Vec<AwChgRow>, pairs: Vec<(u64, u64)>) -> AwSides {
+    let s: AwSides = AwSides { old: [], new: [], old_at: [], new_at: [], bands: [] }
+    let open: bool = false
+    for p in 0..pairs.len() {
+        let (a, b) = pairs[p]
+        s.old_at.push(s.old.len())
+        s.new_at.push(s.new.len())
+        let kind: AwChgKind = rows[if a == AW_CHG_NONE { b } else { a }].kind
+        let (left, right): (bool, bool) = if a == b { aw_row_sides(rows, a) } else { (a != AW_CHG_NONE, b != AW_CHG_NONE) }
+        // The heading of a place is a band of its own. A note between changed lines belongs to their band.
+        let begins: bool = (kind is .Hunk) || !open && (kind is .Add | .Del)
+        if begins { s.bands.push(AwBand { a0: s.old.len(), a1: s.old.len(), b0: s.new.len(), b1: s.new.len() }) }
+        open = (kind is .Add | .Del) || open && (kind is .Remark)
+        if left { s.old.push(a) }
+        if right { s.new.push(b) }
+        if begins || open {
+            let last: u64 = s.bands.len() - 1u64
+            s.bands[last].a1 = s.old.len()
+            s.bands[last].b1 = s.new.len()
+        }
+    }
+    s.old_at.push(s.old.len())
+    s.new_at.push(s.new.len())
+    s
+}
+
+/// The sides a row for both columns takes: a note on a changed line stands only where that line does.
+priv fn aw_row_sides(rows: Vec<AwChgRow>, at: u64) -> (bool, bool) {
+    if !(rows[at].kind is .Remark) { return (true, true) }
+    let i: u64 = at
+    while i > 0u64 && (rows[i].kind is .Remark) { i -= 1u64 }
+    match rows[i].kind {
+        .Del => (true, false),
+        .Add => (false, true),
+        _ => (true, true),
+    }
+}
+
+/// The first row of each side when the pair `first` is at the top. Both sides meet a few rows below it, where
+/// "next change" puts a change.
+priv fn aw_sides_from(s: AwSides, first: u64) -> (u64, u64) {
+    let all: u64 = s.old_at.len() - 1u64
+    let at: u64 = if first + AW_CHG_LEAD < all { first + AW_CHG_LEAD } else { all }
+    let above: u64 = at - (if first < at { first } else { at })
+    let a: u64 = s.old_at[at]
+    let b: u64 = s.new_at[at]
+    (if a > above { a - above } else { 0u64 }, if b > above { b - above } else { 0u64 })
+}
+
+/// Rows in two columns need lines on both sides to tell something.
+priv fn aw_sides_fit(f: AwChgFile) -> bool {
+    for i in 0..f.rows.len() { if !(f.rows[i].kind is .Note) { return true } }
+    false
+}
+
+priv fn aw_draw_sides(m: BtWinModel, pal: ChPalette, f: AwChgFile, pairs: Vec<(u64, u64)>, first: u64, h: f32, c: AwChgCells, mut v: ui.View<BtMsg>) {
+    let s: AwSides = aw_sides(f.rows, pairs)
+    let (a, b): (u64, u64) = aw_sides_from(s, first)
+    let half: f32 = std.f32.floor((c.width - AW_RIBBON_W) / 2.0)
+    let cells: AwChgCells = AwChgCells { width: half, ..c }
+    v.row("sides", ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
+        aw_draw_patch_side(m, pal, f, s, false, a, h, cells, mut v)
+        aw_draw_ribbons(pal, f, s, a, b, h, mut v)
+        aw_draw_patch_side(m, pal, f, s, true, b, h, cells, mut v)
+    }
+}
+
+/// One side from its row `from` on.
+priv fn aw_draw_patch_side(m: BtWinModel, pal: ChPalette, f: AwChgFile, s: AwSides, new: bool, from: u64, h: f32, c: AwChgCells, mut v: ui.View<BtMsg>) {
+    let count: u64 = if new { s.new.len() } else { s.old.len() }
+    let fit: u64 = from + (h / AW_CHG_ROW_H).to_u64() + 1u64
+    v.col(if new { "new" } else { "old" }, ui.Box { w: .Fixed { pt: c.width }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        for i in from..if fit < count { fit } else { count } { aw_draw_side_row(m, pal, f, if new { s.new[i] } else { s.old[i] }, new, c, mut v) }
+        // Where this side has nothing for a change, a line shows between which rows it is.
+        for i in 0..s.bands.len() {
+            let b: AwBand = s.bands[i]
+            let (lo, hi): (u64, u64) = if new { (b.b0, b.b1) } else { (b.a0, b.a1) }
+            if lo != hi || lo < from || lo > fit { continue }
+            let row: AwChgRow = f.rows[if new { s.old[b.a0] } else { s.new[b.b0] }]
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, (lo - from).to_f32() * AW_CHG_ROW_H - 0.5, c.width, 1.0), fill: aw_ribbon_edge(pal, row), radius: 0.0 })
+        }
+    }
+}
+
+priv fn aw_draw_side_row(m: BtWinModel, pal: ChPalette, f: AwChgFile, i: u64, new: bool, c: AwChgCells, mut v: ui.View<BtMsg>) {
+    let row = f.rows[i]
+    let lit: ui.Color = ui.Color.over_srgb(ch_bg(pal, 1.0), ch_ink(pal), 0.10)
+    v.row_ix(i, ui.Box {
+        w: .Fill, h: .Fixed { pt: AW_CHG_ROW_H },
+        style: v.style(ui.Style { bg: .Some(aw_chg_row_ground(pal, row)), hover_bg: .Some(lit), clip_children: true }),
+    }) { mut v =>
+        if !(row.kind is .Note) {
+            if c.live { v.on_click(.ChgOpen(i)) }
+            v.describe_label("${aw_chg_row_word(row.kind)} line ${row.new_line}: ${row.text}")
+        }
+        match row.kind {
+            .Hunk => aw_paint_chg_head(mut v, pal, row, if new { row.new_line } else { row.old_line }, c),
+            .Remark => if new || !aw_row_sides(f.rows, i).1 { aw_draw_remark_row(m, pal, row, c.gutter, c.width, mut v) },
+            .Note => if !new { aw_paint_chg_note(mut v, pal, row, c) },
+            _ => {
+                aw_paint_chg_line(m, pal, row, i, new, c, mut v)
+                if c.live { aw_draw_moved(mut v, pal, f.path, row, i) }
+            },
+        }
+    }
+}
+
+/// The colour of the edge where one side has nothing.
+priv fn aw_ribbon_edge(pal: ChPalette, row: AwChgRow) -> ui.Color {
+    if row.moved is .Some(_) { return aw_moved_ink(pal).with_alpha(if pal.is_dark { 0.22 } else { 0.40 }) }
+    aw_chg_wash(pal, row.kind, true)
+}
+
+priv fn aw_draw_ribbons(pal: ChPalette, f: AwChgFile, s: AwSides, a: u64, b: u64, h: f32, mut v: ui.View<BtMsg>) {
+    v.stack("ribbons", ui.Box { w: .Fixed { pt: AW_RIBBON_W }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        for i in 0..s.bands.len() {
+            let band: AwBand = s.bands[i]
+            let l0: f32 = aw_ribbon_y(band.a0, a)
+            let l1: f32 = aw_ribbon_y(band.a1, a)
+            let r0: f32 = aw_ribbon_y(band.b0, b)
+            let r1: f32 = aw_ribbon_y(band.b1, b)
+            if std.f32.max(l1, r1) < 0.0 || std.f32.min(l0, r0) > h { continue }
+            let left: ui.Color = if band.a0 < band.a1 { aw_chg_row_ground(pal, f.rows[s.old[band.a0]]) } else { aw_ribbon_edge(pal, f.rows[s.new[band.b0]]) }
+            let right: ui.Color = if band.b0 < band.b1 { aw_chg_row_ground(pal, f.rows[s.new[band.b0]]) } else { aw_ribbon_edge(pal, f.rows[s.old[band.a0]]) }
+            // An end without lines is as thin as the line beside it.
+            let l: f32 = if band.a0 < band.a1 { 0.0 } else { 0.5 }
+            let r: f32 = if band.b0 < band.b1 { 0.0 } else { 0.5 }
+            v.canvas_static("r${i}", ui.Size { w: AW_RIBBON_W, h }) { mut c => aw_paint_ribbon(mut c, (l0 - l, l1 + l), (r0 - r, r1 + r), left, right) }
+        }
+    }
+}
+
+priv fn aw_ribbon_y(row: u64, from: u64) -> f32 { (row.to_f32() - from.to_f32()) * AW_CHG_ROW_H }
+
+/// A band whose two edges leave and arrive level, so that it goes on from the rows beside it.
+priv fn aw_paint_ribbon(mut c: ui.canvas.Ctx, left: (f32, f32), right: (f32, f32), from: ui.Color, to: ui.Color) {
+    for i in 0..AW_RIBBON_STEPS {
+        let t0: f32 = i.to_f32() / AW_RIBBON_STEPS.to_f32()
+        let t1: f32 = (i + 1u64).to_f32() / AW_RIBBON_STEPS.to_f32()
+        let s0: f32 = t0 * t0 * (3.0 - 2.0 * t0)
+        let s1: f32 = t1 * t1 * (3.0 - 2.0 * t1)
+        let a: ui.canvas.Pt = ui.canvas.Pt.new(t0 * AW_RIBBON_W, left.0 + (right.0 - left.0) * s0)
+        let b: ui.canvas.Pt = ui.canvas.Pt.new(t1 * AW_RIBBON_W, left.0 + (right.0 - left.0) * s1)
+        let d: ui.canvas.Pt = ui.canvas.Pt.new(t0 * AW_RIBBON_W, left.1 + (right.1 - left.1) * s0)
+        let e: ui.canvas.Pt = ui.canvas.Pt.new(t1 * AW_RIBBON_W, left.1 + (right.1 - left.1) * s1)
+        let near: ui.Color = aw_ribbon_mix(from, to, t0)
+        let far: ui.Color = aw_ribbon_mix(from, to, t1)
+        c.tri(a, b, d, near, far, near, 0u32)
+        c.tri(b, e, d, far, far, near, 0u32)
+    }
+}
+
+priv fn aw_ribbon_mix(a: ui.Color, b: ui.Color, t: f32) -> ui.Color {
+    ui.Color { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t }
+}

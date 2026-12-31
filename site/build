@@ -122,6 +122,10 @@ def render(app: Path, agent_loop: Path, out: Path) -> None:
         subprocess.run(["bash", str(ROOT / "site/demo-project.sh"), str(shop)], check=True, env={**os.environ, "AGENT_LOOP_BIN": str(agent_loop)})
         config = work / "config.toml"
         config.write_text(f'agent_loop_bin = "{agent_loop}"\nchanges_split = true\n')
+        # The app draws with the sans-serif font of the system. The same one everywhere, when it is installed.
+        fonts = work / ".config/fontconfig/fonts.conf"
+        fonts.parent.mkdir(parents=True)
+        fonts.write_text("<fontconfig><alias><family>sans-serif</family><prefer><family>Inter</family></prefer></alias></fontconfig>\n")
         # No agent of this machine and none of its settings gets into a picture.
         env = {"HOME": tmp, "PATH": "/usr/local/bin:/usr/bin:/bin", "XDG_STATE_HOME": f"{tmp}/state", "LC_ALL": "C.UTF-8"}
         for name in ("VK_ICD_FILENAMES", "VK_DRIVER_FILES", "LD_LIBRARY_PATH"):

@@ -81,7 +81,7 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
 - **Changes:** the diff of the checkout the focused pane is in, beside the terminal or any other view.
   *Uncommitted* compares with the last commit and includes files Git does not know yet; *Branch* compares with
   where the branch left `main` or `master` (the default branch of `origin` when it is known). Code has syntax
-  colours, and the words that differ in a changed line are marked. The arrows go to the previous and next
+  colours, and the words that differ in a changed line are marked. **◫** shows old and new lines side by side; the app remembers it. The arrows go to the previous and next
   change, also across files. A click on a line shows the file there in the Code view, **Open** opens it in your editor. Agent Loop's own records
   are listed after the code. What changes on disk shows within about half a second, and reading writes nothing, not even
   Git's index. **Commit…** and **Push…** are for a person (below).
@@ -586,6 +586,7 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
 | `Ctrl+Shift+I` | Go to Agent That Needs You | `next_agent` |
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
+| none | Changes Side by Side | `toggle_split_changes` |
 | no key by default | Commit, Push | `commit`, `push` |
 | no key by default | Set Up Agent Loop | `show_setup` |
 | no key by default | New Card | `new_card` |
@@ -615,6 +616,7 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 | `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else the installed bundle or `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
 | `agent` | `""` | Command of the coding agent that **Start agent** runs, for example `claude --model opus`. The prompt is added as one argument. Empty means: the first known one on `PATH`. |
 | `editor` | `""` | Command that opens a file from the Code view or the Changes panel, for example `code` or `phpstorm`. Empty means `$VISUAL`, `$EDITOR`, then `vi`. A terminal editor opens in a tab. |
+| `changes_split` | `false` | The Changes panel shows old and new lines side by side. The button **◫** in the panel changes it. |
 | `key_preset` | `"phpstorm"` | The editor whose shortcuts the views have: `phpstorm`, `vscode`, `eclipse`, `netbeans` or `sublime`. |
 | `loop_refresh_secs` | `5` | Seconds between refreshes while a view or the overview is open, and between reads of the list of agents. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |
 | `persist_sessions` | `false` | Keep sessions running when the app closes and restore the layout at the next start. Needs tmux. Read at start only. See [Persistent sessions](#persistent-sessions). |

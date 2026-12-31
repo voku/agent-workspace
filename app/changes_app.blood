@@ -228,6 +228,24 @@ priv fn aw_step_change(mut app: BtApp, win_id: u64, forward: bool) {
     }
 }
 
+/// Shows old and new lines next to each other or one below the other, and remembers it. The change on screen stays there.
+priv fn aw_toggle_split(
+    mut app: BtApp,
+    win_id: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let shown: Vec<u64> = []
+    for i in 0..app.wins.len() { shown.push(aw_chg_top_row(app.wins[i].model)) }
+    app.cfg.changes_split = !app.cfg.changes_split
+    bt_persist_field(mut app, win_id, "changes_split", if app.cfg.changes_split { "true" } else { "false" }, false, now_ns)
+    bt_apply_config_all(mut app, mux, now_ns, false)
+    for i in 0..app.wins.len() {
+        aw_chg_show_row(mut app.wins[i].model, shown[i])
+        app.wins[i].model.dirty = true
+    }
+}
+
 priv fn aw_handle_changes_msg(
     mut app: BtApp,
     win_id: u64,
@@ -238,6 +256,7 @@ priv fn aw_handle_changes_msg(
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     match msg {
         .ChgToggle => aw_toggle_changes(mut app, win_id, mux, now_ns),
+        .ChgSplit => aw_toggle_split(mut app, win_id, mux, now_ns),
         .ChgRefresh => {
             if app.wins[wi].model.chg.scope is .Task { return }
             app.wins[wi].model.chg.dir = aw_chg_directory(app, win_id)

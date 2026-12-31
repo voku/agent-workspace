@@ -291,6 +291,7 @@ priv enum BtMsg {
     ChgFilesScroll(f32),
     /// Next (true) or previous change.
     ChgStep(bool),
+    ChgSplit,
     /// The left edge was dragged to this x.
     ChgEdge(f32),
     /// Show the selected file in the Code view at the line of this row.
@@ -2145,6 +2146,7 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .ToggleOverview => "sidebar.left",
         .NextAgent => "bell",
         .ToggleChanges => "sidebar.right",
+        .ToggleSplitChanges => "rectangle.split.2x1",
         .Commit => "checkmark",
         .Push => "arrow.up",
         .NextChange => "arrow.down",

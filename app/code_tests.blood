@@ -428,3 +428,23 @@ test "code: the owner is asked for every file it can answer for" {
     for path in ["README.md", "Makefile", "a.json", "a.blood", "js"] { assert !aw_has_links(path) }
     assert aw_links_too_old(AwRunObs { exit: .Code { code: 1u8 }, stdout: "", stderr: "file-links reads PHP files only: a.js\n", elapsed_ms: 1u64 })
 }
+
+test "code: the fields stand there while they are used, and focus mode leaves the text alone" {
+    let m = cdt_model()
+    let full: f32 = aw_code_body_h(m)
+    assert !aw_code_bar_on(m) && aw_code_side_w(m) > 0.0
+    aw_code_focus(mut m, .Text)
+    assert aw_code_bar_on(m) && aw_code_body_h(m) == full - AW_CODE_BAR_H
+    aw_code_type(mut m, "FOO")
+    m.code.typing = false
+    // What was found stays marked, so the field that says why stays too.
+    assert aw_code_bar_on(m)
+    m.code.text.value = ""
+    let bar: f32 = bt_chrome_bar_height(m)
+    m.focus_mode = true
+    assert bt_chrome_bar_height(m) == 0.0 && aw_code_side_w(m) == 0.0
+    assert aw_code_body_h(m) == full + bar + AW_CODE_HEAD_H + AW_CODE_STATUS_H
+    // Without a file there is still something to choose one with.
+    m.code.at.path = ""
+    assert !aw_code_bare(m) && aw_code_bar_on(m)
+}

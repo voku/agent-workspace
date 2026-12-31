@@ -300,6 +300,8 @@ priv fn aw_filter_key(mut m: BtWinModel, key: i32, far: bool) {
 // --- drawing -----------------------------------------------------------------------------------------------------
 
 priv const AW_FILTER_H: f32 = 36.0
+/// So many are seen at a glance. `/` filters them all the same.
+priv const AW_FILTER_FEW: u64 = 5u64
 
 priv fn aw_show_label(show: AwShow) -> str {
     match show {
@@ -341,13 +343,24 @@ priv fn aw_filter_shown(mut v: ui.View<BtMsg>, field: AwField, on: bool, room: f
 }
 
 /// True when the view shows the search field: its list was read, and has something or is being filtered.
+/// A quick filter other than "all" has something, but not everything.
+priv fn aw_filter_picks(m: BtWinModel, view: AwView) -> bool {
+    let counts: Vec<u64> = match view {
+        .Learning => m.learn.counts.clone(),
+        .Board => m.loop_filter.card_counts.clone(),
+        _ => m.loop_filter.task_counts.clone(),
+    }
+    for i in 1u64..counts.len() { if counts[i] > 0u64 && counts[i] < counts[0] { return true } }
+    false
+}
+
 priv fn aw_has_filter(m: BtWinModel, view: AwView) -> bool {
-    if view == .Learning { return !m.learn.hits.is_empty() }
+    if view == .Learning { return aw_filter_on(m) || m.loop_filter.typing || m.learn.hits.len() > AW_FILTER_FEW || !m.learn.hits.is_empty() && aw_filter_picks(m, view) }
     if view != .Board && view != .Workflow { return false }
     let .Some(snap) = m.loop_snap else { return false }
     let known: bool = if view == .Workflow { snap.workflow.result is .Ok(_) } else if m.loop_archive { aw_archive_data(snap) is .Some(_) } else { snap.cards.result is .Ok(_) }
     let (_, all): (u64, u64) = aw_filter_found(m, view)
-    known && (all > 0u64 || aw_filter_on(m))
+    known && (aw_filter_on(m) || m.loop_filter.typing || all > AW_FILTER_FEW || all > 0u64 && aw_filter_picks(m, view))
 }
 
 /// The row under the header: the search field, the quick filters that have something, and what is shown.

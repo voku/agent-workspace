@@ -286,12 +286,12 @@ priv fn aw_tree_key(mut m: BtWinModel, key: i32) -> Option<str> {
 priv fn aw_code_asking(m: BtWinModel) -> bool { (m.code.typing && !(m.code.mode is .Text)) || m.code.at.path.is_empty() }
 
 priv fn aw_side_h(m: BtWinModel) -> f32 {
-    if aw_code_asking(m) { std.f32.max(0.0, aw_chg_height(m) - AW_CODE_HEAD_H - AW_CODE_BAR_H) } else { aw_code_body_h(m) }
+    if aw_code_asking(m) { std.f32.max(0.0, aw_chg_height(m) - aw_code_top_h(m)) } else { aw_code_body_h(m) }
 }
 
-priv fn aw_tree_on(m: BtWinModel) -> bool { m.code.tree.shown && (m.code.tree.only || !m.code.tree.rows.is_empty()) && aw_code_width(m) >= AW_CODE_OUTLINE_MIN }
+priv fn aw_tree_on(m: BtWinModel) -> bool { !aw_code_bare(m) && m.code.tree.shown && (m.code.tree.only || !m.code.tree.rows.is_empty()) && aw_code_width(m) >= AW_CODE_OUTLINE_MIN }
 
-priv fn aw_outline_on(m: BtWinModel) -> bool { (aw_code_decls_len(m) > 0u64 || aw_structure_due(m)) && aw_code_width(m) >= AW_CODE_OUTLINE_MIN }
+priv fn aw_outline_on(m: BtWinModel) -> bool { !aw_code_bare(m) && (aw_code_decls_len(m) > 0u64 || aw_structure_due(m)) && aw_code_width(m) >= AW_CODE_OUTLINE_MIN }
 
 priv fn aw_code_side_w(m: BtWinModel) -> f32 { if aw_tree_on(m) || aw_outline_on(m) { AW_SIDE_W } else { 0.0 } }
 

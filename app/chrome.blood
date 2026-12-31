@@ -491,6 +491,8 @@ priv struct BtWinModel {
     priv loop_refresh_off: bool = false,
     /// Left overview of tasks, sessions and READY cards. Closed until the user opens it.
     priv overview_open: bool = false,
+    /// Only the text and the terminal are shown.
+    priv focus_mode: bool = false,
     /// Agents of Claude Code; `.None` when it is not installed or was not asked yet.
     priv agents: Option<AwAgentList> = .None,
     priv agents_out: Vec<AwAgentOut> = [],
@@ -541,6 +543,8 @@ priv fn ch_overlay_top_pad(m: BtWinModel) -> f32 {
 priv fn bt_chrome_bar_height(m: BtWinModel) -> f32 {
     if m.is_quick {
         if m.ws.tabs.len() > 1u64 { CH_QUICK_TABBAR_H_PT } else { 0.0 }
+    } else if m.focus_mode {
+        0.0
     } else {
         bt_standard_bar_height(ch_has_right_caption(m))
     }
@@ -2042,12 +2046,15 @@ priv fn ch_draw_toast_pill(
 
 priv fn bt_draw_toasts(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.View<BtMsg>) {
     let show_error = !m.config_error.is_empty() && !(m.overlay is BtOverlay.Settings { .. })
-    if m.toast.is_empty() && !show_error { return }
+    // Without the bar, an agent that waits is said here.
+    let waits: bool = m.focus_mode && aw_bar_hint(m).1 > 0u64
+    if m.toast.is_empty() && !show_error && !waits { return }
     let width = ch_clamp_dim(m.win_w, 380.0)
     v.col("bt_toast_wrap", ui.Box {
         h: .Fill, align: .End, gap: 6.0,
         pad: ui.Insets { left: 12.0, top: bar_h + 10.0, right: 12.0, bottom: 0.0 },
     }) { mut v =>
+        if waits { v.row("aw_waits", ui.Box { w: .Hug, h: .Hug }) { mut v => aw_draw_agent_hint(m, pal, AW_AGENT_HINT_W_PT, mut v) } }
         if show_error {
             ch_draw_toast_pill(mut v, "cfg_err", pal, .Error, m.config_error, width)
         }
@@ -2187,6 +2194,7 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .ToggleOverview => "sidebar.left",
         .NextAgent => "bell",
         .ToggleChanges => "sidebar.right",
+        .ToggleFocus => "arrow.up.left.and.arrow.down.right",
         .ToggleSplitChanges => "rectangle.split.2x1",
         .Commit => "checkmark",
         .Push => "arrow.up",
@@ -2831,6 +2839,19 @@ priv fn draw_small_button(mut v: ui.View<BtMsg>, pal: ChPalette, label: str, spo
         v.on_click(msg)
         v.describe_label(spoken)
         v.text("label", label, ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
+        v.decorative()
+    }
+}
+
+/// A button for something that is not the next step: only its word, until the pointer is on it.
+priv fn draw_quiet_button(mut v: ui.View<BtMsg>, pal: ChPalette, label: str, spoken: str, msg: BtMsg) {
+    v.row(label, ui.Box {
+        w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center, pad: ui.Insets.xy(8.0, 0.0),
+        style: v.style(ui.Style { corners: .Squircle, radius: 6.5, ..press_fills(pal, card_fill(pal), .Idle) }),
+    }) { mut v =>
+        v.on_click(msg)
+        v.describe_label(spoken)
+        v.text("label", label, ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
         v.decorative()
     }
 }

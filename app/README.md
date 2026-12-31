@@ -306,8 +306,8 @@ NetBeans and Sublime keep `Ctrl`. A key of your own in `[keys]`,
 for example `"ctrl+j" = "go_to_declaration"`, comes before all of them.
 
 The line at the bottom says when something is missing: no project map yet, a file the map does not have, or one that
-changed since. **Copy path** copies `path:line`, for example for your agent. While the Changes panel is open, changed lines are
-marked beside their numbers. The view only reads; to edit, use **Open in editor**. The file is read again while it is
+changed since. A click on the directory beside the name of the file copies `path:line`, for example for your agent, and one on the
+name asks for another file. Lines that are not committed yet are marked beside their numbers. The file is read again while it is
 shown. Files over 2 MB and binary files are not shown.
 
 ### What the views say about their data
@@ -647,6 +647,7 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+L` | Toggle Overview | `toggle_overview` |
 | `Ctrl+Shift+I` | Go to Agent That Needs You | `next_agent` |
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
+| `Ctrl+Shift+F12` | Focus Mode | `toggle_focus_mode` |
 | none | Changes Side by Side | `toggle_split_changes` |
 | no key by default | Commit, Push | `commit`, `push` |
 | no key by default | Set Up Agent Loop | `show_setup` |
@@ -660,6 +661,13 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+P` | Command palette (has the View actions, including Toggle Overview) | `toggle_command_palette` |
 | `Ctrl+Shift+T`, `Ctrl+Shift+O`, `Ctrl+Shift+E` | New tab, split right, split down | |
 | `Ctrl+,` | Settings | |
+
+**Focus Mode** hides the bar, and in the Code view everything around the text; the same key brings it back. Search, tabs and all
+other shortcuts keep working. An agent that waits for you is still said, at the top right.
+
+Controls appear where they mean something: the search fields of the Code view while you search, the filter of a list once it has
+more than a few entries or states to choose from (`/` opens it at any time). Data is read again by itself; a click on **fetched …** at
+the bottom does it now.
 
 While another view than the terminal is shown, nothing you type or click reaches the terminal behind it.
 Shortcuts that act on a pane (copy, paste, close pane, focus, resize, clear) do nothing there, except that

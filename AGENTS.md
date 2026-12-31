@@ -81,6 +81,15 @@ To try a version that is not tagged yet, set `"version"` for that package in `re
 - TLS stays `tls.Disabled` in every provider list: Blood calls its own TLS unaudited and not for production. Turning it on is the maintainer's decision.
 - Never edit `pkg/`. A change there belongs upstream in Blood and arrives here with a new pinned commit.
 
+### Landing page
+
+`site/` is the page at https://voku.github.io/agent-workspace/. `site/build <app> <agent-loop> <new-directory>` makes it; CI does so on every run and publishes it from `main`.
+
+- Nothing on the page is typed that the repository already says: versions come from `blood-pins.env`, shortcuts, agents, language servers and the index from `app/README.md`, the commands from `README.md`. The build fails when a link has no section there or a view is not named.
+- The pictures are drawn during the build by the app itself, from the shop that `site/demo-project.sh` makes with agent-loop. Never add a picture by hand.
+- A new feature that a user would look for is named on the page in the pull request that adds it. Say only what the app does now, and keep its limits on the page.
+- No request to another site, no framework, no tracking. The only script copies the commands.
+
 ### Pins
 
 `blood-pins.env` holds every version and checksum: the Blood compiler, the Blood commit for `pkg/`, wgpu-native, the C compiler, the Agent Loop release that CI installs and the one in the bundle. `bin/blood-setup` and CI both read it.
@@ -94,7 +103,7 @@ Change a pin in a commit of its own:
 
 ### CI
 
-CI is `.github/workflows/native.yml`, which also runs `tests/acceptance/run.sh` against the published `voku/agent-loop`. The PHP tooling has no workflow.
+CI is `.github/workflows/native.yml`, which also runs `tests/acceptance/run.sh` against the published `voku/agent-loop` and builds the landing page. The PHP tooling has no workflow.
 
 ### Limits
 

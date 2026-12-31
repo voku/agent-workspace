@@ -114,6 +114,11 @@ wgpu-native loads the system's Vulkan driver. In CI that is Mesa's software driv
 and other permissive licences, <https://mesa3d.org>). Text is drawn with a system font found
 through Fontconfig. No driver and no font is bundled.
 
+## Landing page
+
+`site/font/` holds Schibsted Grotesk (SIL Open Font License 1.1, text in `site/font/OFL.txt`), taken unchanged from
+`@fontsource-variable/schibsted-grotesk` 6.0.2. Only the page uses it, not the app.
+
 ## Binaries
 
 No binaries are distributed yet. The release policy for a native binary, when one is shipped, is

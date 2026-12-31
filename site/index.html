@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent-workspace: a terminal for coding agents, and for your decisions</title>
+<meta name="description" content="A native terminal workspace in which coding agents work and you decide: see what a change will do before it is made, review the diff, follow the code, and commit it yourself.">
+<link rel="canonical" href="{{url}}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="{{url}}">
+<meta property="og:title" content="agent-workspace">
+<meta property="og:description" content="Coding agents do the work. You make the decisions. A native terminal workspace on top of Agent Loop.">
+<meta property="og:image" content="{{url}}img/preview.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#8c0f1f">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23b3132a' d='M12 1.5S4.5 10 4.5 15.2a7.5 7.5 0 0 0 15 0C19.500 10 12 1.500 12 1.500Z'/%3E%3C/svg%3E">
+<link rel="preload" href="font/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<style>
+@font-face{font-family:"Schibsted Grotesk";src:url(font/schibsted-grotesk.woff2) format("woff2");font-weight:400 900;font-display:swap}
+:root{color-scheme:light dark;--red:#8c0f1f;--deep:#650814;--bg:light-dark(#fff,#170c0e);--soft:light-dark(#f8efee,#221315);--ink:light-dark(#201215,#f4e9e8);--mute:light-dark(#6b565a,#b9a3a5);--line:light-dark(#e6d6d5,#3d2529);--link:light-dark(#a01126,#ff9d9b);--you:light-dark(#8a4a08,#f0b678);--youbg:light-dark(#fbeedd,#38230f);--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",monospace}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Schibsted Grotesk",system-ui,sans-serif;overflow-x:clip}
+a{color:var(--link);text-underline-offset:.18em}
+:focus-visible{outline:3px solid var(--you);outline-offset:3px;border-radius:4px}
+h1,h2{line-height:1.07;letter-spacing:-.022em;text-wrap:balance;margin:0}
+h1{font-size:clamp(36px,5.6vw,66px);font-weight:800;max-width:15em}
+h2{font-size:clamp(28px,3.7vw,44px);font-weight:800;max-width:19em}
+h3{font-size:18px;line-height:1.3;margin:0 0 4px}
+p{margin:0;max-width:66ch;text-wrap:pretty}
+code,pre{font-family:var(--mono);font-size:.86em}
+code{overflow-wrap:anywhere}
+.band{padding-block:clamp(48px,7vw,104px);padding-inline:max(5vw,18px)}
+.band>*{max-width:1240px;margin-inline:auto}
+.soft{background:var(--soft)}
+.lead{font-size:clamp(17px,1.5vw,20px);margin-top:18px}
+.head{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px 56px;align-items:end;margin-bottom:clamp(28px,4vw,48px)}
+.head p{color:var(--mute)}
+
+.top{background:linear-gradient(var(--deep),var(--red) 55%,#a51529);color:#fff;padding-bottom:0;padding-top:0;position:relative}
+.top a{color:inherit}
+.top::after{content:"";position:absolute;inset:auto 0 0;height:clamp(90px,17vw,250px);background:var(--bg);max-width:none}
+nav{display:flex;flex-wrap:wrap;gap:4px 26px;align-items:center;padding-block:14px;font-weight:500}
+nav a{text-decoration:none;display:inline-flex;align-items:center;min-height:44px}
+nav a:hover{text-decoration:underline}
+nav .name{font-weight:800;font-size:19px;gap:9px;margin-right:auto}
+.say{padding-block:clamp(30px,5vw,72px) clamp(32px,4vw,56px)}
+.say p{max-width:60ch;color:#ffe3e1}
+.go{display:flex;flex-wrap:wrap;gap:12px 24px;align-items:center;margin-top:28px;font-weight:600}
+.top .go .main{background:#fff;color:var(--deep);border-radius:9px;padding:0 22px;min-height:50px;display:inline-flex;align-items:center;text-decoration:none}
+.go .main:hover{background:#ffe9e7}
+.go span{color:#ffd3d0;font-weight:400;font-size:15px}
+.top>.shot{position:relative;z-index:1}
+
+.shot{border-radius:12px;overflow-x:auto;border:1px solid var(--line);box-shadow:0 24px 60px -24px rgb(60 0 8/.45);background:var(--soft)}
+.shot a,.shot img{display:block}
+.shot img{width:100%;height:auto}
+figure{margin:0}
+figcaption{margin-top:16px;color:var(--mute);max-width:62ch}
+figcaption b{color:var(--ink);display:block;font-size:19px}
+.note{font-size:14px;color:var(--mute);margin-top:14px}
+
+ol.run{list-style:none;padding:0;margin-block:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0}
+.run li{border-top:5px solid var(--line);padding:16px 18px 0 0;font-size:16px;line-height:1.45;color:var(--mute)}
+.run li b{display:block;color:var(--ink);font-size:18px;line-height:1.25;margin-bottom:6px}
+.run li i{font-style:normal;font-weight:700;font-size:14px;display:block;margin-bottom:10px}
+.run .you{border-color:var(--you)}
+.run .you i{color:var(--you)}
+
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:40px clamp(24px,3.5vw,48px)}
+.facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px clamp(24px,3.5vw,48px);margin-top:clamp(28px,4vw,44px)}
+.facts p,.limits li{font-size:16px;color:var(--mute)}
+
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:16px}
+th,td{text-align:left;vertical-align:top;padding:11px 18px 11px 0;border-bottom:1px solid var(--line)}
+th{font-size:14px;color:var(--mute);font-weight:600}
+td code{background:var(--soft);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 6px;white-space:nowrap;overflow-wrap:normal}
+.soft td code{background:var(--bg)}
+.pick{border:0;padding:0;margin:0 0 14px;display:flex;flex-wrap:wrap;gap:8px}
+.pick legend{float:left;margin:auto 10px auto 0;color:var(--mute);min-height:44px;display:flex;align-items:center}
+.pick input{position:absolute;opacity:0}
+.pick label{min-height:44px;padding:0 16px;display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:9px;background:var(--bg);cursor:pointer;font-weight:600}
+.pick input:checked+label{background:var(--red);border-color:var(--red);color:#fff}
+.pick input:focus-visible+label{outline:3px solid var(--you);outline-offset:2px}
+@supports selector(:has(*)){
+.keys [class^=k]{display:none}
+:has(>.pick #ed0:checked) .k0,:has(>.pick #ed1:checked) .k1,:has(>.pick #ed2:checked) .k2,:has(>.pick #ed3:checked) .k3,:has(>.pick #ed4:checked) .k4{display:table-cell}
+}
+
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:32px clamp(28px,5vw,80px);align-items:start}
+.split p+p{margin-top:14px}
+.limits{padding:0;margin:0;list-style:none;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px clamp(24px,3.5vw,48px)}
+.limits b{display:block;color:var(--ink);font-size:18px}
+
+.start{background:var(--red);color:#fff}
+.start a{color:#fff}
+.start p{color:#ffe3e1}
+.cmd{position:relative;background:#2a070d;border-radius:12px;margin-block:28px 18px}
+.cmd pre{margin:0;padding:22px 24px;overflow-x:auto;font-size:15px;line-height:1.75;color:#ffe9e7}
+.cmd button{position:absolute;right:10px;top:10px;min-height:44px;padding:0 16px;border:1px solid #7f3a42;border-radius:8px;background:#4a1119;color:#fff;font:600 15px "Schibsted Grotesk",system-ui,sans-serif;cursor:pointer}
+.cmd button:hover{background:#651a25}
+
+.index{columns:4 230px;column-gap:40px;font-size:15.5px;margin-top:8px}
+.index div{margin-bottom:22px}
+.index ul{list-style:none;padding:0;margin:0}
+.index li{padding:3px 0;break-inside:avoid}
+.index a{color:var(--mute);text-decoration:none}
+.index h3{font-size:16px;break-after:avoid}
+.index h3 a{color:var(--ink)}
+.index a:hover{color:var(--link);text-decoration:underline}
+footer{color:var(--mute);font-size:15px;border-top:1px solid var(--line);padding-block:32px!important}
+footer p{max-width:none}
+@media(max-width:980px){ol.run{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:32px}}
+@media(max-width:760px){
+.head,.two,.facts,.split,.limits{grid-template-columns:minmax(0,1fr)}
+.shot img{width:auto;max-width:none;height:min(110vw,520px)}
+.top .shot img{width:100%;height:auto}
+.top::after{height:55vw}
+ol.run{grid-template-columns:minmax(0,1fr);row-gap:0}
+.run li{border-top:0;border-left:5px solid var(--line);padding:0 0 26px 18px}
+.run li i{margin-bottom:4px}
+nav a:not(.name){font-size:16px}
+nav .name{flex-basis:100%}
+.cmd pre{padding-top:64px;font-size:14px}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+
+<header class="top band">
+  <nav aria-label="Page">
+    <a class="name" href="#top" id="top"><svg width="18" height="22" viewBox="0 0 18 22" aria-hidden="true"><path fill="#ff7d78" d="M9 .5S1 9.300 1 14a8 8 0 0 0 16 0C17 9.300 9 .5 9 .5Z"/><path fill="#fff" opacity=".7" d="M4 13.500c0-1.600.9-3.500 2-5.200-.4 2-.8 3.700-.6 5.500.1 1.200.6 2 1.300 2.800C5.100 16 4 15 4 13.500Z"/></svg>agent-workspace</a>
+    <a href="#run">How it works</a>
+    <a href="#agents">Agents</a>
+    <a href="#start">Get started</a>
+    <a href="{{repo}}">GitHub</a>
+  </nav>
+  <div class="say">
+    <h1>Coding agents do the work. You make the decisions.</h1>
+    <p class="lead">agent-workspace is a native terminal for Claude Code, Codex, pi or whichever coding agent you use. It shows what a change will do to your code before an agent makes it, and asks you.</p>
+    <div class="go"><a class="main" href="#start">Build it from source</a><a href="{{docs}}">Read the documentation</a><span>Linux x86_64, MIT licence</span></div>
+  </div>
+  {{picture decide The Evidence view of a task: the agent explains in two diagrams how the discount is found today and after the change. A line at the bottom asks to approve the Contract, with buttons to approve, request changes, reject or abandon.}}
+</header>
+
+<section class="band" id="run">
+  <div class="head">
+    <h2>An agent plans, you say yes or no, and nothing is done until it is checked</h2>
+    <p>The rules come from <a href="https://github.com/voku/agent-loop">Agent Loop</a>. It holds each task to the scope you approved and closes it only with checks and an independent review. The app shows what Agent Loop says and never invents a state of its own.</p>
+  </div>
+  <ol class="run">
+    <li class="you"><i>You</i><b>Write a card</b>A title and what is to be done, on the Board.</li>
+    <li><i>Your agent</i><b>Plans a Contract</b>The goal, the files it may change, and the checks that must pass.</li>
+    <li class="you"><i>You</i><b>Decide</b>Read what will change, then approve it, ask for changes or reject it.</li>
+    <li><i>Your agent</i><b>Does the work</b>Only inside the approved scope, in its own tab.</li>
+    <li><i>Agent Loop</i><b>Checks it</b>Runs the checks and has the change reviewed before the task can close.</li>
+    <li class="you"><i>You</i><b>Commit</b>Choose the files, write the message, and push when you want to.</li>
+  </ol>
+  <p class="note">A small fix you asked for has a shorter way: Agent Loop runs its checks, without a Contract to approve and without a review.</p>
+</section>
+
+<section class="band soft">
+  <div class="head">
+    <h2>Read the change beside the file it is in</h2>
+    <p>The Changes panel opens beside any view. Old and new lines stand side by side, blocks that only moved say so, and a click on a line opens it in its file.</p>
+  </div>
+  {{picture changes The Code view with cart.ts on the left. On the right the Changes panel with three changed files chosen for a commit and the old and new lines of cart.ts side by side.}}
+  <div class="facts">
+    <div><h3>What happened since the last turn</h3><p>See only what changed since you last sent the agent off, not the whole branch. <a href="{{docs}}#the-views">The Changes panel</a></p></div>
+    <div><h3>Notes the agent can read</h3><p>Click a line number and write what is wrong. The note stays with its line when the file changes. <a href="{{docs}}#notes-and-problems-on-lines">Notes on lines</a></p></div>
+    <div><h3>Problems at their line</h3><p>One click runs the checks your project has and shows the results in the diff: {{checks}}. <a href="{{docs}}#notes-and-problems-on-lines">Checks</a></p></div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="head">
+    <h2>One window from the board to the last line of code</h2>
+    <p>Terminal, Board, Workflow, Evidence, Learning and Code are views of the same project. Your terminals keep running behind them, and a number at a view tells you when something waits for you.</p>
+  </div>
+  <div class="two">
+    <figure>{{picture board The Board with the lanes Backlog, Ready, Doing, Verify and Blocked. One card is marked with Needs you.}}
+      <figcaption><b>Board</b>Every card with its state in the workflow. The one that needs you stands out. <a href="{{docs}}#creating-editing-and-moving-a-card">Working with cards</a></figcaption></figure>
+    <figure>{{picture everywhere The search over all views: the word cart finds three files, one task and the text in all files.}}
+      <figcaption><b>Search everywhere</b>Press Shift twice to find a class, a file, a task or an action. <a href="{{docs}}#search-everywhere">What it finds</a></figcaption></figure>
+  </div>
+</section>
+
+<section class="band soft" id="keys">
+  <div class="head">
+    <h2>The shortcuts you already know</h2>
+    <p>Go to a declaration, find its uses, read the history of a file, edit it. Choose the editor your fingers remember. <a href="{{docs}}#reading-code-and-following-names">All shortcuts</a></p>
+  </div>
+  <div class="split">
+    <div>{{keys go_to_file search_everywhere search_all_files go_to_declaration find_usages show_structure file_history edit_here commit next_place show_terminal toggle_command_palette}}</div>
+    <figure>{{picture code The Code view: the file tree and the structure of the class on the left, a PHP file with coloured syntax on the right.}}
+      <figcaption><b>Every language of the project</b>PHP names come from Agent Loop's map of the project. For the other languages the app starts a language server when you ask for it: {{servers}}, or one you name.</figcaption></figure>
+  </div>
+</section>
+
+<section class="band" id="agents">
+  <div class="split">
+    <div>
+      <h2>Bring your own agent</h2>
+      <p class="lead">Run it in a tab as you always do, or start it from a card. The app needs no plugin and no account for it.</p>
+      <p>Current agents tell the terminal whether they work, wait or are done. The app shows it: <b>1 agent needs you</b> in the bar, and one shortcut takes you there. It reads this from the <a href="https://www.superlogical.com/rex/docs/build/program-status">Program Status Protocol</a>, never from the text on the screen. <a href="{{docs}}#which-agent-needs-you">How it works</a></p>
+      <p>A program that does not report itself can still <a href="{{docs}}#any-program-can-call-you">call you</a> with a bell or a notification.</p>
+    </div>
+    <div class="scroll">{{agents}}</div>
+  </div>
+</section>
+
+<section class="band soft">
+  <div class="head"><h2>What it does not do</h2><p>A tool that works on your code should be clear about its limits.</p></div>
+  <ul class="limits">
+    <li><b>It never decides for you.</b>Each answer, commit and push starts with your click and a sheet you confirm.</li>
+    <li><b>It does not run code of a project you only opened.</b>A project's own Agent Loop runs after you <a href="{{docs}}#trusting-a-projects-own-agent-loop">trust the project</a>, a language server after your click.</li>
+    <li><b>It runs on Linux x86_64 only.</b>Nothing else is built or tested so far.</li>
+    <li><b>There is no download yet.</b>You build it from source with the commands below. All versions and checksums are pinned.</li>
+  </ul>
+</section>
+
+<section class="band start" id="start">
+  <h2>Get started</h2>
+  <p class="lead">You need Linux x86_64, Git, curl and Python 3. The setup installs a compiler and libraries with apt and sudo.</p>
+  <div class="cmd"><button type="button" id="copy" hidden>Copy</button><pre id="commands" tabindex="0">{{start}}</pre></div>
+  <p>The last step but one puts Agent Loop {{agent_loop}} with its own PHP beside the app, so you need neither PHP nor Composer. In a project without Agent Loop, the Board offers to <a href="{{docs}}#setting-up-a-project">set it up</a>.</p>
+</section>
+
+<section class="band">
+  <div class="head"><h2>Everything it can do</h2><p>The sections of the documentation, straight from the version this page was built from.</p></div>
+  <div class="index">{{index}}</div>
+</section>
+
+<footer class="band">
+  <p>Written in <a href="https://github.com/anomalyco/blood">Blood</a> {{blood}} and adapted from its terminal, <a href="{{repo}}/blob/main/THIRD-PARTY-NOTICES.md">bterm</a>. <a href="{{repo}}/blob/main/LICENSE">MIT licence</a>. The pictures show a made-up shop and are drawn by the app itself each time this page is built, here from {{commit}}. The font is <a href="font/OFL.txt">Schibsted Grotesk</a>. This page loads nothing from other sites and counts nobody.</p>
+</footer>
+
+<script>
+{
+  const button = document.getElementById("copy");
+  if (navigator.clipboard) {
+    button.hidden = false;
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(document.getElementById("commands").textContent);
+        button.textContent = "Copied";
+      } catch {
+        button.textContent = "Not copied";
+      }
+      setTimeout(() => { button.textContent = "Copy"; }, 2000);
+    });
+  }
+}
+</script>
+</body>
+</html>

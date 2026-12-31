@@ -700,7 +700,7 @@ agents](#which-agent-needs-you) is read as often as before.
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
 | `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `setup`, `code`, `edit`, `history`, `authors`, `page`, `search`, `everywhere`, `overview` or `changes`. The last fifteen read the project or its checkout once before drawing. |
 | `--board <id>` | The board to show first in a project with several. Default: the one shown last when sessions persist, else the project's default board. |
-| `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. For `code`, `edit`, `history`, `authors` and `page` it is a file, such as `src/Foo.php:12`, for `search` and `everywhere` the text. |
+| `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. For `code`, `edit`, `history`, `authors`, `page` and `changes` (the file beside the panel) it is a file, such as `src/Foo.php:12`, for `search` and `everywhere` the text. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
 | `--demo` | A static terminal showcase instead of a shell. |
 | `--dir <path>` | Start the shell in this directory. Without `--project`, the views also look for a project at or above this directory. |

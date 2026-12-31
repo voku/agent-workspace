@@ -146,7 +146,7 @@ test "code keys: the declarations are stepped through, and the line keys stay in
 }
 
 /// A key as the window gets it: first what the preset has for it, then what the view does with it.
-priv fn ctt_press(mut app: BtApp, win_id: u64, key: i32, mods: vt.KeyMods, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+priv fn ctt_press(mut app: BtApp, win_id: u64, key: i32, mods: vt.KeyMods, mux: view BtMux, now_ns: u64) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let held: u32 = (if mods.ctrl { KMT_MOD_PRIMARY } else { 0u32 }) | (if mods.alt { KMT_MOD_OPT } else { 0u32 }) | (if mods.shift { KMT_MOD_SHIFT } else { 0u32 })
     if aw_match_key(app.keymap, kmt_key_ev(held, key), app.wins[0].model) is .Matched(action) {
         bt_exec_action(mut app, win_id, action, mux, now_ns)

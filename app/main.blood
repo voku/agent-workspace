@@ -614,7 +614,7 @@ priv fn dm_dispatch_actions(
     allow_local_reveal: bool,
     clipboard_policy: BtClipboardPolicy,
     copy_origin: CopyOrigin,
-) -> DmTransport needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> DmTransport needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let transport: DmTransport = move transport_in
     if actions.len() == 0u64 {
         return transport
@@ -1465,7 +1465,7 @@ priv fn dm_run_local_threaded(
 }
 
 priv fn dm_run_single(parsed: DmArgs) -> u8
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, DmHostPostSys, BtConsoleHost, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, DmHostPostSys, BtConsoleHost, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
 {
     if parsed.error is .Some(msg) {
         bt_write_fatal_stderr(std.text.concat("agent-workspace: ", std.text.concat(msg, "\n")))
@@ -3314,7 +3314,7 @@ priv fn bt_spawn_pane(
     allow_cwd_fallback: bool,
     mux: view BtMux,
     now_ns: u64,
-) -> Result<(), str> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> Result<(), str> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     bt_spawn_pane_in(mut app, win_id, pane_id, size, cwd, cmd, allow_cwd_fallback, "", mux, now_ns)
 }
 
@@ -3333,7 +3333,7 @@ priv fn bt_spawn_pane_in(
     now_ns: u64,
     // `cmd_in` is a line the app wrote for `/bin/sh`; the user's shell may read another language, as fish does.
     own_command: bool = false,
-) -> Result<(), str> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> Result<(), str> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return .Err("failed to open window") }
     let pane_session: str = ""
     let cwd: str = cwd_in.clone()
@@ -3480,7 +3480,7 @@ priv fn bt_open_window(
     cmd: str,
     allow_cwd_fallback: bool,
     now_ns: u64,
-) -> Option<u64> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> Option<u64> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     match bt_open_window_result(mut app, mux, is_quick, cols, rows, cwd, cmd, allow_cwd_fallback, now_ns) {
         .Ok(id) => .Some(id),
         .Err(msg) => {
@@ -3500,7 +3500,7 @@ priv fn bt_open_window_result(
     cmd: str,
     allow_cwd_fallback: bool,
     now_ns: u64,
-) -> Result<u64, str> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> Result<u64, str> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     bt_open_window_session(mut app, mux, is_quick, cols, rows, cwd, cmd, allow_cwd_fallback, "", .None, now_ns)
 }
 
@@ -3518,7 +3518,7 @@ priv fn bt_open_window_session(
     session: str,
     move layout: Option<LyWorkspace>,
     now_ns: u64,
-) -> Result<u64, str> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> Result<u64, str> needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let (theme, _, is_dark) = bt_resolve_active_theme(app.cfg, app.theme_override)
     let top_inset: f32 = if is_quick { 0.0 } else { dm_top_inset_pt(app.platform, app.is_headless) }
     let caption_right_inset: f32 = if !is_quick && !app.is_headless && (std.os.target() is .Windows) {
@@ -4083,7 +4083,7 @@ priv fn bt_toggle_quick_terminal(
     mut app: BtApp,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     if app.is_headless {
         return
     }
@@ -4106,7 +4106,7 @@ priv fn bt_sync_hotkey(
     mut app: BtApp,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let prev_needs_sync: bool = app.hotkey_needs_sync
     app.hotkey_needs_sync = false
     if app.is_headless || app.quitting {
@@ -4212,7 +4212,7 @@ priv fn bt_reconcile_hotkey_and_liveness(
     mut app: BtApp,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     if app.hotkey_needs_sync {
         app.hotkey_needs_sync = false
         if !app.quitting && !app.is_headless {
@@ -4333,7 +4333,7 @@ priv fn bt_apply_imported_config(
     toast_msg: str,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     app.cfg = move next_cfg
     app.theme_override = .None
     app.keymap = km_build(app.platform, app.cfg.keys.view_of(), app.cfg.key_preset)
@@ -4350,7 +4350,7 @@ priv fn bt_reload_config(
     mux: view BtMux,
     now_ns: u64,
     show_feedback: bool,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     if app.cfg_store.path.is_empty() {
         if show_feedback {
             bt_set_toast(mut app, win_id, "No config file configured", now_ns)
@@ -4525,7 +4525,7 @@ priv fn bt_open_tab(
     cmd: str,
     mux: view BtMux,
     now_ns: u64,
-) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
     let .Some(new_pane) = ly_new_tab(mut app.wins[wi].model.ws) else { return false }
     let bounds: ui.Rect = bt_ws_bounds(app.wins[wi].model)
@@ -4548,7 +4548,7 @@ priv fn bt_exec_new_tab(
     win_id: u64,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let cwd: str = awp_focused_cwd(app, win_id)
     let _ = bt_open_tab(mut app, win_id, cwd, "", mux, now_ns)
 }
@@ -4559,7 +4559,7 @@ priv fn bt_exec_split(
     dir: SplitDir,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let cwd: str = awp_focused_cwd(app, win_id)
     let .Some(new_pane) = ly_split(mut app.wins[wi].model.ws, dir) else { return }
@@ -4613,7 +4613,7 @@ priv fn bt_exec_action(
     action: BtAction,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(vwi) {
         if !(app.wins[vwi].model.view is AwView.Terminal) {
             match aw_action_scope(action) {
@@ -4882,7 +4882,7 @@ priv fn bt_handle_msg(
     msg: BtMsg,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     match msg {
         .SetView(_) | .AwSelectCard(_) | .AwSelectTask(_) | .AwCloseDetail | .AwRefresh | .AwTrustVendored
         | .AwFilterFocus | .AwFilterShow(_) | .AwFilterClear | .AwShowBoard(_) | .AwShowDefaultBoard | .AwShowArchive(_) | .AwSelectArchived(_) | .AwCardArchive(_) | .AwCardRestore
@@ -5240,7 +5240,7 @@ priv fn bt_drain_win_msgs(
     win_id: u64,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     loop {
         let msgs: Vec<BtMsg> = match bt_find_win_idx(app.wins.view_of(), win_id) {
             .Some(wi) => {
@@ -5429,7 +5429,7 @@ priv fn bt_handle_overlay_event(
     ime_text: str,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP {
         let px: f32 = ev.a.to_f32() / 16.0
@@ -5629,7 +5629,7 @@ priv fn bt_handle_host_event(
     ime_text: str,
     mux: view BtMux,
     now_ns: u64,
-) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     if ev.kind == dm_EV_PTY_WAKE {
         return false
     }
@@ -6623,7 +6623,7 @@ priv fn bt_run_headless_demo(
     shot_path: str,
     mux: view BtMux,
     now0: u64,
-) -> u8 needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> u8 needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let .Some(win_id) = bt_open_window(mut app, mux, false, parsed.cols, parsed.rows, app.initial_cwd.clone(), "", true, now0) else {
         dm_write_stderr("agent-workspace: failed to open window\n")
         return 1u8
@@ -6690,7 +6690,7 @@ priv fn bt_run_app_inner(
     parsed: DmArgs,
     mux: view BtMux,
     link: view AwLink,
-) -> u8 needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, BtWinHostSys, BtConsoleHost, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> u8 needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, BtWinHostSys, BtConsoleHost, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let now0: u64 = std.sys.Clock.now()
     app.last_cfg_poll_ns = now0
     if app.is_demo {
@@ -6842,7 +6842,7 @@ priv fn bt_consume_app(move app: BtApp) needs { ui.WindowHost, pty.PtySys, std.o
 }
 
 priv fn bt_run_app(parsed: DmArgs) -> u8
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, DmHostPostSys, BtWinHostSys, BtConsoleHost, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, DmHostPostSys, BtWinHostSys, BtConsoleHost, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
 {
     let is_demo: bool = parsed.mode is DmMode.Demo
     let is_headless: bool = parsed.screenshot is .Some(_)
@@ -6985,7 +6985,7 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
 
 /// Runs the event loop with the PTY worker thread when one is available, otherwise with PTYs polled inline.
 priv fn bt_run_app_muxed(mut app: BtApp, parsed: DmArgs, link: view AwLink) -> u8
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, DmHostPostSys, BtWinHostSys, BtConsoleHost, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, DmHostPostSys, BtWinHostSys, BtConsoleHost, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
 {
     if !app.is_demo && !app.is_headless && (std.os.target() is .Linux | .MacOs | .Windows) && std.tasks.Tasks.width() > 1u64 {
         let setup: Option<(std.sys.Poller, std.sys.Waker)> = try {
@@ -7037,7 +7037,7 @@ priv fn bt_run_app_muxed(mut app: BtApp, parsed: DmArgs, link: view AwLink) -> u
 }
 
 priv fn dm_run(parsed: DmArgs) -> u8
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, DmHostPostSys, BtWinHostSys, BtConsoleHost, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, DmHostPostSys, BtWinHostSys, BtConsoleHost, std.tasks.Tasks, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.Log, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
 {
     if parsed.error is .Some(msg) {
         bt_write_fatal_stderr(std.text.concat("agent-workspace: ", std.text.concat(msg, "\n")))
@@ -7073,6 +7073,7 @@ pub fn main() -> u8 {
         std.sys.Poll.Live,
         std.sys.Random.Live,
         std.sys.TlsRoots.Live,
+        tls.Disabled,
         std.sys.Dns.Live,
         std.os.Libc,
         pty.PtySys,

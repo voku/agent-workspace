@@ -104,7 +104,7 @@ priv fn aw_draw_boards(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, room: f3
     let shown: u64 = 0u64
     for i in 0..boards.len() {
         names.push(aw_fit(mut v, aw_board_name(boards[i]), 12.0, ui.FACE_MEDIUM, AW_BOARD_NAME_W))
-        need = need + aw_board_chip_w(mut v, if aw_board_coming(m, boards[i], waiting) { "${names[i]}…" } else { names[i] }) + 2.0
+        need = need + aw_board_chip_w(mut v, if aw_board_coming(m, boards[i], waiting) { "${names[i]}…" } else { names[i].clone() }) + 2.0
         if boards[i].selected { shown = i }
     }
     let every: bool = need <= room

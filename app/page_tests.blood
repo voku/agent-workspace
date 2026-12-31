@@ -1,0 +1,138 @@
+namespace agent_workspace
+
+// Markdown as a page: what is read, how words come into lines, where links lead, and that the page and the text keep
+// to the same place.
+
+/// Ten points for every character, so that a width can be counted.
+priv fn pgt_widths() -> AwPageWidths { aw_page_widths({ text, _face => text.len().to_f32() * 10.0 }) }
+
+priv fn pgt_book() -> AwBook { AwBook { root: "/r", paths: ["README.md", "docs/a b.md", "docs/guide.md", "src/Foo.php"], error: "", digest: 1u64, gen: 1u64 } }
+
+priv fn pgt_page(source: str, w: f32 = 400.0) -> AwPage { aw_page_lay(source, "docs/guide.md", .Some(pgt_book()), pgt_widths(), w, true) }
+
+/// The words of the page, a line each, with "[ ]" around what is a link.
+priv fn pgt_said(p: AwPage) -> str {
+    let out: str = ""
+    for i in 0..p.lines.len() {
+        if p.lines[i].code is .Some((_, row)) { out.push("|${row.text}") }
+        if p.lines[i].picture is .Some(_) { out.push("(diagram)") }
+        for r in 0..p.lines[i].runs.len() {
+            let run: AwPageRun = p.lines[i].runs[r]
+            if r > 0u64 && (run.gap > 0.0 || !run.follows) { out.push(" ") }
+            out.push(if run.link > 0u64 { "[${run.text}]" } else { run.text.clone() })
+        }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn pgt_is(source: str, want: str) needs { std.test.Asserts } {
+    let said: str = pgt_said(pgt_page(source))
+    std.test.assert_msg(said == want, "[${said}] instead of [${want}]")
+}
+
+priv fn pgt_leads(to: str, want: AwPageTo) needs { std.test.Asserts } { std.test.assert_msg(aw_page_to(to, "docs/guide.md", .Some(pgt_book())) == want, to) }
+
+test "page: headings, lists, quotes, tables and code are read, HTML is not" {
+    pgt_is("# One `two`\n\ntext **bold** end\n", "One two\ntext bold end\n")
+    pgt_is("- a\n- [x] b\n  1. c\n  2. d\n\n> q\n", "• a\nb\n1. c\n2. d\nq\n")
+    pgt_is("| A | B |\n|---|--:|\n| x | y |\n", "A B\nx y\n")
+    pgt_is("```php\n\tif ($$a) {}\n```\n", "|    if ($$a) {}\n")
+    pgt_is("<p align=\"center\">Hello <b>you</b></p>\n\n<script>alert(1)</script>\n\n<!-- no -->\n\nend<br>last\n", "Hello you\nend\nlast\n")
+    pgt_is("---\nname: x\n---\nhi\n", "|name: x\nhi\n")
+    // A picture is its description, and a control character is not drawn.
+    assert !pgt_said(pgt_page("![a \u{202E}chart](x.png)\n")).contains("\u{202E}")
+    pgt_is("![a chart](x.png)\n", "a chart\n")
+    pgt_is("", "")
+}
+
+test "page: words go on in the next line, and what is written together stays together" {
+    // 100 points are ten characters.
+    let p: AwPage = aw_page_lay("aaaa bbbb cc**dd**, e\n", "a.md", .None, pgt_widths(), 100.0, true)
+    assert p.lines.len() == 2u64 && p.lines[0].runs[0].text == "aaaa bbbb"
+    assert p.lines[1].runs.len() == 3u64 && p.lines[1].runs[0].text == "cc" && p.lines[1].runs[1].text == "dd" && p.lines[1].runs[2].text == ", e"
+    assert p.lines[1].runs[1].x == 20.0 && p.lines[1].runs[1].gap == 0.0 && p.lines[1].runs[1].follows && !p.lines[1].runs[0].follows
+    // A word that is wider than a line is cut between two characters.
+    let long: AwPage = aw_page_lay("äääääääääääääää b\n", "a.md", .None, pgt_widths(), 100.0, true)
+    let all: str = ""
+    for i in 0..long.lines.len() { for r in 0..long.lines[i].runs.len() { all.push(long.lines[i].runs[r].text) } }
+    assert long.lines.len() > 1u64 && all == "äääääääääääääää b"
+    for i in 0..p.lines.len() { assert i == 0u64 || p.lines[i].y >= p.lines[i - 1u64].y + p.lines[i - 1u64].h }
+    // Columns that do not fit share the room, and a narrow one keeps what it needs.
+    let cols: Vec<f32> = aw_page_share([20.0, 500.0, 300.0], 320.0)
+    assert cols[0] == 20.0 && cols[1] == 150.0 && cols[2] == 150.0
+    assert aw_page_share([20.0, 30.0], 320.0)[1] == 30.0
+}
+
+test "page: a link leads to a file of the list, a heading or the web, or it is none" {
+    pgt_leads("../README.md", .File("README.md", 0u64, ""))
+    pgt_leads("/src/Foo.php#L12", .File("src/Foo.php", 12u64, ""))
+    pgt_leads("a%20b.md#Some-Head", .File("docs/a b.md", 0u64, "some-head"))
+    pgt_leads("#A-Table", .Head("a-table"))
+    pgt_leads("https://example.org/x#y", .Web("https://example.org/x#y"))
+    pgt_leads("mailto:a@example.org", .Web("mailto:a@example.org"))
+    for to in ["", "#", "missing.md", "../../etc/passwd", "../docs", "file:///etc/passwd", "javascript:alert(1)", "ftp://example.org"] { pgt_leads(to, .Nowhere) }
+    pgt_is("[here](../README.md) [no](nope.md) `src/Foo.php:3` `Foo`\n", "[here] no [src/Foo.php:3] Foo\n")
+    let p: AwPage = pgt_page("[here](../README.md) and `src/Foo.php:3`\n")
+    assert p.links.len() == 2u64 && p.links[1] == AwPageTo.File("src/Foo.php", 3u64, "")
+    assert aw_slug("What `it` does, v2.0 & more") == "what-it-does-v20--more"
+}
+
+test "page: a diagram is drawn, and one that cannot be is shown as its text with the reason" {
+    let p: AwPage = pgt_page("```mermaid\nflowchart LR\n  A[One] -->|x| B(Two)\n```\n\n```mermaid\ngantt\n```\n")
+    assert p.pictures.len() == 1u64 && p.pictures[0].scene.nodes.len() == 2u64 && p.lines[0].picture == .Some(0u64)
+    assert pgt_said(p).contains("not drawn here: gantt\n|gantt\n")
+    // A wide one is made smaller.
+    let wide: AwPage = pgt_page("```mermaid\nsequenceDiagram\n  A->>B: a long message that needs very much room between them\n```\n", 200.0)
+    assert wide.pictures[0].scale < 1.0 && wide.pictures[0].scene.width * wide.pictures[0].scale <= 200.5
+    let file: AwPage = aw_page_lay("pie\n  \"a\" : 1\n", "docs/x.mmd", .None, pgt_widths(), 400.0, false)
+    assert file.pictures.len() == 1u64
+    assert aw_is_page("a/README.MD") && aw_is_page("x.mermaid") && !aw_is_page("a.php") && !aw_is_page("md")
+}
+
+test "page: it keeps the place of the text, and what needs the text shows it" {
+    let m: BtWinModel = cdt_model()
+    let source: str = "# Top\n\n"
+    for i in 0..60u64 { source.push("Paragraph ${i}\n\n") }
+    source.push("## Last one\n\nend\n")
+    m.win_w = 900.0
+    m.win_h = 500.0
+    m.code.at = AwPlace { root: "/r", path: "docs/guide.md", line: 1u64 }
+    m.code.file = .Some(aw_code_file("/r", "docs/guide.md", source))
+    m.code.page.made = .Some(pgt_page(source))
+    assert !aw_page_on(m)
+    aw_page_toggle(mut m)
+    assert aw_page_on(m) && aw_page_said(.File("a", 2u64, "")) == "Show a:2"
+    aw_page_follow(mut m)
+    assert m.code.page.top == 0.0 && !aw_page_key(mut m, ui.engine.HOST_KEY_TAB)
+    // Scrolling takes the current line along, and another current line moves the page.
+    for _ in 0..4u64 { assert aw_page_key(mut m, ui.engine.HOST_KEY_PAGE_DOWN) }
+    let line: u64 = m.code.at.line
+    let top: f32 = m.code.page.top
+    assert line > 20u64 && top > 0.0
+    aw_page_follow(mut m)
+    assert m.code.page.top == top
+    m.code.at.line = 41u64
+    aw_page_follow(mut m)
+    assert m.code.page.top != top && m.code.at.line == 41u64
+    // A link to a heading, and the way back.
+    aw_page_jump(mut m, "last-one")
+    aw_page_follow(mut m)
+    assert m.code.at.line == 123u64 && m.code.back.len() == 1u64
+    aw_page_jump(mut m, "none")
+    assert m.code.at.line == 123u64
+    let _ = aw_code_turn(mut m, false)
+    aw_page_follow(mut m)
+    assert m.code.at.line == 41u64
+    // The search in the file, the authors and an edit need the text.
+    m.code.text.value = "x"
+    assert !aw_page_on(m)
+    m.code.text.value = ""
+    m.code.authors.on = true
+    assert !aw_page_on(m)
+    aw_page_toggle(mut m)
+    assert aw_page_on(m) && !m.code.authors.on
+    m.code.file = .None
+    m.code.at.path = "src/Foo.php"
+    assert !aw_page_on(m) && m.code.page.on
+}

@@ -16,6 +16,8 @@ priv fn ch_button_sign(label: str) -> str {
         "Authors" | "Hide authors" => "person",
         "Code" => "chevron.left.forwardslash.chevron.right",
         "Open in editor" | "Open" => "arrow.up.right.square",
+        "Page" => "doc.text",
+        "Text" => "text.alignleft",
         "Keys" => "keyboard",
         "Edit" | "Edit card" => "pencil",
         "Archive" => "archivebox",
@@ -49,6 +51,14 @@ priv fn ch_sign_strokes(symbol: str) -> Vec<ChStroke> {
             ChStroke { x0: 0.04, y0: 0.96, x1: 0.9, y1: 0.96 }, ChStroke { x0: 0.9, y0: 0.96, x1: 0.9, y1: 0.6 },
             ChStroke { x0: 0.45, y0: 0.55, x1: 0.96, y1: 0.04 }, ChStroke { x0: 0.62, y0: 0.04, x1: 0.96, y1: 0.04 },
             ChStroke { x0: 0.96, y0: 0.04, x1: 0.96, y1: 0.38 },
+        ],
+        "doc.text" => [
+            ChStroke { x0: 0.12, y0: 0.02, x1: 0.88, y1: 0.98, round: 0.1 }, ChStroke { x0: 0.32, y0: 0.28, x1: 0.68, y1: 0.28 },
+            ChStroke { x0: 0.32, y0: 0.5, x1: 0.68, y1: 0.5 }, ChStroke { x0: 0.32, y0: 0.72, x1: 0.54, y1: 0.72 },
+        ],
+        "text.alignleft" => [
+            ChStroke { x0: 0.04, y0: 0.14, x1: 0.96, y1: 0.14 }, ChStroke { x0: 0.04, y0: 0.38, x1: 0.64, y1: 0.38 },
+            ChStroke { x0: 0.04, y0: 0.62, x1: 0.96, y1: 0.62 }, ChStroke { x0: 0.04, y0: 0.86, x1: 0.5, y1: 0.86 },
         ],
         "keyboard" => [
             ChStroke { x0: 0.0, y0: 0.16, x1: 1.0, y1: 0.84, round: 0.14 }, ChStroke { x0: 0.24, y0: 0.4, x1: 0.24, y1: 0.4 },

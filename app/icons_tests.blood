@@ -4,7 +4,7 @@ namespace agent_workspace
 
 test "icons: every button with a sign has one that can be drawn without a font for it" {
     let words: Vec<str> = [
-        "Find", "History", "Authors", "Hide authors", "Code", "Open in editor", "Open", "Keys", "Edit", "Edit card", "Archive", "Back to the board",
+        "Find", "History", "Authors", "Hide authors", "Page", "Text", "Code", "Open in editor", "Open", "Keys", "Edit", "Edit card", "Archive", "Back to the board",
         "New card", "Setup", "Start agent", "Done", "Commit…", "Sync board (3)", "Push 2 commits…",
     ]
     for word in words {

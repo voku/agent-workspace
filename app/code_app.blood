@@ -222,7 +222,10 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
     for i in 0..done.len() {
         if bt_find_win_idx(app.wins.view_of(), done[i].win_id) is .Some(wi) { aw_code_take(mut app.wins[wi].model, done[i].clone(), now_ns) }
     }
-    for wi in 0..app.wins.len() { aw_any_arrive(mut app.wins[wi].model) }
+    for wi in 0..app.wins.len() {
+        aw_any_arrive(mut app.wins[wi].model)
+        if app.wins[wi].model.view is AwView.Code { aw_page_make(mut app.wins[wi]) }
+    }
     for wi in 0..app.wins.len() {
         if app.wins[wi].model.code.finder.ask { aw_ask_search(mut app, wi) }
         if app.wins[wi].model.any.ask { aw_ask_names(mut app, wi) }
@@ -488,6 +491,23 @@ priv fn aw_handle_code_msg(
             aw_edit_save(mut app, win_id, now_ns)
             return
         },
+        .PageGo(ix) => match aw_page_link(app.wins[wi].model, ix) {
+            .Web(url) => {
+                dm_open_link(.Url(url), false)
+                return
+            },
+            .Head(name) => {
+                aw_page_jump(mut app.wins[wi].model, name)
+                return
+            },
+            .File(path, line, head) => {
+                let root: str = app.wins[wi].model.code.at.root.clone()
+                aw_open_place(mut app, win_id, AwPlace { root, path, line }, mux, now_ns)
+                if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(now) { if aw_page_on(app.wins[now].model) { app.wins[now].model.code.page.want = head } }
+                return
+            },
+            .Nowhere => return,
+        },
         .CodeKept => {
             if app.wins[wi].model.code.kept.is_empty() { return }
             .Some(AwPlace { root: app.wins[wi].model.code.kept[0].root.clone(), path: app.wins[wi].model.code.kept[0].path.clone(), line: 0u64 })
@@ -605,6 +625,7 @@ priv fn aw_code_key(
         .Code => {
             if aw_past_on(app.wins[wi].model) { return aw_past_key(mut app.wins[wi].model, key) }
             if aw_editing(app.wins[wi].model) { return true }
+            if aw_page_on(app.wins[wi].model) { return aw_page_key(mut app.wins[wi].model, key) }
             if key == ui.engine.HOST_KEY_ENTER && !app.wins[wi].model.code.at.path.is_empty() {
                 aw_go(mut app, win_id, .Declaration, mux, now_ns)
                 return true
@@ -671,6 +692,7 @@ priv fn aw_go(
         .Edit => aw_handle_code_msg(mut app, win_id, .CodeWrite, mux, now_ns),
         .History => aw_past_toggle(mut app.wins[wi].model),
         .Authors => aw_authors_toggle(mut app.wins[wi].model),
+        .Page => aw_page_toggle(mut app.wins[wi].model),
         .Editor => aw_handle_code_msg(mut app, win_id, .CodeEdit, mux, now_ns),
         .Save => aw_edit_save(mut app, win_id, now_ns),
         .Undo => aw_edit_back(mut app.wins[wi].model, false),

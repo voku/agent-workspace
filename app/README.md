@@ -260,6 +260,13 @@ project: a note names the files, and the Code view starts with one of them. Noth
 meantime is handled as above. For this a copy of unsaved text is written once a second at most to
 `$XDG_STATE_HOME/agent-workspace/unsaved`, which only you can read. It goes when you save, undo or close without saving.
 
+A Markdown file has the button **Page**: headings, lists, tables, colored code and Mermaid diagrams (flowchart, sequence, class,
+state and pie) instead of its text. **Text** goes back to it at the same place, and so does everything that needs the text: to
+edit, to search in the file, its history and its authors. The page stays on from file to file. A link to a file of the project
+opens that file here, at the line or heading it names, and so does the path of a file that stands there as `code`. A link to
+the web opens in your browser, on a click only. Nothing is loaded from the web, so an image is shown as its description, and of
+HTML only the words are shown.
+
 For a new file, type its path into **Go to file** and press `Enter`; it is written with the first save, with the directories it
 needs. Files that are not UTF-8 text, are larger than 2 MB or have lines of more than 4,000 bytes open in your own editor
 instead, with `Shift+F4`.
@@ -306,6 +313,7 @@ configuration, PhpStorm unless you choose).
 | Show this file in the tree | `Alt+F1` | `Alt+F1` | `Alt+Shift+W` | `Ctrl+Shift+1` | `Alt+F1` | `show_in_tree` |
 | History of this file, again for its code | `Alt+9` | `Alt+9` | `Alt+9` | `Alt+9` | `Alt+9` | `file_history` |
 | Who changed each line, again to hide it | `Alt+8` | `Alt+8` | `Alt+8` | `Alt+8` | `Alt+8` | `line_authors` |
+| Markdown as a page, again for its text | `Alt+0` | `Ctrl+Shift+V` | `Alt+0` | `Alt+0` | `Alt+0` | `markdown_page` |
 | Edit this file here, again to stop | `F4` | `F4` | `F4` | `F4` | `F4` | `edit_here` |
 | Open in your own editor at the current line | `Shift+F4` | `Shift+F4` | `Shift+F4` | `Shift+F4` | `Shift+F4` | `open_in_editor` |
 | Save the file that is edited | `Ctrl+S` | `Ctrl+S` | `Ctrl+S` | `Ctrl+S` | `Ctrl+S` | `save_file` |
@@ -680,9 +688,9 @@ agents](#which-agent-needs-you) is read as often as before.
 |---|---|
 | `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
-| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `setup`, `code`, `edit`, `history`, `authors`, `search`, `everywhere`, `overview` or `changes`. The last thirteen read the project or its checkout once before drawing. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `setup`, `code`, `edit`, `history`, `authors`, `page`, `search`, `everywhere`, `overview` or `changes`. The last fifteen read the project or its checkout once before drawing. |
 | `--board <id>` | The board to show first in a project with several. Default: the one shown last when sessions persist, else the project's default board. |
-| `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. For `code`, `edit`, `history` and `authors` it is a file, such as `src/Foo.php:12`, for `search` and `everywhere` the text. |
+| `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. For `code`, `edit`, `history`, `authors` and `page` it is a file, such as `src/Foo.php:12`, for `search` and `everywhere` the text. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
 | `--demo` | A static terminal showcase instead of a shell. |
 | `--dir <path>` | Start the shell in this directory. Without `--project`, the views also look for a project at or above this directory. |
@@ -899,6 +907,8 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `brackets.blood` | The bracket that belongs to the one beside the caret |
 | `key_presets.blood` | The shortcuts of other editors: one table, and which key wins where |
 | `code_tree.blood` | The left column of the view, its lists, and moving in the view with the keyboard |
+| `page.blood` | A Markdown text as a page: reading it with `pkg/md`, its diagrams with `pkg/mermaid`, words into lines, where links lead |
+| `page_view.blood` | The page in the Code view: when it is shown, scrolling, drawing |
 | `strip.blood` | The strip at the right of a file and of a diff: what is where, going there |
 | `line_changes.blood` | Which lines of the shown file are not committed yet |
 | `line_authors.blood` | Who changed each line: asking Git, the column beside the line numbers, the way into the history |

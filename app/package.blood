@@ -22,6 +22,9 @@ Package {
         Dep { name: "diff", allow_ffi: true }
         Dep { name: "syntax" }
         Dep { name: "fuzzy" }
+        Dep { name: "md" }
+        Dep { name: "mermaid" }
+        Dep { name: "color" }
     ]
     // No C sources of its own: FFI layers come from `pkg/ui/terminal`, `pkg/ui`, `pkg/ui/desktop`,
     // `pkg/pty`, and `std.os.Libc`. `blood_ui_post_event` is bound via a `shareable` service in

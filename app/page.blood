@@ -1,0 +1,773 @@
+namespace agent_workspace
+
+// A Markdown text as a page: `pkg/md` reads it into blocks, `pkg/mermaid` places its diagrams, and here the words are put
+// into lines. Nothing is loaded from the web, and HTML in the text is not run: only its words are shown.
+
+priv const AW_PAGE_PT: f32 = 14.0
+priv const AW_PAGE_LINE: f32 = 22.0
+/// The widest text, and how far a list or a quote moves it to the right.
+priv const AW_PAGE_MOST_W: f32 = 820.0
+priv const AW_PAGE_STEP: f32 = 24.0
+priv const AW_PAGE_CODE_PAD: f32 = 10.0
+priv const AW_PAGE_CELL: f32 = 10.0
+/// A longer text is shown as text only.
+priv const AW_PAGE_BYTES: u64 = 1_000_000u64
+
+/// Words that look the same and lead to the same place. `to` is the target as the text has it.
+@derive(Eq)
+priv struct AwPagePiece { text: str, strong: bool = false, em: bool = false, code: bool = false, gone: bool = false, aside: bool = false, to: str = "" }
+
+priv enum AwPageKind { Text(u64), Code, Table, Rule }
+
+priv struct AwPageBlock {
+    kind: AwPageKind,
+    /// Where it begins in the text, 1-based.
+    line: u64,
+    pieces: Vec<AwPagePiece> = [],
+    /// The cells of a table, row after row, and how each column is aligned.
+    cells: Vec<Vec<AwPagePiece>> = [],
+    aligns: Vec<md.Align> = [],
+    code: str = "",
+    lang: str = "",
+    x: f32 = 0.0,
+    /// Where the bars of the quotes stand that it is in.
+    bars: Vec<f32> = [],
+    /// The dot or number of a list, or whether the task is done.
+    mark: str = "",
+    task: Option<bool> = .None,
+    above: f32 = 0.0,
+    below: f32 = 12.0,
+}
+
+/// Where a link leads. Only what can be shown is a link.
+@derive(Eq)
+priv enum AwPageTo { Nowhere, Web(str), Head(str), File(str, u64, str) }
+
+/// A piece of a line. Where one follows another, it is drawn `gap` after the end the font gives the one before.
+priv struct AwPageRun {
+    text: str,
+    x: f32,
+    gap: f32 = 0.0,
+    follows: bool = false,
+    face: u8,
+    size: f32,
+    aside: bool = false,
+    code: bool = false,
+    gone: bool = false,
+    /// The place in `AwPage.links` and one more, or 0.
+    link: u64 = 0u64,
+}
+
+/// A band of the page: words, a row of code or a diagram.
+priv struct AwPageLine { y: f32, h: f32, runs: Vec<AwPageRun> = [], code: Option<(f32, AwChgRow)> = .None, picture: Option<u64> = .None }
+
+priv enum AwPageMark { Ground, Head, Bar, Rule, Box, Done }
+
+priv struct AwPageShape { mark: AwPageMark, at: ui.Rect }
+
+priv struct AwPagePicture { x: f32, scale: f32, scene: mermaid.Scene }
+
+priv struct AwPage {
+    w: f32,
+    h: f32 = 0.0,
+    lines: Vec<AwPageLine> = [],
+    shapes: Vec<AwPageShape> = [],
+    pictures: Vec<AwPagePicture> = [],
+    links: Vec<AwPageTo> = [],
+    /// Lines of the text with where they are, and the names of the headings.
+    places: Vec<(u64, f32)> = [],
+    heads: Vec<(str, f32)> = [],
+    /// Cells of the longest line of code, and how many of them are shown.
+    wide: u64 = 0u64,
+    room: u64 = 0u64,
+}
+
+// --- widths ------------------------------------------------------------------------------------------------------
+
+/// How wide the characters are at `AW_PAGE_PT`: the printable ones of ASCII, and the others a text has.
+priv struct AwPageWidths { plain: Vec<f32> = [], strong: Vec<f32> = [], mono: f32 = 0.0, more: Vec<(std.text.Char, f32, f32)> = [] }
+
+/// A width of a host that cannot measure is a guess.
+priv fn aw_page_widths(measure: (str, u8) -> f32) -> AwPageWidths {
+    let out: AwPageWidths = AwPageWidths {}
+    for b in 0x20u8..0x7Fu8 {
+        let one: Vec<u8> = [b]
+        let c: str = std.text.from_utf8_lossy(one.view_of())
+        // A blank alone is not measured.
+        let plain: f32 = if b == 0x20u8 { measure("a a", ui.FACE_REGULAR) - measure("aa", ui.FACE_REGULAR) } else { measure(c, ui.FACE_REGULAR) }
+        let strong: f32 = if b == 0x20u8 { plain } else { measure(c, ui.FACE_SEMIBOLD) }
+        out.plain.push(if plain > 0.5 { plain } else { AW_PAGE_PT * 0.5 })
+        out.strong.push(if strong > 0.5 { strong } else { AW_PAGE_PT * 0.55 })
+    }
+    let mono: f32 = measure("MMMMMMMMMM", ui.FACE_MONO) / 10.0
+    out.mono = if mono > 2.0 { mono } else { AW_PAGE_PT * 0.6 }
+    out
+}
+
+/// Adds the characters of the text that are not in ASCII, up to 500 of them.
+priv fn aw_page_widen(mut w: AwPageWidths, text: str, measure: (str, u8) -> f32) {
+    let i: u64 = 0u64
+    while i < text.len() && w.more.len() < 500u64 {
+        if text.byte(i) < 0x80u8 {
+            i += 1u64
+            continue
+        }
+        let d = std.text.decode_char(text, i)
+        let n: u64 = if d.len == 0u64 { 1u64 } else { d.len }
+        let c: str = text[i..i + n].clone()
+        i += n
+        if aw_page_known(w, d.c) is .Some(_) { continue }
+        let plain: f32 = measure(c, ui.FACE_REGULAR)
+        let strong: f32 = measure(c, ui.FACE_SEMIBOLD)
+        let guess: f32 = aw_cells(c, 0u64, c.len()) * AW_PAGE_PT * 0.55
+        w.more.push((d.c, if plain > 0.0 { plain } else { guess }, if strong > 0.0 { strong } else { guess }))
+    }
+}
+
+priv fn aw_page_known(w: AwPageWidths, cp: std.text.Char) -> Option<(f32, f32)> {
+    for i in 0..w.more.len() {
+        let (c, plain, strong) = w.more[i]
+        if c == cp { return .Some((plain, strong)) }
+    }
+    .None
+}
+
+priv fn aw_page_wide(w: AwPageWidths, text: str, size: f32, face: u8) -> f32 {
+    if face == ui.FACE_MONO { return aw_cells(text, 0u64, text.len()) * w.mono * size / AW_PAGE_PT }
+    let bold: bool = face == ui.FACE_SEMIBOLD
+    let sum: f32 = 0.0
+    let i: u64 = 0u64
+    while i < text.len() {
+        let b: u8 = text.byte(i)
+        if b >= 0x20u8 && b < 0x7Fu8 {
+            sum += if bold { w.strong[(b - 0x20u8).to_u64()] } else { w.plain[(b - 0x20u8).to_u64()] }
+            i += 1u64
+        } else {
+            let d = std.text.decode_char(text, i)
+            let (plain, strong): (f32, f32) = aw_page_known(w, d.c) ?? (AW_PAGE_PT * 0.6, AW_PAGE_PT * 0.6)
+            sum += if bold { strong } else { plain }
+            i += if d.len == 0u64 { 1u64 } else { d.len }
+        }
+    }
+    sum * size / AW_PAGE_PT
+}
+
+/// `pkg/mermaid` asks here how large the words of a diagram are.
+priv struct AwDiagramWidths { w: AwPageWidths }
+
+impl mermaid.TextMeasure for AwDiagramWidths {
+    fn measure_line(m: Self, text: str, font: mermaid.FontSpec) -> mermaid.TextBox {
+        mermaid.TextBox { w: aw_page_wide(m.w, text, font.size_pt, aw_diagram_face(font)), h: font.size_pt * 1.35 }
+    }
+
+    fn measure_wrap(m: Self, text: str, font: mermaid.FontSpec, max_w: f32) -> mermaid.TextBox {
+        let face: u8 = aw_diagram_face(font)
+        let lines: Vec<(Vec<AwPageRun>, f32)> = aw_page_words([AwPagePiece { text: text.clone(), strong: face == ui.FACE_SEMIBOLD, code: face == ui.FACE_MONO }], m.w, font.size_pt, false, max_w, [])
+        let widest: f32 = 0.0
+        for i in 0..lines.len() { widest = std.f32.max(widest, lines[i].1) }
+        mermaid.TextBox { w: widest, h: std.f32.max(1.0, lines.len().to_f32()) * font.size_pt * 1.35, wrapped: lines.len() > 1u64 }
+    }
+}
+
+priv fn aw_diagram_face(font: mermaid.FontSpec) -> u8 { if font.mono { ui.FACE_MONO } else if font.weight >= 600u16 { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR } }
+
+// --- reading -----------------------------------------------------------------------------------------------------
+
+/// The files that can be shown as a page.
+priv fn aw_is_page(path: str) -> bool {
+    let name: str = std.text.ascii_lower_str(path)
+    name.ends_with(".md") || name.ends_with(".markdown") || name.ends_with(".mdc") || aw_is_diagram(path)
+}
+
+priv fn aw_is_diagram(path: str) -> bool {
+    let name: str = std.text.ascii_lower_str(path)
+    name.ends_with(".mmd") || name.ends_with(".mermaid")
+}
+
+priv fn aw_said(b: [u8]) -> str { dm_sanitize_line_bounded(std.text.from_utf8_lossy(b), AW_PAGE_BYTES, false) }
+
+/// What is open while the words of a paragraph are read. In a picture its description stands for it.
+priv struct AwPageInk { out: Vec<AwPagePiece> = [], strong: u64 = 0u64, em: u64 = 0u64, gone: u64 = 0u64, to: str = "", picture: str = "" }
+
+/// The words of a paragraph, a heading or a cell.
+priv fn aw_page_pieces(mut inlines: md.Inlines, text: [u8], cell: bool) -> Vec<AwPagePiece> {
+    let s: AwPageInk = AwPageInk {}
+    if cell { inlines.parse_cell(text) { ev => aw_page_put(mut s, ev) } } else { inlines.parse(text) { ev => aw_page_put(mut s, ev) } }
+    s.out.clone()
+}
+
+priv fn aw_page_put(mut s: AwPageInk, ev: md.Inline) {
+    let to: str = if s.to.is_empty() { s.picture.clone() } else { s.to.clone() }
+    let now: AwPagePiece = AwPagePiece { text: "", strong: s.strong > 0u64, em: s.em > 0u64, gone: s.gone > 0u64, aside: !s.picture.is_empty(), to }
+    match ev {
+        .Text { text } => now.text = aw_said(text),
+        .Code { text } => {
+            now.text = aw_said(text)
+            now.code = true
+        },
+        .Html { text } => if std.text.ascii_lower_str(aw_said(text)).starts_with("<br") { now.text = "\n" },
+        .Autolink { kind, text, .. } => {
+            now.text = aw_said(text)
+            now.to = match kind {
+                .Email => "mailto:${now.text}",
+                .Www => "http://${now.text}",
+                _ => now.text.clone(),
+            }
+        },
+        .Open { tag } => match tag {
+            .Strong => s.strong += 1u64,
+            .Em => s.em += 1u64,
+            .Del => s.gone += 1u64,
+        },
+        .Close { tag } => match tag {
+            .Strong => s.strong -= 1u64,
+            .Em => s.em -= 1u64,
+            .Del => s.gone -= 1u64,
+        },
+        .Link { dest, .. } => s.to = aw_said(dest),
+        .EndLink => s.to = "",
+        .Image { dest, .. } => s.picture = aw_said(dest),
+        .EndImage => s.picture = "",
+        .Break { kind } => now.text = if kind is .Hard { "\n" } else { " " },
+    }
+    if !now.text.is_empty() { s.out.push(move now) }
+}
+
+/// HTML without its tags and comments.
+priv fn aw_untagged(html: str) -> str {
+    let out: str = ""
+    let i: u64 = 0u64
+    while i < html.len() {
+        if html[i..html.len()].starts_with("<!--") {
+            i = match try html.find_from("-->", i) {
+                .Ok(end) => end + 3u64,
+                .Err(_) => html.len(),
+            }
+        } else if html.byte(i) == '<' {
+            i = match try html.find_from(">", i) {
+                .Ok(end) => end + 1u64,
+                .Err(_) => html.len(),
+            }
+        } else {
+            let n: u64 = ui.next_utf8_cluster(html, i, html.len())
+            out.push(html[i..n].clone())
+            i = n
+        }
+    }
+    out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&").trim().clone()
+}
+
+/// The blocks of a Markdown text.
+priv fn aw_page_read(source: str) -> Vec<AwPageBlock> {
+    let out: Vec<AwPageBlock> = []
+    // What stands before the text between two lines of dashes is YAML.
+    let skip: u64 = 0u64
+    if source.starts_with("---\n") {
+        if (try source.find_from("\n---\n", 3u64)) is .Ok(end) {
+            skip = end + 5u64
+            if end > 4u64 { out.push(AwPageBlock { kind: .Code, line: 2u64, code: source[4u64..end].clone(), lang: "yaml" }) }
+        }
+    }
+    // Where the lines begin, to say which one a block is on.
+    let line: u64 = 1u64
+    let seen: u64 = 0u64
+    let lists: Vec<Option<u64>> = []
+    let bars: Vec<f32> = []
+    let x: f32 = 0.0
+    let mark: str = ""
+    let task: Option<bool> = .None
+    md.parse_events(source[skip..source.len()].clone(), .Gfm) { batch, mut inlines =>
+        for i in 0..batch.events.len {
+            let from: u64 = skip + batch.sources[i].start
+            while seen < from && seen < source.len() {
+                if source.byte(seen) == '\n' { line += 1u64 }
+                seen += 1u64
+            }
+            let b: AwPageBlock = AwPageBlock { kind: .Text(0u64), line, x, bars: bars.clone() }
+            match batch.events[i] {
+                .Quote { count } => {
+                    for _ in 0..count {
+                        bars.push(x)
+                        x += 16.0
+                    }
+                    continue
+                },
+                .EndQuote { count } => {
+                    for _ in 0..count { if bars.try_pop() is .Some(was) { x = was } }
+                    continue
+                },
+                .Item { kind, position, task: state } => {
+                    if position is .First { .. } {
+                        lists.push(if kind is .Ordered { start } { .Some(start) } else { .None })
+                        x += AW_PAGE_STEP
+                    } else if lists.try_pop() is .Some(last) {
+                        lists.push(if last is .Some(n) { .Some(n + 1u64) } else { .None })
+                    }
+                    mark = if lists.len() > 0u64 && (lists[lists.len() - 1u64] is .Some(n)) { "${n}." } else { "•" }
+                    task = match state {
+                        .None => .None,
+                        .Checked => .Some(true),
+                        .Unchecked => .Some(false),
+                    }
+                    continue
+                },
+                .EndItem => {
+                    mark = ""
+                    task = .None
+                    continue
+                },
+                .EndList { count, .. } => {
+                    for _ in 0..count {
+                        let _ = lists.try_pop()
+                        x -= AW_PAGE_STEP
+                    }
+                    mark = ""
+                    task = .None
+                    if lists.is_empty() && !out.is_empty() { out[out.len() - 1u64].below = std.f32.max(out[out.len() - 1u64].below, 12.0) }
+                    continue
+                },
+                .Heading { level, text } => {
+                    b.kind = .Text(level)
+                    b.pieces = aw_page_pieces(mut inlines, text.slice(batch.text), false)
+                    b.above = if level <= 2u64 { 26.0 } else { 20.0 }
+                    b.below = 10.0
+                },
+                .Para { text, .. } => {
+                    b.pieces = aw_page_pieces(mut inlines, text.slice(batch.text), false)
+                    if md.is_tight_para(batch.events, i) { b.below = 4.0 }
+                },
+                .Rule => b.kind = .Rule,
+                .Code { info, text } => {
+                    b.kind = .Code
+                    b.code = std.text.from_utf8_lossy(text.slice(batch.text)).trim_end().clone()
+                    let named: str = aw_said(info.slice(batch.text)).trim().clone()
+                    let end: u64 = 0u64
+                    while end < named.len() && !" {:,".contains(named[end..ui.next_utf8_cluster(named, end, named.len())].clone()) { end = ui.next_utf8_cluster(named, end, named.len()) }
+                    b.lang = std.text.ascii_lower_str(named[0u64..end].clone())
+                },
+                .Raw { text } => {
+                    let said: str = aw_untagged(aw_page_html(std.text.from_utf8_lossy(text.slice(batch.text))))
+                    if said.is_empty() { continue }
+                    b.pieces = [AwPagePiece { text: dm_sanitize_line_bounded(said.replace("\n", " "), AW_PAGE_BYTES, false) }]
+                },
+                .Table { text, layout } => {
+                    b.kind = .Table
+                    let all = text.slice(batch.text)
+                    for c in layout.start..layout.end {
+                        b.aligns.push(batch.columns[c].align)
+                        b.cells.push(aw_page_pieces(mut inlines, batch.columns[c].cell.slice(all), true))
+                    }
+                    for row in std.text.from_utf8_lossy(all[(if layout.body < all.len { layout.body } else { all.len })..all.len]).split("\n") {
+                        if row.trim().is_empty() { continue }
+                        let bytes: Vec<u8> = std.bytes.of_str(row)
+                        let spans: Vec<md.Span> = []
+                        md.split_table_row(bytes.view_of(), mut spans)
+                        for k in 0..b.aligns.len() { b.cells.push(if k < spans.len() { aw_page_pieces(mut inlines, spans[k].slice(bytes.view_of()), true) } else { [] }) }
+                    }
+                },
+            }
+            b.mark = std.mem.replace(mut mark, "")
+            b.task = std.mem.replace(mut task, .None)
+            out.push(move b)
+        }
+    }
+    out
+}
+
+/// Scripts and styles have no words for a reader.
+priv fn aw_page_html(html: str) -> str {
+    let low: str = std.text.ascii_lower_str(html.trim())
+    if low.starts_with("<script") || low.starts_with("<style") { "" } else { html.clone() }
+}
+
+// --- links -------------------------------------------------------------------------------------------------------
+
+/// `%20` and the like in a target.
+priv fn aw_unescaped(text: str) -> str {
+    if !text.contains("%") { return text.clone() }
+    let out: Vec<u8> = []
+    let i: u64 = 0u64
+    while i < text.len() {
+        if text.byte(i) == '%' && i + 2u64 < text.len() {
+            if (aw_hex(text.byte(i + 1u64)) is .Some(hi)) && (aw_hex(text.byte(i + 2u64)) is .Some(lo)) {
+                out.push(hi * 16u8 + lo)
+                i += 3u64
+                continue
+            }
+        }
+        out.push(text.byte(i))
+        i += 1u64
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn aw_hex(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { .Some(b - '0') } else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10u8) } else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10u8) } else { .None }
+}
+
+/// The name GitHub gives a heading.
+priv fn aw_slug(text: str) -> str {
+    let out: Vec<u8> = []
+    let low: str = std.text.ascii_lower_str(text.trim())
+    for i in 0..low.len() {
+        let b: u8 = low.byte(i)
+        if b == ' ' { out.push('-') } else if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '_' || b >= 0x80u8 { out.push(b) }
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+/// A path of a link in a file of `dir`. None when it leaves the project.
+priv fn aw_page_path(dir: str, path: str) -> Option<str> {
+    let parts: Vec<str> = []
+    let out: str = ""
+    for part in (if path.starts_with("/") { path.clone() } else { "${dir}/${path}" }).split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." { let _ = parts.pop() ?? return .None } else { parts.push(part.clone()) }
+    }
+    for i in 0..parts.len() {
+        if i > 0u64 { out.push("/") }
+        out.push(parts[i])
+    }
+    .Some(out)
+}
+
+/// Where a target of a link leads from the file `path`. A file counts only when git's list has it.
+priv fn aw_page_to(to: str, path: str, book: Option<AwBook>) -> AwPageTo {
+    if to.is_empty() { return .Nowhere }
+    let low: str = std.text.ascii_lower_str(to)
+    if low.starts_with("https://") || low.starts_with("http://") || low.starts_with("mailto:") { return .Web(to.clone()) }
+    if low.contains("://") { return .Nowhere }
+    let cut: u64 = 0u64
+    while cut < to.len() && to.byte(cut) != '#' { cut += 1u64 }
+    let head: str = if cut < to.len() { aw_unescaped(to[cut + 1u64..to.len()].clone()) } else { "" }
+    let name: str = aw_unescaped(to[0u64..cut].clone())
+    if name.is_empty() { return if head.is_empty() { .Nowhere } else { .Head(std.text.ascii_lower_str(head)) } }
+    let .Some(b) = book else { return .Nowhere }
+    let .Some(there) = aw_page_path(aw_dir_name(path), name) else { return .Nowhere }
+    if aw_book_find(b, there) is .None { return .Nowhere }
+    let (_, line): (str, u64) = aw_split_line("#${head}")
+    .File(there, line, if line > 0u64 { "" } else { std.text.ascii_lower_str(head) })
+}
+
+/// Code that is exactly a file of the project is a link to it.
+priv fn aw_page_named(code: str, book: Option<AwBook>) -> AwPageTo {
+    let .Some(b) = book else { return .Nowhere }
+    let named: Vec<AwMention> = aw_mentions(b, code)
+    if named.len() != 1u64 || named[0].from != 0u64 || named[0].to != code.len() { return .Nowhere }
+    .File(b.paths[named[0].file].clone(), named[0].line, "")
+}
+
+// --- lines -------------------------------------------------------------------------------------------------------
+
+/// Puts words into lines of at most `room`. `links[k]` is the link of piece `k` and one more, or 0. Each line comes with
+/// its width.
+priv fn aw_page_words(pieces: Vec<AwPagePiece>, w: AwPageWidths, size: f32, heading: bool, room: f32, links: Vec<u64>) -> Vec<(Vec<AwPageRun>, f32)> {
+    let out: Vec<(Vec<AwPageRun>, f32)> = []
+    let line: Vec<AwPageRun> = []
+    let at: f32 = 0.0
+    // What is written without a blank between it stays together: each part with its piece.
+    let word: Vec<(u64, str)> = []
+    let blank: bool = false
+    for k in 0..pieces.len() + 1u64 {
+        let text: str = if k < pieces.len() { pieces[k].text.clone() } else { "\n" }
+        let from: u64 = 0u64
+        for i in 0..text.len() + 1u64 {
+            let b: u8 = if i < text.len() { text.byte(i) } else { 0u8 }
+            if i < text.len() && b != 0x20u8 && b != '\n' { continue }
+            if i > from { word.push((k, text[from..i].clone())) }
+            from = i + 1u64
+            // The end of a piece is not the end of a word.
+            if i == text.len() { break }
+            if !word.is_empty() {
+                let wide: f32 = 0.0
+                for p in 0..word.len() { wide += aw_page_wide(w, word[p].1, aw_page_size(pieces[word[p].0], size), aw_page_face(pieces[word[p].0], heading)) }
+                let gap: f32 = if blank && !line.is_empty() { aw_page_wide(w, " ", size, ui.FACE_REGULAR) } else { 0.0 }
+                if !line.is_empty() && at + gap + wide > room {
+                    out.push((std.mem.replace(mut line, Vec.new<AwPageRun>()), at))
+                    at = 0.0
+                    gap = 0.0
+                }
+                for p in 0..word.len() {
+                    let (of, part) = word[p]
+                    let piece: AwPagePiece = pieces[of]
+                    let face: u8 = aw_page_face(piece, heading)
+                    let pt: f32 = aw_page_size(piece, size)
+                    let left: str = part.clone()
+                    while !left.is_empty() {
+                        // A word that is wider than a line is cut where it must be.
+                        let fits: u64 = left.len()
+                        let need: f32 = aw_page_wide(w, left, pt, face)
+                        if at + gap + need > room && at + gap < 1.0 {
+                            fits = 0u64
+                            need = 0.0
+                            while fits < left.len() {
+                                let next: u64 = ui.next_utf8_cluster(left, fits, left.len())
+                                let more: f32 = aw_page_wide(w, left[fits..next], pt, face)
+                                if need + more > room && fits > 0u64 { break }
+                                need += more
+                                fits = next
+                            }
+                        }
+                        let link: u64 = if of < links.len() { links[of] } else { 0u64 }
+                        let last: u64 = line.len()
+                        if last > 0u64 && line[last - 1u64].link == link && line[last - 1u64].face == face && line[last - 1u64].size == pt && line[last - 1u64].code == piece.code
+                            && line[last - 1u64].gone == piece.gone && line[last - 1u64].aside == piece.aside && !(piece.code && gap > 0.0 && p == 0u64 && part.len() == piece.text.len()) {
+                            if gap > 0.0 { line[last - 1u64].text.push(" ") }
+                            line[last - 1u64].text.push(left[0u64..fits].clone())
+                        } else {
+                            line.push(AwPageRun { text: left[0u64..fits].clone(), x: at + gap, gap, follows: last > 0u64, face, size: pt, aside: piece.aside, code: piece.code, gone: piece.gone, link })
+                        }
+                        at += gap + need
+                        gap = 0.0
+                        left = left[fits..left.len()].clone()
+                        if !left.is_empty() {
+                            out.push((std.mem.replace(mut line, Vec.new<AwPageRun>()), at))
+                            at = 0.0
+                        }
+                    }
+                }
+                word = []
+                blank = false
+            }
+            if b == '\n' {
+                if !line.is_empty() || k < pieces.len() { out.push((std.mem.replace(mut line, Vec.new<AwPageRun>()), at)) }
+                at = 0.0
+                blank = false
+            } else {
+                blank = true
+            }
+        }
+    }
+    out
+}
+
+priv fn aw_page_face(p: AwPagePiece, heading: bool) -> u8 { if p.code { ui.FACE_MONO } else if p.strong || heading { ui.FACE_SEMIBOLD } else if p.em { ui.FACE_MEDIUM } else { ui.FACE_REGULAR } }
+
+priv fn aw_page_size(p: AwPagePiece, size: f32) -> f32 { if p.code { size - 1.0 } else { size } }
+
+priv fn aw_heading_pt(level: u64) -> f32 {
+    match level {
+        1u64 => 25.0,
+        2u64 => 20.0,
+        3u64 => 17.0,
+        4u64 => 15.0,
+        _ => AW_PAGE_PT,
+    }
+}
+
+/// The links of some pieces: each as its place in `links` and one more.
+priv fn aw_page_links(mut out: AwPage, pieces: Vec<AwPagePiece>, path: str, book: Option<AwBook>) -> Vec<u64> {
+    let made: Vec<u64> = []
+    for i in 0..pieces.len() {
+        let to: AwPageTo = if pieces[i].to.is_empty() && pieces[i].code { aw_page_named(pieces[i].text, book) } else { aw_page_to(pieces[i].to, path, book) }
+        if to is .Nowhere {
+            made.push(0u64)
+            continue
+        }
+        if out.links.is_empty() || out.links[out.links.len() - 1u64] != to { out.links.push(move to) }
+        made.push(out.links.len())
+    }
+    made
+}
+
+/// The whole page of the file `path`, `w` wide at most.
+priv fn aw_page_lay(source: str, path: str, book: Option<AwBook>, widths: AwPageWidths, w: f32, dark: bool) -> AwPage {
+    let blocks: Vec<AwPageBlock> = if aw_is_diagram(path) { [AwPageBlock { kind: .Code, line: 1u64, code: source.trim_end().clone(), lang: "mermaid" }] } else { aw_page_read(source) }
+    let out: AwPage = AwPage { w }
+    let y: f32 = 0.0
+    let left: f32 = 0.0
+    out.room = std.f32.max(1.0, (w - 2.0 * AW_PAGE_CODE_PAD) / (widths.mono * (AW_CHG_FONT_PT / AW_PAGE_PT))).to_u64()
+    for i in 0..blocks.len() {
+        let b: AwPageBlock = blocks[i]
+        if i > 0u64 { y += std.f32.max(left, b.above) }
+        let from: f32 = y
+        let room: f32 = std.f32.max(w - b.x, 80.0)
+        out.places.push((b.line, y))
+        match b.kind {
+            .Rule => {
+                y += 6.0
+                out.shapes.push(AwPageShape { mark: .Rule, at: ui.Rect.new(b.x, y, room, 1.0) })
+                y += 7.0
+            },
+            .Code => y = aw_page_code(mut out, b, widths, y, room, dark),
+            .Table => y = aw_page_table(mut out, b, path, book, widths, y, room),
+            .Text(level) => {
+                let size: f32 = if level > 0u64 { aw_heading_pt(level) } else { AW_PAGE_PT }
+                let high: f32 = if level > 0u64 { std.f32.ceil(size * 1.4) } else { AW_PAGE_LINE }
+                if b.task is .Some(done) {
+                    out.shapes.push(AwPageShape { mark: if done { .Done } else { .Box }, at: ui.Rect.new(b.x - 20.0, y + 4.5, 13.0, 13.0) })
+                }
+                if level > 0u64 {
+                    let name: str = ""
+                    for k in 0..b.pieces.len() { name.push(b.pieces[k].text) }
+                    out.heads.push((aw_slug(name), y))
+                }
+                let links: Vec<u64> = aw_page_links(mut out, b.pieces, path, book)
+                let lines: Vec<(Vec<AwPageRun>, f32)> = aw_page_words(b.pieces, widths, size, level > 0u64, room, links)
+                for k in 0..lines.len() {
+                    let words: Vec<AwPageRun> = lines[k].0.clone()
+                    aw_page_move(mut words, b.x)
+                    let runs: Vec<AwPageRun> = []
+                    if k == 0u64 && b.task.is_none() && !b.mark.is_empty() {
+                        let wide: f32 = aw_page_wide(widths, b.mark, size, ui.FACE_REGULAR)
+                        runs.push(AwPageRun { text: b.mark.clone(), x: b.x - 8.0 - wide, face: ui.FACE_REGULAR, size, aside: true })
+                    }
+                    for r in 0..words.len() { runs.push(words[r].clone()) }
+                    out.lines.push(AwPageLine { y, h: high, runs: move runs })
+                    y += high
+                }
+                if level == 1u64 || level == 2u64 {
+                    y += 5.0
+                    out.shapes.push(AwPageShape { mark: .Rule, at: ui.Rect.new(b.x, y, room, 1.0) })
+                    y += 1.0
+                }
+            },
+        }
+        for k in 0..b.bars.len() {
+            let on: bool = i + 1u64 < blocks.len() && blocks[i + 1u64].bars.len() > k
+            out.shapes.push(AwPageShape { mark: .Bar, at: ui.Rect.new(b.bars[k], from, 3.0, y - from + (if on { b.below } else { 0.0 })) })
+        }
+        left = b.below
+    }
+    out.h = y
+    out
+}
+
+/// Moves a line to the right. A run that follows another moves with it.
+priv fn aw_page_move(mut runs: Vec<AwPageRun>, by: f32) {
+    for i in 0..runs.len() { runs[i].x += by }
+}
+
+/// Some code, or the diagram it describes. Answers where it ends.
+priv fn aw_page_code(mut out: AwPage, b: AwPageBlock, widths: AwPageWidths, y: f32, room: f32, dark: bool) -> f32 {
+    let at: f32 = y
+    if b.lang == "mermaid" {
+        let drawn: Result<mermaid.Scene, str> = aw_page_scene(b.code, widths, room, dark)
+        match move drawn {
+            .Ok(scene) => {
+                let scale: f32 = if scene.width > room { room / scene.width } else { 1.0 }
+                let high: f32 = std.f32.ceil(scene.height * scale)
+                out.lines.push(AwPageLine { y: at, h: high, picture: .Some(out.pictures.len()) })
+                out.pictures.push(AwPagePicture { x: b.x + std.f32.max(0.0, room - scene.width * scale) / 2.0, scale, scene: move scene })
+                return at + high
+            },
+            .Err(why) => {
+                out.lines.push(AwPageLine { y: at, h: AW_PAGE_LINE, runs: [AwPageRun { text: why, x: b.x, face: ui.FACE_REGULAR, size: 12.0, aside: true }] })
+                at += AW_PAGE_LINE
+            },
+        }
+    }
+    let language: str = aw_fence_language(b.lang)
+    let lexer: syntax.Lexer = syntax.start(aw_lexer_name(language))
+    let top: f32 = at
+    at += AW_PAGE_CODE_PAD
+    for raw in b.code.split("\n") {
+        let text: str = aw_code_line(raw)
+        let spans: Vec<AwChgSpan> = aw_lex_row(mut lexer, language, text)
+        let cells: u64 = aw_cells(text, 0u64, text.len()).to_u64()
+        if cells > out.wide { out.wide = cells }
+        out.lines.push(AwPageLine { y: at, h: AW_CHG_ROW_H, code: .Some((b.x + AW_PAGE_CODE_PAD, AwChgRow { kind: .Same, old_line: 0u64, new_line: 0u64, text, spans, hot_from: 0u64, hot_to: 0u64 })) })
+        at += AW_CHG_ROW_H
+    }
+    at += AW_PAGE_CODE_PAD
+    out.shapes.push(AwPageShape { mark: .Ground, at: ui.Rect.new(b.x, top, room, at - top) })
+    at
+}
+
+/// The language of a block of code, by the name after its fence.
+priv fn aw_fence_language(name: str) -> str {
+    let ext: str = match name {
+        "bash" | "shell" | "console" | "zsh" => "sh",
+        "javascript" => "js",
+        "typescript" => "ts",
+        "python" => "py",
+        "rust" => "rs",
+        "java" | "kotlin" => "kt",
+        "" | "text" | "plain" | "markdown" | "mermaid" => "txt",
+        _ => name.clone(),
+    }
+    aw_code_language("x.${ext}")
+}
+
+priv fn aw_page_scene(code: str, widths: AwPageWidths, room: f32, dark: bool) -> Result<mermaid.Scene, str> {
+    let style: mermaid.Style = if dark { mermaid.Style.dark() } else { mermaid.Style.light() }
+    style.max_width = room
+    try {
+        let diagram = mermaid.parse(code)?
+        .Ok(mermaid.layout_with(diagram, style, AwDiagramWidths { w: widths.clone() })?)
+    } catch {
+        mermaid.Error.Empty => .Err("The diagram is empty."),
+        mermaid.Error.UnsupportedDiagram { header, .. } => .Err("This kind of diagram is not drawn here: ${aw_line(header)}"),
+        mermaid.Error.Syntax { line, message, .. } => .Err("Line ${line} of the diagram: ${aw_line(message)}"),
+        mermaid.Error.LimitExceeded { .. } => .Err("The diagram is too large to be drawn here."),
+    }
+}
+
+/// A table: each column as wide as its longest cell, or less when they do not all fit.
+priv fn aw_page_table(mut out: AwPage, b: AwPageBlock, path: str, book: Option<AwBook>, widths: AwPageWidths, y: f32, room: f32) -> f32 {
+    let n: u64 = b.aligns.len()
+    if n == 0u64 { return y }
+    let want: Vec<f32> = [0.0 for _ in 0..n]
+    for i in 0..b.cells.len() {
+        let lines: Vec<(Vec<AwPageRun>, f32)> = aw_page_words(b.cells[i], widths, 13.0, i < n, 1.0e6, [])
+        for k in 0..lines.len() { want[i % n] = std.f32.max(want[i % n], lines[k].1 + 1.0) }
+    }
+    let cols: Vec<f32> = aw_page_share(want, std.f32.max(n.to_f32() * 20.0, room - n.to_f32() * 2.0 * AW_PAGE_CELL))
+    let whole: f32 = 0.0
+    for k in 0..n { whole += cols[k] + 2.0 * AW_PAGE_CELL }
+    let at: f32 = y
+    let rows: u64 = b.cells.len() / n
+    for r in 0..rows {
+        let bands: Vec<Vec<AwPageRun>> = []
+        let x: f32 = b.x
+        for k in 0..n {
+            let cell: Vec<AwPagePiece> = b.cells[r * n + k]
+            let links: Vec<u64> = aw_page_links(mut out, cell, path, book)
+            let lines: Vec<(Vec<AwPageRun>, f32)> = aw_page_words(cell, widths, 13.0, r == 0u64, cols[k], links)
+            for j in 0..lines.len() {
+                while bands.len() <= j { bands.push([]) }
+                let free: f32 = std.f32.max(0.0, cols[k] - lines[j].1)
+                let runs: Vec<AwPageRun> = lines[j].0.clone()
+                aw_page_move(mut runs, x + AW_PAGE_CELL + (match b.aligns[k] {
+                    .Right => free,
+                    .Center => free / 2.0,
+                    _ => 0.0,
+                }))
+                for q in 0..runs.len() { bands[j].push(runs[q].clone()) }
+            }
+            x += cols[k] + 2.0 * AW_PAGE_CELL
+        }
+        let high: f32 = std.f32.max(1.0, bands.len().to_f32()) * 19.0 + 10.0
+        if r == 0u64 { out.shapes.push(AwPageShape { mark: .Head, at: ui.Rect.new(b.x, at, whole, high) }) }
+        for j in 0..bands.len() { out.lines.push(AwPageLine { y: at + 5.0 + j.to_f32() * 19.0, h: 19.0, runs: bands[j].clone() }) }
+        at += high
+        out.shapes.push(AwPageShape { mark: .Rule, at: ui.Rect.new(b.x, at, whole, 1.0) })
+        at += 1.0
+    }
+    at
+}
+
+/// Shares `room` out: a column that needs less than its part leaves the rest to the others.
+priv fn aw_page_share(want: Vec<f32>, room: f32) -> Vec<f32> {
+    let out: Vec<f32> = want.clone()
+    let sum: f32 = 0.0
+    for i in 0..want.len() { sum += want[i] }
+    if sum <= room { return out }
+    let settled: Vec<bool> = [false for _ in 0..want.len()]
+    let left: f32 = room
+    let open: u64 = want.len()
+    let again: bool = true
+    while again && open > 0u64 {
+        again = false
+        let part: f32 = left / open.to_f32()
+        for i in 0..want.len() {
+            if settled[i] || want[i] > part { continue }
+            settled[i] = true
+            left -= want[i]
+            open -= 1u64
+            again = true
+        }
+    }
+    for i in 0..want.len() { if !settled[i] { out[i] = left / open.to_f32() } }
+    out
+}

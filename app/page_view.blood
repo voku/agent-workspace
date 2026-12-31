@@ -1,0 +1,393 @@
+namespace agent_workspace
+
+// The page of a Markdown file in place of its text (`page.blood` makes it). It is a way to read: to edit, to search in the
+// file and to see its history show the text. The page keeps to the current line, so both show the same part.
+
+/// The page of a window.
+priv struct AwPageView {
+    /// Markdown is shown as a page. This stays on from file to file.
+    priv on: bool = false,
+    priv top: f32 = 0.0,
+    /// Cells of code that are scrolled out on the left.
+    priv left: f32 = 0.0,
+    priv made: Option<AwPage> = .None,
+    /// What `made` was made from: the file, its text, the room, the colours and the list of files.
+    priv key: str = "",
+    /// The line `top` belongs to. Another current line moves the page there.
+    priv line: u64 = 0u64,
+    /// A heading to go to once the page is there.
+    priv want: str = "",
+    priv widths: Option<AwPageWidths> = .None,
+}
+
+/// Whether the shown file could be a page, and whether it is one now.
+priv fn aw_page_fits(m: BtWinModel) -> bool {
+    if !aw_is_page(m.code.at.path) { return false }
+    match m.code.file {
+        .Some(f) => f.problem.is_empty() && f.raw.len() <= AW_PAGE_BYTES,
+        .None => true,
+    }
+}
+
+priv fn aw_page_on(m: BtWinModel) -> bool { m.code.page.on && aw_page_fits(m) && !aw_editing(m) && !aw_past_on(m) && !m.code.authors.on && m.code.text.value.is_empty() }
+
+priv fn aw_page_toggle(mut m: BtWinModel) {
+    if !aw_page_fits(m) { return }
+    let on: bool = !aw_page_on(m)
+    m.code.page.on = on
+    m.code.typing = false
+    m.code.help = false
+    m.code.pane = .Code
+    m.dirty = true
+    if !on {
+        let line: u64 = m.code.at.line
+        aw_code_show_line(mut m, line)
+        return
+    }
+    // Whatever stood in its place ends.
+    m.code.past.shown = false
+    m.code.authors.on = false
+    m.code.text.value = ""
+    m.code.found = []
+    m.code.page.line = std.u64.MAX
+    if m.code.editing { aw_edit_end(mut m) }
+}
+
+/// The text of the page: what was typed counts more than what is on disk.
+priv fn aw_page_source(m: BtWinModel) -> str {
+    if m.code.edit is .Some(e) { return e.doc.to_str() }
+    let .Some(f) = m.code.file else { return "" }
+    if !f.raw.is_empty() { return f.raw.clone() }
+    let out: str = ""
+    for i in 0..f.rows.len() {
+        out.push(f.rows[i].text)
+        out.push("\n")
+    }
+    out
+}
+
+priv fn aw_page_room(m: BtWinModel) -> f32 { std.f32.max(120.0, aw_code_width(m) - aw_code_side_w(m) - AW_STRIP_W) }
+
+/// Makes the page when what it is made from changed, and moves it to the current line.
+priv fn aw_page_make(mut win: BtWin) needs { ui.WindowHost } {
+    if !aw_page_on(win.model) || (win.model.code.file is .None) { return }
+    let w: f32 = std.f32.min(AW_PAGE_MOST_W, aw_page_room(win.model) - 56.0)
+    let digest: u64 = match win.model.code.edit {
+        .Some(e) => aw_text_digest(e.doc.text()),
+        .None => aw_code_digest(win.model) ?? 0u64,
+    }
+    let book: Option<u64> = aw_book_at(win.model, win.model.code.at.root)
+    let known: u64 = match book {
+        .Some(b) => win.model.code.books[b].digest,
+        .None => 0u64,
+    }
+    let key: str = "${win.model.code.at.root}\n${win.model.code.at.path}\n${digest} ${w} ${win.model.is_dark} ${known}"
+    if key != win.model.code.page.key || (win.model.code.page.made is .None) {
+        let source: str = aw_page_source(win.model)
+        let widths: AwPageWidths = match win.model.code.page.widths {
+            .Some(known) => known.clone(),
+            .None => aw_page_widths({ text, face => win.sh.measure_text(text, AW_PAGE_PT, face, "") }),
+        }
+        aw_page_widen(mut widths, source, { text, face => win.sh.measure_text(text, AW_PAGE_PT, face, "") })
+        let files: Option<AwBook> = match book {
+            .Some(b) => .Some(win.model.code.books[b].clone()),
+            .None => .None,
+        }
+        win.model.code.page.made = .Some(aw_page_lay(source, win.model.code.at.path, files, widths, w, win.model.is_dark))
+        win.model.code.page.widths = .Some(move widths)
+        win.model.code.page.key = key
+        win.model.code.page.line = std.u64.MAX
+        win.model.dirty = true
+    }
+    aw_page_follow(mut win.model)
+}
+
+/// Moves the page to the heading a link asked for, or to the current line when it is another one than before.
+priv fn aw_page_follow(mut m: BtWinModel) {
+    if !m.code.page.want.is_empty() {
+        let want: str = std.mem.replace(mut m.code.page.want, "")
+        if aw_page_head(m, want) is .Some(y) { aw_page_scroll_to(mut m, y) }
+    } else if m.code.page.line != m.code.at.line {
+        let y: f32 = aw_page_y(m, m.code.at.line)
+        m.code.page.top = std.f32.max(0.0, y - 8.0)
+        m.code.page.line = m.code.at.line
+        aw_page_clamp(mut m)
+        m.dirty = true
+    }
+}
+
+/// How far down a line of the text is.
+priv fn aw_page_y(m: BtWinModel, line: u64) -> f32 {
+    let .Some(p) = m.code.page.made else { return 0.0 }
+    let y: f32 = 0.0
+    if line < 2u64 { return y }
+    for i in 0..p.places.len() {
+        let (at, down) = p.places[i]
+        if at > line { break }
+        y = down
+    }
+    y
+}
+
+priv fn aw_page_head(m: BtWinModel, name: str) -> Option<f32> {
+    let .Some(p) = m.code.page.made else { return .None }
+    for i in 0..p.heads.len() {
+        let (slug, y) = p.heads[i]
+        if slug == name { return .Some(y) }
+    }
+    .None
+}
+
+priv fn aw_page_clamp(mut m: BtWinModel) {
+    let (h, spare): (f32, u64) = match m.code.page.made {
+        .Some(p) => (p.h, if p.wide > p.room { p.wide - p.room + 1u64 } else { 0u64 }),
+        .None => (0.0, 0u64),
+    }
+    m.code.page.top = std.f32.floor(ch_clamp_f32(m.code.page.top, 0.0, std.f32.max(0.0, h + 72.0 - aw_code_body_h(m))))
+    m.code.page.left = ch_clamp_f32(m.code.page.left, 0.0, spare.to_f32())
+}
+
+/// The page in rows of the text, for the bar on the right.
+priv fn aw_page_rows(m: BtWinModel) -> u64 {
+    match m.code.page.made {
+        .Some(p) => std.f32.ceil((p.h + 72.0) / AW_CHG_ROW_H).to_u64(),
+        .None => 1u64,
+    }
+}
+
+/// Goes to a heading of the page. Back leads to where the link was.
+priv fn aw_page_jump(mut m: BtWinModel, name: str) {
+    let y: f32 = aw_page_head(m, name) ?? return
+    let .Some(p) = m.code.page.made else { return }
+    let line: u64 = 1u64
+    for i in 0..p.places.len() { if p.places[i].1 == y { line = p.places[i].0 } }
+    let _ = aw_code_goto(mut m, AwPlace { root: m.code.at.root.clone(), path: m.code.at.path.clone(), line })
+}
+
+/// Scrolls, and takes the current line along.
+priv fn aw_page_scroll_to(mut m: BtWinModel, y: f32) {
+    m.code.page.top = y
+    aw_page_clamp(mut m)
+    let line: u64 = 1u64
+    if m.code.page.made is .Some(p) {
+        for i in 0..p.places.len() {
+            let (at, down) = p.places[i]
+            if down > m.code.page.top + 24.0 { break }
+            line = at
+        }
+    }
+    m.code.at.line = line
+    m.code.page.line = line
+    m.dirty = true
+}
+
+priv fn aw_page_key(mut m: BtWinModel, key: i32) -> bool {
+    let top: f32 = m.code.page.top
+    let far: f32 = std.f32.max(40.0, aw_code_body_h(m) - 60.0)
+    if key == ui.engine.HOST_KEY_UP { aw_page_scroll_to(mut m, top - 44.0) } else if key == ui.engine.HOST_KEY_DOWN { aw_page_scroll_to(mut m, top + 44.0) } else if key == ui.engine.HOST_KEY_PAGE_UP {
+        aw_page_scroll_to(mut m, top - far)
+    } else if key == ui.engine.HOST_KEY_PAGE_DOWN {
+        aw_page_scroll_to(mut m, top + far)
+    } else if key == ui.engine.HOST_KEY_HOME {
+        aw_page_scroll_to(mut m, 0.0)
+    } else if key == ui.engine.HOST_KEY_END {
+        aw_page_scroll_to(mut m, 1.0e9)
+    } else {
+        return false
+    }
+    true
+}
+
+priv fn aw_page_link(m: BtWinModel, ix: u64) -> AwPageTo {
+    let .Some(p) = m.code.page.made else { return .Nowhere }
+    if ix < p.links.len() { p.links[ix].clone() } else { .Nowhere }
+}
+
+priv fn aw_page_said(to: AwPageTo) -> str {
+    match to {
+        .Web(url) => "Open ${aw_line(url)} in the browser",
+        .Head(name) => "Go to ${aw_line(name)}",
+        .File(path, line, _) => if line > 0u64 { "Show ${aw_line(path)}:${line}" } else { "Show ${aw_line(path)}" },
+        .Nowhere => "",
+    }
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+priv fn aw_draw_page(m: BtWinModel, pal: ChPalette, width: f32, h: f32, mut v: ui.View<BtMsg>) {
+    let top: f32 = m.code.page.top - 20.0
+    v.col("page", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
+        v.describe_label("${aw_line(m.code.at.path)} as a page")
+        let .Some(p) = m.code.page.made else { return }
+        let left: f32 = std.f32.floor(std.f32.max(28.0, (width - p.w) / 2.0))
+        for i in 0..p.shapes.len() {
+            let s: AwPageShape = p.shapes[i]
+            if s.at.y + s.at.h < top || s.at.y > top + h { continue }
+            aw_draw_page_shape(mut v, pal, s.mark, ui.Rect.new(left + s.at.x, s.at.y - top, s.at.w, s.at.h))
+        }
+        let cursor: f32 = 0.0
+        for i in 0..p.lines.len() {
+            let line: AwPageLine = p.lines[i]
+            if line.y + line.h <= top { continue }
+            if line.y >= top + h { break }
+            let from: f32 = std.f32.max(cursor, line.y - top)
+            // What of the line is above the view.
+            let dy: f32 = line.y - top - from
+            let high: f32 = std.f32.min(line.h + dy, h - from)
+            if high <= 0.0 { continue }
+            if from > cursor { v.spacer("g${i}", .Fill, .Fixed { pt: from - cursor }) }
+            cursor = from + high
+            if line.picture is .Some(at) {
+                aw_draw_diagram(mut v, i, p.pictures[at], width, high, left, dy)
+                continue
+            }
+            // Code ends with its ground, whatever is longer can be scrolled to.
+            let wide: f32 = if line.code is .Some(_) { std.f32.min(width, left + p.w - AW_PAGE_CODE_PAD) } else { width }
+            v.row_ix(i, ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: high }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                match line.code {
+                    .Some((x, row)) => {
+                        let mono: ui.Font = ui.Font.sized(AW_CHG_FONT_PT, ui.FACE_MONO)
+                        let adv: f32 = v.measure_text("MMMMMMMMMM", mono) / 10.0
+                        aw_paint_code(mut v, pal, row, mono, if adv > 2.0 { adv } else { AW_CHG_FONT_PT * 0.6 }, left + x, dy + 0.5, wide, m.code.page.left.to_u64())
+                    },
+                    .None => aw_draw_page_words(mut v, pal, p, line, left, dy, high),
+                }
+            }
+        }
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| {
+        match ev.kind {
+            .Wheel { dx, dy, .. } => ui.Reply.Send(BtMsg.CodeScroll(dy, dx)),
+            _ => ui.Reply.Pass,
+        }
+    })
+}
+
+priv fn aw_draw_page_shape(mut v: ui.View<BtMsg>, pal: ChPalette, mark: AwPageMark, at: ui.Rect) {
+    let ink: ui.Color = ch_ink(pal)
+    let _ = v.paint_rect(match mark {
+        .Ground => ui.PaintRect { at, fill: ink.with_alpha(if pal.is_dark { 0.012 } else { 0.05 }), radius: 6.0 },
+        .Head => ui.PaintRect { at, fill: ink.with_alpha(if pal.is_dark { 0.018 } else { 0.06 }), radius: 0.0 },
+        .Bar => ui.PaintRect { at, fill: ink.with_alpha(if pal.is_dark { 0.08 } else { 0.20 }), radius: 1.5 },
+        .Rule => ui.PaintRect { at, fill: ink.with_alpha(if pal.is_dark { 0.045 } else { 0.14 }), radius: 0.0 },
+        .Box => ui.PaintRect { at, fill: ui.Color.clear(), radius: 3.0, border_w: 1.0, border_color: ink.with_alpha(0.45) },
+        .Done => ui.PaintRect { at, fill: ch_tone_ink(pal, .Info).with_alpha(0.75), radius: 3.0 },
+    })
+    if mark is .Done {
+        let _ = v.paint_text("✓", ui.PaintText { at, color: ch_bg(pal, 1.0), font: ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center) })
+    }
+}
+
+/// The words of a line, each run after the true end of the one before, and above them what can be clicked.
+priv fn aw_draw_page_words(mut v: ui.View<BtMsg>, pal: ChPalette, p: AwPage, line: AwPageLine, left: f32, dy: f32, high: f32) {
+    // Where each link is: its number, from and to.
+    let spots: Vec<(u64, f32, f32)> = []
+    let end: f32 = 0.0
+    for i in 0..line.runs.len() {
+        let r: AwPageRun = line.runs[i]
+        let x: f32 = if r.follows { end + r.gap } else { left + r.x }
+        let font: ui.Font = ui.Font.sized(r.size, r.face)
+        let wide: f32 = v.measure_text(r.text, font)
+        end = x + wide
+        let ink: ui.Color = if r.link > 0u64 { aw_link_ink(pal) } else if r.aside { ch_muted(pal) } else { ch_ink(pal) }
+        if r.code { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 2.0, dy + 2.0, wide + 4.0, line.h - 4.0), fill: ch_ink(pal).with_alpha(if pal.is_dark { 0.026 } else { 0.08 }), radius: 4.0 }) }
+        let _ = v.paint_text(r.text, ui.PaintText { at: ui.Rect.new(x, dy + (line.h - r.size * 1.45) / 2.0, wide + 24.0, r.size * 1.45), color: ink, font })
+        if r.gone { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, dy + line.h / 2.0, wide, 1.0), fill: ink, radius: 0.0 }) }
+        if r.link == 0u64 { continue }
+        let last: u64 = spots.len()
+        if last > 0u64 && spots[last - 1u64].0 == r.link && r.follows {
+            spots[last - 1u64] = (r.link, spots[last - 1u64].1, end)
+        } else {
+            spots.push((r.link, x, end))
+        }
+    }
+    let cursor: f32 = 0.0
+    for i in 0..spots.len() {
+        let (link, from, to) = spots[i]
+        if to <= from || from < cursor { continue }
+        v.spacer("g${i}", .Fixed { pt: from - cursor }, .Fixed { pt: 1.0 })
+        cursor = to
+        let ink: ui.Color = aw_link_ink(pal)
+        v.row_ix(i, ui.Box {
+            w: .Fixed { pt: to - from }, h: .Fixed { pt: high },
+            style: v.style(ui.Style { corners: .Squircle, radius: 3.0, hover_bg: .Some(ink.with_alpha(0.16)), pressed_bg: .Some(ink.with_alpha(0.26)) }),
+        }) { mut v =>
+            v.on_click(.PageGo(link - 1u64))
+            v.describe_label(aw_page_said(p.links[link - 1u64]))
+        }
+    }
+}
+
+priv fn aw_scene_ink(c: color.Rgba) -> ui.Color { ui.Color { r: c.r, g: c.g, b: c.b, a: c.a } }
+
+/// A diagram: its boxes, above them the lines, above those the words.
+priv fn aw_draw_diagram(mut v: ui.View<BtMsg>, key: u64, pic: AwPagePicture, width: f32, high: f32, left: f32, dy: f32) {
+    let s: mermaid.Scene = pic.scene
+    let k: f32 = pic.scale
+    let x0: f32 = left + pic.x
+    v.stack_ix(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: high }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.describe_image(match s.title {
+            .Some(title) => "Diagram: ${aw_line(title)}",
+            .None => "Diagram",
+        })
+        v.col("boxes", ui.Box.fixed(width, high)) { mut v =>
+            for i in 0..s.fills.len() {
+                if s.fills[i] is .Rect { x, y, w, h, radius, corners, color, .. } {
+                    let round: f32 = match corners {
+                        .Rounded => radius,
+                        .Capsule | .Circle => std.f32.min(w, h) / 2.0,
+                        _ => 0.0,
+                    }
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x0 + x * k, dy + y * k, w * k, h * k), fill: aw_scene_ink(color), radius: round * k })
+                }
+            }
+        }
+        // One canvas holds 128 triangles and 256 strokes.
+        for i in 0..s.fills.len() {
+            if s.fills[i] is .Tris { from, len, color, .. } {
+                let at: u64 = from.to_u64()
+                let end: u64 = at + len.to_u64()
+                while at < end {
+                    let stop: u64 = if at + 120u64 < end { at + 120u64 } else { end }
+                    v.canvas_static("t${i}_${at}", ui.Size { w: width, h: high }) { mut c =>
+                        for t in at..stop {
+                            let one = s.tris[t]
+                            c.tri_solid(aw_scene_pt(one.a, x0, dy, k), aw_scene_pt(one.b, x0, dy, k), aw_scene_pt(one.c, x0, dy, k), aw_scene_ink(color), one.sharp_bits)
+                        }
+                    }
+                    at = stop
+                }
+            }
+        }
+        let at: u64 = 0u64
+        while at < s.strokes.len() {
+            let stop: u64 = if at + 250u64 < s.strokes.len() { at + 250u64 } else { s.strokes.len() }
+            v.canvas_static("s${at}", ui.Size { w: width, h: high }) { mut c =>
+                for t in at..stop { aw_paint_stroke(mut c, s.strokes[t], x0, dy, k) }
+            }
+            at = stop
+        }
+        v.col("words", ui.Box.fixed(width, high)) { mut v =>
+            for i in 0..s.labels.len() {
+                let l: mermaid.Label = s.labels[i]
+                let align: ui.TextAlign = match l.align {
+                    .Left => .Left,
+                    .Center => .Center,
+                    .Right => .Right,
+                }
+                let _ = v.paint_text(aw_line(l.text), ui.PaintText { at: ui.Rect.new(x0 + l.x * k, dy + l.y * k, l.w * k, l.h * k), color: aw_scene_ink(l.color), font: ui.Font.aligned(l.font.size_pt * k, aw_diagram_face(l.font), align) })
+            }
+        }
+    }
+}
+
+priv fn aw_scene_pt(p: mermaid.Pt, x: f32, y: f32, k: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x + p.x * k, y + p.y * k) }
+
+priv fn aw_paint_stroke(mut c: ui.canvas.Ctx, s: mermaid.Stroke, x: f32, y: f32, k: f32) {
+    let st: ui.canvas.StrokeStyle = ui.canvas.StrokeStyle { width: s.width * k, ink: aw_scene_ink(s.color), dash_period: s.dash_period * k, dash_duty: if s.dash_period > 0.0 { s.dash_duty } else { 1.0 } }
+    match s.kind {
+        .Line => c.line(aw_scene_pt(s.p0, x, y, k), aw_scene_pt(s.p1, x, y, k), st),
+        .QuadBezier => c.quad_bezier(aw_scene_pt(s.p0, x, y, k), aw_scene_pt(s.ctrl, x, y, k), aw_scene_pt(s.p1, x, y, k), st),
+        .Arc => c.arc(aw_scene_pt(s.p0, x, y, k), s.p1.x * k, s.ctrl.x, s.ctrl.y, st),
+    }
+}

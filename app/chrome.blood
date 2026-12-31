@@ -1051,14 +1051,6 @@ priv fn ch_line(pal: ChPalette, alpha: f32) -> ui.Color {
     if pal.is_dark { ch_white(alpha * 0.12) } else { ui.Color.from_rgb(0x0B0C11, alpha) }
 }
 
-priv fn ch_press(pal: ChPalette) -> ui.Color {
-    if pal.is_dark { ch_white(0.018) } else { shade(0.12) }
-}
-
-priv fn ch_hover(pal: ChPalette) -> ui.Color {
-    if pal.is_dark { ch_white(0.010) } else { shade(0.07) }
-}
-
 @derive(Copy)
 priv enum ChTone { Info, Success, Warning, Error }
 

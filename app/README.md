@@ -902,7 +902,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `changes_app.blood` | The panel's reads in the background, its clicks and keys, opening the editor |
 | `persist.blood` | Persistent sessions: the state file format and its checks, the tmux command lines and calls |
 | `persist_app.blood` | Persistent sessions in the app: what closing does, saving the layout, restoring it |
-| everything else | bterm: `main.blood` (app host), `chrome.blood` (bar, palette, settings), `keymap.blood`, `config*.blood`, `layout.blood`, `transport.blood`, `worker.blood`, `args.blood`, `themes.blood`, `notif.blood`, `redact.blood`, `cli_cmds.blood`, `inspector.blood` |
+| everything else | bterm: `main.blood` (app host), `chrome.blood` (bar, palette, settings), `keymap.blood`, `config*.blood`, `layout.blood`, `transport.blood`, `worker.blood`, `args.blood`, `themes.blood`, `notif.blood`, `redact.blood` |
 
 ## Limits
 

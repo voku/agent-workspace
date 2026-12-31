@@ -168,9 +168,9 @@ test "aw app: the view actions have names, default chords on both platforms and 
     assert km_parse_action("refresh_agent_loop", mut texts) == .Some(BtAction.RefreshLoopData)
     assert km_parse_action("show_evidence", mut texts) == .Some(BtAction.ShowEvidence)
     assert km_parse_action("toggle_overview", mut texts) == .Some(BtAction.ToggleOverview)
-    assert bt_action_name(.ShowBoard) == .Some("show_board")
-    assert bt_action_name(.RefreshLoopData) == .Some("refresh_agent_loop")
-    assert bt_action_name(.ToggleOverview) == .Some("toggle_overview")
+    assert kmt_action_name(.ShowBoard) == .Some("show_board")
+    assert kmt_action_name(.RefreshLoopData) == .Some("refresh_agent_loop")
+    assert kmt_action_name(.ToggleOverview) == .Some("toggle_overview")
     assert !km_action_allows_repeat(.ShowBoard) && !km_action_allows_repeat(.RefreshLoopData)
     assert !km_action_allows_repeat(.ToggleOverview)
 

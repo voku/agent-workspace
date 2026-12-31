@@ -18,6 +18,25 @@ priv fn kmt_key_ev(mods: u32, code: i32) -> ui.engine.HostEvent {
     }
 }
 
+/// Matches a host event against `km` for `platform`, returning `.Some(action)` only on an
+/// active match (dropping both unmatched events and suppressed/consumed ones).
+priv fn km_match_event(
+    km: BtKeymap,
+    ev: ui.engine.HostEvent,
+    platform: ui.terminal.HostPlatform,
+) -> Option<BtAction> {
+    match km_match_event_full(km, ev, platform) {
+        .Matched(action) => .Some(action),
+        .Unmatched | .Consumed => .None,
+    }
+}
+
+/// The name of an action in the configuration.
+priv fn kmt_action_name(action: BtAction) -> Option<str> {
+    for i in 0u64..BT_CLI_ACTIONS.len() { if BT_CLI_ACTIONS[i].0 == action { return .Some(BT_CLI_ACTIONS[i].1.clone()) } }
+    .None
+}
+
 priv fn kmt_chord(key: i32, ctrl: bool, alt: bool, shift: bool, super_key: bool) -> BtChord {
     BtChord { key, ctrl, alt, shift, super_key }
 }
@@ -583,9 +602,6 @@ test "KM_CANONICAL_KEYS and BT_CLI_ACTIONS round-trip with parser aliases" {
         let code: i32 = KM_CANONICAL_KEYS[i].0
         let name: str = KM_CANONICAL_KEYS[i].1
         assert km_parse_key_name(name) == .Some(code)
-        let buf: std.bytes.Bytes = std.bytes.Bytes.new()
-        assert km_push_key_name(mut buf, code)
-        assert buf.into_str_lossy() == name
     }
     assert km_parse_key_name("equals") == .Some(61i32)
     assert km_parse_key_name("esc") == .Some(ui.engine.HOST_KEY_ESCAPE)
@@ -596,6 +612,7 @@ test "KM_CANONICAL_KEYS and BT_CLI_ACTIONS round-trip with parser aliases" {
         if !(act is .SendText(_)) {
             assert km_parse_action(BT_CLI_ACTIONS[i].1, mut texts) == .Some(act)
         }
+        for j in 0u64..i { assert BT_CLI_ACTIONS[j].1 != BT_CLI_ACTIONS[i].1 }
     }
     assert km_parse_action("close_pane", mut texts) == .Some(BtAction.ClosePane)
     assert km_parse_action("move_tab:+1", mut texts) == .Some(BtAction.MoveTabRight)

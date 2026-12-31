@@ -1006,3 +1006,206 @@ test "cio_is_dir_requiring_path recognizes Windows directory forms" {
     assert !cio_is_dir_requiring_path(.Windows, "C:\\foo\\config.toml")
     assert !cio_is_dir_requiring_path(.Posix, "config.toml")
 }
+
+test "cfg_render_toml_filtered diffs defaults, lists all fields, clamps, and formats valid TOML" {
+    let defs: BtConfig = cfg_default()
+    assert cfg_render_toml_filtered(cfg_default(), false, defs) == ""
+
+    let changed: BtConfig = cfg_default()
+    changed.theme = "Catppuccin Mocha"
+    changed.font_size = 15.5
+    changed.glass = true
+    changed.background_opacity = 0.85
+    changed.shell_integration = false
+    let diff: str = cfg_render_toml_filtered(changed, false, defs)
+    let diff_lines: Vec<str> = std.text.lines(diff)
+    assert diff_lines.len() == 5u64
+    assert diff.contains("theme = \"Catppuccin Mocha\"\n")
+    assert diff.contains("font_size = 15.5\n")
+    assert diff.contains("glass = true\n")
+    assert diff.contains("background_opacity = 0.85\n")
+    assert diff.contains("shell_integration = false\n")
+    assert !diff.contains("scrollback_lines")
+
+    let full: str = cfg_render_toml_filtered(cfg_default(), true, defs)
+    let full_lines: Vec<str> = std.text.lines(full)
+    // 21 upstream, plus agent, agent_loop_bin, changes_split, editor, key_preset, language_servers, loop_refresh_secs and persist_sessions.
+    assert full_lines.len() == 29u64
+    assert full.contains("theme = \"Blood Dark\"\n")
+    assert full.contains("font_family = \"\"\n")
+    assert full.contains("font_size = 13.0\n")
+    assert full.contains("line_height = 1.0\n")
+    assert full.contains("cell_width = 1.0\n")
+    assert full.contains("font_features = []\n")
+    assert full.contains("padding_x = 8.0\n")
+    assert full.contains("padding_y = 6.0\n")
+    assert full.contains("background_opacity = 1.0\n")
+    assert full.contains("glass = false\n")
+    assert full.contains("unfocused_split_opacity = 0.85\n")
+    assert full.contains("option_as_alt = \"none\"\n")
+    assert full.contains("scrollback_lines = 10000\n")
+    assert full.contains("shell_integration = true\n")
+    assert full.contains("confirm_close = true\n")
+    assert full.contains("copy_on_select = false\n")
+    assert full.contains("clipboard_write = \"allow\"\n")
+    assert full.contains("bell_visual = true\n")
+    assert full.contains("bell_haptic = true\n")
+    assert full.contains("cursor_blink = true\n")
+    assert full.contains("quick_terminal_hotkey = \"\"\n")
+
+    let floats: BtConfig = cfg_default()
+    floats.font_size = std.f32.NAN
+    floats.line_height = std.f32.INFINITY
+    floats.cell_width = 1.234
+    floats.padding_x = -0.00001
+    floats.padding_y = -1.25
+    let float_diff: str = cfg_render_toml_filtered(floats, false, defs)
+    assert float_diff.contains("font_size = 0.0\n")
+    assert float_diff.contains("line_height = 0.0\n")
+    assert float_diff.contains("cell_width = 1.234\n")
+    assert float_diff.contains("padding_x = 0.0\n")
+    assert float_diff.contains("padding_y = -1.25\n")
+
+    let nan_a: BtConfig = cfg_default()
+    let nan_b: BtConfig = cfg_default()
+    nan_a.font_size = std.f32.NAN
+    nan_b.font_size = std.f32.NAN
+    assert cfg_render_toml_filtered(nan_a, false, nan_b) == ""
+
+    let extra: BtConfig = cfg_default()
+    extra.font_features.push("-calt")
+    extra.font_features.push("ss01")
+    extra.keys.push(BtKeybind { chord: "ctrl+x", action: "quit" })
+    let extra_diff: str = cfg_render_toml_filtered(extra, false, defs)
+    assert std.text.lines(extra_diff).len() == 4u64
+    assert extra_diff == "font_features = [\"-calt\", \"ss01\"]\n\n[keys]\n\"ctrl+x\" = \"quit\"\n"
+    assert cfg_render_toml_filtered(extra, false, extra) == ""
+
+    let cleared: BtConfig = cfg_default()
+    cleared.font_features.push("-calt")
+    cleared.font_features.push("ss01")
+    let cleared_diff: str = cfg_render_toml_filtered(cleared, false, extra)
+    assert cleared_diff == "keys = {}\n"
+    match cfg_parse_toml(cleared_diff) {
+        .Ok(parsed) => {
+            assert parsed.warnings.len() == 0u64
+            assert parsed.config.keys.len() == 0u64
+        },
+        .Err(_) => assert false,
+    }
+
+    let capped: BtConfig = cfg_default()
+    let ci: u64 = 0u64
+    while ci < 20u64 {
+        capped.font_features.push("ss${ci}")
+        ci += 1u64
+    }
+    capped.scrollback_lines = std.u64.MAX
+    let capped_diff: str = cfg_render_toml_filtered(capped, false, defs)
+    assert capped_diff.contains("scrollback_lines = 10000000\n")
+    assert !capped_diff.contains("ss16")
+    match cfg_parse_toml(capped_diff) {
+        .Ok(parsed) => {
+            assert parsed.warnings.len() == 0u64
+            assert parsed.config.font_features.len() == 16u64
+            assert parsed.config.scrollback_lines == 10_000_000u64
+        },
+        .Err(_) => assert false,
+    }
+
+    let special_cfg: BtConfig = cfg_default()
+    special_cfg.font_family = "Bad\n\"\\Font\r\t\x1b\x00\x7f"
+    special_cfg.keys.push(BtKeybind { chord: "ctrl+a", action: "text:hi\nglass = true" })
+    let esc: str = cfg_render_toml_filtered(special_cfg, false, defs)
+    assert esc.contains("font_family = \"Bad\\n\\\"\\\\Font\\r\\t\\u001B\\u0000\\u007F\"\n")
+    assert !esc.contains("\\x1b")
+    assert esc.contains("[keys]\n\"ctrl+a\" = \"text:hi\\nglass = true\"\n")
+    assert !esc.contains("\x1b")
+    assert !esc.contains("\r")
+    match cfg_parse_toml(esc) {
+        .Ok(parsed) => {
+            assert parsed.warnings.len() == 0u64
+            assert parsed.config.font_family == special_cfg.font_family
+            assert parsed.config.keys == special_cfg.keys
+        },
+        .Err(_) => assert false,
+    }
+}
+
+test "cfg_render_toml_filtered round-trips through cfg_parse_toml with keys dedup and raw actions" {
+    let defs: BtConfig = cfg_default()
+    let cfg: BtConfig = cfg_default()
+    cfg.theme = "Nord"
+    cfg.font_family = "JetBrains Mono"
+    cfg.font_size = 14.5
+    cfg.line_height = 1.25
+    cfg.cell_width = 1.125
+    cfg.font_features = ["-calt", "ss01"]
+    cfg.padding_x = 4.0
+    cfg.padding_y = 6.5
+    cfg.background_opacity = 0.75
+    cfg.glass = true
+    cfg.unfocused_split_opacity = 0.5
+    cfg.option_as_alt = vt.OptionAsAlt.Left
+    cfg.scrollback_lines = 25000u64
+    cfg.shell_integration = false
+    cfg.confirm_close = false
+    cfg.copy_on_select = true
+    cfg.clipboard_write = BtClipboardPolicy.Ask
+    cfg.bell_visual = false
+    cfg.bell_haptic = false
+    cfg.cursor_blink = false
+    cfg.quick_terminal_hotkey = "ctrl+grave"
+    cfg.keys = [
+        BtKeybind { chord: "ctrl+a", action: "copy_to_clipboard" },
+        BtKeybind { chord: "ctrl+=", action: "increase_font_size" },
+        BtKeybind { chord: "shift+enter", action: "text:\\x1b[A" },
+        BtKeybind { chord: "ctrl+a", action: "paste_from_clipboard" },
+    ]
+
+    let rendered: str = cfg_render_toml_filtered(cfg, true, defs)
+    assert rendered == cfg_render_toml(cfg)
+    assert rendered.contains("\n[keys]\n")
+    assert rendered.contains("\"ctrl+=\" = \"increase_font_size\"\n")
+    assert rendered.contains("\"shift+enter\" = \"text:\\\\x1b[A\"\n")
+    assert !rendered.contains("\\\\\\\\")
+    assert rendered.contains("\"ctrl+a\" = \"paste_from_clipboard\"\n")
+    assert !rendered.contains("copy_to_clipboard")
+
+    let keys_only: BtConfig = cfg_default()
+    keys_only.keys = [
+        BtKeybind { chord: "ctrl+a", action: "copy_to_clipboard" },
+        BtKeybind { chord: "ctrl+=", action: "increase_font_size" },
+        BtKeybind { chord: "shift+enter", action: "text:\\x1b[A" },
+        BtKeybind { chord: "ctrl+a", action: "paste_from_clipboard" },
+    ]
+    let keys_diff: str = cfg_render_toml_filtered(keys_only, false, defs)
+    assert keys_diff.starts_with("[keys]\n")
+    assert !keys_diff.contains("copy_to_clipboard")
+    assert keys_diff.contains("\"shift+enter\" = \"text:\\\\x1b[A\"\n")
+
+    let want_keys: Vec<BtKeybind> = [
+        BtKeybind { chord: "ctrl+=", action: "increase_font_size" },
+        BtKeybind { chord: "shift+enter", action: "text:\\x1b[A" },
+        BtKeybind { chord: "ctrl+a", action: "paste_from_clipboard" },
+    ]
+    cfg.keys = [
+        BtKeybind { chord: "ctrl+=", action: "increase_font_size" },
+        BtKeybind { chord: "shift+enter", action: "text:\\x1b[A" },
+        BtKeybind { chord: "ctrl+a", action: "paste_from_clipboard" },
+    ]
+    match cfg_parse_toml(rendered) {
+        .Ok(parsed) => {
+            assert parsed.warnings.len() == 0u64
+            assert parsed.config == cfg
+        },
+        .Err(_) => assert false,
+    }
+    match cfg_parse_toml(keys_diff) {
+        .Ok(parsed) => {
+            assert parsed.warnings.len() == 0u64
+            assert parsed.config.keys == want_keys
+        },
+        .Err(_) => assert false,
+    }
+}

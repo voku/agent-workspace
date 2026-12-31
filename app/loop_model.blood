@@ -426,12 +426,6 @@ priv fn aw_task_ref(wf: AwWorkflow, task_id: str) -> Option<AwTaskRef> {
     .None
 }
 
-priv fn aw_task_at(wf: AwWorkflow, at: AwTaskRef) -> Option<AwTask> {
-    if at.group >= wf.groups.len() { return .None }
-    if at.index >= wf.groups[at.group].tasks.len() { return .None }
-    .Some(wf.groups[at.group].tasks[at.index].clone())
-}
-
 /// The group agent-loop put this task in, and the task.
 priv fn aw_find_task(snap: AwSnapshot, id: str) -> Option<(str, AwTask)> {
     if snap.workflow.result is .Ok(wf) {
@@ -461,19 +455,6 @@ priv fn aw_task_count(wf: AwWorkflow) -> u64 {
         g += 1u64
     }
     n
-}
-
-/// The task at position `flat` when all groups are laid out one after another in presentation order.
-priv fn aw_task_ref_flat(wf: AwWorkflow, flat: u64) -> Option<AwTaskRef> {
-    let left: u64 = flat
-    let g: u64 = 0u64
-    while g < wf.groups.len() {
-        let n: u64 = wf.groups[g].tasks.len()
-        if left < n { return .Some(AwTaskRef { group: g, index: left }) }
-        left -= n
-        g += 1u64
-    }
-    .None
 }
 
 /// Index of the card with this id in the card list.

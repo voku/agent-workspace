@@ -322,10 +322,20 @@ test "aw view: no project, not fetched, refreshing and an empty board are each s
     let m = awv_model(876.0, 516.0)
     let none = awv_board_spoken(m)
     assert none.contains("No Agent Loop project here")
-    assert none.contains("pass --project <dir>")
+    assert none.contains("with --project <dir>")
     assert none.contains("no Agent Loop project")
     assert !none.contains("Read Agent Loop data again")
     assert awv_workflow_spoken(m).contains("No Agent Loop project here")
+
+    // A directory named with `--project` that has no Agent Loop yet gets the same offer, not the owner's error.
+    let plain: AwSnapshot = aw_snapshot_not_run("/work/plain", "agent-loop")
+    plain.summary = aw_failed_source<AwBoardSummary>(aw_failure(.OwnerError, "no project prefix"))
+    plain.cards = aw_failed_source<AwCardList>(aw_failure(.OwnerError, "no project prefix"))
+    aw_set_snapshot(mut m, .Some(plain.clone()))
+    assert awv_board_spoken(m).contains("No board to show")
+    plain.bare = true
+    aw_set_snapshot(mut m, .Some(plain))
+    assert awv_board_spoken(m).contains("Set up Agent Loop in a project")
 
     aw_set_snapshot(mut m, .Some(aw_snapshot_not_run("/work/demo", "agent-loop")))
     let idle = awv_board_spoken(m)

@@ -114,6 +114,8 @@ priv fn awt_case_project_root(dir: str) needs { std.sys.Fs, std.test.Asserts } f
     // `--project` is used as given, with or without the marker; an empty flag falls back to discovery.
     assert aw_project_root(.Some(plain.clone()), deep) == .Some(plain.clone())
     assert aw_project_root(.Some(""), deep) == .Some(inner.clone())
+    // Only a directory that is there can be set up. A wrong path stays the owner's error.
+    assert aw_is_bare(plain) && !aw_is_bare(inner) && !aw_is_bare(std.path.join(base, "missing"))
     assert aw_project_root(.None, deep) == .Some(inner.clone())
     if !aw_is_dir("/.agent-loop") {
         assert aw_find_project_root("/") is .None

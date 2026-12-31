@@ -261,7 +261,7 @@ priv fn aw_draw_setup(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtMs
     let col_w: f32 = std.f32.min(AW_SETUP_W, std.f32.max(200.0, width - 2.0 * AW_PAD))
     v.col("aw_setup", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
         aw_draw_header(m, pal, mut v, .Setup, "", width)
-        if m.loop_snap is .None {
+        if (m.loop_snap is .None) || ((m.setup.list is .None) && !m.setup.dir.is_empty()) {
             aw_setup_place(m, mut v, pal)
         } else {
             aw_setup_bar(m, pal, mut v)
@@ -287,7 +287,7 @@ priv fn aw_no_project(mut v: ui.View<BtMsg>, pal: ChPalette) {
     v.col("state", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(24.0) }) { mut v =>
         v.text("title", "No Agent Loop project here", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
         v.col("wrap", ui.Box { w: .Fill, max_w: 520.0, align: .Center }) { mut v =>
-            v.text("detail", "No .agent-loop directory was found in the start directory or above it. Start the app inside a project, or pass --project <dir>. The terminal works as usual.", v.style(ui.Style {
+            v.text("detail", "Agent Loop keeps a project in the directory .agent-loop, and there is none here. Set one up, or start the app inside a project or with --project <dir>. The terminal works as usual.", v.style(ui.Style {
                 font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: .Some(ch_quiet(pal)),
             }))
         }

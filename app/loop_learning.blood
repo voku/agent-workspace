@@ -940,7 +940,7 @@ priv fn aw_draw_learning(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: u
     let width: f32 = if std.f32.is_finite(w) && w > 0.0 { w } else { 0.0 }
     v.col("aw_learning", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
         aw_draw_header(m, pal, mut v, .Learning, "", width)
-        if m.loop_snap is .Some(_) {
+        if (m.loop_snap is .Some(snap)) && !snap.bare {
             aw_draw_filter(m, pal, width, mut v, .Learning)
             v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v => aw_learn_body(m, pal, width, mut v) }
         } else {

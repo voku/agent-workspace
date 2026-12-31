@@ -953,7 +953,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 - One project per app run, chosen at start. It does not follow the shell's working directory.
 - Tested on Linux x86_64 only. The macOS and Windows code paths of bterm are still there but are not built
   or tested here.
-- The view switch is left out of the bar when the window is too narrow for it (about 380 pt) and in the
+- The view switch is left out of the bar when the window is too narrow for it (below about 442 pt) and in the
   drop-down quick terminal. The shortcuts and the palette still work.
 - If the platform gives the app no second thread, the views say "Refresh is unavailable" instead of
   blocking the window; `--snapshot-json` still works there.

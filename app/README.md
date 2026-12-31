@@ -167,6 +167,14 @@ In a PHP file, move the pointer over a name:
 - A click on a class, method, property or constant goes to its declaration. When agent-map found it only by its name, the
   possible places are listed below the code instead.
 - A click on a declaration lists where it is used.
+
+In a page, a stylesheet or a script (HTML, Twig, Smarty, Vue, Svelte, CSS, SCSS, Less, JavaScript, TypeScript) the files it loads
+or imports are links. **Loaded by 2 files** at the bottom, or the key for the uses of a declaration, lists the files that load the
+shown one. Where an address can mean several files they are listed, and one that leads nowhere is named at the bottom with the
+reason. Names in these files are not followed.
+
+In all of them:
+
 - `Alt+Left` and `Alt+Right`, or the arrows at the top, go back and forward through the places you visited.
 
 The left column has the files of the checkout as a tree and below it, under **Structure**, the declarations of the shown
@@ -327,10 +335,10 @@ The Code view reads the file itself, and adds:
     git blame --incremental -- <file>                            # only while the authors of the lines are shown
     git diff <commit before> <commit> -- <file>                  # only for the commit that is chosen there
     git grep --untracked -I -i -F -n -z -e <text>                 # only for a search in all files
-    agent-loop map file-links <file> --format=json                # only for a PHP file, when its text changed
+    agent-loop map file-links <file> --format=json                # only for a file it can answer for, when its text changed
     agent-loop map symbols <name> --limit=60 --format=json        # only while a name is typed in Search everywhere
 
-The links need agent-map 0.26.26 or newer; with an older one the view says so and shows the file without them.
+The links need agent-map 0.26.26 or newer, and 0.26.29 for files that are not PHP; with an older one the view says so and shows the file without them.
 
 The kernel reports changes in a checkout that is shown (`inotify` on Linux), so it is read when something happened and
 otherwise every 15 seconds. What `.gitignore` names is not watched. Where watching does not work, as on some network drives, when

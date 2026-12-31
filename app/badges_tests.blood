@@ -56,6 +56,11 @@ test "badges: a bar without room for them keeps its views and drops the badges" 
     m.win_w = wide.left_padding + wide.right_padding + wide.actions_width + AW_VIEWS_W_PT + BAR_GAP_PT + 1.0
     let narrow = bar_metrics(m)
     assert narrow.has_views && narrow.badges_width == 0.0
+    // The one at the Changes button gives way too.
+    assert wide.problems_width > 0.0
+    m.win_w -= wide.problems_width
+    let tight = bar_metrics(m)
+    assert tight.has_views && tight.problems_width == 0.0
 }
 
 priv fn bdt_draw(m: BtWinModel, mut v: ui.View<BtMsg>) {

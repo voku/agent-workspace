@@ -974,11 +974,6 @@ priv fn aw_column(
         }) { mut v =>
             match snap.cards.result {
                 .Ok(list) => {
-                    if col.cards.is_empty() {
-                        v.text("empty", "No cards", v.style(ui.Style {
-                            font: ui.Font.sized(11.0, ui.FACE_REGULAR), color: .Some(ch_muted(pal)), pad: ui.Insets.xy(6.0, 4.0),
-                        }))
-                    }
                     for i in 0..col.cards.len() {
                         let ci: u64 = col.cards[i]
                         if ci < list.cards.len() && aw_card_hit(filter, ci) {

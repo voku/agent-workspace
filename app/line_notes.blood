@@ -761,7 +761,8 @@ priv fn aw_remark_said(m: BtWinModel) -> (str, bool) {
     if !failed.is_empty() { parts.push("${std.text.join(failed, ", ")} failed") }
     if notes > 0u64 { parts.push(aw_count_word(notes, "note")) }
     if ran > failed.len() { parts.push(if problems == 0u64 { "no problem" } else { aw_count_word(problems, "problem") }) }
-    if parts.is_empty() { return ("Click a line number to write a note", false) }
+    // Without a changed file there is no line to write on.
+    if parts.is_empty() { return (if (m.chg.data is .Some(d)) && !d.files.is_empty() { "Click a line number to write a note" } else { "" }, false) }
     if stale { parts.push("files changed since the check") }
     (std.text.join(parts, " · "), !failed.is_empty())
 }

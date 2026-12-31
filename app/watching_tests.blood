@@ -1,0 +1,90 @@
+namespace agent_workspace
+
+// A change on disk is noticed at once, by the kernel's word and not by reading again and again.
+
+/// Waits until the changes worker watches `dir` or, with `touched`, until it reported a change there.
+priv fn wtt_wait(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, dir: str, touched: bool) -> bool needs { std.sys.Clock } {
+    for _ in 0u64..200u64 {
+        let done: bool = std.sync.Shared.with_mutex<Vec<AwShared>, bool>(shared, |mut stb: Vec<AwShared>| -> bool { if touched { stb[0u64].touched.contains(dir) } else { stb[0u64].watched.contains(dir) } })
+        if done { return true }
+        std.sys.Clock.sleep(std.time.millis(25i64))
+    }
+    false
+}
+
+priv fn wtt_forget(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>) -> bool needs { std.sys.Clock } {
+    // Reports of what the test did before are on their way for a moment.
+    std.sys.Clock.sleep(std.time.millis(500i64))
+    std.sync.Shared.with_mutex<Vec<AwShared>, bool>(shared, |mut stb: Vec<AwShared>| -> bool {
+        stb[0u64].touched = []
+        true
+    })
+}
+
+priv fn wtt_run(dir: str, command: str) -> bool needs { std.sys.Process } {
+    try { awt_ok(awt_run("/bin/sh", ["-c", command.clone()], dir)?) } catch { _ => false }
+}
+
+@timeout(ms: 60000)
+test "watching: a changed file, a new directory and a commit are reported, an ignored file is not" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { MultiPaneLayers } {
+        provide { AwWorkerLayers, std.tasks.Tasks = std.tasks.PoolTasks } {
+            try {
+                let dir: str = std.sys.Fs.resolve(ciot_temp_dir("watching")?)?
+                defer { let _ = ciot_remove_tree(dir) }
+                let git: str = "git -c user.name=t -c user.email=t@example.org -c init.defaultBranch=main"
+                assert awt_ok(awt_run("/bin/sh", ["-c", "${git} init -q . && echo out > .gitignore && mkdir out && echo a > a.txt && ${git} add . && ${git} commit -qm a"], dir)?)
+                let shared: std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> = aw_new_shared()
+                let wake: std.sync.Channel<u64> = std.sync.Channel.new(0u64)
+                let parent_tid: u64 = std.perf.thread_id()
+                let seen: Vec<(str, bool)> = []
+                let quiet: bool = false
+                scope {
+                    let worker = fork { aw_changes_worker(parent_tid, shared.share(), wake, true) }
+                    std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].watching = [dir.clone()] })
+                    let _ = std.sync.Channel.send(wake, 1u64)
+                    seen.push(("watched", wtt_wait(shared, dir, false)))
+                    for step in [("a file", "echo b >> a.txt"), ("a directory", "mkdir -p x/y"), ("a file in it", "echo c > x/y/c.txt"), ("a commit", "${git} add . && ${git} commit -qm b")] {
+                        let (name, command) = step.clone()
+                        let _ = wtt_forget(shared)
+                        seen.push((name, wtt_run(dir, command) && wtt_wait(shared, dir, true)))
+                    }
+                    let _ = wtt_forget(shared)
+                    let ran: bool = wtt_run(dir, "echo d > out/d.txt")
+                    std.sys.Clock.sleep(std.time.millis(600i64))
+                    quiet = ran && std.sync.Shared.with_mutex<Vec<AwShared>, bool>(shared, |mut stb: Vec<AwShared>| -> bool { stb[0u64].touched.is_empty() })
+                    aw_stop_worker(shared, wake, move worker)
+                }
+                aw_release_shared(move shared)
+                std.sync.Channel.release(move wake)
+                assert seen.len() == 5u64 && quiet
+                for i in 0..seen.len() { std.test.assert_msg(seen[i].1, "${seen[i].0} was not reported") }
+            } catch { _ => assert false }
+        }
+    }
+}
+
+test "watching: a report makes the next read due, and a watched checkout is read less often" {
+    provide { MultiPaneLayers } {
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.chg = chgt_model().chg
+        app.wins[0].model.chg.open = true
+        app.wins[0].model.chg.loading = false
+        let root: str = match app.wins[0].model.chg.data {
+            .Some(d) => d.root.clone(),
+            .None => "",
+        }
+        assert !root.is_empty() && aw_watch_shown(app) == [root.clone()]
+        assert aw_chg_after_ns(app, 0u64) == AW_CHG_PERIOD_NS
+        app.aw.watched = [root.clone()]
+        assert aw_chg_after_ns(app, 0u64) == AW_WATCH_PERIOD_NS
+        aw_watch_take(mut app, ["/another"])
+        assert !app.wins[0].model.chg.stale
+        aw_watch_take(mut app, [root])
+        assert app.wins[0].model.chg.stale && aw_chg_after_ns(app, 0u64) == AW_WATCH_GAP_NS
+        aw_ask_changes(mut app, 0u64, false, 1u64)
+        assert !app.wins[0].model.chg.stale && aw_chg_after_ns(app, 0u64) == AW_CHG_GIVE_UP_NS
+    }
+}

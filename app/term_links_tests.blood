@@ -1,0 +1,46 @@
+namespace agent_workspace
+
+// Which word of a terminal line is a file, and where its link ends.
+
+priv fn tlt(text: str, under: str) -> str {
+    let at: u64 = text.find(under) ?? 0u64
+    match aw_term_word(text, at) {
+        .Some(w) => "${w.path}|${w.line}|${text[w.from..w.to]}",
+        .None => "-",
+    }
+}
+
+test "terminal links: what compilers, grep, git and stack traces print" {
+    assert tlt("app/code.blood:478:priv fn x", "code") == "app/code.blood|478|app/code.blood:478"
+    assert tlt("app/code.blood:478:priv fn x", "priv") == "-"
+    assert tlt("   --> app/main.blood:5454:24", "main") == "app/main.blood|5454|app/main.blood:5454:24"
+    assert tlt("src/a.go:12:5: undefined: x", "a.go") == "src/a.go|12|src/a.go:12:5"
+    assert tlt(" M app/code.blood", "code") == "app/code.blood|0|app/code.blood"
+    assert tlt("+++ b/app/code.blood", "app") == "b/app/code.blood|0|b/app/code.blood"
+    assert tlt("PHP Fatal error in /srv/a.php on line 12", "a.php") == "/srv/a.php|12|/srv/a.php on line 12"
+    assert tlt("#0 /srv/a.php(34): run()", "a.php") == "/srv/a.php|34|/srv/a.php"
+    assert tlt("at shop.Cart.add(Cart.java:42)", "Cart.java") == "Cart.java|42|Cart.java:42"
+    assert tlt("Edit(app/code.blood)", "code") == "app/code.blood|0|app/code.blood" && tlt("Read README.md.", "README") == "README.md|0|README.md"
+    assert tlt("run the test now", "test") == "-" && tlt("", "x") == "-" && tlt("a ( b", "(") == "-"
+}
+
+test "terminal links: only a file is one, seen from the directory of the pane and then from the project" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = aw_absolute(ciot_temp_dir("links")?)
+            defer { let _ = ciot_remove_tree(dir) }
+            std.sys.Fs.make_dir_all(std.path.join(dir, "app"))?
+            std.sys.write_text(std.path.join(dir, "app/a.txt"), "x")?
+            let inside: str = std.path.join(dir, "app")
+            let full: str = std.path.join(inside, "a.txt")
+            assert aw_term_file("app/a.txt", [inside.clone(), dir.clone()]) == .Some(full.clone()) && aw_term_file("a.txt", [inside.clone(), dir.clone()]) == .Some(full.clone())
+            assert aw_term_file("b/app/a.txt", [dir.clone()]) == .Some(full.clone()) && aw_term_file(full, []) == .Some(full.clone())
+            assert aw_term_file("app", [dir.clone()]) is .None && aw_term_file("gone.txt", [dir.clone(), ""]) is .None
+        } catch { _ => assert false }
+    }
+}
+
+test "terminal links: a file name without its directory counts when only one file has it" {
+    let book = cdt_book()
+    assert aw_only_named(book, "FooTest.php") == .Some("/work/shop/tests/FooTest.php") && aw_only_named(book, "Foo.php") is .None && aw_only_named(book, "oo.php") is .None
+}

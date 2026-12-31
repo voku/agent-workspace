@@ -60,3 +60,24 @@ test "explained: the view shows it at the decision and says who wrote it" {
     let said = awv_spoken(m)
     for want in ["Written by the agent, not checked", "Twelve percent", "percentFor", "One caller", "Approve, asks for confirmation"] { std.test.assert_msg(said.contains(want), "not shown: ${want}") }
 }
+
+test "explained: while the decision stands below the explanation, its question and answers stay in sight" {
+    let data = awtt_data(awtt_status()?)?
+    let e: AwExplained = awtt_some(ext_read(EXT_JSON)?, "an explanation")?
+    data.explained = awtt_source<Option<AwExplained>>(.Ok(.Some(e.clone())))
+    let m = awtt_model(data.clone())
+    m.told.made = .Some(ext_page(e))
+    // Without a page above it the decision is at the top, and a second set of buttons would only distract.
+    let button: str = "Approve, asks for confirmation"
+    assert awv_spoken(m).split(button).len() == 2u64
+    m.told.key = "DEMO-2\nsha256:1 400"
+    assert awv_spoken(m).split(button).len() == 3u64
+    // Nothing is asked: no line.
+    let status = awtt_status()?
+    status.decision = .None
+    data.status = awtt_source<AwTaskStatus>(.Ok(status))
+    let calm = awtt_model(data)
+    calm.told.made = .Some(ext_page(e))
+    calm.told.key = "DEMO-2\nsha256:1 400"
+    assert awv_spoken(calm).split(button).len() == 1u64
+}

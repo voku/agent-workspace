@@ -498,7 +498,10 @@ priv fn aw_draw_evidence(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: u
                     if list_w > 0.0 { aw_ev_task_list(m, snap, pal, mut v) }
                     v.col("main", ui.Box { w: .Fixed { pt: width - list_w }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                         match m.loop_selected {
-                            .Some(id) => aw_ev_content(m, pal, id, width - list_w, mut v),
+                            .Some(id) => {
+                                aw_ev_content(m, pal, id, width - list_w, mut v)
+                                aw_ev_asked(mut v, m, pal, width - list_w)
+                            },
                             .None => aw_state(mut v, pal, "state", "No task selected", "Pick a task here, on the Board, in Workflow or in the Overview."),
                         }
                     }

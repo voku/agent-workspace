@@ -437,7 +437,7 @@ priv fn aw_reach_head(r: AwReach) -> (str, AwTone) {
     for i in 0..r.paths.len() { if r.paths[i].files > 0u64 { known += 1u64 } }
     if r.map == "missing" { return ("The project has no map yet, so nothing is known. Build it with `agent-loop map build`.", .Neutral) }
     if r.map != "current" && r.map != "stale" { return ("The project map is ${aw_line(r.map)}, so nothing is known.", .Attention) }
-    if known == 0u64 { return ("The map knows no file of this scope, so nothing is known about what depends on it.", .Neutral) }
+    if known == 0u64 { return ("The map does not know who uses the files of this scope, so nothing is known about what depends on them.", .Neutral) }
     let n: u64 = r.outside.len()
     let least: str = if r.truncated { "at least " } else { "" }
     if n == 0u64 { return (if r.truncated { "No file outside the scope was found that notices a change. The search stopped at its limit." } else { "The map names no file outside the scope that notices a change." }, .Neutral) }

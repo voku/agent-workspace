@@ -649,7 +649,7 @@ priv fn aw_page_code(mut out: AwPage, b: AwPageBlock, widths: AwPageWidths, y: f
         let drawn: Result<mermaid.Scene, str> = aw_page_scene(b.code, widths, room, dark)
         match move drawn {
             .Ok(scene) => {
-                let scale: f32 = if scene.width > room { room / scene.width } else { 1.0 }
+                let scale: f32 = aw_page_shrunk(scene, room)
                 let high: f32 = std.f32.ceil(scene.height * scale)
                 out.lines.push(AwPageLine { y: at, h: high, picture: .Some(out.pictures.len()) })
                 out.pictures.push(AwPagePicture { x: b.x + std.f32.max(0.0, room - scene.width * scale) / 2.0, scale, scene: move scene })
@@ -693,12 +693,35 @@ priv fn aw_fence_language(name: str) -> str {
     aw_code_language("x.${ext}")
 }
 
+/// How small a diagram may get before it is laid out closer together: below 6 pt text is not drawn any smaller,
+/// so its words would run into each other.
+const AW_DIAGRAM_SMALL: f32 = 0.7
+
+/// How much a diagram has to shrink for this room.
+priv fn aw_page_shrunk(s: mermaid.Scene, room: f32) -> f32 { if s.width > room { room / s.width } else { 1.0 } }
+
+/// A diagram laid out for this room: with less space around its words when it would get too small to read otherwise.
 priv fn aw_page_scene(code: str, widths: AwPageWidths, room: f32, dark: bool) -> Result<mermaid.Scene, str> {
     let style: mermaid.Style = if dark { mermaid.Style.dark() } else { mermaid.Style.light() }
     style.max_width = room
     try {
         let diagram = mermaid.parse(code)?
-        .Ok(mermaid.layout_with(diagram, style, AwDiagramWidths { w: widths.clone() })?)
+        let best: mermaid.Scene = mermaid.layout_with(diagram, style, AwDiagramWidths { w: widths.clone() })?
+        for tight in [0.6f32, 0.35] {
+            if aw_page_shrunk(best, room) >= AW_DIAGRAM_SMALL { break }
+            let close: mermaid.Style = style.clone()
+            close.padding *= tight
+            close.node_spacing *= tight
+            close.rank_spacing *= tight
+            close.node_pad_x *= tight
+            close.node_pad_y *= tight
+            close.min_node_w *= tight
+            close.min_node_h *= tight
+            close.wrap_width *= tight
+            let next: mermaid.Scene = mermaid.layout_with(diagram, close, AwDiagramWidths { w: widths.clone() })?
+            if aw_page_shrunk(next, room) > aw_page_shrunk(best, room) { best = next }
+        }
+        .Ok(best)
     } catch {
         mermaid.Error.Empty => .Err("The diagram is empty."),
         mermaid.Error.UnsupportedDiagram { header, .. } => .Err("This kind of diagram is not drawn here: ${aw_line(header)}"),

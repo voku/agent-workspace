@@ -90,6 +90,36 @@ test "page: a diagram is drawn, and one that cannot be is shown as its text with
     assert aw_is_page("a/README.MD") && aw_is_page("x.mermaid") && !aw_is_page("a.php") && !aw_is_page("md")
 }
 
+/// Text is never drawn smaller than 6 pt: are two words of one row closer than that leaves room for?
+priv fn pgt_touching(pic: AwPagePicture) -> str {
+    let out: str = ""
+    for i in 0..pic.scene.labels.len() {
+        for j in 0..pic.scene.labels.len() {
+            let a: mermaid.Label = pic.scene.labels[i]
+            let b: mermaid.Label = pic.scene.labels[j]
+            if i == j || a.x > b.x || std.f32.abs(a.y - b.y) > 1.0 { continue }
+            // Centred in the place it has, and wider than it when that place is smaller than 6 pt needs.
+            let grown: f32 = std.f32.max(1.0, 6.0 / (a.font.size_pt * pic.scale))
+            let end: f32 = a.x + a.w / 2.0 + a.w * grown / 2.0
+            let start: f32 = b.x + b.w / 2.0 - b.w * grown / 2.0
+            if end > start { out.push("${a.text}|${b.text}\n") }
+        }
+    }
+    out
+}
+
+test "page: a diagram that would get too small to read is laid out closer together, others stay as they are" {
+    let source: str = "```mermaid\nflowchart TD\n  a[\"Discount::percentFor\"] -->|under 50| b[\"0\"]\n  a -->|50 or more| c[\"CouponStore::find\"]\n  c -->|none or expired| d[\"5\"]\n  c -->|valid| e[\"higher of 5 and coupon\"]\n```\n"
+    let wide: AwPage = pgt_page(source, 900.0)
+    assert wide.pictures[0].scale == 1.0
+    for room in [150.0f32, 200.0, 260.0] {
+        let p: AwPage = pgt_page(source, room)
+        assert p.pictures[0].scene.width * p.pictures[0].scale <= room + 0.5
+        assert p.pictures[0].scale > room / wide.pictures[0].scene.width
+        assert pgt_touching(p.pictures[0]) == ""
+    }
+}
+
 test "page: it keeps the place of the text, and what needs the text shows it" {
     let m: BtWinModel = cdt_model()
     let source: str = "# Top\n\n"

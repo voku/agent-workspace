@@ -191,6 +191,8 @@ jobs:
         # On every run, so that a change of the app or its documentation that the page no longer fits fails here.
         run: |
           set -euo pipefail
+          # The font of the pictures. Without it they are drawn with DejaVu Sans, which is much wider.
+          sudo apt-get install -y --no-install-recommends fonts-inter
           site/build "$APP_BIN" "$AGENT_LOOP_HOME/vendor/bin/agent-loop" "$OUT/site" 2>&1 | tee "$OUT/site-build.log"
 
       - name: Hand the landing page over for publishing

@@ -3,7 +3,7 @@ namespace agent_workspace
 // The Setup view: what agent-loop says about the settings, what a click makes of them, and which command writes.
 
 /// Real output of `setup wizard`, one question of each kind and shortened.
-priv const AWS_LIST: str = r#"{"schema":"agent-loop.setup-wizard","version":14,"questions":[{"id":"map.languages","kind":"multi_choice","prompt":"Which languages should agent-map index?","consequence":"Sets map.languages.","options":["php","typescript"],"default":["php"],"current":null,"current_source":"not_configured"},{"id":"map.paths","kind":"path_list","prompt":"Which directories?","consequence":"Sets map.paths.","options":null,"default":["src"],"current":["lib"],"current_source":".agent-loop/init.json"},{"id":"personal.language","kind":"bcp47_or_inherit","prompt":"Which personal language?","consequence":"Stays outside the project.","options":null,"default":"inherit","current":"inherit"},{"id":"review.attention_every_changes_required","kind":"integer_range","prompt":"After how many rounds?","consequence":"Sets it.","options":null,"default":3,"current":null},{"id":"review.reviewers","kind":"reviewer_sequence","prompt":"Which reviewers, in which order?","consequence":"Sets them.","options":["correctness","security","simplicity"],"option_details":{"security":{"focus":"Trust and access"}},"default":"preset","current":null},{"id":"git_actions.commit","kind":"single_choice","prompt":"May agents commit?","consequence":"Sets git_actions.commit.","options":["denied","ask","permitted"],"default":"ask","current":null},{"id":"contract.validation","kind":"validation_json","prompt":"Which checks?","consequence":"Sets the checks.","options":null,"default":"{}","current":null}]}"#
+priv const AWS_LIST: str = r#"{"schema":"agent-loop.setup-wizard","version":15,"questions":[{"id":"map.languages","kind":"multi_choice","prompt":"Which languages should agent-map index?","consequence":"Sets map.languages.","options":["php","typescript"],"default":["php"],"current":null,"current_source":"not_configured"},{"id":"map.paths","kind":"path_list","prompt":"Which directories?","consequence":"Sets map.paths.","options":null,"default":["src"],"current":["lib"],"current_source":".agent-loop/init.json"},{"id":"personal.language","kind":"bcp47_or_inherit","prompt":"Which personal language?","consequence":"Stays outside the project.","options":null,"default":"inherit","current":"inherit"},{"id":"review.attention_every_changes_required","kind":"integer_range","prompt":"After how many rounds?","consequence":"Sets it.","options":null,"default":3,"current":null},{"id":"review.reviewers","kind":"reviewer_sequence","prompt":"Which reviewers, in which order?","consequence":"Sets them.","options":["correctness","security","simplicity"],"option_details":{"security":{"focus":"Trust and access"}},"default":"preset","current":null},{"id":"git_actions.commit","kind":"single_choice","prompt":"May agents commit?","consequence":"Sets git_actions.commit.","options":["denied","ask","permitted"],"default":"ask","current":null},{"id":"contract.validation","kind":"validation_json","prompt":"Which checks?","consequence":"Sets the checks.","options":null,"default":"{}","current":null}]}"#
 
 /// Real output of `setup apply --answers`, shortened.
 priv const AWS_PLAN: str = r#"{"status":"dry_run","field":"answers","target":".agent-loop/init.json","evidence_sha256":"f41528f5","changes":[{"id":"map.languages","before":null,"after":["php"]},{"id":"review.other","before":[1,2],"after":null,"takes_effect":"For new Contracts."}],"not_applied":[{"id":"personal.language"}],"instruction":"Commit it."}"#
@@ -32,7 +32,10 @@ test "aw setup: a missing fact, another schema and an agent-loop that cannot wri
     for (from, to) in [("\"prompt\":\"May agents commit?\",", ""), ("\"kind\":\"single_choice\"", "\"kind\":5"), ("\"questions\":", "\"question\":")] {
         std.test.assert_msg(awct_err<Vec<AwSetupQuestion>>(aw_decode_setup(AWS_LIST.replace(from, to))).kind == .UnexpectedShape, from)
     }
-    assert awct_err<Vec<AwSetupQuestion>>(aw_decode_setup(AWS_LIST.replace("\"version\":14", "\"version\":15"))).message.contains("version 15")
+    for other in [14u64, 16u64] {
+        let refused: AwFailure = awct_err<Vec<AwSetupQuestion>>(aw_decode_setup(AWS_LIST.replace("\"version\":15", "\"version\":${other}")))
+        assert refused.kind == .UnsupportedSchema && refused.message.contains("version ${other}; this app reads") && refused.message.contains("newer voku/agent-loop")
+    }
     assert awct_err<Vec<AwSetupQuestion>>(aw_decode_setup(AWS_LIST.replace("\"consequence\"", "\"other\""))).message.contains("Update voku/agent-loop")
     assert awct_err<Vec<AwSetupQuestion>>(aw_decode_setup("Question 1 of 20")).kind == .InvalidJson
     assert awct_err<AwSetupHost>(aw_decode_host(AWS_HOST, "codex")).message.contains("claude, not codex")
@@ -64,14 +67,14 @@ test "aw setup: a click changes a choice, a set and an order, and the value the 
 
 test "aw setup: the answers name the changed settings only, each in the form agent-loop reads" {
     let m = awst_model()
-    assert aw_setup_answers(m) == r#"{"version":14,"answers":{}}"#
+    assert aw_setup_answers(m) == r#"{"version":15,"answers":{}}"#
     aw_setup_keep(mut m, awst_question("contract.validation")?, ["{\"checks\":[\"composer ci\"]}"])
     aw_setup_keep(mut m, awst_question("map.languages")?, ["php"])
     aw_setup_keep(mut m, awst_question("map.paths")?, ["a \"b\"", "c"])
     aw_setup_keep(mut m, awst_question("review.attention_every_changes_required")?, ["5"])
     aw_setup_keep(mut m, awst_question("review.reviewers")?, ["security"])
     aw_setup_keep(mut m, awst_question("git_actions.commit")?, ["denied"])
-    assert aw_setup_answers(m) == r#"{"version":14,"answers":{"map.languages":["php"],"map.paths":["a \"b\"","c"],"review.attention_every_changes_required":5,"review.reviewers":["security"],"git_actions.commit":"denied","contract.validation":{"action":"change","value":{"checks":["composer ci"]}}}}"#
+    assert aw_setup_answers(m) == r#"{"version":15,"answers":{"map.languages":["php"],"map.paths":["a \"b\"","c"],"review.attention_every_changes_required":5,"review.reviewers":["security"],"git_actions.commit":"denied","contract.validation":{"action":"change","value":{"checks":["composer ci"]}}}}"#
     // Text that is no number stays text, so that agent-loop can say what it wants.
     aw_setup_keep(mut m, awst_question("review.attention_every_changes_required")?, ["5}, \"x\": {"])
     assert aw_setup_answers(m).contains(r#""review.attention_every_changes_required":"5}, \"x\": {""#)
@@ -158,7 +161,7 @@ test "aw setup: settings are written after their preview was confirmed, once, wi
         bt_handle_msg(mut app, 1u64, .SetupSave, mux, 6u64)
         assert app.aw.setup.len() == 1u64 && app.aw.answers.is_empty()
         let .Some(job) = app.aw.setup[0].job.clone() else { assert false; return }
-        assert job.write == .Settings && job.word == r#"{"version":14,"answers":{"map.languages":["php"],"git_actions.commit":"ask"}}"#
+        assert job.write == .Settings && job.word == r#"{"version":15,"answers":{"map.languages":["php"],"git_actions.commit":"ask"}}"#
         // A refused preview leaves the changes and says why.
         aw_setup_take(mut app, 0u64, AwSetupDone { win_id: 1u64, seq: 0u64, plan: .Some((job.clone(), .Err("not like this"))) })
         assert app.wins[0].model.setup.problem == "not like this" && app.wins[0].model.setup.drafts.len() == 2u64 && (app.wins[0].model.loop_answer is .None)

@@ -12,7 +12,7 @@ priv const AW_SRC_SETUP: str = "setup wizard"
 priv const AW_SRC_HOST: str = "setup host-status"
 priv const AW_SRC_APPLY: str = "setup apply"
 priv const AW_SETUP_SCHEMA: str = "agent-loop.setup-wizard"
-priv const AW_SETUP_VERSION: u64 = 14u64
+priv const AW_SETUP_VERSION: u64 = 15u64
 /// The reviewers a plan brings itself, as the owner names that choice.
 priv const AW_SETUP_PRESET: str = "preset"
 /// The coding agents `setup install-assets` knows.
@@ -187,7 +187,7 @@ priv fn aw_decode_setup(stdout: str) -> Result<Vec<AwSetupQuestion>, AwFailure> 
         .None => "none",
     }
     if schema != AW_SETUP_SCHEMA || version != "${AW_SETUP_VERSION}" {
-        return .Err(aw_failure(.UnsupportedSchema, "${AW_SRC_SETUP} reports schema ${schema} version ${version}; this app reads ${AW_SETUP_SCHEMA} version ${AW_SETUP_VERSION}."))
+        return .Err(aw_failure(.UnsupportedSchema, "${AW_SRC_SETUP} reports schema ${schema} version ${version}; this app reads ${AW_SETUP_SCHEMA} version ${AW_SETUP_VERSION}. An older version needs a newer voku/agent-loop in the project, a newer one a newer app."))
     }
     if root.get("questions") is .Some(list) {
         if list.is_array() {

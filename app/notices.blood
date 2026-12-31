@@ -32,7 +32,7 @@ priv fn aw_see_notices(mut app: BtApp) {
     for wi in 0..app.wins.len() {
         if !app.wins[wi].model.is_focused || !app.wins[wi].visible { continue }
         for pi in 0..app.wins[wi].model.panes.len() {
-            if ((app.wins[wi].model.panes[pi].notice is .Some(_)) || aw_program_ended(app.wins[wi].model, pi)) && aw_pane_shown(app.wins[wi].model, app.wins[wi].model.panes[pi].id) {
+            if ((app.wins[wi].model.panes[pi].notice is .Some(_)) || aw_program_unseen(app.wins[wi].model, pi)) && aw_pane_shown(app.wins[wi].model, app.wins[wi].model.panes[pi].id) {
                 app.wins[wi].model.panes[pi].notice = .None
                 for k in 0..app.wins[wi].model.panes[pi].programs.len() { app.wins[wi].model.panes[pi].programs[k].seen = true }
                 app.wins[wi].model.dirty = true

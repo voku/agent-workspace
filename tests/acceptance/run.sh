@@ -86,8 +86,11 @@ is_png() {
   [ "$(stat -c %s "$1")" -gt 20000 ] || { echo "$1 is smaller than 20 kB"; return 1; }
 }
 
-# How many pixels have the background colour of an error block in the dark theme.
-error_pixels() { PS_FUZZ="6%" colour_pixels "$1" "rgb(76,50,56)"; }
+# How many pixels have the ground of an error block or of the notice that something could not be read, in the dark
+# theme. The ground of a card that waits for the person is close to the second one, so nearly only the colour itself counts.
+error_pixels() {
+  echo "$(($(PS_FUZZ="1%" colour_pixels "$1" "rgb(74,60,65)") + $(PS_FUZZ="1%" colour_pixels "$1" "rgb(74,68,57)")))"
+}
 
 # The owner's own answers, straight from the CLI, for the comparison.
 owner_json() {
@@ -228,8 +231,11 @@ mkdir -p "$WORK/agents-bin" "$WORK/agents-home"
 printf '#!/bin/sh\n{ pwd -P; printf "%%s\\n" "$@"; } > "%s/agents-call"\ncat "%s/agents.json"\n' "$WORK" "$WORK" > "$WORK/agents-bin/claude"
 chmod +x "$WORK/agents-bin/claude"
 agents_shot() { HOME="$WORK/agents-home" PATH="$WORK/agents-bin:$PATH" shot "$P" "$WORK/real.toml" overview "$1" && is_png "$1"; }
-# How many pixels have the ground of the hint in the bar.
-hint_pixels() { PS_FUZZ="3%" colour_pixels "$1" "rgb(74,68,57)"; }
+# How many pixels of the bar have the ground of the hint. A task that waits has nearly that colour in the overview.
+hint_pixels() {
+  convert "$1" -crop x100+0+0 +repage "$WORK/bar.png"
+  PS_FUZZ="3%" colour_pixels "$WORK/bar.png" "rgb(74,68,57)"
+}
 
 ac30_agents() {
   local hinted

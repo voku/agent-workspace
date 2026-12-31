@@ -62,6 +62,8 @@ priv struct AwCodeView {
     priv past: AwPast = AwPast {},
     /// Who changed each line (`line_authors.blood`).
     priv authors: AwAuthors = AwAuthors {},
+    /// The lines that are not committed yet (`line_changes.blood`).
+    priv changes: Option<AwLineChanges> = .None,
     priv places: Option<AwCodePlaces> = .None,
     /// Files opened before, newest first.
     priv seen: Vec<AwPlace> = [],
@@ -131,7 +133,7 @@ priv fn aw_code_clamp(mut m: BtWinModel) {
 
 /// How many columns of text fit beside the line numbers.
 priv fn aw_code_cols(m: BtWinModel) -> f32 {
-    std.f32.max(1.0, (aw_code_width(m) - aw_code_side_w(m) - aw_who_w(m) - 30.0) / (AW_CHG_FONT_PT * 0.6) - aw_code_digits(aw_code_rows_len(m)) - 4.0)
+    std.f32.max(1.0, (aw_code_width(m) - aw_code_side_w(m) - aw_who_w(m) - 30.0 - AW_STRIP_W) / (AW_CHG_FONT_PT * 0.6) - aw_code_digits(aw_code_rows_len(m)) - 4.0)
 }
 
 // --- state -------------------------------------------------------------------------------------------------------
@@ -246,6 +248,10 @@ priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone, now_ns: u64 = 0u6
         m.code.loading = false
         // An unchanged file is read again every few seconds and needs no new frame.
         if m.code.links is .None { m.dirty = true }
+    }
+    if move done.changes is .Some(changes) {
+        m.code.changes = .Some(move changes)
+        m.dirty = true
     }
     if (done.file is .None) && (done.links is .None) { return }
     // Another text has other lines.
@@ -582,6 +588,10 @@ priv fn aw_code_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
             m.code.left += dx / 7.0
             aw_code_clamp(mut m)
         },
+        .CodeSlide(row) => {
+            m.code.top = aw_slide_top(row, aw_code_body_h(m))
+            aw_code_clamp(mut m)
+        },
         .CodeLine(line) => {
             m.code.at.line = line
             m.code.name = .None
@@ -744,7 +754,10 @@ priv fn aw_draw_code(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
                         let strip: f32 = if aw_code_clash(m) { AW_CLASH_H } else { 0.0 }
                         v.col("text", ui.Box { w: .Fixed { pt: width - side }, h: .Fixed { pt: body } }) { mut v =>
                             if strip > 0.0 { aw_draw_clash(m, pal, width - side, mut v) }
-                            aw_draw_code_rows(m, pal, f, width - side, body - strip, mut v)
+                            v.row("rows", ui.Box { w: .Fill, h: .Fixed { pt: body - strip } }) { mut v =>
+                                aw_draw_code_rows(m, pal, f, std.f32.max(0.0, width - side - AW_STRIP_W), body - strip, mut v)
+                                aw_draw_strip(mut v, pal, aw_code_strip(m, f, body - strip), body - strip, m.code.top, m.code.at.line, true)
+                            }
                         }
                     }
                 },
@@ -887,7 +900,16 @@ priv fn aw_code_marks(m: BtWinModel, first: u64, end: u64) -> Vec<AwChgKind> {
     for _ in first..end { out.push(.Same) }
     // They are at the lines of the file on disk.
     if aw_code_dirty(m) { return out }
-    let .Some(at) = aw_code_changed(m) else { return out }
+    let .Some(at) = aw_code_changed(m) else {
+        if m.code.changes is .Some(c) {
+            if aw_code_digest(m) != .Some(c.digest) { return out }
+            for i in 0..c.lines.len() {
+                let (line, kind) = c.lines[i]
+                if line > first && line <= end { out[line - 1u64 - first] = kind }
+            }
+        }
+        return out
+    }
     if m.chg.data is .Some(d) {
         for i in 0..d.files[at].rows.len() {
             let line: u64 = d.files[at].rows[i].new_line

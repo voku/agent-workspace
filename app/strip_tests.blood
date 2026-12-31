@@ -1,0 +1,39 @@
+namespace agent_workspace
+
+// Where the marks of the strip stand, and which lines of a file count as changed.
+
+test "strip: marks keep their place in a long text, and the weightier one wins" {
+    let s = aw_strip_new(1000u64, 300.0)
+    assert s.rows == 1000u64 && s.changes.len() == 100u64
+    aw_strip_mark(mut s, 0u64, .Add)
+    aw_strip_mark(mut s, 999u64, .Add)
+    aw_strip_mark(mut s, 995u64, .Del)
+    aw_strip_mark(mut s, 991u64, .Add)
+    assert s.changes[0] == .Add && s.changes[99] == .Del && s.changes[1] == .Nothing
+    aw_strip_mark(mut s, 500u64, .Check)
+    aw_strip_mark(mut s, 501u64, .Found)
+    aw_strip_mark(mut s, 1000u64, .Check)
+    assert s.others[50] == .Check && s.others[99] == .Nothing && s.changes[50] == .Nothing
+}
+
+test "strip: a short text keeps its lines beside their marks" {
+    let s = aw_strip_new(5u64, 360.0)
+    assert s.rows == 20u64
+    aw_strip_mark(mut s, 4u64, .Note)
+    assert s.others[24] == .Note
+}
+
+test "strip: a press shows the row in the middle, and the ends stay ends" {
+    assert aw_slide_top(0u64, 360.0) == 0.0 && aw_slide_top(5u64, 360.0) == 0.0 && aw_slide_top(100u64, 360.0) == 90.0 * AW_CHG_ROW_H
+}
+
+test "changed lines: new ones, and the line behind deleted ones" {
+    let patch = "diff --git a/x.txt b/x.txt\n--- a/x.txt\n+++ b/x.txt\n@@ -1,5 +1,4 @@\n one\n-two\n+TWO\n three\n-four\n five\n@@ -20,2 +20,1 @@\n twenty\n-end\n"
+    let files = aw_patch_files(patch)
+    let lines = aw_changed_lines(files[0].rows)
+    assert lines.len() == 3u64
+    let (a, ak) = lines[0]
+    let (b, bk) = lines[1]
+    let (c, ck) = lines[2]
+    assert a == 2u64 && ak == .Add && b == 4u64 && bk == .Del && c == 20u64 && ck == .Del
+}

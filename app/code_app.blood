@@ -83,6 +83,14 @@ priv fn aw_read_code(req: AwCodeReq, timeout_ms: u64, post: |AwCodeDone| -> ()) 
             post(done)
         }
     }
+    if read {
+        let changes: AwLineChanges = aw_read_line_changes(req.root, req.path, digest, timeout_ms)
+        if changes.state != req.changes {
+            let done: AwCodeDone = empty.clone()
+            done.changes = .Some(move changes)
+            post(done)
+        }
+    }
     if read && aw_has_links(req.path) && (req.links || digest != req.known) {
         let source = aw_fetch_links(req.root, req.executable, req.path, lines, timeout_ms)
         // The owner reads the file itself. An answer for a text that was changed in between fits nothing on screen, and
@@ -164,7 +172,7 @@ priv fn aw_ask_code(mut app: BtApp, wi: u64, links: bool, now_ns: u64) {
     }
     if books.is_empty() && at.path.is_empty() { return }
     let known: u64 = aw_code_known(app.wins[wi].model)
-    app.aw.code = aw_code_join(app.aw.code, AwCodeReq { win_id: app.wins[wi].model.win_id, root: at.root.clone(), path: at.path.clone(), executable: "", known, links, books, hosts: [] })
+    app.aw.code = aw_code_join(app.aw.code, AwCodeReq { win_id: app.wins[wi].model.win_id, root: at.root.clone(), path: at.path.clone(), executable: "", known, links, books, changes: match app.wins[wi].model.code.changes { .Some(c) => c.state, .None => 0u64 }, hosts: [] })
     if !at.path.is_empty() { app.wins[wi].model.code.loading = true }
     app.wins[wi].model.code.asked_ns = now_ns
     app.wins[wi].model.code.stale = false

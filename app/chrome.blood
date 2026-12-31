@@ -335,6 +335,9 @@ priv enum BtMsg {
     CodeTurn(bool),
     /// Scroll down and right, in points.
     CodeScroll(f32, f32),
+    /// Go to this row of the text, from the strip beside it.
+    CodeSlide(u64),
+    ChgSlide(u64),
     CodeFind(AwFindMode),
     /// Go to this line of the search in all files, or scroll its list.
     CodeHit(AwHitAt),

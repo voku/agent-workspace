@@ -196,6 +196,30 @@ test "aw evidence: the view shows checks, findings, scope and buttons for the ch
     assert !said.contains("Pause, asks for confirmation") && !said.contains("Approve and continue autonomously, asks")
 }
 
+test "aw evidence: the decision repeats the goal over it only when it says something else, and no pipeline is not named" {
+    let status = awtt_with_decision("human_authority", [])?
+    let ask: AwDecision = awtt_some(status.decision, "a decision")?
+    ask.fields = [
+        AwBriefField { label: "Decision", values: ["Shall it go on?"], literal: false, gap: false },
+        AwBriefField { label: "Goal", values: ["Greet by name"], literal: false, gap: false },
+    ]
+    status.decision = .Some(ask)
+    let data = awtt_data(status)?
+    let seen: str = ""
+    for goal in ["Greet by name", "Greet by name, also at night"] {
+        for pipeline in ["none", "attention"] {
+            let report = awtt_report()?
+            report.goal = goal.clone()
+            report.pipeline = pipeline.clone()
+            data.report = awtt_source<AwTaskReport>(.Ok(report))
+            let said = awv_spoken(awtt_model(data))
+            let times: u64 = said.split("Greet by name").len() - 1u64
+            seen.push("${times} ${said.contains("Shall it go on?")} ${said.contains("pipeline none")} ${said.contains("pipeline attention")}\n")
+        }
+    }
+    std.test.assert_msg(seen == "1 true false false\n1 true false true\n2 true false false\n2 true false true\n", seen)
+}
+
 test "aw evidence: without a loaded task it says so instead of showing another one" {
     let m = awtt_model(awtt_data(awtt_status()?)?)
     m.loop_selected = .Some("DEMO-4")

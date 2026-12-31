@@ -240,6 +240,43 @@ test "aw view: a wide task row has its next action on the line of its facts, a n
     }
 }
 
+test "aw view: who holds a task stands on the line of its facts while there is room for it" {
+    let seen: str = ""
+    let widths: [f32; 2] = [1200.0, 640.0]
+    for w in 0u64..2u64 {
+        let m = awv_model(widths[w], 700.0)
+        aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_lanes_workflow())))
+        let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+        defer scene.close()
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        let _ = scene.step_with(m, mut shell, ui.OutlineText {}, awv_draw_workflow)
+        let row = awv_group(2u64).index(0u64)
+        seen.push("${scene.rect_of(row.child("info").child("people")) is .Some(_)} ${scene.rect_of(row.child("people")) is .Some(_)}\n")
+    }
+    std.test.assert_msg(seen == "true false\nfalse true\n", seen)
+}
+
+test "aw view: a waiting task shows what is asked, and its blockers only when that cannot be read" {
+    let seen: str = ""
+    for asked in [true, false] {
+        let m = awv_model(1200.0, 700.0)
+        let snap = awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_lanes_workflow())
+        let .Ok(flow) = snap.workflow.result else { assert false; return }
+        let task = flow.groups[0].tasks[0].clone()
+        let .Some(ask) = task.human_decision else { assert false; return }
+        ask.fields = if asked { [AwBriefField { label: "Decision", values: ["Shall it go on?"], literal: false, gap: false }] } else { [] }
+        task.human_decision = .Some(ask)
+        task.blockers = [AwFinding { code: "board.paused", owner: "agent-loop", message: "The board paused the task" }]
+        flow.groups[0].tasks[0] = task
+        snap.workflow.result = .Ok(flow)
+        aw_set_snapshot(mut m, .Some(snap))
+        let said = awv_workflow_spoken(m)
+        seen.push("${said.contains("Shall it go on?")} ${said.contains("The board paused the task")}\n")
+    }
+    std.test.assert_msg(seen == "true false\nfalse true\n", seen)
+}
+
 test "aw view: group keys, states and action kinds this app does not know are shown verbatim" {
     let m = awv_model(1000.0, 600.0)
     let wf = awfx_approval_workflow()

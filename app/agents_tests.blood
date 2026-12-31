@@ -1,0 +1,241 @@
+namespace agent_workspace
+
+// The agents of Claude Code: what its list may say, which pane an agent is in, and what a window shows of it.
+
+priv const AWAG_LIST: str = "[{\"pid\":11,\"cwd\":\"/work/shop\",\"kind\":\"interactive\",\"startedAt\":10,\"sessionId\":\"s-1\",\"name\":\"checkout\",\"status\":\"busy\"},{\"id\":\"3f2a\",\"cwd\":\"/work/shop\",\"kind\":\"background\",\"startedAt\":20,\"state\":\"done\"},{\"pid\":12,\"id\":\"9c1e\",\"cwd\":\"/work/api\",\"kind\":\"background\",\"startedAt\":30,\"state\":\"blocked\",\"status\":\"waiting\",\"waitingFor\":\"permission prompt\"},{\"pid\":13,\"cwd\":\"/work/docs\",\"kind\":\"interactive\",\"startedAt\":40,\"status\":\"idle\"}]"
+
+priv fn awag_agent(started: u64, state: str, status: str) -> AwAgent {
+    AwAgent { id: "", name: "", cwd: "/work/shop", started, state: state.clone(), status: status.clone(), waiting_for: "", pid: 0u64 }
+}
+
+priv fn awag_error(text: str) -> str {
+    match aw_decode_agents(text) {
+        .Ok(_) => "",
+        .Err(f) => f.message.clone(),
+    }
+}
+
+priv fn awag_list(agents: Vec<AwAgent>) -> Option<AwAgentList> {
+    .Some(AwAgentList { agents: aw_agents_sorted(agents), error: "" })
+}
+
+test "agents: the list is read whole, and those that need a person stand first" {
+    let .Ok(list) = aw_decode_agents(AWAG_LIST) else { assert false; return }
+    assert list.len() == 4u64
+    assert list[0].id == "9c1e" && aw_agent_group(list[0]) == .Needs && aw_agent_word(list[0]) == "needs you: permission prompt"
+    assert list[1].name == "checkout" && aw_agent_word(list[1]) == "working" && list[1].pid == 11u64
+    assert aw_agent_word(list[2]) == "idle" && aw_agent_title(list[2]) == "docs"
+    assert list[3].id == "3f2a" && aw_agent_word(list[3]) == "done" && list[3].pid == 0u64
+    assert aw_decode_agents("[]") is .Ok(none) && none.is_empty()
+}
+
+test "agents: a list of another shape is an error, not an empty list" {
+    assert awag_error("").contains("printed no JSON")
+    assert awag_error("Not logged in").contains("did not print valid JSON")
+    assert awag_error("{\"agents\":[]}").contains("expected an array, found an object")
+    assert awag_error("[1]").contains("[0]: expected an object")
+    assert awag_error("[{\"kind\":\"interactive\",\"startedAt\":1}]").contains("[0].cwd")
+    assert awag_error("[{\"cwd\":\"/a\",\"startedAt\":1}]").contains("[0].kind")
+    assert awag_error("[{\"cwd\":\"/a\",\"kind\":\"interactive\"}]").contains("[0].startedAt")
+    assert awag_error("[{\"cwd\":\"/a\",\"kind\":\"interactive\",\"startedAt\":1,\"status\":3}]").contains("[0].status: expected a string")
+}
+
+test "agents: a state is taken in the owner's words, and an unknown one is shown as it is" {
+    assert aw_agent_group(awag_agent(1u64, "", "waiting")) == .Needs && aw_agent_word(awag_agent(1u64, "", "waiting")) == "needs you"
+    assert aw_agent_group(awag_agent(1u64, "blocked", "")) == .Needs && aw_agent_group(awag_agent(1u64, "blocked", "idle")) == .Needs
+    // Its program is idle once a background session is done.
+    assert aw_agent_group(awag_agent(1u64, "done", "idle")) == .Finished && aw_agent_group(awag_agent(1u64, "working", "idle")) == .Working
+    assert aw_agent_tone(awag_agent(1u64, "failed", "")) == .Blocked && aw_agent_tone(awag_agent(1u64, "stopped", "")) == .Neutral
+    assert aw_agent_group(awag_agent(1u64, "paused", "busy")) == .Other && aw_agent_word(awag_agent(1u64, "paused", "busy")) == "paused"
+    assert aw_agent_word(awag_agent(1u64, "", "compacting")) == "compacting" && aw_agent_word(awag_agent(1u64, "", "")) == "state not reported"
+    // Newest first within a group.
+    let sorted: Vec<AwAgent> = aw_agents_sorted([awag_agent(1u64, "done", ""), awag_agent(2u64, "", "busy"), awag_agent(3u64, "done", ""), awag_agent(4u64, "", "waiting"), awag_agent(5u64, "", "busy")])
+    let order: str = ""
+    for i in 0..sorted.len() { order.push("${sorted[i].started} ") }
+    assert order == "4 5 2 3 1 "
+}
+
+test "agents: the terminal of a process and of a pane are read from what Linux says" {
+    // Device 34816 is /dev/pts/0; the name of a program may hold spaces and brackets.
+    assert aw_stat_tty("42 (node (a) b) S 1 42 42 34816 42 4194304 1") == .Some(0u64)
+    assert aw_stat_tty("42 (node) S 1 42 42 34823 42 4194304 1") == .Some(7u64)
+    // 300 is more than the low byte of a device number holds.
+    assert aw_stat_tty("42 (node) S 1 42 42 1083436 42 0 1") == .Some(300u64)
+    // No terminal, a console, and text that is cut off.
+    assert aw_stat_tty("42 (node) S 1 42 42 0 -1 0 1") is .None && aw_stat_tty("42 (getty) S 1 42 42 1025 42 0 1") is .None
+    assert aw_stat_tty("42 (node) S 1") is .None && aw_stat_tty("") is .None
+    assert aw_fdinfo_tty("pos:\t0\nflags:\t02100002\ntty-index:\t12\n") == .Some(12u64) && aw_fdinfo_tty("pos:\t0\n") is .None
+    let session: str = "${awp_session_prefix("/work/shop", true)}3"
+    let ttys: Vec<(str, u64)> = aw_parse_session_ttys("${session} /dev/pts/4\nother one /dev/pts/5\n${session} /dev/tty1\n")
+    assert ttys.len() == 1u64 && ttys[0] == (session, 4u64)
+}
+
+test "agents: the bar and the tab say who waits, and a click leads to its pane" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.win_w = 1400.0
+        for i in 0..2u64 {
+            app.wins[0].model.panes[i].running = true
+            app.wins[0].model.panes[i].tty = .Some(20u64 + i)
+        }
+        let p1: PaneId = app.wins[0].model.panes[1].id
+        // The second pane gets a tab of its own, and the first tab is shown.
+        let .Some(_) = ly_new_tab(mut app.wins[0].model.ws) else { assert false; return }
+        app.wins[0].model.panes[1].id = ly_active_pane(app.wins[0].model.ws) ?? p1
+        let other: PaneId = app.wins[0].model.panes[1].id
+        let _ = ly_select_tab(mut app.wins[0].model.ws, 0u64)
+
+        assert aw_agents_waiting(app.wins[0].model) == 0u64 && bar_metrics(app.wins[0].model).hint_width == 0.0
+        let here: AwAgent = awag_agent(1u64, "", "waiting")
+        here.tty = .Some(20u64)
+        let there: AwAgent = awag_agent(2u64, "", "waiting")
+        there.tty = .Some(21u64)
+        let away: AwAgent = awag_agent(3u64, "", "waiting")
+        away.tty = .Some(99u64)
+        away.name = "somewhere"
+
+        // One in sight needs no hint.
+        aw_apply_agents(mut app, awag_list([here.clone()]) ?? AwAgentList { agents: [], error: "" })
+        assert app.wins[0].model.dirty && aw_agents_waiting(app.wins[0].model) == 0u64 && bar_metrics(app.wins[0].model).hint_width == 0.0
+        // The same list again draws nothing.
+        app.wins[0].model.dirty = false
+        aw_apply_agents(mut app, awag_list([here.clone()]) ?? AwAgentList { agents: [], error: "" })
+        assert !app.wins[0].model.dirty
+
+        aw_apply_agents(mut app, awag_list([here.clone(), there.clone()]) ?? AwAgentList { agents: [], error: "" })
+        assert aw_agents_waiting(app.wins[0].model) == 1u64 && bar_metrics(app.wins[0].model).hint_width == AW_AGENT_HINT_W_PT
+        assert awo_spoken(app.wins[0].model).contains("1 agent needs you")
+        assert aw_tab_waits(app.wins[0].model, app.wins[0].model.ws.tabs[1]) && aw_tab_waits(app.wins[0].model, app.wins[0].model.ws.tabs[0])
+        // From another view the click brings the terminal back.
+        app.wins[0].model.view = .Board
+        assert aw_agents_waiting(app.wins[0].model) == 2u64
+        bt_handle_msg(mut app, 1u64, .AwAgentGo(2u64), mux, 5u64)
+        assert app.wins[0].model.view == AwView.Terminal && app.wins[0].model.ws.active == 1u64 && ly_active_pane(app.wins[0].model.ws) == .Some(other)
+        // The shortcut goes round.
+        bt_exec_action(mut app, 1u64, BtAction.NextAgent, mux, 6u64)
+        assert app.wins[0].model.ws.active == 0u64
+        bt_exec_action(mut app, 1u64, BtAction.NextAgent, mux, 7u64)
+        assert app.wins[0].model.ws.active == 1u64
+
+        // One that runs elsewhere has no pane and no id: the overview names it, and a click has nowhere to go.
+        aw_apply_agents(mut app, awag_list([away.clone()]) ?? AwAgentList { agents: [], error: "" })
+        assert !aw_agent_reachable(app.wins[0].model, away) && aw_agents_waiting(app.wins[0].model) == 1u64
+        bt_handle_msg(mut app, 1u64, .AwAgentNext, mux, 8u64)
+        assert app.wins[0].model.overview_open && app.wins[0].model.ws.active == 1u64 && app.aw.want_agents
+        bt_handle_msg(mut app, 1u64, .AwAgentGo(77u64), mux, 9u64)
+        assert app.wins[0].model.toast == "This agent is no longer listed."
+
+        // An ended pane is not where an agent runs, although its number is used again.
+        app.wins[0].model.panes[1].running = false
+        assert aw_agent_pane(app.wins[0].model, there) is .None
+        // Where the tabs need the room it is only the number, and its whole text is still spoken.
+        app.wins[0].model.win_w = 819.0
+        assert bar_metrics(app.wins[0].model).hint_width == AW_AGENT_HINT_SMALL_PT && awo_spoken(app.wins[0].model).contains("1 agent needs you")
+        // A bar with room for one tab only keeps the tab.
+        app.wins[0].model.win_w = 200.0
+        assert bar_metrics(app.wins[0].model).hint_width == 0.0
+    }
+}
+
+test "agents: the hint never takes a tab out of the bar" {
+    let tab: f32 = TAB_MIN_WIDTH_PT + TAB_SLOT_GAP_PT
+    for tabs in 1u64..5u64 {
+        assert aw_agent_hint_width(AW_AGENT_HINT_W_PT + tabs.to_f32() * tab, tabs) == AW_AGENT_HINT_W_PT
+        assert aw_agent_hint_width(AW_AGENT_HINT_W_PT + tabs.to_f32() * tab - 1.0, tabs) == AW_AGENT_HINT_SMALL_PT
+    }
+    assert aw_agent_hint_width(AW_AGENT_HINT_SMALL_PT + TAB_MIN_WIDTH_PT - 1.0, 1u64) == 0.0
+}
+
+test "agents: the overview lists them without a project, and says when the list could not be read" {
+    let m = cht_model()
+    m.win_w = 900.0
+    m.win_h = 600.0
+    m.overview_open = true
+    assert !awo_spoken(m).contains("Agents")
+    let .Ok(list) = aw_decode_agents(AWAG_LIST) else { assert false; return }
+    m.agents = .Some(AwAgentList { agents: list, error: "" })
+    let spoken: str = awo_spoken(m)
+    assert spoken.contains("Agents") && spoken.contains("needs you: permission prompt") && spoken.contains("checkout") && spoken.contains("working · shop")
+    assert spoken.contains("No Agent Loop project here")
+    // Finished ones are cut to the newest.
+    let many: Vec<AwAgent> = []
+    for i in 1u64..9u64 { many.push(awag_agent(i, "done", "")) }
+    m.agents = awag_list(many)
+    assert awo_spoken(m).contains("5 more are not shown")
+    m.agents = .Some(AwAgentList { agents: [], error: "claude agents printed no JSON." })
+    assert awo_spoken(m).contains("Not known. claude agents printed no JSON.")
+    // Nothing runs: no section.
+    m.agents = .Some(AwAgentList { agents: [], error: "" })
+    assert !awo_spoken(m).contains("Agents")
+}
+
+test "agents: the list is read by itself without an open view, one read at a time, and not at all with refresh off" {
+    provide { MultiPaneLayers } {
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        assert aw_agents_deadline_ns(app) is .None
+        app.aw.worker = .Running
+        app.cfg.loop_refresh_secs = 5u64
+        assert aw_agents_deadline_ns(app) == .Some(0u64)
+        app.aw.agents_ns = 1_000u64
+        assert aw_agents_deadline_ns(app) == .Some(5_000_001_000u64) && aw_next_deadline_ns(app, 2_000u64) == .Some(5_000_001_000u64)
+        app.aw.agents_busy = true
+        assert aw_agents_deadline_ns(app) is .None
+        app.aw.agents_busy = false
+        app.cfg.loop_refresh_secs = 0u64
+        assert aw_agents_deadline_ns(app) is .None && aw_next_deadline_ns(app, 2_000u64) is .None
+        app.aw.want_agents = true
+        assert aw_next_deadline_ns(app, 2_000u64) == .Some(2_000u64)
+    }
+}
+
+@timeout(ms: 60000)
+test "agents: the command is fixed and runs in the home directory" {
+    if std.os.target() is .Windows | .Wasm { return () }
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = aw_absolute(ciot_temp_dir("agents")?)
+            defer { let _ = ciot_remove_tree(dir) }
+            let bin: str = std.path.join(dir, "fake")
+            std.sys.write_text(bin, "#!/bin/sh\npwd > ran\necho \"$$@\" >> ran\necho 'please log in' >&2\ncat list\n")?
+            assert awt_ok(awt_run("/bin/chmod", ["+x", bin.clone()], dir)?)
+            std.sys.write_text(std.path.join(dir, "list"), AWAG_LIST)?
+            let good: AwAgentList = aw_fetch_agents(dir, AwpRuntime {}, 20_000u64, bin)
+            assert good.error == "" && good.agents.len() == 4u64
+            assert std.sys.Fs.read_text(std.path.join(dir, "ran"))? == "${dir}\nagents --json --all\n"
+            std.sys.write_text(std.path.join(dir, "list"), "")?
+            let bad: AwAgentList = aw_fetch_agents(dir, AwpRuntime {}, 20_000u64, bin)
+            assert bad.agents.is_empty() && bad.error == "claude agents printed no JSON. It said: please log in"
+            assert aw_fetch_agents(dir, AwpRuntime {}, 20_000u64, std.path.join(dir, "gone")).error.contains("Could not run")
+        } catch { _ => { assert false } }
+    }
+}
+
+@timeout(ms: 120000)
+test "agents: a program in a plain pane has the terminal of that pane" {
+    if !(std.os.target() is .Linux) { return () }
+    provide { MultiPaneLayers } {
+        provide { PaLayers } {
+            let mux: BtMux = BtMux.None
+            defer bt_mux_release(move mux)
+            let .Some(app) = pa_app() else { assert false; return }
+            defer bt_consume_app(move app)
+            let dir: str = ciot_temp_dir("agents-tty")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let ids: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[0])
+            let at: str = std.path.join(dir, "pid")
+            for i in 0..2u64 { assert bt_spawn_pane(mut app, 1u64, ids[i], vt.GridSize.new(24u64, 80u64), dir, "echo $$$$ > pid${i}; echo up-${i}; sleep 60", true, mux, std.sys.Clock.now()) is .Ok(_) }
+            assert pa_wait(mut app, mux, ids[0], "up-0") && pa_wait(mut app, mux, ids[1], "up-1")
+            for i in 0..2u64 {
+                let agents: Vec<AwAgent> = [awag_agent(1u64, "", "waiting")]
+                agents[0].pid = dm_parse_u64(std.sys.Fs.read_text("${at}${i}")?.trim()) ?? 0u64
+                aw_place_agents(mut agents, AwpRuntime {})
+                assert (agents[0].tty is .Some(_)) && aw_agent_pane(app.wins[0].model, agents[0]) == .Some(ids[i])
+            }
+            bt_close_all(mut app, mux)
+        }
+    }
+}

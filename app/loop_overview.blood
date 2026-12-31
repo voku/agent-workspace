@@ -1,6 +1,6 @@
 namespace agent_workspace
 
-// Left overview panel: what the owner JSON already says needs a human, what the agent can continue, blocked
+// Left overview panel: the agents of `agents.blood`, then what the owner JSON already says needs a human, what the agent can continue, blocked
 // tasks, sessions nested on those tasks, and cards the board listed in READY. Drawing reads the snapshot
 // only. A click selects the card or task id and opens it: a pending decision in the Evidence view, anything else
 // in the Board or Workflow view. Nothing here runs a next action or decides which choice a human should take.
@@ -260,6 +260,7 @@ priv fn aw_draw_overview(m: BtWinModel, pal: ChPalette, panel_w: f32, h: f32, mu
                 w: .Fill, h: .Fill, gap: 14.0,
                 pad: ui.Insets { left: 10.0, top: 10.0, right: 10.0, bottom: 12.0 },
             }) { mut v =>
+                aw_draw_agents(mut v, pal, m, width)
                 match m.loop_snap {
                     .None => {
                         v.text("none", "No Agent Loop project here", aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_MEDIUM))

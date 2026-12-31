@@ -242,6 +242,10 @@ priv enum BtMsg {
     AwCardRestore,
     /// Open a tab with the coding agent, asked to work on the selected task.
     AwStartAgent,
+    /// An agent of the list, by the time it was started.
+    AwAgentGo(u64),
+    /// The next agent that needs the person.
+    AwAgentNext,
     /// List every event of the task's history, or only the newest.
     AwHistoryAll(bool),
     AwReachAll(bool),
@@ -360,6 +364,10 @@ priv struct BtPaneEntry {
     priv pointer_cursor: Option<ui.PointerCursor> = .None,
     /// The tmux session this pane is attached to; empty without persistent sessions.
     priv session: str = "",
+    /// Number of this pane's terminal device, where the system says it.
+    priv tty: Option<u64> = .None,
+    /// The background agent this pane was opened for.
+    priv agent: str = "",
 }
 
 priv struct BtWinModel {
@@ -427,6 +435,8 @@ priv struct BtWinModel {
     priv loop_refresh_off: bool = false,
     /// Left overview of tasks, sessions and READY cards. Closed until the user opens it.
     priv overview_open: bool = false,
+    /// Agents of Claude Code; `.None` when it is not installed or was not asked yet.
+    priv agents: Option<AwAgentList> = .None,
     /// The task last read for the Evidence view. Drawn only while it is the selected one.
     priv loop_task: Option<AwTaskData> = .None,
     priv loop_history_all: bool = false,
@@ -1254,8 +1264,11 @@ priv struct BarMetrics {
     priv drag_gap: f32,
     priv pill_height: f32,
     priv actions_width: f32,
-    /// Width of the view switcher plus the gap after it; zero where the bar has no switcher.
+    /// Width of the view switcher and of the hint about agents, each with the gap after it; zero without both.
     priv views_width: f32,
+    priv has_views: bool,
+    /// Width of the hint alone, zero without one.
+    priv hint_width: f32,
     priv compact: bool,
 }
 
@@ -1291,17 +1304,25 @@ priv fn bar_metrics(m: BtWinModel) -> BarMetrics {
     } else {
         BAR_GAP_PT
     }
+    let used = left_padding + pill_height * buttons + right_padding
+    let has_views = aw_bar_has_views(m, used)
+    let views = if has_views { AW_VIEWS_W_PT + BAR_GAP_PT } else { 0.0 }
+    let hint_width = if m.is_quick || aw_agents_waiting(m) == 0u64 {
+        0.0
+    } else if width_known(m) {
+        aw_agent_hint_width(m.win_w - used - views - drag_gap - BAR_GAP_PT - 2.0 * TAB_TRACK_PAD_PT, m.ws.tabs.len())
+    } else {
+        AW_AGENT_HINT_W_PT
+    }
     BarMetrics {
         left_padding,
         right_padding,
         drag_gap,
         pill_height,
         actions_width: pill_height * buttons,
-        views_width: if aw_bar_has_views(m, left_padding + pill_height * buttons + right_padding) {
-            AW_VIEWS_W_PT + BAR_GAP_PT
-        } else {
-            0.0
-        },
+        views_width: views + (if hint_width > 0.0 { hint_width + BAR_GAP_PT } else { 0.0 }),
+        has_views,
+        hint_width,
         compact,
     }
 }
@@ -1459,7 +1480,8 @@ priv fn bt_draw_tab_bar(m: BtWinModel, pal: ChPalette, bar_h: f32, mut v: ui.Vie
                 })
                 v.decorative()
             }
-            if bar.views_width > 0.0 {
+            if bar.hint_width > 0.0 { aw_draw_agent_hint(m, pal, bar.hint_width, mut v) }
+            if bar.has_views {
                 aw_draw_view_switcher(m, pal, mut v)
             }
             ch_draw_bar_actions(mut v, pal, bar, if tab_count <= 1u64 { .Quiet } else { .Active }, if m.is_quick { .None } else { .Some(m.chg.open) })
@@ -1734,7 +1756,9 @@ priv fn bt_draw_tab_strip(m: BtWinModel, pal: ChPalette, bar: BarMetrics, mut v:
                             align: .Center, justify: .Center,
                         }) { mut v =>
                             v.decorative()
-                            if m.ws.tabs[i].unread { ch_dot(mut v, "dot", 5.5, ch_accent(pal, 1.0)) }
+                            if aw_tab_waits(m, m.ws.tabs[i]) {
+                                ch_dot(mut v, "dot", 6.5, aw_tone_ink(pal, .Attention))
+                            } else if m.ws.tabs[i].unread { ch_dot(mut v, "dot", 5.5, ch_accent(pal, 1.0)) }
                         }
                     }
                     v.text_box("tab_lbl", ch_truncate_utf8(label, label_chars), .Fill, .Hug, v.style(ui.Style {
@@ -2084,6 +2108,7 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .SearchEverywhere => "magnifyingglass",
         .RefreshLoopData => "arrow.clockwise",
         .ToggleOverview => "sidebar.left",
+        .NextAgent => "bell",
         .ToggleChanges => "sidebar.right",
         .Commit => "checkmark",
         .Push => "arrow.up",

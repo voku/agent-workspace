@@ -1,0 +1,516 @@
+namespace agent_workspace
+
+// Which coding agent needs the person. The one source is `claude agents --json --all`, the list Claude Code prints
+// for programs. Nothing is read from a terminal, and no file of Claude Code is opened. An agent belongs to a pane when
+// both have the same terminal device; without that the row names its folder and leads nowhere.
+
+priv const AW_SRC_AGENTS: str = "claude agents"
+priv const AW_AGENTS_BIN: str = "claude"
+priv const AW_AGENTS_TIMEOUT_MS: u64 = 10_000u64
+/// Finished ones that are listed. `--all` also prints those of long ago.
+priv const AW_AGENTS_DONE_ROWS: u64 = 3u64
+/// Rows of the other groups together.
+priv const AW_AGENTS_ROWS: u64 = 40u64
+
+priv fn aw_agents_args() -> Vec<str> { ["agents", "--json", "--all"] }
+
+/// One session of the list, in the words of its owner. An absent field is empty.
+@derive(Eq)
+priv struct AwAgent {
+    /// Only a background session has one; `claude attach` takes it.
+    id: str,
+    name: str,
+    cwd: str,
+    /// Unix time in ms. It also names the session in a click, because the list can change under the pointer.
+    started: u64,
+    state: str,
+    status: str,
+    waiting_for: str,
+    pid: u64,
+    /// Number of its terminal (`/dev/pts/<n>`), when it has one.
+    priv tty: Option<u64> = .None,
+    /// The persistent session of this app whose terminal that is; else empty.
+    priv session: str = "",
+}
+
+/// The last answer. With an `error` nothing is known, which is not "no agents".
+@derive(Eq)
+priv struct AwAgentList {
+    agents: Vec<AwAgent>,
+    error: str,
+}
+
+@derive(Copy, Eq, Show)
+priv enum AwAgentGroup { Needs, Working, Idle, Other, Finished }
+
+// --- the list ----------------------------------------------------------------------------------------------------
+
+priv fn awd_agent(n: std.json.DocNode, ctx: str) -> AwAgent fails { AwShape } {
+    if !n.is_object() { fail AwShape { message: "${ctx}: expected an object, found ${awd_kind_name(n)}" } }
+    let _ = awd_req_str(n, ctx, "kind")?
+    let .Some(started) = awd_opt_u64(n, ctx, "startedAt")? else { fail awd_missing(ctx, "startedAt", "a time in milliseconds") }
+    AwAgent {
+        id: awd_str_or_empty(n, ctx, "id")?,
+        name: awd_str_or_empty(n, ctx, "name")?,
+        cwd: awd_req_str(n, ctx, "cwd")?,
+        started,
+        state: awd_str_or_empty(n, ctx, "state")?,
+        status: awd_str_or_empty(n, ctx, "status")?,
+        waiting_for: awd_str_or_empty(n, ctx, "waitingFor")?,
+        pid: awd_opt_u64(n, ctx, "pid")? ?? 0u64,
+    }
+}
+
+priv fn awd_agents(root: std.json.DocNode) -> Vec<AwAgent> fails { AwShape } {
+    if !root.is_array() { fail AwShape { message: "expected an array, found ${awd_kind_name(root)}" } }
+    let out: Vec<AwAgent> = []
+    let it = root.elems()
+    while it.next(root) is .Some(n) { out.push(awd_agent(n, "[${out.len()}]")?) }
+    out
+}
+
+/// The list has no schema version, so one field of an unexpected type fails it as a whole.
+priv fn aw_decode_agents(stdout: str) -> Result<Vec<AwAgent>, AwFailure> {
+    let doc: std.json.Doc = match awd_parse(AW_SRC_AGENTS, stdout) {
+        .Ok(d) => d,
+        .Err(f) => return .Err(f),
+    }
+    try { .Ok(aw_agents_sorted(awd_agents(doc.root())?)) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "${AW_SRC_AGENTS} has an unexpected shape: ${message}.")),
+    }
+}
+
+/// `state` speaks for a background session and `status` for the program that runs. A word this app does not know
+/// belongs to no group of its own: it is shown as it is.
+priv fn aw_agent_group(a: AwAgent) -> AwAgentGroup {
+    if a.status == "waiting" { return .Needs }
+    match a.state {
+        "" => match a.status {
+            "busy" => .Working,
+            "idle" => .Idle,
+            _ => .Other,
+        },
+        "blocked" => .Needs,
+        "working" => .Working,
+        "done" | "failed" | "stopped" => .Finished,
+        _ => .Other,
+    }
+}
+
+priv fn aw_agent_rank(g: AwAgentGroup) -> u64 {
+    match g { .Needs => 0u64, .Working => 1u64, .Idle => 2u64, .Other => 3u64, .Finished => 4u64 }
+}
+
+priv fn aw_agent_before(a: AwAgent, b: AwAgent) -> bool {
+    let ra: u64 = aw_agent_rank(aw_agent_group(a))
+    let rb: u64 = aw_agent_rank(aw_agent_group(b))
+    ra < rb || (ra == rb && a.started > b.started)
+}
+
+/// Those that need a person first, and the newest first within a group.
+priv fn aw_agents_sorted(agents: Vec<AwAgent>) -> Vec<AwAgent> {
+    let out: Vec<AwAgent> = agents.clone()
+    for i in 0..out.len() {
+        let best: u64 = i
+        for j in (i + 1u64)..out.len() { if aw_agent_before(out[j], out[best]) { best = j } }
+        let first: AwAgent = out[best].clone()
+        // Those in between move up by one, so equal ones keep the order of the list.
+        for k in 0..(best - i) { out[best - k] = out[best - k - 1u64].clone() }
+        out[i] = first
+    }
+    out
+}
+
+/// What the row says after the name.
+priv fn aw_agent_word(a: AwAgent) -> str {
+    match aw_agent_group(a) {
+        .Needs => if a.waiting_for.is_empty() { "needs you" } else { "needs you: ${a.waiting_for}" },
+        .Working => "working",
+        .Idle => "idle",
+        .Finished => a.state.clone(),
+        .Other => if !a.state.is_empty() { a.state.clone() } else if !a.status.is_empty() { a.status.clone() } else { "state not reported" },
+    }
+}
+
+priv fn aw_agent_tone(a: AwAgent) -> AwTone {
+    match aw_agent_group(a) {
+        .Needs => .Attention,
+        .Working => .Ok,
+        .Finished => if a.state == "failed" { .Blocked } else { .Neutral },
+        _ => .Neutral,
+    }
+}
+
+// --- terminals ---------------------------------------------------------------------------------------------------
+
+/// The terminal in `/proc/<pid>/stat`: the seventh field, counted after the program's name, which may hold spaces
+/// and brackets. Linux only; any other device, and no device, is `.None`.
+priv fn aw_stat_tty(stat: str) -> Option<u64> {
+    let at: u64 = stat.len()
+    while at > 0u64 && stat.byte(at - 1u64) != ')' { at -= 1u64 }
+    if at == 0u64 { return .None }
+    let words: Vec<str> = stat[at..stat.len()].trim().split(" ")
+    if words.len() < 5u64 { return .None }
+    let .Some(device) = dm_parse_u64(words[4]) else { return .None }
+    // Major 136 is the terminals under /dev/pts.
+    if ((device >> 8u64) & 0xfffu64) != 136u64 { return .None }
+    .Some((device & 0xffu64) | ((device >> 12u64) & 0xfff00u64))
+}
+
+/// The terminal a master descriptor belongs to, from `/proc/self/fdinfo/<fd>`.
+priv fn aw_fdinfo_tty(info: str) -> Option<u64> {
+    let lines: Vec<str> = info.split("\n")
+    for i in 0..lines.len() {
+        if lines[i].starts_with("tty-index:") { return dm_parse_u64(lines[i][10u64..lines[i].len()].trim()) }
+    }
+    .None
+}
+
+priv fn aw_proc_text(path: str) -> str needs { std.sys.Fs } {
+    std.sys.Fs.read_text(path) catch { _ => "" }
+}
+
+/// The terminal device of a pane this app starts. `.None` where the system does not say.
+priv fn aw_pane_tty(local: view ui.terminal.LocalSession) -> Option<u64> needs { std.sys.Fs } {
+    let .Some(fd) = local.wait_handle().as_raw_fd() else { return .None }
+    aw_fdinfo_tty(aw_proc_text("/proc/self/fdinfo/${fd}"))
+}
+
+priv const AW_TTY_FORMAT: str = "#{session_name} #{pane_tty}"
+
+/// Reads `list-panes -a -F AW_TTY_FORMAT`. Lines of another form are skipped.
+priv fn aw_parse_session_ttys(listing: str) -> Vec<(str, u64)> {
+    let out: Vec<(str, u64)> = []
+    let lines: Vec<str> = listing.split("\n")
+    for i in 0..lines.len() {
+        let parts: Vec<str> = lines[i].split(" ")
+        if parts.len() == 2u64 && awp_valid_session(parts[0]) && parts[1].starts_with("/dev/pts/") {
+            if dm_parse_u64(parts[1][9u64..parts[1].len()]) is .Some(n) { out.push((parts[0].clone(), n)) }
+        }
+    }
+    out
+}
+
+/// Finds the terminal of each live agent, and the persistent session it is in.
+priv fn aw_place_agents(mut agents: Vec<AwAgent>, ps: AwpRuntime) needs { std.sys.Process, std.sys.Fs } {
+    let any: bool = false
+    for i in 0..agents.len() {
+        if agents[i].pid > 0u64 {
+            agents[i].tty = aw_stat_tty(aw_proc_text("/proc/${agents[i].pid}/stat"))
+            any = any || (agents[i].tty is .Some(_))
+        }
+    }
+    if !any || !ps.enabled { return }
+    let ttys: Vec<(str, u64)> = match awp_tmux(ps, ["list-panes", "-a", "-F", AW_TTY_FORMAT]) {
+        .Ok(text) => aw_parse_session_ttys(text),
+        _ => return,
+    }
+    for i in 0..agents.len() {
+        for j in 0..ttys.len() { if agents[i].tty == .Some(ttys[j].1) { agents[i].session = ttys[j].0.clone() } }
+    }
+}
+
+/// One read. It runs in the home directory, so that no project decides what the command does.
+priv fn aw_fetch_agents(home: str, ps: AwpRuntime, timeout_ms: u64, bin: str = AW_AGENTS_BIN) -> AwAgentList needs { std.sys.Process, std.sys.Fs } {
+    let obs: AwRunObs = match aw_run_read(bin, home, aw_agents_args(), timeout_ms) {
+        .Ok(o) => o,
+        .Err(f) => return AwAgentList { agents: [], error: f.message.clone() },
+    }
+    match aw_decode_agents(obs.stdout) {
+        .Ok(agents) => {
+            let placed: Vec<AwAgent> = agents.clone()
+            aw_place_agents(mut placed, ps)
+            AwAgentList { agents: placed, error: "" }
+        },
+        .Err(f) => {
+            let said: str = ch_truncate_utf8(aw_line(obs.stderr.trim()), 200u64)
+            AwAgentList { agents: [], error: if said.is_empty() { f.message.clone() } else { "${f.message} It said: ${said}" } }
+        },
+    }
+}
+
+// --- worker ------------------------------------------------------------------------------------------------------
+
+priv struct AwAgentsReq { home: str, ps: AwpRuntime, hosts: Vec<u64> }
+
+/// Reads the list when it was asked for. Whichever worker is free does it.
+priv fn aw_serve_agents(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>) needs { std.sys.Process, std.sys.Fs, DmHostPostSys } {
+    let waiting: Option<AwAgentsReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Option<AwAgentsReq>>(shared, |mut stb: Vec<AwShared>| -> Option<AwAgentsReq> {
+        std.mem.replace(mut stb[0u64].agents, .None)
+    })
+    let .Some(req) = move waiting else { return }
+    if aw_worker_stopping(shared) { return }
+    let list: AwAgentList = aw_fetch_agents(req.home, req.ps, AW_AGENTS_TIMEOUT_MS)
+    std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].agents_read = .Some(move list) })
+    aw_wake_hosts(req.hosts)
+}
+
+// --- window thread -----------------------------------------------------------------------------------------------
+
+/// Hands a finished list to every window. A list that says the same draws nothing.
+priv fn aw_apply_agents(mut app: BtApp, list: AwAgentList) {
+    app.aw.agents = .Some(list.clone())
+    for wi in 0..app.wins.len() {
+        if app.wins[wi].model.agents == .Some(list.clone()) { continue }
+        app.wins[wi].model.agents = .Some(list.clone())
+        app.wins[wi].model.dirty = true
+    }
+}
+
+/// The next read by itself. Unlike the data of agent-loop it does not need an open view: the bar shows who waits.
+priv fn aw_agents_deadline_ns(app: BtApp) -> Option<u64> {
+    let period: u64 = aw_refresh_period_ns(app.cfg)
+    if period == 0u64 || !(app.aw.worker is AwWorker.Running) || app.aw.agents_busy { return .None }
+    .Some(if app.aw.agents_ns == 0u64 { 0u64 } else { app.aw.agents_ns.saturating_add(period) })
+}
+
+priv fn aw_pump_agents(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, std.sys.Env } {
+    let done: Option<AwAgentList> = match link {
+        .Active { shared, .. } => std.sync.Shared.with_mutex<Vec<AwShared>, Option<AwAgentList>>(shared, |mut stb: Vec<AwShared>| -> Option<AwAgentList> {
+            std.mem.replace(mut stb[0u64].agents_read, .None)
+        }),
+        .None => .None,
+    }
+    if move done is .Some(list) {
+        app.aw.agents_busy = false
+        app.aw.agents_ns = now_ns
+        aw_apply_agents(mut app, list)
+    }
+    let due: bool = match aw_agents_deadline_ns(app) {
+        .Some(at) => now_ns >= at,
+        .None => false,
+    }
+    if app.aw.agents_busy || !(due || app.aw.want_agents) { return }
+    app.aw.want_agents = false
+    app.aw.agents_ns = now_ns
+    if app.home.is_empty() || !aw_on_path(AW_AGENTS_BIN, std.sys.Env.var("PATH") ?? "") { return }
+    match link {
+        .Active { shared, chg_wake, .. } => {
+            let req: AwAgentsReq = AwAgentsReq { home: app.home.clone(), ps: AwpRuntime { enabled: app.aw.ps.enabled, tmux: app.aw.ps.tmux.clone(), socket: app.aw.ps.socket.clone() }, hosts: aw_host_handles(app) }
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].agents = .Some(move req) })
+            app.aw.agents_busy = true
+            let _ = std.sync.Sink.send(chg_wake, 1u64)
+        },
+        .None => {},
+    }
+}
+
+/// The pane of this window an agent runs in.
+priv fn aw_agent_pane(m: BtWinModel, a: AwAgent) -> Option<PaneId> {
+    for i in 0..m.panes.len() {
+        let p: BtPaneEntry = m.panes[i]
+        if !p.running { continue }
+        if !a.id.is_empty() && p.agent == a.id { return .Some(p.id) }
+        if !a.session.is_empty() && p.session == a.session { return .Some(p.id) }
+        if (a.tty is .Some(_)) && p.tty == a.tty { return .Some(p.id) }
+    }
+    .None
+}
+
+/// Whether a click can lead to it: its pane is here, or Claude Code can open it in a new tab.
+priv fn aw_agent_reachable(m: BtWinModel, a: AwAgent) -> bool {
+    (aw_agent_pane(m, a) is .Some(_)) || aw_is_plain_id(a.id)
+}
+
+/// Its pane is on the screen of this window, so nobody has to be told.
+priv fn aw_agent_in_sight(m: BtWinModel, a: AwAgent) -> bool {
+    if !(m.view is AwView.Terminal) || m.ws.tabs.is_empty() { return false }
+    let .Some(pane) = aw_agent_pane(m, a) else { return false }
+    let tab: LyTab = m.ws.tabs[m.ws.active]
+    if tab.zoomed is .Some(z) { return z == pane }
+    ly_find_pane_in_tab(tab, pane) is .Some(_)
+}
+
+/// Agents that need the person and are not in sight.
+priv fn aw_agents_waiting(m: BtWinModel) -> u64 {
+    let n: u64 = 0u64
+    if m.agents is .Some(list) {
+        for i in 0..list.agents.len() { if aw_agent_group(list.agents[i]) == .Needs && !aw_agent_in_sight(m, list.agents[i]) { n += 1u64 } }
+    }
+    n
+}
+
+/// Whether an agent in this tab needs the person.
+priv fn aw_tab_waits(m: BtWinModel, tab: LyTab) -> bool {
+    let .Some(list) = m.agents else { return false }
+    for i in 0..list.agents.len() {
+        if aw_agent_group(list.agents[i]) == .Needs {
+            if aw_agent_pane(m, list.agents[i]) is .Some(pane) { if ly_find_pane_in_tab(tab, pane) is .Some(_) { return true } }
+        }
+    }
+    false
+}
+
+/// The waiting agent to go to next: the first one after the one whose pane has the focus, around the list.
+priv fn aw_next_waiting(m: BtWinModel) -> Option<u64> {
+    let .Some(list) = m.agents else { return .None }
+    let waiting: Vec<AwAgent> = []
+    for i in 0..list.agents.len() {
+        if aw_agent_group(list.agents[i]) == .Needs && aw_agent_reachable(m, list.agents[i]) { waiting.push(list.agents[i].clone()) }
+    }
+    if waiting.is_empty() { return .None }
+    if (m.view is AwView.Terminal) && (ly_active_pane(m.ws) is .Some(_)) {
+        let focused: Option<PaneId> = ly_active_pane(m.ws)
+        for i in 0..waiting.len() {
+            if aw_agent_pane(m, waiting[i]) == focused { return .Some(waiting[(i + 1u64) % waiting.len()].started) }
+        }
+    }
+    .Some(waiting[0].started)
+}
+
+/// Goes to an agent: to its pane, or for a background session to a new tab with `claude attach`.
+priv fn aw_go_agent(
+    mut app: BtApp,
+    win_id: u64,
+    started: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let found: Option<AwAgent> = .None
+    if app.wins[wi].model.agents is .Some(list) {
+        for i in 0..list.agents.len() { if (found is .None) && list.agents[i].started == started { found = .Some(list.agents[i].clone()) } }
+    }
+    let .Some(a) = found else {
+        bt_set_toast(mut app, win_id, "This agent is no longer listed.", now_ns)
+        return
+    }
+    if aw_agent_pane(app.wins[wi].model, a) is .Some(pane) {
+        aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns)
+        let _ = ly_focus_pane(mut app.wins[wi].model.ws, pane)
+        app.wins[wi].model.dirty = true
+        bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
+        return
+    }
+    for oi in 0..app.wins.len() {
+        if oi != wi && (aw_agent_pane(app.wins[oi].model, a) is .Some(_)) {
+            bt_set_toast(mut app, win_id, "This agent runs in another window.", now_ns)
+            return
+        }
+    }
+    if !aw_is_plain_id(a.id) { return }
+    aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns)
+    let command: str = "exec ${aw_shell_words([AW_AGENTS_BIN, "attach", a.id.clone()])}"
+    let title: str = ch_truncate_utf8(aw_line(aw_agent_title(a)), 40u64)
+    if !bt_open_tab(mut app, win_id, a.cwd, command, mux, now_ns) { return }
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(twi) {
+        let active: u64 = app.wins[twi].model.ws.active
+        let _ = ly_rename_tab(mut app.wins[twi].model.ws, active, .Some(title))
+        if ly_active_pane(app.wins[twi].model.ws) is .Some(pane) {
+            if bt_find_pane_idx(app.wins[twi].model.panes.view_of(), pane) is .Some(pi) { app.wins[twi].model.panes[pi].agent = a.id.clone() }
+        }
+    }
+}
+
+/// The hint in the bar and its shortcut. Where no waiting agent can be reached, the overview says where they are.
+priv fn aw_go_next_agent(
+    mut app: BtApp,
+    win_id: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if aw_next_waiting(app.wins[wi].model) is .Some(started) {
+        aw_go_agent(mut app, win_id, started, mux, now_ns)
+    } else if aw_agents_waiting(app.wins[wi].model) > 0u64 {
+        if !app.wins[wi].model.overview_open { aw_toggle_overview(mut app, win_id, mux, now_ns) }
+    } else {
+        bt_set_toast(mut app, win_id, if app.wins[wi].model.agents is .Some(_) { "No agent is waiting for you." } else { "Claude Code was not found, so no agents are listed." }, now_ns)
+    }
+}
+
+/// `--headless-mode overview` reads the list once.
+priv fn aw_headless_agents(mut app: BtApp) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    if app.home.is_empty() || !aw_on_path(AW_AGENTS_BIN, std.sys.Env.var("PATH") ?? "") { return }
+    aw_apply_agents(mut app, aw_fetch_agents(app.home, AwpRuntime {}, AW_AGENTS_TIMEOUT_MS))
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+priv fn aw_agent_title(a: AwAgent) -> str {
+    if !a.name.trim().is_empty() { return a.name.clone() }
+    let folder: str = aw_project_title(a.cwd)
+    if folder.is_empty() { a.cwd.clone() } else { folder }
+}
+
+priv fn aw_agent_row(mut v: ui.View<BtMsg>, pal: ChPalette, m: BtWinModel, a: AwAgent, index: u64, panel_w: f32) {
+    let text_w: f32 = std.f32.max(40.0, panel_w - 44.0)
+    let go: bool = aw_agent_reachable(m, a)
+    let base: ui.Color = card_fill(pal)
+    let st = v.style(ui.Style {
+        corners: .Squircle, radius: 8.0, clip_children: true,
+        bg: .Some(base),
+        hover_bg: .Some(if go { filled(pal, base, FILL_HOVER) } else { base }),
+        pressed_bg: .Some(if go { filled(pal, base, FILL_PRESS) } else { base }),
+        border: .Some(rim_color(pal, 0.020, 0.14)), border_w: HAIRLINE_PT,
+    })
+    v.row_ix(index, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(10.0, 8.0), style: st }) { mut v =>
+        if go { v.on_click(BtMsg.AwAgentGo(a.started)) }
+        v.col("mark", ui.Box { w: .Fixed { pt: 8.0 }, h: .Hug, pad: ui.Insets { left: 0.0, top: 5.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            ch_dot(mut v, "dot", 7.0, aw_tone_ink(pal, aw_agent_tone(a)))
+        }
+        v.col("text", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+            v.text("title", aw_fit(mut v, aw_agent_title(a), 12.0, ui.FACE_MEDIUM, text_w), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
+            let line: str = if a.name.trim().is_empty() { aw_agent_word(a) } else { "${aw_agent_word(a)} · ${aw_project_title(a.cwd)}" }
+            let ink: ui.Color = if aw_agent_group(a) == .Needs { aw_tone_ink(pal, .Attention) } else { ch_muted(pal) }
+            v.text("detail", aw_fit(mut v, line, 11.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ink, 11.0, ui.FACE_REGULAR))
+        }
+    }
+}
+
+/// The agents at the top of the overview. Without Claude Code, and without a session, there is no section.
+priv fn aw_draw_agents(mut v: ui.View<BtMsg>, pal: ChPalette, m: BtWinModel, panel_w: f32) {
+    let .Some(list) = m.agents else { return }
+    if list.agents.is_empty() && list.error.is_empty() { return }
+    v.col("agents", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.text("name", "Agents", ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_SEMIBOLD))
+            v.describe_heading()
+            v.space()
+            v.text("count", if list.error.is_empty() { "${list.agents.len()}" } else { "–" }, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+        }
+        if !list.error.is_empty() { v.text("error", "Not known. ${aw_line(list.error)}", aw_para(mut v, aw_tone_ink(pal, .Blocked), 11.5, ui.FACE_REGULAR)) }
+        let live: u64 = 0u64
+        let finished: u64 = 0u64
+        let hidden: u64 = 0u64
+        for i in 0..list.agents.len() {
+            let shown: bool = if aw_agent_group(list.agents[i]) == .Finished {
+                finished += 1u64
+                finished <= AW_AGENTS_DONE_ROWS
+            } else {
+                live += 1u64
+                live <= AW_AGENTS_ROWS
+            }
+            if shown { aw_agent_row(mut v, pal, m, list.agents[i], i, panel_w) } else { hidden += 1u64 }
+        }
+        if hidden > 0u64 { v.text("more", "${hidden} more are not shown", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
+    }
+}
+
+priv const AW_AGENT_HINT_W_PT: f32 = 128.0
+/// Only the number, where the tabs need the room.
+priv const AW_AGENT_HINT_SMALL_PT: f32 = 26.0
+
+/// How wide the hint is with `room` for it and the tabs together. It never moves a tab out of the bar, and a bar with
+/// more tabs than fit keeps room for one.
+priv fn aw_agent_hint_width(room: f32, tabs: u64) -> f32 {
+    if room - AW_AGENT_HINT_W_PT >= tabs.to_f32() * (TAB_MIN_WIDTH_PT + TAB_SLOT_GAP_PT) { return AW_AGENT_HINT_W_PT }
+    if room - AW_AGENT_HINT_SMALL_PT >= TAB_MIN_WIDTH_PT { AW_AGENT_HINT_SMALL_PT } else { 0.0 }
+}
+
+priv fn aw_agent_hint(waiting: u64) -> str {
+    if waiting == 1u64 { "1 agent needs you" } else { "${waiting} agents need you" }
+}
+
+/// Stands in the bar only while an agent waits out of sight.
+priv fn aw_draw_agent_hint(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    let base: ui.Color = aw_tone_wash(pal, .Attention)
+    let st = v.style(ui.Style { corners: .Capsule, bg: .Some(base), hover_bg: .Some(filled(pal, base, FILL_HOVER)), pressed_bg: .Some(filled(pal, base, FILL_PRESS)) })
+    v.row("aw_agent_hint", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: 22.0 }, align: .Center, justify: .Center, style: st }) { mut v =>
+        v.on_click(BtMsg.AwAgentNext)
+        let waiting: u64 = aw_agents_waiting(m)
+        v.describe_label(aw_agent_hint(waiting))
+        v.text("t", if width == AW_AGENT_HINT_W_PT { aw_agent_hint(waiting) } else if waiting > 9u64 { "9+" } else { "${waiting}" }, ch_text_style(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_MEDIUM))
+    }
+    v.spacer("aw_agent_hint_gap", .Fixed { pt: BAR_GAP_PT }, .Fixed { pt: 1.0 })
+}

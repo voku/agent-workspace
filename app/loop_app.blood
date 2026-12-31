@@ -51,6 +51,12 @@ priv struct AwAppState {
     priv clicked: Vec<AwClicked> = [],
     /// The name the last answer was recorded under, offered for the next one.
     priv actor: str = "",
+    /// Agents of Claude Code (`agents.blood`), kept so that a window opened later starts with them.
+    priv agents: Option<AwAgentList> = .None,
+    priv want_agents: bool = false,
+    priv agents_busy: bool = false,
+    /// When the last read was started or finished; 0 before the first one.
+    priv agents_ns: u64 = 0u64,
     /// Persistent sessions; see `persist.blood`.
     priv ps: AwpRuntime = AwpRuntime {},
 }
@@ -90,6 +96,9 @@ priv struct AwShared {
     /// Reads of the Code view, at most one per window.
     code: Vec<AwCodeReq>,
     coded: Vec<AwCodeDone>,
+    /// The list of agents, for the whole app.
+    agents: Option<AwAgentsReq>,
+    agents_read: Option<AwAgentList>,
     shutdown: bool,
     inline_fallback: bool,
 }
@@ -110,7 +119,7 @@ priv enum AwLink {
 priv fn aw_new_shared() -> std.sync.Shared<std.sync.Mutex<Vec<AwShared>>> {
     let boxed: Vec<AwShared> = Vec.with_capacity<AwShared>(1u64)
     boxed.push(AwShared {
-        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], setup: [], set_up: [], code: [], coded: [], shutdown: false, inline_fallback: false,
+        request: .None, results: Vec.new<AwSnapshot>(), tasks: [], answers: [], answered: [], changes: [], changed: [], learn: [], learned: [], setup: [], set_up: [], code: [], coded: [], agents: .None, agents_read: .None, shutdown: false, inline_fallback: false,
     })
     std.sync.Shared.new_mutex<Vec<AwShared>>(move boxed)
 }
@@ -206,6 +215,7 @@ priv fn aw_worker_main(
         aw_serve_changes(shared, timeout_ms)
         aw_serve_learning(shared, timeout_ms)
         aw_serve_setup(shared, timeout_ms)
+        aw_serve_agents(shared)
         let answers: Vec<AwAnswerReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwAnswerReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwAnswerReq> {
             std.mem.replace(mut stb[0u64].answers, Vec.new<AwAnswerReq>())
         })
@@ -306,6 +316,7 @@ priv fn aw_init_window_model(app: BtApp, mut m: BtWinModel) {
             .None => .None,
         },
     }
+    m.agents = app.aw.agents.clone()
     m.loop_board = app.aw.board.clone()
     aw_set_snapshot(mut m, move snap)
     m.loop_refreshing = app.aw.in_flight
@@ -369,9 +380,15 @@ priv fn aw_periodic_due(app: BtApp, now_ns: u64) -> bool {
 /// When the event loop has to wake for Agent Loop work even without input: a waiting request, the next
 /// periodic refresh, or the next change of the "fetched … ago" text.
 priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
-    if (app.aw.want_fetch && !app.aw.in_flight) || !app.aw.answers.is_empty() { return .Some(now_ns) }
+    if (app.aw.want_fetch && !app.aw.in_flight) || (app.aw.want_agents && !app.aw.agents_busy) || !app.aw.answers.is_empty() { return .Some(now_ns) }
     let next: Option<u64> = aw_chg_deadline_ns(app)
     if aw_code_deadline_ns(app) is .Some(due) {
+        next = match next {
+            .Some(n) => .Some(if due < n { due } else { n }),
+            .None => .Some(due),
+        }
+    }
+    if aw_agents_deadline_ns(app) is .Some(due) {
         next = match next {
             .Some(n) => .Some(if due < n { due } else { n }),
             .None => .Some(due),
@@ -542,13 +559,14 @@ priv fn aw_drain_tasks(mut app: BtApp, link: view AwLink, now_ns: u64) {
 
 /// One step of Agent Loop work on the window thread; nothing here blocks. Applies finished snapshots, starts
 /// a fetch when one was asked for or the refresh interval has passed, and keeps the age text current.
-priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, std.sys.Process } {
+priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Env } {
     let _ = aw_drain_results(mut app, link, now_ns)
     aw_drain_tasks(mut app, link, now_ns)
     aw_pump_changes(mut app, link, now_ns)
     aw_pump_learning(mut app, link)
     aw_pump_setup(mut app, link)
     aw_pump_code(mut app, link, now_ns)
+    aw_pump_agents(mut app, link, now_ns)
     let answers: Vec<AwAnswerReq> = std.mem.replace(mut app.aw.answers, Vec.new<AwAnswerReq>())
     for i in 0..answers.len() {
         let req: AwAnswerReq = answers[i].clone()
@@ -623,7 +641,7 @@ priv fn aw_action_scope(action: BtAction) -> AwActionScope {
     match action {
         .Unbound | .CloseWindow | .QuitApp | .NewWindow | .ToggleQuickTerminal | .OpenSettings | .OpenPalette
         | .FontIncrease | .FontDecrease | .FontReset | .ReloadConfig
-        | .ShowTerminal | .ShowBoard | .ShowWorkflow | .ShowEvidence | .ShowLearning | .ShowSetup | .NewCard | .ShowCode | .SearchEverywhere | .RefreshLoopData | .ToggleOverview
+        | .ShowTerminal | .ShowBoard | .ShowWorkflow | .ShowEvidence | .ShowLearning | .ShowSetup | .NewCard | .ShowCode | .SearchEverywhere | .RefreshLoopData | .ToggleOverview | .NextAgent
         | .ToggleChanges | .Commit | .Push | .NextChange | .PrevChange | .Go(_) => .Global,
         .NewTab | .NextTab | .PrevTab | .SelectTab(_) | .MoveTabLeft | .MoveTabRight | .SplitRight | .SplitDown => .ShowsTerminal,
         .CloseTab | .ClosePane | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .EqualizeSplits | .ToggleZoom
@@ -679,6 +697,7 @@ priv fn aw_toggle_overview(
     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
     awp_mark_dirty(mut app.aw.ps, now_ns)
     if app.wins[wi].model.overview_open {
+        app.aw.want_agents = true
         let _ = aw_request_refresh(mut app)
     }
 }
@@ -754,6 +773,7 @@ priv fn aw_exec_trust(mut app: BtApp, win_id: u64, now_ns: u64) needs { std.sys.
 
 /// Runs the Refresh command and says why when it cannot do anything.
 priv fn aw_exec_refresh(mut app: BtApp, win_id: u64, now_ns: u64) {
+    app.aw.want_agents = true
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         if app.wins[wi].model.view is AwView.Code { aw_ask_code(mut app, wi, true, now_ns) }
         if app.wins[wi].model.view is AwView.Setup {

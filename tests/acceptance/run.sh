@@ -221,6 +221,36 @@ ac16_attention() {
 }
 check AC-16 "the snapshot the overview reads still lists the Contract waiting for approval" ac16_attention
 
+# ---- AC-30: which agent needs you, from the list Claude Code prints ----------------------------------------
+
+# A stand-in for `claude` that notes how it was called and prints $WORK/agents.json.
+mkdir -p "$WORK/agents-bin" "$WORK/agents-home"
+printf '#!/bin/sh\n{ pwd -P; printf "%%s\\n" "$@"; } > "%s/agents-call"\ncat "%s/agents.json"\n' "$WORK" "$WORK" > "$WORK/agents-bin/claude"
+chmod +x "$WORK/agents-bin/claude"
+agents_shot() { HOME="$WORK/agents-home" PATH="$WORK/agents-bin:$PATH" shot "$P" "$WORK/real.toml" overview "$1" && is_png "$1"; }
+# How many pixels have the ground of the hint in the bar.
+hint_pixels() { PS_FUZZ="3%" colour_pixels "$1" "rgb(74,68,57)"; }
+
+ac30_agents() {
+  local hinted
+  echo '[{"pid":1,"cwd":"/work/shop","kind":"interactive","startedAt":1,"name":"Checkout","status":"waiting","waitingFor":"permission prompt"},{"id":"3f2a","cwd":"/work/shop","kind":"background","startedAt":2,"state":"working"}]' > "$WORK/agents.json"
+  agents_shot "$OUT/screenshots/ac30-agents.png" || return 1
+  [ "$(cat "$WORK/agents-call")" = "$(printf '%s\nagents\n--json\n--all' "$(cd "$WORK/agents-home" && pwd -P)")" ] || { echo "claude was called differently:"; cat "$WORK/agents-call"; return 1; }
+  hinted="$(hint_pixels "$OUT/screenshots/ac30-agents.png")"
+  echo "$hinted pixels of the hint"
+  [ "$hinted" -gt 2000 ]
+}
+check AC-30 "an agent that waits is named in the bar and the overview, from 'claude agents --json --all' run in the home directory (screenshots/ac30-agents.png)" ac30_agents
+ac30_quiet() {
+  local hinted
+  echo 'Please log in' > "$WORK/agents.json"
+  agents_shot "$OUT/screenshots/ac30-unreadable.png" || return 1
+  hinted="$(hint_pixels "$OUT/screenshots/ac30-unreadable.png")"
+  [ "$hinted" -lt 200 ] || { echo "$hinted pixels of a hint without a readable list"; return 1; }
+  ! cmp -s "$OUT/screenshots/ac16-overview.png" "$OUT/screenshots/ac30-unreadable.png" || { echo "a list that cannot be read is not reported"; return 1; }
+}
+check AC-30 "a list that cannot be read is reported and claims no waiting agent (screenshots/ac30-unreadable.png)" ac30_quiet
+
 # ---- AC-17: the Evidence view of a task, drawn from the owner's two per-task reads ------------------------
 
 ac17_evidence() {

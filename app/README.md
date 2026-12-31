@@ -271,6 +271,7 @@ configuration, PhpStorm unless you choose).
 | Every action by its name | `Ctrl+Shift+A` | `Ctrl+Shift+P`, `F1` | `Ctrl+3` | `Ctrl+I` | `Ctrl+Shift+P` | `toggle_command_palette` |
 | Read the data of Agent Loop again | `Ctrl+Shift+R` | `Ctrl+Shift+R` | `F5` | `Ctrl+Shift+R` | `F5` | `refresh_agent_loop` |
 | Commit the files chosen in the Changes panel | `Ctrl+K` | `Ctrl+K` | `Ctrl+Alt+K` | `Ctrl+K` | `Ctrl+K` | `commit` |
+| Back to the terminal | `Alt+F12` | ``Ctrl+` `` | `Ctrl+Shift+Y` | `Ctrl+Shift+Y` | ``Ctrl+` `` | `show_terminal` |
 | Files: go to the tree, again to hide it | `Alt+1` | `Ctrl+Shift+E` | `Alt+1` | `Ctrl+1` | `Alt+1` | `show_file_tree` |
 | Structure: the declarations of this file | `Alt+7`, `Ctrl+F12` | `Ctrl+Shift+O` | `Ctrl+O` | `Ctrl+7` | `Ctrl+R` | `show_structure` |
 | Go to line | `Ctrl+G` | `Ctrl+G` | `Ctrl+L` | `Ctrl+G` | `Ctrl+G` | `go_to_line` |

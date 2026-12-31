@@ -80,6 +80,7 @@ test "presets: the terminal keeps every key, and a key without a meaning in a vi
     for p in 0..AW_KEY_PRESETS.len() {
         for i in 0..views.len() { assert kpt_hit(kpt_map(AW_KEY_PRESETS[p].0), m, views[i].0) == .Matched(views[i].1) }
     }
+    assert kpt_hit(storm, m, "alt+f12") == .Matched(.ShowTerminal) && kpt_hit(kpt_map(.VsCode), m, "ctrl+`") == .Matched(.ShowTerminal)
     // The board's own search keeps the app's Find.
     m = awv_demo_model()
     m.platform = .Other

@@ -448,3 +448,13 @@ test "code: the fields stand there while they are used, and focus mode leaves th
     m.code.at.path = ""
     assert !aw_code_bare(m) && aw_code_bar_on(m)
 }
+
+test "code: what was looked for in one file does not follow into the next, but stays within the file" {
+    let m = cdt_model()
+    aw_code_focus(mut m, .Text)
+    aw_code_type(mut m, "FOO")
+    let here: AwPlace = AwPlace { line: 1u64, ..m.code.at.clone() }
+    assert !aw_code_goto(mut m, here) && m.code.text.value == "FOO"
+    assert aw_code_goto(mut m, AwPlace { root: here.root.clone(), path: "src/Other.php", line: 3u64 })
+    assert m.code.text.value.is_empty() && m.code.found.is_empty() && !aw_code_bar_on(m)
+}

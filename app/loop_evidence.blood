@@ -386,18 +386,23 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
         aw_draw_agent_offer(mut v, m, pal, data.task_id)
         match data.report.result {
             .Err(f) => {
+                aw_ev_told(mut v, m, pal, data, false)
                 aw_ev_decision(mut v, m, pal, data)
+                aw_ev_told(mut v, m, pal, data, true)
                 aw_failure_block(mut v, pal, "report_failed", AW_SRC_REPORT, data.report.exit, data.report.stderr, f)
             },
             .Ok(r) => {
                 if !r.goal.is_empty() { v.text("goal", aw_line(r.goal), aw_para(mut v, ch_ink(pal), 14.0, ui.FACE_SEMIBOLD)) }
+                // What the change does to the code comes first. How the workflow got here is below it.
+                aw_ev_told(mut v, m, pal, data, false)
+                aw_ev_decision(mut v, m, pal, data)
+                aw_ev_told(mut v, m, pal, data, true)
+                if data.diff is .Some(diff) { aw_ev_diff(mut v, pal, diff, inner, aw_is_completed(m.loop_snap, data.task_id)) }
                 if aw_ev_flow(mut v, pal, data.history, inner) {
                     aw_ev_around(mut v, pal, aw_ev_nodes(r))
                 } else {
                     aw_ev_graph(mut v, pal, aw_ev_nodes(r), inner)
                 }
-                aw_ev_decision(mut v, m, pal, data)
-                if data.diff is .Some(diff) { aw_ev_diff(mut v, pal, diff, inner, aw_is_completed(m.loop_snap, data.task_id)) }
                 if inner >= AW_EV_TWO_COLS_W {
                     let col_w: f32 = (inner - 12.0) / 2.0
                     v.row("cols", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
@@ -477,6 +482,9 @@ priv fn aw_ev_task_list(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, mut v: 
     }
 }
 
+/// The left overview lists the tasks too; one list is enough.
+priv fn aw_ev_list_w(m: BtWinModel, width: f32) -> f32 { if aw_overview_docked(m) || width < AW_EV_LIST_W * 2.5 { 0.0 } else { AW_EV_LIST_W } }
+
 priv fn aw_draw_evidence(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.View<BtMsg>) {
     let width: f32 = if std.f32.is_finite(w) && w > 0.0 { w } else { 0.0 }
     v.col("aw_evidence", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
@@ -485,8 +493,7 @@ priv fn aw_draw_evidence(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: u
             .None => aw_no_project(mut v, pal),
             .Some(snap) => {
                 aw_draw_banner(snap, pal, width, mut v, .Evidence)
-                // The left overview lists the tasks too; one list is enough.
-                let list_w: f32 = if aw_overview_docked(m) || width < AW_EV_LIST_W * 2.5 { 0.0 } else { AW_EV_LIST_W }
+                let list_w: f32 = aw_ev_list_w(m, width)
                 v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     if list_w > 0.0 { aw_ev_task_list(m, snap, pal, mut v) }
                     v.col("main", ui.Box { w: .Fixed { pt: width - list_w }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>

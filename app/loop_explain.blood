@@ -1,0 +1,258 @@
+namespace agent_workspace
+
+// What the agent explains about a change, from `workflow explain <task> --saved`: the logic of the code before and after,
+// what stays open, and the facts behind it. It is the agent's own text. agent-loop checks which decision it was written
+// for, not what it says, and nothing here is an answer.
+
+priv const AW_SRC_EXPLAIN: str = "workflow explain"
+
+/// Marks the block with which the reasons begin. They stand below the decision, so that its buttons stay near.
+priv const AW_TOLD_REASONS: u64 = 1u64
+
+priv struct AwExplained {
+    /// The explanation as blocks of a page (`page.blood`).
+    blocks: Vec<AwPageBlock>,
+    /// It was written for the decision that is pending now; else what agent-loop says about it.
+    current: bool,
+    reason: str,
+    digest: str,
+}
+
+priv fn aw_explain_args(task_id: str) -> Vec<str> { ["workflow", "explain", task_id.clone(), "--saved", "--format", "json"] }
+
+/// `.None` when the agent saved none.
+priv fn aw_decode_explained(stdout: str, task_id: str) -> Result<Option<AwExplained>, AwFailure> {
+    let doc: std.json.Doc = match awd_task_doc(AW_SRC_EXPLAIN, stdout, "1.0", task_id) {
+        .Ok(d) => d,
+        .Err(f) => return .Err(f),
+    }
+    try { .Ok(awd_explained(doc.root())?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "workflow explain has an unexpected shape: ${message}.")),
+    }
+}
+
+priv fn aw_fetch_explained(project_root: str, executable: str, task_id: str, timeout_ms: u64) -> AwSource<Option<AwExplained>> needs { std.sys.Process } {
+    let got: AwSource<Option<AwExplained>> = match aw_run_read(executable, project_root, aw_explain_args(task_id), timeout_ms) {
+        .Ok(obs) => aw_said_on_stderr<Option<AwExplained>>(obs, aw_decode_explained(obs.stdout, task_id)),
+        .Err(f) => aw_failed_source<Option<AwExplained>>(f),
+    }
+    // An agent-loop that does not know the option has nothing to show here.
+    if (got.result is .Err(_)) && got.stderr.contains("Unknown argument --saved") { got.result = .Ok(.None) }
+    got
+}
+
+priv fn awd_explained(root: std.json.DocNode) -> Option<AwExplained> fails { AwShape } {
+    if root.get("explanation") is .Some(v) { if v.is_null() { return .None } }
+    let e = awd_object(root, "explain", "explanation")?
+    let binding = awd_object(root, "explain", "binding")?
+    // The logic of the code first, then what the person must know before a yes, then the reasons.
+    let ranked: Vec<Vec<AwPageBlock>> = [[], [], [], [], []]
+    if awd_has_array(e, "explanation", "blocks")? {
+        if e.get("blocks") is .Some(list) {
+            let it = list.elems()
+            while it.next(list) is .Some(b) {
+                let kind: str = awd_str_or_empty(b, "block", "kind")?
+                let rank: u64 = match kind {
+                    "diagram" => 0u64,
+                    "table" => 1u64,
+                    "unknowns" => 2u64,
+                    "text" | "facts" | "assumptions" => 3u64,
+                    _ => 4u64,
+                }
+                awd_explained_block(b, kind, mut ranked[rank])?
+            }
+        }
+    }
+    let blocks: Vec<AwPageBlock> = []
+    aw_told_text(mut blocks, awd_str_or_empty(e, "explanation", "title")?, 3u64)
+    aw_told_text(mut blocks, awd_str_or_empty(e, "explanation", "summary")?, 0u64)
+    let parted: bool = false
+    for r in 0..ranked.len() {
+        for i in 0..ranked[r].len() {
+            blocks.push(ranked[r][i].clone())
+            if r > 2u64 && !parted {
+                parted = true
+                blocks[blocks.len() - 1u64].line = AW_TOLD_REASONS
+            }
+        }
+    }
+    .Some(AwExplained {
+        blocks,
+        current: awd_str_or_empty(binding, "binding", "status")? == "current",
+        reason: awd_str_or_empty(binding, "binding", "reason")?,
+        digest: awd_str_or_empty(root, "explain", "explanation_digest")?,
+    })
+}
+
+priv fn awd_explained_block(b: std.json.DocNode, kind: str, mut out: Vec<AwPageBlock>) fails { AwShape } {
+    let title: str = awd_str_or_empty(b, kind, "title")?
+    match kind {
+        "text" => {
+            aw_told_text(mut out, title, 4u64)
+            aw_told_text(mut out, awd_str_or_empty(b, kind, "body")?, 0u64)
+        },
+        "diagram" => {
+            aw_told_text(mut out, title, 4u64)
+            out.push(AwPageBlock { kind: .Code, line: 0u64, code: awd_str_or_empty(b, kind, "mermaid")?, lang: "mermaid", below: 6.0 })
+            let caption: Vec<AwPagePiece> = []
+            let said: str = awd_str_or_empty(b, kind, "caption")?
+            if !said.is_empty() { caption.push(AwPagePiece { text: aw_line(said) }) }
+            aw_told_places(mut caption, awd_strings(b, kind, "evidence")?)
+            if !caption.is_empty() { out.push(AwPageBlock { kind: .Text(0u64), line: 0u64, pieces: move caption }) }
+        },
+        "table" => {
+            aw_told_text(mut out, title, 4u64)
+            let columns: Vec<str> = awd_strings(b, kind, "columns")?
+            let t: AwPageBlock = AwPageBlock { kind: .Table, line: 0u64 }
+            for i in 0..columns.len() {
+                t.aligns.push(.None)
+                t.cells.push([AwPagePiece { text: aw_line(columns[i]) }])
+            }
+            if awd_has_array(b, kind, "rows")? {
+                if b.get("rows") is .Some(rows) {
+                    let it = rows.elems()
+                    while it.next(rows) is .Some(row) {
+                        let cells: Vec<str> = []
+                        if row.is_array() {
+                            let cell_it = row.elems()
+                            while cell_it.next(row) is .Some(cell) { cells.push(cell.as_str() ?? awd_raw(cell)) }
+                        }
+                        for i in 0..columns.len() { t.cells.push(if i < cells.len() { [AwPagePiece { text: aw_line(cells[i]) }] } else { [] }) }
+                    }
+                }
+            }
+            if !columns.is_empty() { out.push(move t) }
+        },
+        "facts" | "assumptions" | "unknowns" | "alternatives" => {
+            aw_told_text(mut out, match kind {
+                "facts" => "What the agent checked",
+                "assumptions" => "What it assumes",
+                "unknowns" => "Still open",
+                _ => "Other ways",
+            }, 4u64)
+            if !awd_has_array(b, kind, "items")? { return }
+            if b.get("items") is .Some(list) {
+                let it = list.elems()
+                while it.next(list) is .Some(item) {
+                    let pieces: Vec<AwPagePiece> = []
+                    if awd_opt_bool(item, kind, "blocking")? ?? false { pieces.push(AwPagePiece { text: "Must be answered first: ", strong: true }) }
+                    let label: str = awd_str_or_empty(item, kind, "label")?
+                    if !label.is_empty() { pieces.push(AwPagePiece { text: "${aw_line(label)}. ", strong: true }) }
+                    pieces.push(AwPagePiece { text: aw_line(if kind == "alternatives" { awd_str_or_empty(item, kind, "summary")? } else { awd_str_or_empty(item, kind, "statement")? }) })
+                    let after: Vec<str> = awd_strings(item, kind, "consequences")?
+                    for i in 0..after.len() { pieces.push(AwPagePiece { text: " ${aw_line(after[i])}" }) }
+                    aw_told_places(mut pieces, awd_strings(item, kind, "evidence")?)
+                    out.push(AwPageBlock { kind: .Text(0u64), line: 0u64, pieces: move pieces, x: AW_PAGE_STEP, mark: "•", below: 4.0 })
+                }
+            }
+        },
+        "preference" => {
+            aw_told_text(mut out, "What the agent prefers", 4u64)
+            let pieces: Vec<AwPagePiece> = [AwPagePiece { text: "${aw_line(awd_str_or_empty(b, kind, "alternative")?)}: ${aw_line(awd_str_or_empty(b, kind, "reason")?)}" }]
+            aw_told_places(mut pieces, awd_strings(b, kind, "evidence")?)
+            out.push(AwPageBlock { kind: .Text(0u64), line: 0u64, pieces: move pieces })
+        },
+        _ => out.push(AwPageBlock { kind: .Code, line: 0u64, code: awd_raw(b), lang: "json" }),
+    }
+}
+
+/// Plain text, a block for each paragraph. The agent's text is not Markdown.
+priv fn aw_told_text(mut out: Vec<AwPageBlock>, text: str, level: u64) {
+    for part in text.split("\n") {
+        let said: str = aw_line(part.trim())
+        if !said.is_empty() { out.push(AwPageBlock { kind: .Text(level), line: 0u64, pieces: [AwPagePiece { text: said }], above: if level > 0u64 { 16.0 } else { 0.0 }, below: 8.0 }) }
+    }
+}
+
+/// The places in the code that a statement rests on. A file of the project becomes a link.
+priv fn aw_told_places(mut out: Vec<AwPagePiece>, places: Vec<str>) {
+    for i in 0..places.len() {
+        if !out.is_empty() { out.push(AwPagePiece { text: if i == 0u64 { " " } else { ", " } }) }
+        out.push(AwPagePiece { text: aw_line(places[i]), code: true })
+    }
+}
+
+// --- the page ----------------------------------------------------------------------------------------------------
+
+priv fn aw_explained_now(m: BtWinModel) -> Option<AwExplained> {
+    let .Some(data) = aw_loaded_task(m) else { return .None }
+    match data.explained.result {
+        .Ok(e) => e.clone(),
+        .Err(_) => .None,
+    }
+}
+
+/// Room for the page in the Evidence view.
+priv fn aw_told_room(m: BtWinModel) -> f32 {
+    let width: f32 = aw_code_width(m)
+    std.f32.min(AW_PAGE_MOST_W, width - aw_ev_list_w(m, width) - 2.0 * AW_PAD - 28.0)
+}
+
+/// Lays the explanation out when it, the room, the colours or the list of files changed.
+priv fn aw_told_make(mut win: BtWin) needs { ui.WindowHost } {
+    if !(win.model.view is AwView.Evidence) { return }
+    let .Some(e) = aw_explained_now(win.model) else { return }
+    let w: f32 = std.f32.max(120.0, aw_told_room(win.model))
+    let book: Option<u64> = aw_project_book(win.model)
+    let known: u64 = match book {
+        .Some(b) => win.model.code.books[b].digest,
+        .None => 0u64,
+    }
+    let key: str = "${win.model.loop_selected ?? ""}\n${e.digest} ${w} ${win.model.is_dark} ${known}"
+    if key == win.model.told.key { return }
+    let widths: AwPageWidths = match win.model.told.widths {
+        .Some(had) => had.clone(),
+        .None => aw_page_widths({ text, face => win.sh.measure_text(text, AW_PAGE_PT, face, "") }),
+    }
+    let text: str = ""
+    for i in 0..e.blocks.len() {
+        text.push(e.blocks[i].code)
+        for k in 0..e.blocks[i].pieces.len() { text.push(e.blocks[i].pieces[k].text) }
+        for k in 0..e.blocks[i].cells.len() { for q in 0..e.blocks[i].cells[k].len() { text.push(e.blocks[i].cells[k][q].text) } }
+    }
+    aw_page_widen(mut widths, text, { one, face => win.sh.measure_text(one, AW_PAGE_PT, face, "") })
+    let files: Option<AwBook> = match book {
+        .Some(b) => .Some(win.model.code.books[b].clone()),
+        .None => .None,
+    }
+    win.model.told.made = .Some(aw_page_place(e.blocks, "", files, widths, w, win.model.is_dark))
+    win.model.told.widths = .Some(move widths)
+    win.model.told.key = key
+    win.model.dirty = true
+}
+
+/// Where the reasons begin on the page.
+priv fn aw_told_cut(p: AwPage) -> f32 {
+    for i in 0..p.places.len() { if p.places[i].0 == AW_TOLD_REASONS { return p.places[i].1 } }
+    p.h
+}
+
+/// What the agent explains: the change and what is open above the decision it is for, the `reasons` below it.
+priv fn aw_ev_told(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, data: AwTaskData, reasons: bool) {
+    let e: AwExplained = match data.explained.result {
+        .Ok(found) => match found {
+            .Some(e) => e.clone(),
+            .None => return,
+        },
+        .Err(f) => {
+            if reasons { return }
+            aw_failure_block(mut v, pal, "explain_failed", AW_SRC_EXPLAIN, data.explained.exit, data.explained.stderr, f)
+            return
+        },
+    }
+    let .Some(p) = m.told.made else { return }
+    if !m.told.key.starts_with("${data.task_id}\n${e.digest} ") { return }
+    let cut: f32 = aw_told_cut(p)
+    if reasons {
+        if cut < p.h {
+            v.col("told_why", aw_ev_card(mut v, pal)) { mut v =>
+                aw_draw_page_part(pal, p, cut - 4.0, 0u64, p.w + 4.0, p.h - cut + 8.0, 2.0, "The reasons of the agent", mut v)
+            }
+        }
+        return
+    }
+    v.col("told", aw_ev_card(mut v, pal)) { mut v =>
+        v.text("whose", if e.current { "Written by the agent, not checked by agent-loop" } else { "Written by the agent for an earlier decision. ${aw_line(e.reason)}" }, aw_para(mut v, if e.current { ch_muted(pal) } else { aw_tone_ink(pal, .Attention) }, 11.0, ui.FACE_REGULAR))
+        aw_draw_page_part(pal, p, 0.0, 0u64, p.w + 4.0, std.f32.min(cut, p.h + 4.0), 2.0, "What the agent explains", mut v)
+    }
+}

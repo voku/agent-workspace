@@ -994,7 +994,7 @@ priv fn aw_start_agent(
     }
     let trusted: bool = awtr_is_trusted(app.aw.trusted_roots.view_of(), root)
     let executable: str = aw_resolve_executable(app.cfg.agent_loop_bin, root, trusted)
-    let command: str = "${aw_shell_words(aw_agent_words(agent, aw_agent_prompt(id, executable)))}; exec \"$${SHELL:-/bin/sh}\""
+    let command: str = "${aw_shell_words(aw_agent_words(agent, aw_agent_prompt(id, executable)))}; ${AW_PROGRAM_GONE}; exec \"$${SHELL:-/bin/sh}\""
     aw_show_view(mut app, win_id, AwView.Terminal, mux, now_ns)
     if bt_open_tab(mut app, win_id, root, command, mux, now_ns) {
         if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(twi) {

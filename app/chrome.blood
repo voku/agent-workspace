@@ -422,6 +422,10 @@ priv struct BtPaneEntry {
     priv task: str = "",
     /// What the program said while nobody looked; empty text for the bell.
     priv notice: Option<str> = .None,
+    /// What the program in it reports about itself (OSC 7501), the newest last.
+    priv programs: Vec<AwProgram> = [],
+    /// The last prompt of its shell that was seen.
+    priv prompt_seq: u64 = 0u64,
 }
 
 /// An agent of the list whose pane is in another window of this app.

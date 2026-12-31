@@ -3,7 +3,8 @@ namespace agent_workspace
 // A program that rings the bell or sends a notification while its pane is out of sight marks that pane. This is how
 // any coding agent can call, without a connection of its own: Codex rings when it waits for an approval, others send a
 // notification when that is turned on. It is no state: the program may have gone on since, so the app says only that
-// a notification came, and the mark goes when the pane is looked at.
+// a notification came, and the mark goes when the pane is looked at. A program that reports how it is (program_status.blood)
+// needs no bell, and the end of its turn marks its pane in the same way.
 
 /// Longest text of a notification that is kept, in bytes.
 priv const AW_NOTICE_MAX: u64 = 200u64
@@ -19,13 +20,11 @@ priv fn aw_take_notice(mut m: BtWinModel, pi: u64, text: str) {
     m.dirty = true
 }
 
-/// Whether the notice of a pane is shown. Where Claude Code says itself how its agent is, that counts.
+/// Whether a pane is marked. Where the program or Claude Code's list says how it is, that counts.
 priv fn aw_pane_notice(m: BtWinModel, pi: u64) -> bool {
-    if !m.panes[pi].running || (m.panes[pi].notice is .None) { return false }
-    if m.agents is .Some(list) {
-        for i in 0..list.agents.len() { if aw_agent_pane(m, list.agents[i]) == .Some(m.panes[pi].id) { return false } }
-    }
-    true
+    if !m.panes[pi].running { return false }
+    if aw_program_ended(m, pi) { return true }
+    (m.panes[pi].notice is .Some(_)) && !aw_program_waits(m, pi) && !aw_pane_listed(m, pi)
 }
 
 /// Looking at a pane answers its notice.
@@ -33,8 +32,9 @@ priv fn aw_see_notices(mut app: BtApp) {
     for wi in 0..app.wins.len() {
         if !app.wins[wi].model.is_focused || !app.wins[wi].visible { continue }
         for pi in 0..app.wins[wi].model.panes.len() {
-            if (app.wins[wi].model.panes[pi].notice is .Some(_)) && aw_pane_shown(app.wins[wi].model, app.wins[wi].model.panes[pi].id) {
+            if ((app.wins[wi].model.panes[pi].notice is .Some(_)) || aw_program_ended(app.wins[wi].model, pi)) && aw_pane_shown(app.wins[wi].model, app.wins[wi].model.panes[pi].id) {
                 app.wins[wi].model.panes[pi].notice = .None
+                for k in 0..app.wins[wi].model.panes[pi].programs.len() { app.wins[wi].model.panes[pi].programs[k].seen = true }
                 app.wins[wi].model.dirty = true
             }
         }
@@ -63,7 +63,9 @@ priv fn aw_bar_hint(m: BtWinModel) -> (str, u64) {
     let waiting: u64 = aw_agents_waiting(m)
     if waiting > 0u64 { return (aw_agent_hint(waiting), waiting) }
     let n: u64 = aw_notices(m)
-    (if n == 1u64 { "1 notification" } else { "${n} notifications" }, n)
+    let ended: u64 = 0u64
+    for i in 0..m.panes.len() { if aw_program_ended(m, i) { ended += 1u64 } }
+    (if ended == n { "${n} finished" } else if n == 1u64 { "1 notification" } else { "${n} notifications" }, n)
 }
 
 /// The pane "Start agent" opened for a task. The newest one, when there are several.
@@ -73,8 +75,18 @@ priv fn aw_task_pane(m: BtWinModel, task_id: str) -> Option<PaneId> {
     found
 }
 
+/// The button to that tab. While its program waits for the person, it says so.
 priv fn aw_draw_task_tab(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, task_id: str) {
-    if aw_task_pane(m, task_id) is .Some(pane) { draw_small_button(mut v, pal, "Go to its tab", "Show the tab that Start agent opened for this task", .AwPaneGo(pane)) }
+    let .Some(pane) = aw_task_pane(m, task_id) else { return }
+    let label: str = "Go to its tab"
+    let hint: str = "Show the tab that Start agent opened for this task"
+    if bt_find_pane_idx(m.panes.view_of(), pane) is .Some(pi) {
+        if aw_pane_program(m, pi) is .Some(p) {
+            if p.state is .Waiting { label = "Its agent needs you" }
+            hint = "${hint}. ${aw_program_word(p)}"
+        }
+    }
+    draw_small_button(mut v, pal, label, hint, .AwPaneGo(pane))
 }
 
 /// Name of the tab a pane is in.
@@ -83,20 +95,34 @@ priv fn aw_pane_tab_label(m: BtWinModel, pane: PaneId) -> str {
     ""
 }
 
-/// The notices in the overview, below the agents. Without one there is no section.
+/// Whether the overview has a row for a pane of its own: its program says how it is, or called.
+priv fn aw_pane_row(m: BtWinModel, pi: u64) -> bool {
+    m.panes[pi].running && !aw_pane_listed(m, pi) && ((aw_pane_program(m, pi) is .Some(_)) || aw_pane_notice(m, pi))
+}
+
+/// The programs in the tabs of this window, below the agents of the list. Without one there is no section.
 priv fn aw_draw_notices(mut v: ui.View<BtMsg>, pal: ChPalette, m: BtWinModel, panel_w: f32) {
-    let count: u64 = aw_notices(m)
+    let count: u64 = 0u64
+    for i in 0..m.panes.len() { if aw_pane_row(m, i) { count += 1u64 } }
     if count == 0u64 { return }
     let text_w: f32 = std.f32.max(40.0, panel_w - 44.0)
     v.col("notices", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
         v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            v.text("name", "Notifications", ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_SEMIBOLD))
+            v.text("name", "In your tabs", ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_SEMIBOLD))
             v.describe_heading()
             v.space()
             v.text("count", "${count}", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
         }
         for i in 0..m.panes.len() {
-            if !aw_pane_notice(m, i) { continue }
+            if !aw_pane_row(m, i) { continue }
+            let said: str = m.panes[i].notice.clone() ?? ""
+            if said.is_empty() { said = "rang the bell" }
+            let ink: ui.Color = ch_muted(pal)
+            let program: Option<AwProgram> = if (m.panes[i].notice is .Some(_)) && aw_pane_notice(m, i) { .None } else { aw_pane_program(m, i) }
+            if program is .Some(p) {
+                said = if p.app.is_empty() { aw_program_head(p) } else { "${aw_program_head(p)} · ${p.app}" }
+                if p.state is .Waiting { ink = aw_tone_ink(pal, .Attention) }
+            }
             let base: ui.Color = card_fill(pal)
             let st = v.style(ui.Style {
                 corners: .Squircle, radius: 8.0, clip_children: true,
@@ -106,12 +132,12 @@ priv fn aw_draw_notices(mut v: ui.View<BtMsg>, pal: ChPalette, m: BtWinModel, pa
             v.row_ix(i, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(10.0, 8.0), style: st }) { mut v =>
                 v.on_click(BtMsg.AwPaneGo(m.panes[i].id))
                 v.col("mark", ui.Box { w: .Fixed { pt: 8.0 }, h: .Hug, pad: ui.Insets { left: 0.0, top: 5.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-                    aw_notice_ring(mut v, pal)
+                    if program is .Some(p) && !aw_program_ended(m, i) { ch_dot(mut v, "dot", 7.0, aw_tone_ink(pal, aw_program_tone(p))) } else { aw_notice_ring(mut v, pal) }
                 }
                 v.col("text", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     v.text("title", aw_fit(mut v, aw_pane_tab_label(m, m.panes[i].id), 12.0, ui.FACE_MEDIUM, text_w), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
-                    let said: str = m.panes[i].notice ?? ""
-                    v.text("detail", aw_fit(mut v, if said.is_empty() { "rang the bell" } else { said }, 11.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+                    v.text("detail", aw_fit(mut v, said, 11.0, ui.FACE_REGULAR, text_w), ch_text_style(mut v, ink, 11.0, ui.FACE_REGULAR))
+                    if program is .Some(p) { aw_draw_program_text(mut v, pal, p) }
                 }
             }
         }

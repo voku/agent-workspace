@@ -303,8 +303,8 @@ While a Changes panel is open, this is read with the board:
 
 The Code view reads the file itself, and adds:
 
-    git ls-files -z -t --cached --others --exclude-standard
-    git diff --no-renames --name-status -z HEAD --
+    git ls-files -z --cached --others --exclude-standard
+    git status --porcelain=v1 -z --no-renames --untracked-files=all --ignore-submodules=dirty
     git grep --untracked -I -i -F -n -z -e <text>                 # only for a search in all files
     agent-loop map file-links <file> --format=json                # only for a PHP file, when its text changed
     agent-loop map symbols <name> --limit=60 --format=json        # only while a name is typed in Search everywhere

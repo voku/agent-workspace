@@ -277,11 +277,11 @@ printf '1\n' > a.txt; printf '1\n' > gone.txt; printf '1\n' > kept.txt; printf '
 git add -A && git commit -qm one
 git checkout -qb other && printf '2\n' > a.txt && git commit -qam two && git checkout -q main && printf '3\n' > a.txt && git commit -qam three
 git merge -q other >/dev/null 2>&1 || true
-rm gone.txt; printf '2\n' > kept.txt; git rm -q --cached out.txt; printf 'n\n' > new.txt; printf 'n\n' > no.txt; mkdir d; printf 'n\n' > d/new.txt; git add d; touch same.txt"#], dir)?
+rm gone.txt; printf '2\n' > kept.txt; git rm -q --cached out.txt; printf 'n\n' > new.txt; printf 'n\n' > no.txt; mkdir d; printf 'n\n' > d/new.txt; git add d; touch -d 2020-01-01 same.txt; printf 'n\n' > d/gone.txt; git add d; rm d/gone.txt"#], dir)?
             std.test.assert_msg(awt_ok(more), more.stderr)
             let book = aw_read_book(dir, 20_000u64)
             std.test.assert_msg(ctt_said(book) == "U a.txt, A d/new.txt, D gone.txt, M kept.txt, A new.txt, M out.txt", ctt_said(book))
-            assert book.paths == [".gitignore", "a.txt", "d/new.txt", "gone.txt", "kept.txt", "new.txt", "out.txt", "same.txt", "ä b.txt"]
+            assert book.paths == [".gitignore", "a.txt", "d/gone.txt", "d/new.txt", "gone.txt", "kept.txt", "new.txt", "out.txt", "same.txt", "ä b.txt"]
             assert aw_read_book(dir, 20_000u64).digest == book.digest
             assert awt_ok(awt_run("/bin/sh", ["-c", "printf 'longer\n' > kept.txt"], dir)?)
             assert aw_read_book(dir, 20_000u64).digest != book.digest

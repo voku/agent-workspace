@@ -149,58 +149,55 @@ priv struct AwCodeDone {
 /// Of more changed files than this, no one is said to have changed just now.
 priv const AW_MARK_STAMPS: u64 = 500u64
 
-/// Every path with a letter before it: "?" is a file git does not have yet, "M" one in conflict.
-priv fn aw_book_args() -> Vec<str> { aw_git_args(["ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard"]) }
+priv fn aw_book_args() -> Vec<str> { aw_git_args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"]) }
 
-/// Which files differ from `from`, without their lines.
-priv fn aw_mark_args(from: str) -> Vec<str> {
-    aw_git_args(["diff", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=dirty", "--no-renames", "--name-status", "-z", from.clone(), "--"])
+/// Which files differ from the last commit. `status` compares the content of a file whose time changed, `diff` would name it.
+priv fn aw_mark_args() -> Vec<str> { aw_git_args(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"]) }
+
+/// The status shown for the two letters of git: what is staged, and what changed since. "" for a file that came and went.
+priv fn aw_mark_status(two: str) -> str {
+    match two {
+        "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => "U",
+        "??" => "A",
+        "AD" => "",
+        _ => if two.contains("D") { "D" } else if two.starts_with("A") { "A" } else { "M" },
+    }
 }
 
-/// The files that differ from the last commit. `named` has the ones the list of files tells apart. Nothing is marked when
-/// git does not say.
-priv fn aw_read_marks(root: str, named: Vec<(str, str)>, timeout_ms: u64) -> Vec<AwMark> needs { std.sys.Process, std.sys.Fs } {
+/// The files that differ from the last commit. Nothing is marked when git does not say.
+priv fn aw_read_marks(root: str, timeout_ms: u64) -> Vec<AwMark> needs { std.sys.Process, std.sys.Fs } {
     let filters: Vec<str> = match aw_git_filters(root, timeout_ms) {
         .Ok(names) => names,
         .Err(_) => return [],
     }
-    let said: Vec<str> = match aw_git(root, aw_unfiltered(filters, aw_mark_args("HEAD")), timeout_ms) {
+    let said: Vec<str> = match aw_git(root, aw_unfiltered(filters, aw_mark_args()), timeout_ms) {
         .Ok(text) => aw_nul_list(text),
-        // Before the first commit there is no HEAD.
-        .Err(_) => match aw_git(root, aw_unfiltered(filters, aw_mark_args(AW_GIT_EMPTY_TREE)), timeout_ms) {
-            .Ok(text) => aw_nul_list(text),
-            .Err(_) => return [],
-        },
+        .Err(_) => return [],
     }
     let all: Vec<(str, str)> = []
-    for i in 0..said.len() / 2u64 { all.push((said[i * 2u64 + 1u64].clone(), said[i * 2u64].clone())) }
-    for i in 0..named.len() { all.push(named[i].clone()) }
-    // A file in conflict is there as changed as well, and "U" comes last.
+    for i in 0..said.len() {
+        if said[i].len() < 4u64 { continue }
+        let status: str = aw_mark_status(said[i][0u64..2u64])
+        // An untracked directory is another repository.
+        if !status.is_empty() && !said[i].ends_with("/") { all.push((said[i][3u64..said[i].len()].clone(), status)) }
+    }
     all.sort()
     let out: Vec<AwMark> = []
     for i in 0..all.len() {
-        let (path, said_of) = all[i]
-        if i + 1u64 < all.len() && all[i + 1u64].0 == path { continue }
-        // Taken out of git and still there: the file itself is what counts.
-        let status: str = if said_of == "D" && i > 0u64 && all[i - 1u64].0 == path { "M" } else { said_of.clone() }
-        out.push(AwMark { path: path.clone(), status, stamp: if all.len() > AW_MARK_STAMPS { 0u64 } else { aw_file_stamp(std.path.join(root, path)) } })
+        let (path, status) = all[i]
+        // A file taken out of git that is still there is named twice.
+        let twice: bool = out.len() > 0u64 && out[out.len() - 1u64].path == path
+        if twice { out[out.len() - 1u64].status = "M" } else {
+            out.push(AwMark { path: path.clone(), status: status.clone(), stamp: if all.len() > AW_MARK_STAMPS { 0u64 } else { aw_file_stamp(std.path.join(root, path)) } })
+        }
     }
     out
 }
 
 priv fn aw_read_book(root: str, timeout_ms: u64) -> AwBook needs { std.sys.Process, std.sys.Fs } {
-    let said: Vec<str> = match aw_git(root, aw_book_args(), timeout_ms) {
+    let found: Vec<str> = match aw_git(root, aw_book_args(), timeout_ms) {
         .Ok(text) => aw_nul_list(text),
         .Err(why) => return AwBook { root: root.clone(), paths: [], error: why.clone(), digest: std.hash.fnv1a(why) | 1u64 },
-    }
-    let found: Vec<str> = []
-    let named: Vec<(str, str)> = []
-    for i in 0..said.len() {
-        if said[i].len() < 3u64 { continue }
-        let path: str = said[i][2u64..said[i].len()].clone()
-        if said[i].starts_with("? ") && !path.ends_with("/") { named.push((path.clone(), "A")) }
-        if said[i].starts_with("M ") { named.push((path.clone(), "U")) }
-        found.push(path)
     }
     found.sort()
     let paths: Vec<str> = []
@@ -209,7 +206,7 @@ priv fn aw_read_book(root: str, timeout_ms: u64) -> AwBook needs { std.sys.Proce
         if found[i].ends_with("/") || paths.len() >= AW_BOOK_MAX || (paths.len() > 0u64 && paths[paths.len() - 1u64] == found[i]) { continue }
         paths.push(found[i].clone())
     }
-    let marks: Vec<AwMark> = aw_read_marks(root, named, timeout_ms)
+    let marks: Vec<AwMark> = aw_read_marks(root, timeout_ms)
     let state: str = std.text.join(paths, "\n")
     for i in 0..marks.len() { state.push("\n${marks[i].status} ${marks[i].stamp} ${marks[i].path}") }
     AwBook { root: root.clone(), digest: std.hash.fnv1a(state) | 1u64, paths, error: "", marks }

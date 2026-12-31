@@ -370,7 +370,7 @@ These commands, run with the project root as the working directory, without a sh
 
     agent-loop board summary --format=json [--board=<id>]
     agent-loop board render --format=json [--board=<id>]
-    agent-loop workflow status --all --format=json
+    agent-loop workflow status --all --details --format=json      # without --details up to agent-loop 0.28
     agent-loop board render --archived --format=json [--board=<id>]   # only while the archive is shown
 
 The executable is `agent_loop_bin` from the config if set, else `<project>/vendor/bin/agent-loop` if that

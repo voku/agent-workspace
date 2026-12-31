@@ -13,7 +13,13 @@ priv fn aw_summary_args(board: str = "") -> Vec<str> { aw_board_args(["board", "
 
 priv fn aw_cards_args(board: str = "") -> Vec<str> { aw_board_args(["board", "render", "--format=json"], board) }
 
-priv fn aw_workflow_args() -> Vec<str> { ["workflow", "status", "--all", "--format=json"] }
+/// With `--details` each decision comes with its card. Without it, agent-loop after 0.28 prints only the question.
+priv fn aw_workflow_args() -> Vec<str> { ["workflow", "status", "--all", "--details", "--format=json"] }
+
+/// What agent-loop up to 0.28 is asked: it refuses `--details` here and prints everything without it.
+priv fn aw_workflow_args_028() -> Vec<str> { ["workflow", "status", "--all", "--format=json"] }
+
+priv fn aw_refuses_details(stdout: str) -> bool { stdout.len() < 1000u64 && stdout.contains("--details") && stdout.contains("cannot be combined with --all") }
 
 priv fn aw_is_dir(path: str) -> bool needs { std.sys.Fs } {
     let st = try std.sys.Fs.stat(path)
@@ -218,7 +224,9 @@ priv fn aw_fetch_cards(project_root: str, executable: str, board: str, timeout_m
 }
 
 priv fn aw_fetch_workflow(project_root: str, executable: str, timeout_ms: u64) -> AwSource<AwWorkflow> needs { std.sys.Process } {
-    match aw_run_read(executable, project_root, aw_workflow_args(), timeout_ms) {
+    let got: Result<AwRunObs, AwFailure> = aw_run_read(executable, project_root, aw_workflow_args(), timeout_ms)
+    if (got is .Ok(obs)) && aw_refuses_details(obs.stdout) { got = aw_run_read(executable, project_root, aw_workflow_args_028(), timeout_ms) }
+    match got {
         .Ok(obs) => aw_workflow_source(obs),
         .Err(f) => aw_failed_source<AwWorkflow>(f),
     }

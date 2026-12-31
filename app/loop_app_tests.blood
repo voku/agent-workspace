@@ -12,7 +12,7 @@ priv fn awa_fake_project(dir: str) -> (str, str) needs { std.sys.Fs, std.sys.Pro
     let fake: str = awt_fake_owner(root, r#"case "$1 $2 $3 $4" in
   "board summary --format=json ") cat summary.json ;;
   "board render --format=json ") cat cards.json ;;
-  "workflow status --all --format=json") cat workflow.json ;;
+  "workflow status --all --details --format=json") cat workflow.json ;;
   *) echo "unexpected arguments: $*" >&2; exit 64 ;;
 esac
 "#)?

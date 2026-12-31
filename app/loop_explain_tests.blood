@@ -1,0 +1,62 @@
+namespace agent_workspace
+
+// The saved explanation of the agent: read, put in order, drawn beside the decision.
+
+priv const EXT_JSON: str = "{\"schema_version\":\"1.0\",\"task_id\":\"DEMO-2\",\"binding\":{\"status\":\"current\",\"reason\":\"It fits.\"},\"explanation_digest\":\"sha256:1\",\"explanation\":{\"title\":\"Twelve percent\",\"summary\":\"Today five.\\nThen twelve.\",\"blocks\":[{\"kind\":\"facts\",\"items\":[{\"statement\":\"One caller\",\"evidence\":[\"src/Foo.php:9\",\"src/Bar.php\"]}]},{\"kind\":\"unknowns\",\"items\":[{\"statement\":\"Which group\",\"blocking\":true}]},{\"kind\":\"table\",\"title\":\"What changes\",\"columns\":[\"Case\",\"After\"],\"rows\":[[\"small\",\"0\"],[\"large\"]]},{\"kind\":\"diagram\",\"title\":\"Before and after\",\"mermaid\":\"flowchart LR\\n  a[pay] -->|calls| b[percentFor]\",\"caption\":\"The way\",\"evidence\":[\"src/Foo.php:7\"]}]}}"
+
+priv fn ext_read(json: str) -> Option<AwExplained> fails { AwFailure } {
+    match aw_decode_explained(json, "DEMO-2") {
+        .Ok(e) => e,
+        .Err(f) => fail f,
+    }
+}
+
+priv fn ext_page(e: AwExplained) -> AwPage { aw_page_place(e.blocks, "", .Some(pgt_book()), pgt_widths(), 400.0, true) }
+
+test "explained: the logic comes first, then what changes and what is open, and the reasons last" {
+    let e: AwExplained = awtt_some(ext_read(EXT_JSON)?, "an explanation")?
+    assert e.current && e.digest == "sha256:1"
+    let p: AwPage = ext_page(e)
+    let said: str = pgt_said(p)
+    let last: u64 = 0u64
+    for want in ["Twelve percent", "Today five.", "Then twelve.", "Before and after", "The way", "What changes", "small", "Still open", "Must be answered first:", "What the agent checked", "One caller"] {
+        match try said.find(want) {
+            .Ok(at) => {
+                std.test.assert_msg(at >= last, "${want} stands too early in ${said}")
+                last = at
+            },
+            .Err(_) => std.test.assert_msg(false, "${want} is not in ${said}"),
+        }
+    }
+    assert p.pictures.len() == 1u64
+    assert aw_told_cut(p) > p.lines[0].y && aw_told_cut(p) < p.h
+}
+
+test "explained: a place is a link when the project has the file" {
+    let p: AwPage = ext_page(awtt_some(ext_read(EXT_JSON)?, "an explanation")?)
+    assert p.links.len() == 2u64
+    assert p.links[0] == .File("src/Foo.php", 7u64, "") && p.links[1] == .File("src/Foo.php", 9u64, "")
+}
+
+test "explained: none saved is nothing, an old one says so, and another shape is an error" {
+    assert ext_read("{\"schema_version\":\"1.0\",\"task_id\":\"DEMO-2\",\"explanation\":null}")? is .None
+    let old: AwExplained = awtt_some(ext_read(EXT_JSON.replace("\"current\"", "\"stale\""))?, "an explanation")?
+    assert !old.current && old.reason == "It fits."
+    assert aw_decode_explained(EXT_JSON.replace("\"1.0\"", "\"2.0\""), "DEMO-2") is .Err(_)
+    assert aw_decode_explained(EXT_JSON, "DEMO-3") is .Err(_)
+    assert aw_decode_explained(EXT_JSON.replace("\"binding\"", "\"other\""), "DEMO-2") is .Err(_)
+}
+
+test "explained: the view shows it at the decision and says who wrote it" {
+    let data = awtt_data(awtt_status()?)?
+    let e: AwExplained = awtt_some(ext_read(EXT_JSON)?, "an explanation")?
+    data.explained = awtt_source<Option<AwExplained>>(.Ok(.Some(e.clone())))
+    let m = awtt_model(data)
+    m.told.made = .Some(ext_page(e))
+    // Laid out for another task: not shown.
+    m.told.key = "DEMO-3\nsha256:1 400"
+    assert !awv_spoken(m).contains("Twelve percent")
+    m.told.key = "DEMO-2\nsha256:1 400"
+    let said = awv_spoken(m)
+    for want in ["Written by the agent, not checked", "Twelve percent", "percentFor", "One caller", "Approve, asks for confirmation"] { std.test.assert_msg(said.contains(want), "not shown: ${want}") }
+}

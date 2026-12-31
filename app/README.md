@@ -64,12 +64,16 @@ numbers leaves them out. An agent that waits in a terminal has its own hint in t
 - **Workflow:** the tasks in the owner's groups, in the order Agent Loop declares them (needs you, agent can
   continue, blocked, completed, unknown), each with its card's title, lane, revision and next action. A group
   without a task is left out. A group the app does not know is listed after these under the owner's name.
-- **Evidence:** one task in depth: its Contract, the pipeline, validation results, review findings, changed files,
-  learning, recall, sessions and history. The pipeline of the current Run is drawn as a graph: a solid line is a
+- **Evidence:** one task in depth. What your agent explains about the change stands above the decision: the logic of the
+  code before and after as a diagram, what changes, and what is still open. Its reasons follow below the decision. A place
+  such as `src/Discount.php:12` opens in the Code view. The text is the agent's, agent-loop only says whether it was
+  written for the decision that is open now, and an explanation for an earlier one says so. It needs an agent-loop that
+  knows `workflow explain --saved`. Without it, or when the agent saved none, the view starts with the decision. Then come the
+  pipeline, the Contract, validation results, review findings, changed files, learning, recall, sessions and history. The pipeline of the current Run is drawn as a graph: a solid line is a
   route the Run took, with how often, and a dashed one is possible. In a narrow window the stages are listed
   instead. The history lists what Agent Loop, the board and Agent Learning recorded about the task, the newest
   first, over all Contract revisions; it says when a part could not be read or a time was not recorded. The files of the accepted change open in
-  the Changes panel. When the task waits for a decision, it is on top and can be answered there (below). A
+  the Changes panel. A decision that the task waits for can be answered there (below). A
   task with an open Run has **Pause** and **Abandon** (below).
 - **Learning:** every Finding, Proposal and note agent-learning keeps for the project, grouped by what each waits
   for, open ones first. A record shows its text, the task and the records it is linked to, what agent-learning found
@@ -380,6 +384,7 @@ The Evidence view adds, for the selected task only:
     agent-loop workflow status <task> --details --format=json
     agent-loop workflow report <task> --format json
     agent-loop workflow history <task> --format json
+    agent-loop workflow explain <task> --saved --format json      # what the agent explains about the change
     agent-loop workflow propose <task> --draft --format json
     agent-loop workflow scope <task> --format json                # only with a Contract
     agent-loop workflow context <task> --explain --format json    # only with a Contract
@@ -886,6 +891,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_fetch.blood` | Project discovery, the three read commands, the snapshot JSON |
 | `loop_task.blood` | One task: its three reads, the diff, and the fixed commands for answers |
 | `loop_evidence.blood` | Drawing of the Evidence view and the answer sheet |
+| `loop_explain.blood` | What the agent explains about a change: decoding, order, its page beside the decision |
 | `loop_history.blood` | The history of a task: decoding, where the shapes of the graph stand, drawing |
 | `loop_learning.blood` | The Learning view: decoding, reading in the background, the commands of its sheets, drawing |
 | `setup.blood` | The Setup view: decoding, the changes that are not saved, previews, the commands that write |

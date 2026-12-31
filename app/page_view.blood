@@ -198,9 +198,18 @@ priv fn aw_page_key(mut m: BtWinModel, key: i32) -> bool {
     true
 }
 
+/// The page whose links are clicked: the explanation of a task in the Evidence view, else the shown file.
 priv fn aw_page_link(m: BtWinModel, ix: u64) -> AwPageTo {
-    let .Some(p) = m.code.page.made else { return .Nowhere }
+    let .Some(p) = (if m.view is AwView.Evidence { m.told.made } else { m.code.page.made }) else { return .Nowhere }
     if ix < p.links.len() { p.links[ix].clone() } else { .Nowhere }
+}
+
+priv fn aw_page_root(m: BtWinModel) -> str {
+    if !(m.view is AwView.Evidence) { return m.code.at.root.clone() }
+    match m.loop_snap {
+        .Some(snap) => snap.project_root.clone(),
+        .None => "",
+    }
 }
 
 priv fn aw_page_said(to: AwPageTo) -> str {
@@ -215,11 +224,25 @@ priv fn aw_page_said(to: AwPageTo) -> str {
 // --- drawing -----------------------------------------------------------------------------------------------------
 
 priv fn aw_draw_page(m: BtWinModel, pal: ChPalette, width: f32, h: f32, mut v: ui.View<BtMsg>) {
-    let top: f32 = m.code.page.top - 20.0
-    v.col("page", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
-        v.describe_label("${aw_line(m.code.at.path)} as a page")
-        let .Some(p) = m.code.page.made else { return }
-        let left: f32 = std.f32.floor(std.f32.max(28.0, (width - p.w) / 2.0))
+    let .Some(p) = m.code.page.made else {
+        v.spacer("page", .Fixed { pt: width }, .Fixed { pt: h })
+        return
+    }
+    v.row("reads", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: h } }) { mut v =>
+        aw_draw_page_part(pal, p, m.code.page.top - 20.0, m.code.page.left.to_u64(), width, h, std.f32.floor(std.f32.max(28.0, (width - p.w) / 2.0)), "${aw_line(m.code.at.path)} as a page", mut v)
+    }
+    v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| {
+        match ev.kind {
+            .Wheel { dx, dy, .. } => ui.Reply.Send(BtMsg.CodeScroll(dy, dx)),
+            _ => ui.Reply.Pass,
+        }
+    })
+}
+
+/// The part of a page from `top` on. `skip` cells of its code are scrolled out, and it begins `left` from the edge.
+priv fn aw_draw_page_part(pal: ChPalette, p: AwPage, top: f32, skip: u64, width: f32, h: f32, left: f32, said: str, mut v: ui.View<BtMsg>) {
+    v.col("page", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.describe_label(said)
         for i in 0..p.shapes.len() {
             let s: AwPageShape = p.shapes[i]
             if s.at.y + s.at.h < top || s.at.y > top + h { continue }
@@ -248,19 +271,22 @@ priv fn aw_draw_page(m: BtWinModel, pal: ChPalette, width: f32, h: f32, mut v: u
                     .Some((x, row)) => {
                         let mono: ui.Font = ui.Font.sized(AW_CHG_FONT_PT, ui.FACE_MONO)
                         let adv: f32 = v.measure_text("MMMMMMMMMM", mono) / 10.0
-                        aw_paint_code(mut v, pal, row, mono, if adv > 2.0 { adv } else { AW_CHG_FONT_PT * 0.6 }, left + x, dy + 0.5, wide, m.code.page.left.to_u64())
+                        aw_paint_code(mut v, pal, row, mono, if adv > 2.0 { adv } else { AW_CHG_FONT_PT * 0.6 }, left + x, dy + 0.5, wide, skip)
                     },
-                    .None => aw_draw_page_words(mut v, pal, p, line, left, dy, high),
+                    .None => {
+                        // The words are painted, so a screen reader gets them here.
+                        let words: str = ""
+                        for k in 0..line.runs.len() {
+                            if k > 0u64 && (!line.runs[k].follows || line.runs[k].gap > 0.0) { words.push(" ") }
+                            words.push(line.runs[k].text)
+                        }
+                        v.describe_label(words)
+                        aw_draw_page_words(mut v, pal, p, line, left, dy, high)
+                    },
                 }
             }
         }
     }
-    v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| {
-        match ev.kind {
-            .Wheel { dx, dy, .. } => ui.Reply.Send(BtMsg.CodeScroll(dy, dx)),
-            _ => ui.Reply.Pass,
-        }
-    })
 }
 
 priv fn aw_draw_page_shape(mut v: ui.View<BtMsg>, pal: ChPalette, mark: AwPageMark, at: ui.Rect) {
@@ -326,10 +352,10 @@ priv fn aw_draw_diagram(mut v: ui.View<BtMsg>, key: u64, pic: AwPagePicture, wid
     let k: f32 = pic.scale
     let x0: f32 = left + pic.x
     v.stack_ix(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: high }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-        v.describe_image(match s.title {
-            .Some(title) => "Diagram: ${aw_line(title)}",
-            .None => "Diagram",
-        })
+        let said: str = "Diagram:"
+        if s.title is .Some(title) { said.push(" ${aw_line(title)}.") }
+        for i in 0..s.labels.len() { said.push(" ${aw_line(s.labels[i].text)}") }
+        v.describe_image(said)
         v.col("boxes", ui.Box.fixed(width, high)) { mut v =>
             for i in 0..s.fills.len() {
                 if s.fills[i] is .Rect { x, y, w, h, radius, corners, color, .. } {

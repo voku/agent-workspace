@@ -572,7 +572,11 @@ priv fn aw_page_links(mut out: AwPage, pieces: Vec<AwPagePiece>, path: str, book
 
 /// The whole page of the file `path`, `w` wide at most.
 priv fn aw_page_lay(source: str, path: str, book: Option<AwBook>, widths: AwPageWidths, w: f32, dark: bool) -> AwPage {
-    let blocks: Vec<AwPageBlock> = if aw_is_diagram(path) { [AwPageBlock { kind: .Code, line: 1u64, code: source.trim_end().clone(), lang: "mermaid" }] } else { aw_page_read(source) }
+    aw_page_place(if aw_is_diagram(path) { [AwPageBlock { kind: .Code, line: 1u64, code: source.trim_end().clone(), lang: "mermaid" }] } else { aw_page_read(source) }, path, book, widths, w, dark)
+}
+
+/// Puts blocks below each other.
+priv fn aw_page_place(blocks: Vec<AwPageBlock>, path: str, book: Option<AwBook>, widths: AwPageWidths, w: f32, dark: bool) -> AwPage {
     let out: AwPage = AwPage { w }
     let y: f32 = 0.0
     let left: f32 = 0.0

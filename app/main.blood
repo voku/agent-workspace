@@ -6687,7 +6687,10 @@ priv fn bt_run_headless_demo(
         .Board => aw_headless_show(mut app, win_id, AwView.Board, parsed.task, now0),
         .Archive => aw_headless_show(mut app, win_id, AwView.Board, parsed.task, now0, true),
         .Workflow => aw_headless_show(mut app, win_id, AwView.Workflow, parsed.task, now0),
-        .Evidence => aw_headless_show(mut app, win_id, AwView.Evidence, parsed.task, now0),
+        .Evidence => {
+            aw_headless_show(mut app, win_id, AwView.Evidence, parsed.task, now0)
+            if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { aw_told_make(mut app.wins[wi]) }
+        },
         .Learning => aw_headless_learning(mut app, win_id, parsed.task, now0),
         .Setup => aw_headless_setup(mut app, win_id, now0),
         .Code => aw_headless_code(mut app, win_id, parsed.task, now0),

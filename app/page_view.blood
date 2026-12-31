@@ -401,7 +401,11 @@ priv fn aw_draw_diagram(mut v: ui.View<BtMsg>, key: u64, pic: AwPagePicture, wid
                     .Center => .Center,
                     .Right => .Right,
                 }
-                let _ = v.paint_text(aw_line(l.text), ui.PaintText { at: ui.Rect.new(x0 + l.x * k, dy + l.y * k, l.w * k, l.h * k), color: aw_scene_ink(l.color), font: ui.Font.aligned(l.font.size_pt * k, aw_diagram_face(l.font), align) })
+                // Small text is wider than its size says, and a name that is cut off says less than one that touches its box.
+                let more: f32 = if k < 1.0 { l.w * k * 0.5 + 6.0 } else { 0.0 }
+                let from: f32 = x0 + l.x * k - match l.align { .Left => 0.0, .Center => more / 2.0, .Right => more }
+                let tall: f32 = if k < 1.0 { 4.0 } else { 0.0 }
+                let _ = v.paint_text(aw_line(l.text), ui.PaintText { at: ui.Rect.new(from, dy + l.y * k - tall / 2.0, l.w * k + more, l.h * k + tall), color: aw_scene_ink(l.color), font: ui.Font.aligned(l.font.size_pt * k, aw_diagram_face(l.font), align) })
             }
         }
     }

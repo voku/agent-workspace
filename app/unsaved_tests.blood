@@ -1,0 +1,152 @@
+namespace agent_workspace
+
+/// An app with one window whose copies are in `store`.
+priv fn awun_app(store: str, project: str) -> Option<(BtApp, Option<std.os.Fd>)> needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let .Some(app) = dmtm_bt_app() else { return .None }
+    app.aw.project = .Some(project.clone())
+    let lock = aw_keep_open(mut app.aw.keeper, store, app.aw.project.clone())
+    .Some((move app, move lock))
+}
+
+/// Shows a file of the project and types `typed` at its start.
+priv fn awun_type(mut app: BtApp, root: str, path: str, typed: str) needs { std.sys.Fs, std.test.Asserts } {
+    aw_edit_stow(mut app.wins[0].model)
+    app.wins[0].model.code.at = AwPlace { root: root.clone(), path: path.clone(), line: 1u64 }
+    let (raw, sum): (str, str) = match aw_edit_on_disk(std.path.join(root, path)) { .Ok(found) => found, .Err(_) => ("", "") }
+    if sum.is_empty() { aw_edit_fresh(mut app.wins[0].model) } else {
+        let f: AwCodeFile = aw_code_file(root, path, raw)
+        f.sum = sum
+        app.wins[0].model.code.file = .Some(move f)
+        assert aw_edit_begin(mut app.wins[0].model) == ""
+    }
+    aw_edit_text(mut app.wins[0].model, typed, 1u64)
+}
+
+priv fn awun_text(m: BtWinModel) -> str { match m.code.edit { .Some(e) => e.doc.to_str(), .None => "" } }
+
+priv fn awun_copies(dir: str) -> u64 needs { std.sys.Fs } {
+    let n: u64 = 0u64
+    let files: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch { _ => [] }
+    for i in 0..files.len() { if files[i].name.ends_with(".json") { n += 1u64 } }
+    n
+}
+
+test "unsaved text: what a crash left comes back in the next run, with the caret and against the file it started from" {
+    provide { MultiPaneLayers } {
+        provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Live } {
+            try {
+                let dir: str = ciot_temp_dir("unsaved")?
+                defer { let _ = ciot_remove_tree(dir) }
+                let top: str = std.path.join(dir, "top")
+                let store: str = std.path.join(dir, "state/unsaved")
+                std.sys.Fs.make_dir_all(top)?
+                std.sys.write_text(std.path.join(top, "a.txt"), "one\ntwo\n")?
+                let second: u64 = 1_000_000_000u64
+
+                let .Some((app, lock)) = move awun_app(store, top) else { assert false; return }
+                assert lock is .Some(_)
+                aw_pump_unsaved(mut app, second)
+                let own: str = app.aw.keeper.dir.clone()
+                assert awun_copies(own) == 0u64 && aw_keep_deadline_ns(app) is .None
+                awun_type(mut app, top, "a.txt", "mine ")
+                aw_pump_unsaved(mut app, 2u64 * second)
+                assert awun_copies(own) == 1u64 && aw_keep_deadline_ns(app) is .None
+                // While someone types, one second passes between two copies.
+                aw_edit_text(mut app.wins[0].model, "too ", 1u64)
+                aw_pump_unsaved(mut app, 2u64 * second + 5u64)
+                assert aw_keep_deadline_ns(app) == .Some(3u64 * second)
+                aw_pump_unsaved(mut app, 3u64 * second)
+                assert aw_keep_deadline_ns(app) is .None
+                // A new file, and another one nothing was typed into.
+                awun_type(mut app, top, "sub/new.txt", "ä new")
+                aw_edit_stow(mut app.wins[0].model)
+                app.wins[0].model.code.at = AwPlace { root: top.clone(), path: "empty.txt", line: 1u64 }
+                aw_edit_fresh(mut app.wins[0].model)
+                aw_pump_unsaved(mut app, 5u64 * second)
+                assert awun_copies(own) == 2u64
+                assert awt_run("stat", ["-c", "%a", own.clone()], dir)?.stdout.trim() == "700"
+
+                // Another app of this project leaves the copies of a running one alone.
+                let .Some((other, other_lock)) = move awun_app(store, top) else { assert false; return }
+                aw_pump_unsaved(mut other, second)
+                assert aw_unsaved(other.wins[0].model) == 0u64 && awun_copies(own) == 2u64
+                aw_keep_close(mut other.aw.keeper)
+                bt_consume_app(move other)
+                if move other_lock is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+
+                // The app is gone without a word.
+                bt_consume_app(move app)
+                if move lock is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+                // An app of another project does not take them.
+                let .Some((far, far_lock)) = move awun_app(store, dir) else { assert false; return }
+                aw_pump_unsaved(mut far, second)
+                assert aw_unsaved(far.wins[0].model) == 0u64 && awun_copies(own) == 2u64
+                aw_keep_close(mut far.aw.keeper)
+                bt_consume_app(move far)
+                if move far_lock is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+
+                let .Some((next, next_lock)) = move awun_app(store, top) else { assert false; return }
+                aw_pump_unsaved(mut next, second)
+                assert aw_unsaved(next.wins[0].model) == 2u64 && !aw_is_dir(own) && awun_copies(next.aw.keeper.dir) == 2u64
+                assert next.wins[0].model.toast.contains("a.txt") && next.wins[0].model.toast.contains("sub/new.txt")
+                let shown: str = next.wins[0].model.code.at.path.clone()
+                assert shown == "a.txt" || shown == "sub/new.txt"
+                if shown != "a.txt" {
+                    aw_edit_stow(mut next.wins[0].model)
+                    next.wins[0].model.code.at.path = "a.txt"
+                    aw_edit_unstow(mut next.wins[0].model)
+                }
+                std.test.assert_msg(awun_text(next.wins[0].model) == "mine too one\ntwo\n", awun_text(next.wins[0].model))
+                let .Some(e) = next.wins[0].model.code.edit else { assert false; return }
+                assert e.sel.caret == 9u64 && e.disk == "one\ntwo\n" && e.dirty
+                // The file changed meanwhile in another line: both changes are there, and a save writes both.
+                aw_edit_back(mut next.wins[0].model, false)
+                assert awun_text(next.wins[0].model) == "one\ntwo\n"
+                aw_edit_back(mut next.wins[0].model, true)
+                std.sys.write_text(std.path.join(top, "a.txt"), "one\ntwo\nthree\n")?
+                let _ = aw_edit_write(mut next.wins[0].model, 9u64)
+                assert std.sys.Fs.read_text(std.path.join(top, "a.txt"))? == "one\ntwo\nthree\n"
+                let (_, saved) = aw_edit_write(mut next.wins[0].model, 9u64)
+                assert saved && std.sys.Fs.read_text(std.path.join(top, "a.txt"))? == "mine too one\ntwo\nthree\n"
+                // What is saved has no copy any more.
+                aw_pump_unsaved(mut next, 9u64 * second)
+                assert awun_copies(next.aw.keeper.dir) == 1u64
+                let last: str = next.aw.keeper.dir.clone()
+                aw_keep_close(mut next.aw.keeper)
+                assert !aw_is_dir(last)
+                bt_consume_app(move next)
+                if move next_lock is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+            } catch { _ => assert false }
+        }
+    }
+}
+
+test "unsaved text: what was saved after all does not come back, and a copy that cannot be read is left alone" {
+    provide { MultiPaneLayers } {
+        provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.Clock.Live } {
+            try {
+                let dir: str = ciot_temp_dir("unsaved-odd")?
+                defer { let _ = ciot_remove_tree(dir) }
+                let store: str = std.path.join(dir, "unsaved")
+                std.sys.write_text(std.path.join(dir, "a.txt"), "done\n")?
+                let one: str = std.path.join(store, "${aw_keep_prefix(.Some(dir.clone()))}1-1")
+                let two: str = std.path.join(store, "${aw_keep_prefix(.Some(dir.clone()))}2-2")
+                std.sys.Fs.make_dir_all(one)?
+                std.sys.Fs.make_dir_all(two)?
+                std.sys.write_text(std.path.join(one, "x.json"), std.json.encode(AwKeptText { root: dir.clone(), path: "a.txt", text: "done\n", disk: "", sum: "", caret: 99u64 }))?
+                std.sys.write_text(std.path.join(two, "x.json"), "{\"root\":")?
+                let .Some((app, lock)) = move awun_app(store, dir) else { assert false; return }
+                aw_pump_unsaved(mut app, 1u64)
+                assert aw_unsaved(app.wins[0].model) == 0u64 && !aw_is_dir(one) && aw_is_file(std.path.join(two, "x.json"))
+                // Where nothing can be written it is said once.
+                let own: str = app.aw.keeper.dir.clone()
+                std.sys.Fs.remove_tree(own)?
+                awun_type(mut app, dir, "a.txt", "more ")
+                aw_pump_unsaved(mut app, 9_000_000_000u64)
+                assert app.wins[0].model.toast.contains("is not kept") && aw_keep_deadline_ns(app) is .None
+                bt_consume_app(move app)
+                if move lock is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+            } catch { _ => assert false }
+        }
+    }
+}

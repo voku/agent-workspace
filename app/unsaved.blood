@@ -1,0 +1,231 @@
+namespace agent_workspace
+
+// Text that is not saved yet survives the end of the app that nobody asked for: a crash, a kill, the end of the desktop
+// session. While there is such text, a copy of it is kept in the state directory, never in the project. Each running app
+// has a directory of its own there and holds a lock on it, so the next one takes over only what belongs to none any more.
+// Whoever saves, undoes or lets go of the text on purpose removes the copy.
+
+/// A copy of one text, with the file as it was when the person began, so that changes on disk can still be told apart.
+@derive(std.Json, Eq)
+priv struct AwKeptText { root: str, path: str, text: str, disk: str, sum: str, caret: u64 }
+
+/// What a copy holds: the file it is in, the text and the state on disk it started from.
+@derive(Eq)
+priv struct AwKeptAs { name: str, rev: u64, sum: str }
+
+priv struct AwKeeper {
+    /// The directory of this app; empty when nothing is kept.
+    priv dir: str = "",
+    /// Where the directories of all apps are.
+    priv store: str = "",
+    priv done: Vec<AwKeptAs> = [],
+    priv wrote_ns: u64 = 0u64,
+    /// Copies of an earlier run were looked for.
+    priv looked: bool = false,
+    priv failed: bool = false,
+}
+
+/// While someone types, a copy is written this often at most.
+priv const AW_KEEP_EVERY_NS: u64 = 1_000_000_000u64
+
+// --- directory ---------------------------------------------------------------------------------------------------
+
+/// Directories of one project begin with this.
+priv fn aw_keep_prefix(project: Option<str>) -> str { "${awp_hex(std.hash.fnv1a(project ?? ""), 16u64)}-" }
+
+/// Takes the lock of a directory, or says that another app has it.
+priv fn aw_keep_lock(dir: str) -> Option<std.os.Fd> needs { std.sys.Fs } {
+    let opened: Option<std.os.Fd> = try { .Some(std.sys.Fs.open(std.path.join(dir, "lock"), .ReadWriteCreateNoFollow)?) } catch { _ => .None }
+    let .Some(fd) = move opened else { return .None }
+    let mine: bool = try {
+        std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+        true
+    } catch { _ => false }
+    if mine { return .Some(move fd) }
+    std.sys.Fs.close_quiet(move fd)
+    .None
+}
+
+/// Makes the directory of this app in `store`. The lock lasts as long as what is returned stays open.
+priv fn aw_keep_open(mut k: AwKeeper, store: str, project: Option<str>) -> Option<std.os.Fd> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let dir: str = std.path.join(store, "${aw_keep_prefix(project)}${std.sys.Process.pid()}-${std.sys.Clock.wall().ns}")
+    let made: bool = try {
+        std.sys.Fs.make_dir_all(store)?
+        std.sys.Fs.create_dir_mode(dir, 0o700u32)?
+        true
+    } catch { _ => false }
+    if !made { return .None }
+    let lock = aw_keep_lock(dir)
+    if lock is .Some(_) {
+        k.dir = dir
+        k.store = store.clone()
+    }
+    move lock
+}
+
+/// The app ends as the person wanted it to.
+priv fn aw_keep_close(mut k: AwKeeper) needs { std.sys.Fs } {
+    if k.dir.is_empty() { return }
+    try { std.sys.Fs.remove_tree(k.dir)? } catch { _ => {} }
+    k.dir = ""
+}
+
+// --- keeping -----------------------------------------------------------------------------------------------------
+
+priv fn aw_kept_as(names: Vec<AwKeptAs>, win_id: u64, e: AwEdit) -> AwKeptAs {
+    let name: str = awp_hex(std.hash.fnv1a("${win_id}\n${e.root}\n${e.path}"), 16u64)
+    // One window can hold two texts of a file, after two crashes.
+    for i in 0..names.len() { if names[i].name.starts_with(name) { name.push("x") } }
+    AwKeptAs { name, rev: e.doc.rev(), sum: e.sum.clone() }
+}
+
+/// A new file nothing was typed into is no loss.
+priv fn aw_worth_keeping(e: AwEdit) -> bool { e.dirty && e.doc.len() > 0u64 }
+
+/// What has to be kept now.
+priv fn aw_kept_wanted(app: BtApp) -> Vec<AwKeptAs> {
+    let out: Vec<AwKeptAs> = []
+    for wi in 0..app.wins.len() {
+        let id: u64 = app.wins[wi].model.win_id
+        if app.wins[wi].model.code.edit is .Some(e) { if aw_worth_keeping(e) { out.push(aw_kept_as(out, id, e)) } }
+        for i in 0..app.wins[wi].model.code.kept.len() {
+            let e = app.wins[wi].model.code.kept[i]
+            if aw_worth_keeping(e) { out.push(aw_kept_as(out, id, e)) }
+        }
+    }
+    out
+}
+
+priv fn aw_keep_deadline_ns(app: BtApp) -> Option<u64> {
+    if app.aw.keeper.dir.is_empty() || app.aw.keeper.failed || aw_kept_wanted(app) == app.aw.keeper.done { return .None }
+    .Some(app.aw.keeper.wrote_ns.saturating_add(AW_KEEP_EVERY_NS))
+}
+
+priv fn aw_keep_write(dir: str, name: str, e: AwEdit) -> bool needs { std.sys.Fs } {
+    let to: str = std.path.join(dir, "${name}.json")
+    try {
+        // Never half a copy: the old one is there until the new one is complete.
+        std.sys.write_text("${to}.new", std.json.encode(AwKeptText { root: e.root.clone(), path: e.path.clone(), text: e.doc.to_str(), disk: e.disk.clone(), sum: e.sum.clone(), caret: e.sel.caret }))?
+        std.sys.Fs.rename("${to}.new", to)?
+        true
+    } catch { _ => false }
+}
+
+/// Brings the copies up to date. Returns whether it could.
+priv fn aw_keep_now(mut app: BtApp, now_ns: u64) -> bool needs { std.sys.Fs } {
+    let wanted: Vec<AwKeptAs> = aw_kept_wanted(app)
+    let dir: str = app.aw.keeper.dir.clone()
+    let ok: bool = true
+    let at: u64 = 0u64
+    for wi in 0..app.wins.len() {
+        if app.wins[wi].model.code.edit is .Some(e) {
+            if aw_worth_keeping(e) {
+                if !app.aw.keeper.done.contains(wanted[at]) { ok = aw_keep_write(dir, wanted[at].name, e) && ok }
+                at += 1u64
+            }
+        }
+        for i in 0..app.wins[wi].model.code.kept.len() {
+            if !aw_worth_keeping(app.wins[wi].model.code.kept[i]) { continue }
+            if !app.aw.keeper.done.contains(wanted[at]) { ok = aw_keep_write(dir, wanted[at].name, app.wins[wi].model.code.kept[i]) && ok }
+            at += 1u64
+        }
+    }
+    for i in 0..app.aw.keeper.done.len() {
+        let stays: bool = false
+        for k in 0..wanted.len() { if wanted[k].name == app.aw.keeper.done[i].name { stays = true } }
+        if !stays { try { std.sys.Fs.remove(std.path.join(dir, "${app.aw.keeper.done[i].name}.json"))? } catch { _ => {} } }
+    }
+    app.aw.keeper.done = wanted
+    app.aw.keeper.wrote_ns = now_ns
+    ok
+}
+
+// --- taking back -------------------------------------------------------------------------------------------------
+
+/// The text as it was, unsaved, on the state of the file it started from. Undo leads to that state.
+priv fn aw_kept_edit(t: AwKeptText) -> AwEdit {
+    let f: AwCodeFile = aw_no_code(t.root, t.path, "")
+    f.raw = t.disk.clone()
+    f.sum = t.sum.clone()
+    let e: AwEdit = aw_edit_new(f)
+    aw_edit_rows(mut e, mut f)
+    aw_edit_become(mut e, mut f, t.text, 0u64)
+    aw_edit_mark(mut e, mut f)
+    e.sel = aw_edit_fit(e, ui.doc.Selection { anchor: t.caret, caret: t.caret })
+    e
+}
+
+/// The texts in the directories of apps that are gone, and those directories. Each stays locked by what is returned.
+priv fn aw_keep_left(store: str, own: str, project: Option<str>) -> (Vec<AwKeptText>, Vec<str>) needs { std.sys.Fs } {
+    let texts: Vec<AwKeptText> = []
+    let dirs: Vec<str> = []
+    try {
+        let names: Vec<str> = []
+        let found = std.sys.Fs.list(store)?
+        for i in 0..found.len() { if found[i].name.starts_with(aw_keep_prefix(project)) { names.push(found[i].name.clone()) } }
+        names.sort()
+        for name in names {
+            let dir: str = std.path.join(store, name)
+            if dir == own { continue }
+            let .Some(lock) = aw_keep_lock(dir) else { continue }
+            let whole: bool = true
+            let files: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch { _ => [] }
+            for i in 0..files.len() {
+                if !files[i].name.ends_with(".json") { continue }
+                let text: Option<AwKeptText> = try { .Some(std.json.decode<AwKeptText>(std.sys.Fs.read_text(std.path.join(dir, files[i].name))?)?) } catch { _ => .None }
+                if text is .Some(t) { texts.push(t.clone()) } else { whole = false }
+            }
+            // What cannot be read stays where it is.
+            if whole { dirs.push(dir) }
+            std.sys.Fs.close_quiet(move lock)
+        }
+    } catch { _ => {} }
+    (texts, dirs)
+}
+
+/// Whether the file is by now what the text says.
+priv fn aw_kept_is_saved(t: AwKeptText) -> bool needs { std.sys.Fs } {
+    match aw_edit_on_disk(std.path.join(t.root, t.path)) {
+        .Ok(found) => !found.1.is_empty() && found.0 == t.text,
+        .Err(_) => false,
+    }
+}
+
+/// Puts the texts of an earlier run into the first window. The Code view starts with one of them.
+priv fn aw_keep_take(mut app: BtApp, now_ns: u64) needs { std.sys.Fs } {
+    let wi: u64 = 0u64
+    while wi < app.wins.len() && app.wins[wi].model.is_quick { wi += 1u64 }
+    if wi >= app.wins.len() { return }
+    app.aw.keeper.looked = true
+    let own: str = app.aw.keeper.dir.clone()
+    let (texts, dirs) = aw_keep_left(app.aw.keeper.store, own, app.aw.project)
+    let names: Vec<str> = []
+    for i in 0..texts.len() {
+        if aw_kept_is_saved(texts[i]) { continue }
+        names.push(aw_line(texts[i].path))
+        app.wins[wi].model.code.kept.push(aw_kept_edit(texts[i]))
+    }
+    if !names.is_empty() {
+        // Before the old copies go.
+        if !aw_keep_now(mut app, now_ns) { return }
+        if app.wins[wi].model.code.at.path.is_empty() {
+            let last: u64 = app.wins[wi].model.code.kept.len() - 1u64
+            let e = app.wins[wi].model.code.kept[last]
+            app.wins[wi].model.code.at = AwPlace { root: e.root.clone(), path: e.path.clone(), line: aw_caret_row(e) + 1u64 }
+            aw_edit_unstow(mut app.wins[wi].model)
+        }
+        awp_toast(mut app, "Unsaved text of the last run is back in the Code view: ${aw_named_few(names)}", now_ns)
+    }
+    for i in 0..dirs.len() { try { std.sys.Fs.remove_tree(dirs[i])? } catch { _ => {} } }
+}
+
+/// One step: takes back what an earlier run left, once, and keeps the copies up to date.
+priv fn aw_pump_unsaved(mut app: BtApp, now_ns: u64) needs { std.sys.Fs } {
+    if app.aw.keeper.dir.is_empty() || app.aw.keeper.failed { return }
+    if !app.aw.keeper.looked { aw_keep_take(mut app, now_ns) }
+    let .Some(due) = aw_keep_deadline_ns(app) else { return }
+    if app.aw.keeper.wrote_ns != 0u64 && now_ns < due { return }
+    if aw_keep_now(mut app, now_ns) { return }
+    app.aw.keeper.failed = true
+    awp_toast(mut app, "Unsaved text is not kept for the case of a crash: ${app.aw.keeper.dir} cannot be written.", now_ns)
+}

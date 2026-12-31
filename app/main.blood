@@ -7001,6 +7001,12 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
     } else {
         .None
     }
+    let unsaved_lock: Option<std.os.Fd> = if is_headless || app.is_demo { .None } else {
+        match awp_state_dir(std.sys.Env.var_non_empty("XDG_STATE_HOME"), app.home) {
+            .Some(dir) => aw_keep_open(mut app.aw.keeper, std.path.join(dir, "unsaved"), app.aw.project.clone()),
+            .None => .None,
+        }
+    }
     let rc: u8 = 0u8
     // The worker is only for the event loop. Headless runs read once, synchronously, or not at all.
     if !is_headless && std.tasks.Tasks.width() > 1u64 {
@@ -7049,6 +7055,11 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
         let off: AwLink = AwLink.None
         rc = bt_run_app_muxed(mut app, parsed, off)
         aw_release_link(move off)
+    }
+    // Every way out that loses text asked first; any other end leaves the copies for the next run.
+    if app.quitting || app.wins.len() == 0u64 { aw_keep_close(mut app.aw.keeper) }
+    if move unsaved_lock is .Some(fd) {
+        std.sys.Fs.close_quiet(move fd)
     }
     bt_consume_app(move app)
     if move layout_lock is .Some(fd) {

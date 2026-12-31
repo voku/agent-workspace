@@ -295,6 +295,12 @@ rm -f ran-*
             assert filtered.error.contains("the filter probe") && filtered.commits.is_empty()
             let .Some(plain) = aw_read_authors(top, "c.md", AwAuthorsReq { head: "", known: 0u64 }, 20_000u64) else { assert false; return }
             assert plain.error.is_empty() && plain.lines == [1u64] && plain.commits[0].id.is_empty()
+            // And the beginning of a turn, with changed and new files, and what changed since.
+            let store: str = std.path.join(dir, "state")
+            assert aw_turn_begin(store, top, 20_000u64) is .Ok(_)
+            assert awt_ok(awt_run("/bin/sh", ["-c", "printf 'three\\n' >> a.txt; printf 'new\\n' > n.txt"], top)?)
+            let turn = aw_read_changes(AwChgReq { win_id: 1u64, dir: top.clone(), scope: .Turn, known: 0u64, hosts: [], turns: store }, 20_000u64)
+            std.test.assert_msg(turn.error.is_empty() && turn.files.len() == 2u64 && turn.files[0].path == "a.txt" && turn.files[1].path == "n.txt", turn.error)
             assert awt_run("cksum", [".git/index"], top)?.stdout == before
             std.test.assert_msg(c.error.is_empty(), c.error)
             let ran = awt_run("/bin/sh", ["-c", "ls | grep ran- || true"], dir)?.stdout.clone()

@@ -11,6 +11,8 @@ priv enum AwChgScope {
     Uncommitted,
     /// The commit where this branch left the default branch.
     Branch,
+    /// The files as they were when an agent last began to work here (`turns.blood`).
+    Turn,
     /// Nothing in the working tree: the change agent-loop accepted for one task, as the Evidence view read it.
     Task,
 }
@@ -75,6 +77,8 @@ priv struct AwChanges {
     push: Option<AwPush> = .None,
     /// The directory all checkouts of this repository share.
     shared: str = "",
+    /// It is known where the last turn of an agent began here.
+    turn: bool = false,
 }
 
 priv struct AwChgReq {
@@ -88,6 +92,8 @@ priv struct AwChgReq {
     session: str = "",
     tmux: str = "",
     socket: str = "",
+    /// Where the beginnings of turns are kept, or empty.
+    turns: str = "",
 }
 
 /// `now_in` is where the pane is when that is no longer `dir`; empty when it did not move.
@@ -124,8 +130,11 @@ priv fn aw_patch_args(rest: Vec<str>) -> Vec<str> {
 
 /// What git printed. `Err` holds its first line on stderr. `git diff --no-index` answers 1 when files differ.
 /// A partial clone fetches a missing object with a program its configuration names, so no transport is allowed.
-priv fn aw_git(dir: str, args: Vec<str>, timeout_ms: u64, one_is_ok: bool = false) -> Result<str, str> needs { std.sys.Process } {
-    let words: Vec<str> = ["GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1", "git"]
+/// `env` are further variables for git, as `NAME=value`.
+priv fn aw_git(dir: str, args: Vec<str>, timeout_ms: u64, one_is_ok: bool = false, env: Vec<str> = []) -> Result<str, str> needs { std.sys.Process } {
+    let words: Vec<str> = ["GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1"]
+    for i in 0..env.len() { words.push(env[i].clone()) }
+    words.push("git")
     for i in 0..args.len() { words.push(args[i].clone()) }
     match aw_run_read("env", dir, words, timeout_ms) {
         .Ok(obs) => if obs.exit is .Code(code) {
@@ -301,6 +310,22 @@ priv fn aw_fetch_changes(req: AwChgReq, timeout_ms: u64) -> Option<AwChanges> ne
 }
 
 priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std.sys.Process, std.sys.Fs } {
+    if !(req.scope is .Turn) { return aw_read_since(req, .None, timeout_ms) }
+    let root: str = aw_git_line(req.dir, ["rev-parse", "--show-toplevel"], timeout_ms)
+    let bases: Vec<AwTurnBase> = if root.is_empty() { [] } else { aw_turn_bases(req.turns, root, timeout_ms) }
+    if bases.is_empty() {
+        let plain: AwChanges = aw_read_since(AwChgReq { known: 0u64, ..req.clone() }, .None, timeout_ms)
+        return if plain.error.is_empty() { aw_no_changes(plain.root, plain.branch, "", AW_TURN_NONE) } else { plain }
+    }
+    let first: AwChanges = aw_read_since(req, .Some(bases[0].clone()), timeout_ms)
+    if bases.len() == 1u64 || !first.files.is_empty() || !first.error.is_empty() || first.digest == req.known { return first }
+    // This turn changed nothing so far. The one before it, up to now, is then exactly what that one changed.
+    let second: AwChanges = aw_read_since(req, .Some(bases[1].clone()), timeout_ms)
+    if second.files.is_empty() && second.digest != req.known { first } else { second }
+}
+
+/// `since` is the state to compare with instead of a commit.
+priv fn aw_read_since(req: AwChgReq, since: Option<AwTurnBase>, timeout_ms: u64) -> AwChanges needs { std.sys.Process, std.sys.Fs } {
     if !aw_is_dir(req.dir) { return aw_no_changes("", "", "", "The directory ${aw_line(req.dir)} does not exist.") }
     let root: str = match aw_git(req.dir, aw_git_args(["rev-parse", "--show-toplevel"]), timeout_ms) {
         .Ok(text) => aw_strip_newline(text),
@@ -324,18 +349,26 @@ priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std
         base = against.clone()
         if from.is_empty() { return aw_no_changes(root, branch, base, "This branch shares no commit with ${aw_line(against)}.") }
     }
+    let env: Vec<str> = []
+    if since is .Some(s) {
+        from = s.turn.tree.clone()
+        base = s.since.clone()
+        env = s.env.clone()
+    }
+    let turn: bool = aw_turn_known(req.turns, root)
     let filters: Vec<str> = match aw_git_filters(root, timeout_ms) {
         .Ok(names) => names,
         .Err(why) => return aw_no_changes(root, branch, base, why),
     }
-    let patch: str = match aw_git(root, aw_unfiltered(filters, aw_patch_args([from.clone(), "--"])), timeout_ms) {
+    let patch: str = match aw_git(root, aw_unfiltered(filters, aw_patch_args([from.clone(), "--"])), timeout_ms, false, env) {
         .Ok(text) => text,
         .Err(why) => return aw_no_changes(root, branch, base, why),
     }
-    let untracked: Vec<str> = match aw_git(root, aw_git_args(["ls-files", "--others", "--exclude-standard", "-z"]), timeout_ms) {
+    let untracked: Vec<str> = match aw_git(root, aw_git_args(["ls-files", "--others", "--exclude-standard", "-z"]), timeout_ms, false, env) {
         .Ok(text) => aw_records_last(aw_nul_list(text)),
         .Err(_) => [],
     }
+    if since is .Some(s) { untracked = aw_turn_fresh(s, untracked) }
     let new_patches: str = ""
     let unread: Vec<AwChgFile> = []
     let left_out: u64 = 0u64
@@ -370,8 +403,8 @@ priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std
     for i in 0..unread.len() { notes.push("${unread[i].rows[0].text}${unread[i].digest}") }
     let push: Option<AwPush> = aw_read_push(root, ref, head, timeout_ms)
     if push is .Some(p) { notes.push("${p.remote}\n${p.branch}\n${p.known}${p.follows}${p.ahead}\n${std.text.join(p.commits, "\n")}") }
-    let digest: u64 = std.hash.fnv1a("${root}\n${branch}\n${base}\n${from}\n${head}\n${ref}\n${std.text.join(filters, "\n")}\n${std.text.join(untracked, "\n")}\n${notes}\n${patch}${new_patches}") | 1u64
-    if digest == req.known { return AwChanges { root, branch, base, files: [], error: "", digest, head, ref, push, shared } }
+    let digest: u64 = std.hash.fnv1a("${root}\n${branch}\n${base}\n${from}\n${head}\n${ref}\n${std.text.join(filters, "\n")}\n${std.text.join(untracked, "\n")}\n${turn}\n${notes}\n${patch}${new_patches}") | 1u64
+    if digest == req.known { return AwChanges { root, branch, base, files: [], error: "", digest, head, ref, push, shared, turn } }
     let files: Vec<AwChgFile> = aw_patch_files(patch)
     let added: Vec<AwChgFile> = aw_patch_files(new_patches)
     for i in 0..added.len() {
@@ -388,7 +421,7 @@ priv fn aw_read_changes(req: AwChgReq, timeout_ms: u64) -> AwChanges needs { std
     for i in 0..files.len() { if !files[i].status.is_empty() && files[i].path.starts_with(AW_RECORDS_DIR) { ordered.push(files[i].clone()) } }
     for i in 0..files.len() { if files[i].status.is_empty() { ordered.push(files[i].clone()) } }
     aw_mark_moves(mut ordered)
-    AwChanges { root, branch, base, files: ordered, error: "", digest, head, ref, push, shared }
+    AwChanges { root, branch, base, files: ordered, error: "", digest, head, ref, push, shared, turn }
 }
 
 /// Stands at the end of a list for the files that are not in it. It is the one entry without a status.

@@ -1,0 +1,180 @@
+namespace agent_workspace
+
+priv fn awtu_read(dir: str, store: str, known: u64 = 0u64) -> AwChanges needs { std.sys.Process, std.sys.Fs } {
+    aw_read_changes(AwChgReq { win_id: 1u64, dir: dir.clone(), scope: .Turn, known, hosts: [], turns: store.clone() }, 20_000u64)
+}
+
+/// "M a.txt +1 -0 | A new.txt +1 -0"
+priv fn awtu_said(c: AwChanges) -> str {
+    if !c.error.is_empty() { return c.error.clone() }
+    std.text.join(["${f.status} ${f.path} +${f.added} -${f.removed}" for f in c.files], " | ")
+}
+
+priv fn awtu_sh(dir: str, script: str) needs { std.sys.Process, std.test.Asserts } fails { std.sys.IoError } {
+    let ran = awt_run("/bin/sh", ["-c", "set -e\n${script}"], dir)?
+    std.test.assert_msg(awt_ok(ran), ran.stderr)
+}
+
+/// Everything of the project a turn must leave alone.
+priv fn awtu_print(dir: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    awt_run("/bin/sh", ["-c", "cksum .git/index; git for-each-ref; git stash list; find .git -type f | LC_ALL=C sort; GIT_OPTIONAL_LOCKS=0 git status --porcelain"], dir)?.stdout.clone()
+}
+
+test "turns: only what changed since the agent was sent off is listed, and the project stays as it was" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("turns")?
+            defer { let _ = ciot_remove_tree(dir) }
+            // A quote and a colon separate paths for git.
+            let top: str = std.path.join(dir, "it\"s:here")
+            let store: str = std.path.join(dir, "state")
+            std.sys.Fs.make_dir_all(top)?
+            awtu_sh(top, r#"git init -qb main .; git config user.name T; git config user.email t@example.org; git config commit.gpgsign false
+git config core.splitIndex true; printf 'one\n' > a.txt; printf 'one\n' > b.txt; printf 'one\n' > gone.txt; printf 'x.log\n' > .gitignore; git add -A; git commit -qm start
+printf 'mine\n' >> a.txt; printf 'mine\n' > note.txt; printf 'staged\n' > c.txt; git add c.txt; printf 'x\n' > x.log
+head -c 1100000 /dev/zero > big.bin; rm gone.txt"#)?
+            assert awtu_said(awtu_read(top, store)) == AW_TURN_NONE && !awtu_read(top, store).turn
+            let before: str = awtu_print(top)?
+            assert aw_turn_begin(store, top, 20_000u64) is .Ok(_)
+            assert awtu_print(top)? == before
+            // Nothing that was there already counts, also not the file that is too large to remember.
+            let quiet = awtu_read(top, store)
+            std.test.assert_msg(quiet.files.is_empty() && quiet.error.is_empty() && quiet.turn && quiet.base.len() == 5u64, awtu_said(quiet))
+            // An answer that is known is not given again.
+            assert aw_fetch_changes(AwChgReq { win_id: 1u64, dir: top.clone(), scope: .Turn, known: quiet.digest, hosts: [], turns: store.clone() }, 20_000u64) is .None
+
+            awtu_sh(top, r#"printf 'agent\n' >> a.txt; printf 'agent\n' >> note.txt; printf 'agent\n' > new.txt; rm b.txt; printf 'one\n' > gone.txt"#)?
+            let want: str = "M a.txt +1 -0 | D b.txt +0 -1 | M note.txt +1 -0 | A gone.txt +1 -0 | A new.txt +1 -0"
+            let c = awtu_read(top, store)
+            std.test.assert_msg(awtu_said(c) == want, awtu_said(c))
+            // A commit in the middle of the turn hides nothing.
+            awtu_sh(top, "git add a.txt new.txt; git commit -qm agent")?
+            std.test.assert_msg(awtu_said(awtu_read(top, store)) == want, awtu_said(awtu_read(top, store)))
+            assert awtu_print(top)?.contains("note.txt")
+
+            // The next turn starts here. Until it changes something the last change stays in sight.
+            assert aw_turn_begin(store, top, 20_000u64) is .Ok(_)
+            std.test.assert_msg(awtu_said(awtu_read(top, store)) == want, awtu_said(awtu_read(top, store)))
+            // Also after more turns that only answered.
+            assert aw_turn_begin(store, top, 20_000u64) is .Ok(_)
+            assert awtu_said(awtu_read(top, store)) == want
+            awtu_sh(top, "printf 'next\\n' >> new.txt")?
+            std.test.assert_msg(awtu_said(awtu_read(top, store)) == "M new.txt +1 -0", awtu_said(awtu_read(top, store)))
+
+            // Another checkout knows nothing of it, and two states of one are all that is kept.
+            let other: str = std.path.join(dir, "other")
+            std.sys.Fs.make_dir_all(other)?
+            awtu_sh(other, "git init -qb main .; printf 'one\\n' > a.txt")?
+            assert awtu_said(awtu_read(other, store)) == AW_TURN_NONE
+            // Without any commit it works too.
+            assert aw_turn_begin(store, other, 20_000u64) is .Ok(_)
+            awtu_sh(other, "printf 'two\\n' >> a.txt")?
+            std.test.assert_msg(awtu_said(awtu_read(other, store)) == "M a.txt +1 -0", awtu_said(awtu_read(other, store)))
+            let (now, was) = aw_turn_dirs(store, top)
+            assert std.sys.Fs.list(store)?.len() == 3u64 && aw_is_dir(now) && aw_is_dir(was)
+            assert awt_run("stat", ["-c", "%a", now], dir)?.stdout.trim() == "700"
+        } catch { _ => assert false }
+    }
+}
+
+test "turns: what nobody used for two weeks goes, the rest stays" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("turns-old")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let store: str = std.path.join(dir, "state")
+            awtu_sh(dir, "mkdir -p top state/old state/week; git init -qb main top; printf 'one\\n' > top/a.txt; touch -d '15 days ago' state/old; touch -d '7 days ago' state/week")?
+            assert aw_turn_begin(store, std.path.join(dir, "top"), 20_000u64) is .Ok(_)
+            assert !aw_is_dir(std.path.join(store, "old")) && aw_is_dir(std.path.join(store, "week"))
+            // Where nothing can be written there is no turn, and nothing is left behind.
+            assert aw_turn_begin(std.path.join(dir, "top/a.txt"), std.path.join(dir, "top"), 20_000u64) is .Err(_)
+        } catch { _ => assert false }
+    }
+}
+
+priv fn awtu_program(id: str, state: vt.ProgramState) -> AwProgram { AwProgram { id: id.clone(), app: "x", state, kind: "", msg: "", seen: false } }
+
+test "turns: one begins when a program starts to work, not when a question was answered or a helper starts" {
+    assert aw_begins_turn([], "", .Working)
+    assert !aw_begins_turn([], "", .Idle) && !aw_begins_turn([], "", .Waiting)
+    assert aw_begins_turn([awtu_program("", .Done)], "", .Working) && aw_begins_turn([awtu_program("", .Failed)], "", .Working) && aw_begins_turn([awtu_program("", .Idle)], "", .Working)
+    assert !aw_begins_turn([awtu_program("", .Waiting)], "", .Working) && !aw_begins_turn([awtu_program("", .Working)], "", .Working)
+    assert !aw_begins_turn([awtu_program("", .Working)], "a/helper", .Working) && aw_begins_turn([awtu_program("", .Done)], "a/helper", .Working)
+    assert aw_turn_since("2026-12-31 14:32", "2026-12-31 15:00") == "14:32" && aw_turn_since("2026-12-30 14:32", "2026-12-31 15:00") == "2026-12-30 14:32"
+    assert aw_turn_since("", "2026-12-31 15:00") == ""
+}
+
+/// What waits for the worker.
+priv fn awtu_asked(link: view AwLink) -> Vec<AwTurnReq> {
+    match link {
+        .Active { shared, .. } => std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwTurnReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwTurnReq> { stb[0u64].turns.clone() }),
+        .None => [],
+    }
+}
+
+test "turns: a report in a pane asks once for its checkout, and names the panes that are at work already" {
+    provide { MultiPaneLayers, ui.terminal.KittyTransferSys } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = awps_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let wake: std.sync.Channel<u64> = std.sync.Channel.new<u64>(8u64)
+        let link: AwLink = AwLink.Active { shared: aw_new_shared(), wake: std.sync.Channel.sink(wake), chg_wake: std.sync.Channel.sink(wake), check_wake: std.sync.Channel.sink(wake) }
+        app.aw.turn_store = "/state/turns"
+        app.wins[0].model.panes[0].cwd = "/work/a"
+        app.wins[0].model.panes[1].cwd = "/work/b"
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=idle:app=claude-code\x1b\\")
+        aw_pump_turns(mut app, link)
+        assert awtu_asked(link).is_empty()
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=working:app=claude-code\x1b\\")
+        aw_pump_turns(mut app, link)
+        aw_pump_turns(mut app, link)
+        let first = awtu_asked(link)
+        assert first.len() == 1u64 && first[0].at.dir == "/work/b" && first[0].others.is_empty() && first[0].store == "/state/turns"
+        // A permission in the middle of it, and its answer, change nothing.
+        awps_say(mut app, mux, 1u64, AWPS_ASKS)
+        awps_say(mut app, mux, 1u64, "\x1b]7501;state=working:app=claude-code\x1b\\")
+        aw_pump_turns(mut app, link)
+        assert awtu_asked(link).len() == 1u64
+        // Another agent starts while the first one works.
+        awps_say(mut app, mux, 0u64, "\x1b]7501;state=working:app=codex\x1b\\")
+        aw_pump_turns(mut app, link)
+        let both = awtu_asked(link)
+        assert both.len() == 2u64 && both[1].at.dir == "/work/a" && both[1].others.len() == 1u64 && both[1].others[0].dir == "/work/b"
+        aw_release_link(move link)
+        std.sync.Channel.release(move wake)
+    }
+}
+
+priv fn awtu_ask(store: str, at: str, others: Vec<AwTurnPlace>) -> AwTurnReq {
+    AwTurnReq { at: AwTurnPlace { dir: at.clone(), session: "" }, others: others.clone(), store: store.clone(), tmux: "tmux", socket: "", hosts: [] }
+}
+
+test "turns: the worker remembers the checkout of a pane, but not in the middle of another agent's turn" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv, DmHostPostSys } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("turns-worker")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let top: str = std.path.join(dir, "top")
+            let store: str = std.path.join(dir, "state")
+            awtu_sh(dir, "mkdir -p top/sub none; git init -qb main top; printf 'one\\n' > top/a.txt")?
+            let shared = aw_new_shared()
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
+                stb[0u64].turns.push(awtu_ask(store, std.path.join(dir, "none"), []))
+                stb[0u64].turns.push(awtu_ask(store, std.path.join(top, "sub"), []))
+            })
+            aw_serve_turns(shared, 20_000u64)
+            let touched: Vec<str> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<str>>(shared, |mut stb: Vec<AwShared>| -> Vec<str> { stb[0u64].touched.clone() })
+            assert touched == [top.clone()] && aw_turn_known(store, top)
+            awtu_sh(top, "printf 'two\\n' >> a.txt")?
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].turns.push(awtu_ask(store, top, [AwTurnPlace { dir: std.path.join(top, "sub"), session: "" }])) })
+            aw_serve_turns(shared, 20_000u64)
+            let (_, was) = aw_turn_dirs(store, top)
+            assert !aw_is_dir(was) && awtu_said(awtu_read(top, store)) == "M a.txt +1 -0"
+            aw_release_shared(move shared)
+        } catch { _ => assert false }
+    }
+}

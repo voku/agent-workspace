@@ -428,6 +428,8 @@ priv struct BtPaneEntry {
     priv notice: Option<str> = .None,
     /// What the program in it reports about itself (OSC 7501), the newest last.
     priv programs: Vec<AwProgram> = [],
+    /// A program here began to work, and its checkout was not remembered yet.
+    priv turn_began: bool = false,
     /// The last prompt of its shell that was seen.
     priv prompt_seq: u64 = 0u64,
 }

@@ -1,0 +1,319 @@
+namespace agent_workspace
+
+// What an agent changed since it was last sent off. When a program in a pane reports that it begins to work
+// (`program_status.blood`), the files of its checkout are remembered as they are then, and the Changes panel can compare
+// with that. Git writes the memory, but not into the project: it gets a copy of the index and a directory of its own for
+// new objects, both in the state directory of the app. It says what changed on disk since that moment, whoever changed it.
+
+/// A path that was not remembered, with its size and time, so that it is not taken for new.
+@derive(std.Json, Eq)
+priv struct AwTurnSkip { path: str, stamp: u64 }
+
+/// One remembered state. Its directory also holds `index` and `objects`.
+@derive(std.Json, Eq)
+priv struct AwTurn {
+    root: str,
+    tree: str,
+    /// Local time, "2026-12-31 14:32".
+    began: str,
+    skipped: Vec<AwTurnSkip>,
+}
+
+/// Where a pane is. Only tmux knows the directory of a session.
+priv struct AwTurnPlace { dir: str, session: str }
+
+/// A program began to work at `at`. `others` are the panes whose programs were at work already.
+priv struct AwTurnReq { at: AwTurnPlace, others: Vec<AwTurnPlace>, store: str, tmux: str, socket: str, hosts: Vec<u64> }
+
+/// Untracked files that are remembered at most.
+priv const AW_TURN_MAX_FRESH: u64 = 2000u64
+/// Bytes of paths in one call of git.
+priv const AW_TURN_MAX_ARGS: u64 = 60_000u64
+/// A state of a checkout nobody worked in for this long is removed.
+priv const AW_TURN_KEPT_NS: i64 = 1_209_600_000_000_000i64
+priv const AW_TURN_NONE: str = "No turn is known here yet. The app remembers where one begins when an agent that reports what it does starts to work in this checkout."
+
+// --- remembering -------------------------------------------------------------------------------------------------
+
+/// The state of a checkout is in the first directory, the one before it in the second.
+priv fn aw_turn_dirs(store: str, root: str) -> (str, str) {
+    let name: str = awp_hex(std.hash.fnv1a(root), 16u64)
+    (std.path.join(store, name), std.path.join(store, "${name}-before"))
+}
+
+/// In a list of directories for git a path in quotes may hold any character.
+priv fn aw_turn_quoted(path: str) -> str { "\"${path.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+/// What makes git read the project's objects and write everything into `dir`.
+priv fn aw_turn_env(dir: str, objects: str) -> Vec<str> {
+    [
+        "GIT_INDEX_FILE=${std.path.join(dir, "index")}", "GIT_OBJECT_DIRECTORY=${std.path.join(dir, "objects")}",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES=${aw_turn_quoted(objects)}",
+    ]
+}
+
+/// The index and the objects of a checkout.
+priv fn aw_turn_paths(root: str, timeout_ms: u64) -> Option<(str, str)> needs { std.sys.Process } {
+    let lines = aw_git_line(root, ["rev-parse", "--path-format=absolute", "--git-path", "index", "--git-path", "objects"], timeout_ms).split("\n")
+    if lines.len() == 2u64 { .Some((lines[0].clone(), lines[1].clone())) } else { .None }
+}
+
+/// Takes these files into the index of `env` as they are on disk; a file that is gone is taken out. Returns those git
+/// cannot read.
+priv fn aw_turn_add(root: str, env: Vec<str>, filters: Vec<str>, paths: Vec<str>, timeout_ms: u64) -> Vec<str> needs { std.sys.Process } {
+    let bad: Vec<str> = []
+    let from: u64 = 0u64
+    while from < paths.len() {
+        let some: Vec<str> = []
+        let size: u64 = 0u64
+        while from < paths.len() && (some.is_empty() || size + paths[from].len() < AW_TURN_MAX_ARGS) {
+            size += paths[from].len() + 1u64
+            some.push(paths[from].clone())
+            from += 1u64
+        }
+        // A part of a split index would be written into the project.
+        let args: Vec<str> = aw_git_args(["-c", "core.safecrlf=false", "-c", "core.splitIndex=false", "update-index", "--add", "--remove", "--"])
+        for i in 0..some.len() { args.push(some[i].clone()) }
+        if aw_git(root, aw_unfiltered(filters, args), timeout_ms, false, env) is .Err(_) {
+            if some.len() == 1u64 { bad.push(some[0].clone()) } else {
+                // One of them stops all: ever smaller parts find it.
+                let half: u64 = some.len() / 2u64
+                for part in [some.slice(0u64, half), some.slice(half, some.len())] {
+                    let left: Vec<str> = aw_turn_add(root, env, filters, part.clone(), timeout_ms)
+                    for i in 0..left.len() { bad.push(left[i].clone()) }
+                }
+            }
+        }
+    }
+    bad
+}
+
+/// Writes the checkout as it is now into the empty directory `dir`.
+priv fn aw_turn_write(root: str, dir: str, timeout_ms: u64) -> Result<AwTurn, str> needs { std.sys.Process, std.sys.Fs } {
+    let .Some((index, objects)) = aw_turn_paths(root, timeout_ms) else { return .Err("git does not say where its index is.") }
+    let env: Vec<str> = aw_turn_env(dir, objects)
+    let ready: bool = try {
+        std.sys.Fs.make_dir_all(std.path.join(dir, "objects"))?
+        // A repository without a file has no index.
+        if aw_is_file(index) {
+            let copy: str = std.path.join(dir, "index")
+            let written = std.sys.Fs.stat(index)?.modified
+            let _ = std.sys.Fs.copy_file(index, copy)?
+            // By this time git knows which files may have changed right after they were indexed.
+            std.sys.Fs.set_times(copy, .Omit, .At { value: written })?
+        }
+        true
+    } catch { _ => false }
+    if !ready { return .Err("The state directory cannot be written.") }
+    let filters: Vec<str> = aw_git_filters(root, timeout_ms)?
+    let known: Vec<str> = aw_nul_list(aw_git(root, aw_unfiltered(filters, aw_git_args(["diff-files", "--ignore-submodules=dirty", "--name-only", "-z"])), timeout_ms, false, env)?)
+    let fresh: Vec<str> = aw_records_last(aw_nul_list(aw_git(root, aw_git_args(["ls-files", "--others", "--exclude-standard", "-z"]), timeout_ms, false, env)?))
+    let paths: Vec<str> = []
+    // A file in conflict is named twice.
+    for i in 0..known.len() { if i == 0u64 || known[i] != known[i - 1u64] { paths.push(known[i].clone()) } }
+    let left: Vec<str> = []
+    for i in 0..fresh.len() {
+        if i >= AW_TURN_MAX_FRESH || fresh[i].ends_with("/") || !aw_untracked_problem(std.path.join(root, fresh[i])).is_empty() {
+            left.push(fresh[i].clone())
+        } else { paths.push(fresh[i].clone()) }
+    }
+    let bad: Vec<str> = aw_turn_add(root, env, filters, paths, timeout_ms)
+    for i in 0..bad.len() { left.push(bad[i].clone()) }
+    let skipped: Vec<AwTurnSkip> = [AwTurnSkip { path: p.clone(), stamp: aw_file_stamp(std.path.join(root, p)) } for p in left]
+    // It reads files again that changed just now, through their filters.
+    let tree: str = aw_strip_newline(aw_git(root, aw_unfiltered(filters, aw_git_args(["-c", "core.splitIndex=false", "write-tree"])), timeout_ms, false, env)?)
+    .Ok(AwTurn { root: root.clone(), tree, began: aw_turn_now(timeout_ms), skipped })
+}
+
+priv fn aw_turn_now(timeout_ms: u64) -> str needs { std.sys.Process } {
+    match aw_run_read("date", "/", ["+%Y-%m-%d %H:%M"], timeout_ms) {
+        .Ok(obs) => obs.stdout.trim().clone(),
+        .Err(_) => "",
+    }
+}
+
+priv fn aw_turn_load(dir: str, root: str) -> Option<AwTurn> needs { std.sys.Fs } {
+    let turn: AwTurn = try { std.json.decode<AwTurn>(std.sys.Fs.read_text(std.path.join(dir, "turn.json"))?)? } catch { _ => return .None }
+    if turn.root == root && !turn.tree.is_empty() { .Some(turn) } else { .None }
+}
+
+priv fn aw_turn_drop(dir: str) needs { std.sys.Fs } { try { std.sys.Fs.remove_tree(dir)? } catch { _ => {} } }
+
+/// Remembers the checkout as a turn begins. The state before stays too, unless nothing changed since it: a turn that only
+/// answered a question does not hide what the one before it changed.
+priv fn aw_turn_begin(store: str, root: str, timeout_ms: u64) -> Result<(), str> needs { std.sys.Process, std.sys.Fs } {
+    let (now, before) = aw_turn_dirs(store, root)
+    let next: str = "${now}-new-${std.sys.Process.pid()}-${std.perf.thread_id()}"
+    aw_turn_drop(next)
+    try {
+        std.sys.Fs.make_dir_all(store)?
+        // It holds text of the project, also of files git does not know.
+        std.sys.Fs.create_dir_mode(next, 0o700u32)?
+    } catch { _ => return .Err("The state directory cannot be written.") }
+    let turn: AwTurn = match aw_turn_write(root, next, timeout_ms) {
+        .Ok(t) => t,
+        .Err(why) => {
+            aw_turn_drop(next)
+            return .Err(why)
+        },
+    }
+    let old: Option<AwTurn> = aw_turn_load(now, root)
+    let same: bool = match old {
+        .Some(o) => o.tree == turn.tree && o.skipped == turn.skipped,
+        .None => false,
+    }
+    let put: bool = try {
+        std.sys.write_text(std.path.join(next, "turn.json"), std.json.encode(turn))?
+        if same || (old is .None) { aw_turn_drop(now) } else {
+            aw_turn_drop(before)
+            std.sys.Fs.rename(now, before)?
+        }
+        std.sys.Fs.rename(next, now)?
+        true
+    } catch { _ => false }
+    if !put {
+        aw_turn_drop(next)
+        return .Err("The state directory cannot be written.")
+    }
+    aw_turn_prune(store, now)
+    .Ok(())
+}
+
+/// Removes what was not used for two weeks, measured from the state just written.
+priv fn aw_turn_prune(store: str, now: str) needs { std.sys.Fs } {
+    try {
+        let time: i64 = std.sys.Fs.stat(now)?.modified.ns
+        let names = std.sys.Fs.list(store)?
+        for i in 0..names.len() {
+            let dir: str = std.path.join(store, names[i].name)
+            if time - std.sys.Fs.stat(dir)?.modified.ns > AW_TURN_KEPT_NS { aw_turn_drop(dir) }
+        }
+    } catch { _ => {} }
+}
+
+// --- comparing ---------------------------------------------------------------------------------------------------
+
+/// What the panel compares with, and how git is run for it.
+priv struct AwTurnBase { turn: AwTurn, env: Vec<str>, since: str }
+
+/// The time alone when it was today.
+priv fn aw_turn_since(began: str, now: str) -> str {
+    if began.len() == 16u64 && now.len() == 16u64 && began.is_ascii() && now.is_ascii() && began[0u64..10u64] == now[0u64..10u64] { began[11u64..16u64].clone() } else { began.clone() }
+}
+
+/// The newest state of a checkout first.
+priv fn aw_turn_bases(store: str, root: str, timeout_ms: u64) -> Vec<AwTurnBase> needs { std.sys.Process, std.sys.Fs } {
+    let out: Vec<AwTurnBase> = []
+    if store.is_empty() { return out }
+    let .Some((_, objects)) = aw_turn_paths(root, timeout_ms) else { return out }
+    let (now, before) = aw_turn_dirs(store, root)
+    let time: str = aw_turn_now(timeout_ms)
+    for dir in [now, before] {
+        if aw_turn_load(dir, root) is .Some(turn) { out.push(AwTurnBase { since: aw_turn_since(turn.began, time), turn, env: aw_turn_env(dir, objects) }) }
+    }
+    out
+}
+
+/// Whether a turn is known for this checkout.
+priv fn aw_turn_known(store: str, root: str) -> bool needs { std.sys.Fs } {
+    if store.is_empty() || root.is_empty() { return false }
+    let (now, _) = aw_turn_dirs(store, root)
+    aw_turn_load(now, root) is .Some(_)
+}
+
+/// The files git does not know, without those that were there when the turn began and are as they were.
+priv fn aw_turn_fresh(base: AwTurnBase, paths: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for i in 0..paths.len() {
+        let known: bool = false
+        for k in 0..base.turn.skipped.len() {
+            if base.turn.skipped[k].path == paths[i] { known = base.turn.skipped[k].stamp == aw_file_stamp(std.path.join(base.turn.root, paths[i])) }
+        }
+        if !known { out.push(paths[i].clone()) }
+    }
+    out
+}
+
+// --- worker ------------------------------------------------------------------------------------------------------
+
+/// The checkout a pane is in, or empty.
+priv fn aw_turn_root(at: AwTurnPlace, tmux: str, socket: str, timeout_ms: u64) -> str needs { std.sys.Process, std.sys.Fs } {
+    let dir: str = at.dir.clone()
+    if !at.session.is_empty() {
+        if awp_session_cwd(AwpRuntime { tmux: tmux.clone(), socket: socket.clone() }, at.session) is .Some(there) { dir = there }
+    }
+    if !aw_is_dir(dir) { return "" }
+    match aw_git(dir, aw_git_args(["rev-parse", "--show-toplevel"]), timeout_ms) {
+        .Ok(text) => aw_strip_newline(text),
+        .Err(_) => "",
+    }
+}
+
+/// Remembers the checkouts in which a turn began. It comes before all other reads, because the agent is at work already.
+priv fn aw_serve_turns(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, timeout_ms: u64) needs { std.sys.Process, std.sys.Fs, DmHostPostSys } {
+    let asked: Vec<AwTurnReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Vec<AwTurnReq>>(shared, |mut stb: Vec<AwShared>| -> Vec<AwTurnReq> {
+        std.mem.replace(mut stb[0u64].turns, Vec.new<AwTurnReq>())
+    })
+    for i in 0..asked.len() {
+        if aw_worker_stopping(shared) { return }
+        let r: AwTurnReq = asked[i].clone()
+        let root: str = aw_turn_root(r.at, r.tmux, r.socket, timeout_ms)
+        if root.is_empty() { continue }
+        // Another agent is in the middle of a turn here: what it changed so far must stay in the comparison.
+        let busy: bool = false
+        for k in 0..r.others.len() { if !busy && aw_turn_root(r.others[k], r.tmux, r.socket, timeout_ms) == root { busy = true } }
+        if busy && aw_turn_known(r.store, root) { continue }
+        if aw_turn_begin(r.store, root, timeout_ms) is .Ok(_) {
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
+                if !stb[0u64].touched.contains(root) { stb[0u64].touched.push(root.clone()) }
+            })
+            aw_wake_hosts(r.hosts)
+        }
+    }
+}
+
+// --- app ---------------------------------------------------------------------------------------------------------
+
+priv fn aw_program_busy(p: AwProgram) -> bool { (p.state is .Working) || (p.state is .Waiting) }
+
+/// Whether this report begins a turn. After a question was answered the same turn goes on. A part of a program begins one
+/// only when nothing else in the pane is at work: a helper that starts belongs to the turn of the one that called it.
+priv fn aw_begins_turn(before: Vec<AwProgram>, id: str, state: vt.ProgramState) -> bool {
+    if !(state is .Working) { return false }
+    let part: bool = id.contains("/")
+    for i in 0..before.len() { if (part || before[i].id == id) && aw_program_busy(before[i]) { return false } }
+    true
+}
+
+priv fn aw_turn_place(app: BtApp, wi: u64, pi: u64) -> AwTurnPlace {
+    let p = app.wins[wi].model.panes[pi]
+    AwTurnPlace { dir: if p.cwd.is_empty() { app.initial_cwd.clone() } else { p.cwd.clone() }, session: p.session.clone() }
+}
+
+/// Hands the turns that began to the worker.
+priv fn aw_pump_turns(mut app: BtApp, link: view AwLink) needs { ui.WindowHost } {
+    let asked: Vec<AwTurnReq> = []
+    for wi in 0..app.wins.len() {
+        for pi in 0..app.wins[wi].model.panes.len() {
+            if !app.wins[wi].model.panes[pi].turn_began { continue }
+            app.wins[wi].model.panes[pi].turn_began = false
+            if app.aw.turn_store.is_empty() { continue }
+            let others: Vec<AwTurnPlace> = []
+            for wk in 0..app.wins.len() {
+                for pk in 0..app.wins[wk].model.panes.len() {
+                    if wk == wi && pk == pi { continue }
+                    if aw_pane_program(app.wins[wk].model, pk) is .Some(p) { if aw_program_busy(p) { others.push(aw_turn_place(app, wk, pk)) } }
+                }
+            }
+            asked.push(AwTurnReq { at: aw_turn_place(app, wi, pi), others, store: app.aw.turn_store.clone(), tmux: app.aw.ps.tmux.clone(), socket: app.aw.ps.socket.clone(), hosts: aw_host_handles(app) })
+        }
+    }
+    if asked.is_empty() { return }
+    match link {
+        .Active { shared, chg_wake, .. } => {
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { for i in 0..asked.len() { stb[0u64].turns.push(asked[i].clone()) } })
+            let _ = std.sync.Sink.send(chg_wake, 1u64)
+        },
+        .None => {},
+    }
+}

@@ -49,7 +49,7 @@ macOS) opens a left overview beside whichever view is shown, **Ctrl+Shift+D** (C
 
 A number at a view says that something is waiting there. An orange one needs you: tasks that wait for your decision (**Workflow**),
 records that wait for it (**Learning**), and **!** at **Evidence** when the task it shows is one of them. A grey one is only open and
-may be the work of an agent: open Learning records, and at **±** the problems the last checks found. A bar without room for the
+may be the work of an agent: cards that are not done (**Board**), open Learning records, and at **±** the problems the last checks found. A bar without room for the
 numbers leaves them out. An agent that waits in a terminal has its own hint in the bar (below).
 
 - **Board:** one column per lane, in the owner's lane order, with the owner's counts. A card shows its id,
@@ -140,6 +140,19 @@ button for each. The choice holds for every window and is remembered with persis
 at the start. Until the new board was read, the old one stays, and its buttons still act on it. In a header too narrow
 for all names, **Next board** goes through them. **New card** puts the card on the shown board. The Workflow always covers
 every board.
+
+### Board and workflow in line
+
+When Agent Loop reports that a card says something else than the workflow, the Board has **Sync board** with the number of
+such tasks. It writes nothing yet: it shows what agent-loop would do, and what it leaves to a person.
+
+- A card follows its Run where nobody decided otherwise: one that waits while its work is going on moves to the lane of
+  work, and one whose work is done goes to the archive or the last lane.
+- A card that a person moved stays. So does one that someone holds. Each is listed with the reason, and a click on it leads
+  to the task, where the buttons are to go on or to give it up.
+- A card that a person archived while its Run is open ends that Run, as they decided.
+
+**Sync board** in the sheet runs exactly the steps that were shown, and nothing when the board changed since then.
 
 ### The archive
 
@@ -403,6 +416,13 @@ validation and priority, and sends only what you changed; to empty a field, dele
 The lanes offered are the `transitions` of `board summary`. An agent-kanban that does not report them (before
 0.6.0) gets no move buttons. agent-kanban checks each edit and move and refuses it when the card has changed since
 it was shown.
+
+### Syncing the board
+
+    agent-loop workflow sync-board --format=json                          # what it would do
+    agent-loop workflow sync-board --apply=<digest of what was shown> --format=json
+
+The second one runs only after you confirm the sheet. The rules are agent-loop's; an agent-loop without this command says so.
 
 ### Archiving a card and bringing it back
 
@@ -821,6 +841,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `loop_view.blood` | Drawing of the Board and Workflow views |
 | `loop_filter.blood` | Search and quick filters of the Board and Workflow views |
 | `loop_boards.blood` | The configured boards and the switcher in the header of the Board view |
+| `board_sync.blood` | The board in line with the workflow: the plan of agent-loop, its sheet, the way to a conflict |
 | `loop_archive.blood` | The archive of the shown board: its list, archiving and restoring |
 | `agents.blood` | The agents of Claude Code: decoding their list, finding their panes, the hint in the bar, going to one |
 | `badges.blood` | The numbers at the views in the bar |

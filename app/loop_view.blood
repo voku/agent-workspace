@@ -748,6 +748,10 @@ priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, vie
         }
         if m.loop_snap is .Some(snap) {
             if archive { draw_quiet_button(mut v, pal, "Back to the board", "Show the lanes of the board", .AwShowArchive(false)) }
+            if view == .Board && !archive {
+                let off: u64 = aw_board_off(snap)
+                if off > 0u64 { draw_quiet_button(mut v, pal, if m.setup.checking { "Comparing…" } else { "Sync board (${off})" }, "${if off == 1u64 { "1 task differs" } else { "${off} tasks differ" }} between the board and the workflow. Show what agent-loop would do", .AwBoardSync) }
+            }
             if view == .Board && !archive && aw_has_archive(snap) { draw_quiet_button(mut v, pal, "Archive", "Show the archived cards of this board", .AwShowArchive(true)) }
             if view == .Board && !archive && (snap.cards.result is .Ok(_)) { draw_small_button(mut v, pal, "New card", "Create a card on this board", .AwCardNew) }
             if view == .Workflow { draw_quiet_button(mut v, pal, "Setup", "Show how this project uses Agent Loop", .SetView(.Setup)) }

@@ -22,6 +22,7 @@ test "badges: each counts what its view lists, and only a decision of the person
     let b = aw_badges(m)
     assert bdt_text(b.workflow) == "2! 2 tasks need you"
     assert bdt_text(b.evidence) == "-"
+    std.test.assert_msg(bdt_text(b.board) == "5 5 open cards", bdt_text(b.board))
     std.test.assert_msg(bdt_text(b.learning) == "2! 2 records wait for your decision", bdt_text(b.learning))
     assert bdt_text(b.changes) == "2 2 problems in the code"
     // Without a decision, what is open is still counted.
@@ -42,7 +43,7 @@ test "badges: each counts what its view lists, and only a decision of the person
 test "badges: what is not known has none, and a source that failed neither" {
     let m = awv_model(1200.0, 900.0)
     let none = aw_badges(m)
-    assert (none.workflow is .None) && (none.evidence is .None) && (none.learning is .None) && (none.changes is .None) && aw_badges_width(none) == 0.0
+    assert (none.board is .None) && (none.workflow is .None) && (none.evidence is .None) && (none.learning is .None) && (none.changes is .None) && aw_badges_width(none) == 0.0
     let _ = aw_learn_take(mut m, awlt_list_read("{"))
     assert aw_badges(m).learning is .None
 }
@@ -76,7 +77,7 @@ test "badges: the bar says what they mean, and a click on one opens its view" {
     let bytes = Vec.new<u8>()
     let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
     let said: str = std.text.from_utf8_slice(bytes.view_of()) ?? ""
-    for part in ["Workflow, 2 tasks need you", "Learning, 2 records wait for your decision", "Open the Changes panel, 2 problems in the code"] { std.test.assert_msg(said.contains(part), said) }
+    for part in ["Board, 5 open cards", "Workflow, 2 tasks need you", "Learning, 2 records wait for your decision", "Open the Changes panel, 2 problems in the code"] { std.test.assert_msg(said.contains(part), said) }
     let .Some(badge) = scene.rect_of(ui.key("bar").child("aw_views").child("seg").index(4u64).child("btn").child("badge")) else { assert false; return }
     cdt_click(mut scene, mut m, badge)
     assert m.pending_msgs == [BtMsg.SetView(.Learning)]

@@ -1,0 +1,137 @@
+namespace agent_workspace
+
+// Bringing the board in line with the workflow. Which cards follow their Run, and which stay because a person moved or
+// holds them, is what `workflow sync-board` says. The app shows that plan, sends it back by its digest once the person
+// confirmed it, and leads from each conflict to its task, where the decision is.
+
+/// A task whose card stays where it is, and why.
+priv struct AwSyncConflict { id: str, name: str, why: str }
+
+priv const AW_SRC_SYNC: str = "workflow sync-board"
+
+priv fn aw_sync_args(digest: str) -> Vec<str> {
+    let out: Vec<str> = ["workflow", "sync-board"]
+    if !digest.is_empty() { out.push("--apply=${digest}") }
+    out.push("--format=json")
+    out
+}
+
+/// The tasks for which the owner reports that the board says something else than the workflow.
+priv fn aw_board_off(snap: AwSnapshot) -> u64 {
+    let n: u64 = 0u64
+    if snap.workflow.result is .Ok(wf) {
+        for g in 0..wf.groups.len() {
+            for t in 0..wf.groups[g].tasks.len() {
+                let differs: bool = false
+                let list = wf.groups[g].tasks[t].disagreements
+                for i in 0..list.len() { if list[i].code.starts_with("board.") { differs = true } }
+                if differs { n += 1u64 }
+            }
+        }
+    }
+    n
+}
+
+/// The task by its id and what it is called.
+priv fn aw_sync_name(n: std.json.DocNode, ctx: str) -> str fails { AwShape } {
+    let id: str = aw_line(awd_req_str(n, ctx, "task_id")?)
+    let title: str = aw_line(awd_str_or_empty(n, ctx, "title")?)
+    if title.is_empty() { id } else { "${id} ${title}" }
+}
+
+priv fn aw_sync_step(step: std.json.DocNode, ctx: str) -> str fails { AwShape } {
+    let from: str = aw_line(awd_str_or_empty(step, ctx, "from")?)
+    let to: str = aw_line(awd_str_or_empty(step, ctx, "to")?)
+    let way: str = if from == to { from } else { "${from} → ${to}" }
+    if awd_req_bool(step, ctx, "archives")? { way.push(" → archive") }
+    let action: str = awd_req_str(step, ctx, "action")?
+    let what: str = match action {
+        "start" => "${way}, its work is going on",
+        "complete" => "${way}, its work is done",
+        "end_run" => "its Run ends as ${aw_line(awd_str_or_empty(step, ctx, "run_status")?.replace("_", " "))}, ${aw_line(awd_str_or_empty(step, ctx, "decided_by")?)} archived the card",
+        _ => "${aw_line(action)} ${way}",
+    }
+    "${aw_sync_name(step, ctx)?}: ${what}"
+}
+
+priv fn aw_sync_body(root: std.json.DocNode) -> AwSetupPlan fails { AwShape } {
+    let out: AwSetupPlan = AwSetupPlan { lines: [], notes: [], digest: awd_req_str(root, "sync", "plan_sha256")? }
+    let steps = awd_req_list(root, "sync", "steps")?
+    let each = steps.elems()
+    while each.next(steps) is .Some(s) { out.lines.push(aw_sync_step(s, "sync.steps[${out.lines.len()}]")?) }
+    let left = awd_req_list(root, "sync", "conflicts")?
+    let rest = left.elems()
+    while rest.next(left) is .Some(c) {
+        let ctx: str = "sync.conflicts[${out.conflicts.len()}]"
+        out.conflicts.push(AwSyncConflict { id: awd_req_str(c, ctx, "task_id")?, name: aw_sync_name(c, ctx)?, why: awd_req_str(c, ctx, "summary")? })
+    }
+    out
+}
+
+/// Why there is no plan, in the owner's words. An agent-loop without this command prints its whole help.
+priv fn aw_sync_refused(end: AwEnded) -> str {
+    let said: str = std.text.concat(end.stderr, end.stdout).trim().clone()
+    if said.starts_with("Unknown workflow command") { return "This agent-loop cannot sync the board yet. Update it to use this button." }
+    if awd_parse(AW_SRC_SYNC, end.stdout) is .Ok(doc) {
+        if doc.root().get("error") is .Some(e) { return e.as_str() ?? said }
+    }
+    if said.is_empty() { "agent-loop ended with ${end.text} and said nothing." } else { said }
+}
+
+priv fn aw_sync_plan(end: AwEnded) -> Result<AwSetupPlan, str> {
+    if !end.ok { return .Err(aw_sync_refused(end)) }
+    let doc: std.json.Doc = match awd_parse(AW_SRC_SYNC, end.stdout) { .Ok(d) => d, .Err(f) => return .Err(f.message) }
+    let plan: AwSetupPlan = try { aw_sync_body(doc.root())? } catch { AwShape { message } => return .Err("${AW_SRC_SYNC} has an unexpected shape: ${message}.") }
+    if plan.lines.is_empty() && plan.conflicts.is_empty() { return .Err("The board and the workflow agree.") }
+    .Ok(plan)
+}
+
+/// How the sync ended: a step the board refused is an error in the owner's words, although the others were done.
+priv fn aw_sync_done(end: AwEnded) -> (bool, str) {
+    let doc: std.json.Doc = match awd_parse(AW_SRC_SYNC, end.stdout) { .Ok(d) => d, .Err(_) => return (false, aw_sync_refused(end)) }
+    let root = doc.root()
+    let counted: Result<(u64, Vec<str>), str> = try {
+        let list = awd_req_list(root, "sync", "results")?
+        let n: u64 = 0u64
+        let refused: Vec<str> = []
+        let it = list.elems()
+        while it.next(list) is .Some(r) {
+            let status: str = awd_req_str(r, "sync.results", "status")?
+            if status == "done" { n += 1u64 }
+            if status == "refused" { refused.push("${aw_line(awd_req_str(r, "sync.results", "task_id")?)}: ${awd_str_or_empty(r, "sync.results", "message")?}") }
+        }
+        .Ok((n, refused))
+    } catch { AwShape { .. } => .Err(aw_sync_refused(end)) }
+    match counted {
+        .Ok((n, refused)) => if !refused.is_empty() { (false, std.text.join(refused, "\n")) } else if end.ok { (true, if n == 1u64 { "1 task is in line again" } else { "${n} tasks are in line again" }) } else { (false, aw_sync_refused(end)) },
+        .Err(why) => (false, why),
+    }
+}
+
+/// Asks for the plan. Its sheet opens when it is there.
+priv fn aw_check_board(mut app: BtApp, wi: u64) {
+    let .Some(root) = app.aw.project.clone() else { return }
+    if app.wins[wi].model.setup.checking { return }
+    aw_setup_send(mut app, wi, .Some(AwSetupJob { write: .Board, dir: root.clone(), word: "" }), root, true)
+}
+
+/// A sheet that only says something: every difference is for a person.
+priv fn aw_nothing_to_send(form: AwAnswerForm) -> bool { form.answer == .SyncBoard && form.effect.is_empty() }
+
+priv fn aw_draw_conflicts(mut v: ui.View<BtMsg>, pal: ChPalette, conflicts: Vec<AwSyncConflict>) {
+    if conflicts.is_empty() { return }
+    v.text("left", if conflicts.len() == 1u64 { "agent-loop leaves this one to a person:" } else { "agent-loop leaves these to a person:" }, aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_REGULAR))
+    v.col("conflicts", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        for i in 0..conflicts.len() {
+            v.col_ix(i, ui.Box {
+                w: .Fill, gap: 2.0, pad: ui.Insets.xy(10.0, 7.0),
+                style: v.style(ui.Style { corners: .Squircle, radius: 7.0, ..press_fills(pal, card_fill(pal), .Selected) }),
+            }) { mut v =>
+                v.on_click(.AwBoardConflict(i))
+                v.describe_label("Go to ${conflicts[i].name}")
+                v.text("id", "${conflicts[i].name} ›", ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
+                aw_lines(mut v, "why", conflicts[i].why, aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
+            }
+        }
+    }
+}

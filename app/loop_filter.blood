@@ -13,6 +13,7 @@ priv const AW_SHOWS: [AwShow; 5] = [.All, .NeedsYou, .HasSession, .Blocked, .Dis
 
 /// The lane agent-ui's "Blocked" filter counts too, although agent-loop has another group for most of its cards.
 priv const AW_BLOCKED_LANE: str = "BLOCKED"
+priv const AW_DONE_LANE: str = "DONE"
 
 priv struct AwFilter {
     /// Words that all have to occur, in any order.

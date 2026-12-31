@@ -235,6 +235,10 @@ priv enum BtMsg {
     /// Open the sheet that moves the selected card to this one of the lanes the board allows.
     AwCardMove(u64),
     AwCardNew,
+    /// Asks agent-loop what bringing the board in line with the workflow would do.
+    AwBoardSync,
+    /// The conflict of that answer to look at.
+    AwBoardConflict(u64),
     /// Open the sheet that changes the selected card.
     AwCardEdit,
     /// Open the sheet that archives the selected card with this one of `AW_DISPOSITIONS`.
@@ -1449,12 +1453,12 @@ priv fn ch_draw_bar_actions(mut v: ui.View<BtMsg>, pal: ChPalette, bar: BarMetri
 /// Terminal | Board | Workflow | Evidence | Learning | Code. A fixed width keeps the title and tab strip maths simple.
 priv fn aw_draw_view_switcher(m: BtWinModel, pal: ChPalette, bar: BarMetrics, mut v: ui.View<BtMsg>) {
     let badges: AwBadges = aw_badges(m)
-    let (workflow, evidence, learning): (Option<AwBadge>, Option<AwBadge>, Option<AwBadge>) = if bar.badges_width > 0.0 { (badges.workflow, badges.evidence, badges.learning) } else { (.None, .None, .None) }
+    let (board, workflow, evidence, learning): (Option<AwBadge>, Option<AwBadge>, Option<AwBadge>, Option<AwBadge>) = if bar.badges_width > 0.0 { (badges.board, badges.workflow, badges.evidence, badges.learning) } else { (.None, .None, .None, .None) }
     v.row("aw_views", ui.Box { w: .Fixed { pt: AW_VIEWS_W_PT + bar.badges_width }, h: .Hug, align: .Center, justify: .End }) { mut v =>
         v.describe_label("View")
         draw_segments(mut v, "seg", pal, [
             SegOption { label: "Terminal", selected: m.view == .Terminal, msg: .SetView(.Terminal) },
-            SegOption { label: "Board", selected: m.view == .Board, msg: .SetView(.Board) },
+            SegOption { label: "Board", selected: m.view == .Board, msg: .SetView(.Board), badge: board },
             SegOption { label: "Workflow", selected: m.view == .Workflow, msg: .SetView(.Workflow), badge: workflow },
             SegOption { label: "Evidence", selected: m.view == .Evidence, msg: .SetView(.Evidence), badge: evidence },
             SegOption { label: "Learning", selected: m.view == .Learning, msg: .SetView(.Learning), badge: learning },

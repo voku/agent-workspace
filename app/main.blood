@@ -4907,6 +4907,7 @@ priv fn bt_handle_msg(
         .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgEdge(_) | .ChgOpen(_) | .ChgEdit | .ChgTask(_) | .ChgPick(_) | .ChgPickAll(_) | .ChgCommit | .ChgPush => {
             aw_handle_changes_msg(mut app, win_id, msg, mux, now_ns)
         }
+        .NoteOnRow(_) | .NoteOnLine(_) | .NoteDrop(_) | .NoteGo(_) | .NoteList | .NoteCheck | .NoteSend => aw_handle_note_msg(mut app, win_id, msg, mux, now_ns),
         .CodeOpen(_) | .CodePick(_) | .CodeLink(_) | .CodeUses(_) | .CodeTo(_) | .CodeGo(_) | .CodeLine(_) | .CodeTurn(_) | .CodeScroll(_, _) | .CodeFind(_) | .CodeHit(_) | .CodeSeek(_) | .CodeStep(_)
         | .CodeClose | .CodeTree(_) | .CodeRail(_, _) | .CodePane(_) | .CodeKeys | .CodeCopy | .CodeEdit => {
             aw_handle_code_msg(mut app, win_id, msg, mux, now_ns)
@@ -6960,9 +6961,13 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
         // The changes get a worker of their own when that leaves a thread for the terminal.
         let own_reader: bool = std.tasks.Tasks.width() > 3u64
         let chg_wake: std.sync.Channel<u64> = std.sync.Channel.new(0u64)
+        let check_wake: std.sync.Channel<u64> = std.sync.Channel.new(0u64)
         scope {
             let reader = fork {
                 aw_changes_worker(parent_tid, shared.share(), chg_wake, own_reader)
+            }
+            let checker = fork {
+                aw_check_worker(parent_tid, shared.share(), check_wake, std.tasks.Tasks.width() > 4u64)
             }
             let worker = fork {
                 aw_worker_main(parent_tid, shared.share(), wake, AW_FETCH_TIMEOUT_MS)
@@ -6974,17 +6979,20 @@ priv fn bt_run_app(parsed: DmArgs) -> u8
                 aw_release_link(move off)
             } else {
                 app.aw.worker = .Running
-                let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake), chg_wake: if own_reader { std.sync.Channel.sink(chg_wake) } else { std.sync.Channel.sink(wake) } }
+                let link: AwLink = AwLink.Active { shared: shared.share(), wake: std.sync.Channel.sink(wake), chg_wake: if own_reader { std.sync.Channel.sink(chg_wake) } else { std.sync.Channel.sink(wake) }, check_wake: std.sync.Channel.sink(check_wake) }
                 rc = bt_run_app_muxed(mut app, parsed, link)
                 aw_release_link(move link)
             }
             aw_stop_worker(shared, wake, move worker)
             std.sync.Channel.close(chg_wake)
+            std.sync.Channel.close(check_wake)
             std.tasks.Task.cancel(move reader)
+            std.tasks.Task.cancel(move checker)
         }
         aw_release_shared(move shared)
         std.sync.Channel.release(move wake)
         std.sync.Channel.release(move chg_wake)
+        std.sync.Channel.release(move check_wake)
     } else {
         if !is_headless {
             app.aw.worker = .Unavailable

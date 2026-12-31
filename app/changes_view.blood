@@ -94,7 +94,7 @@ priv fn aw_chg_files_h(m: BtWinModel) -> f32 {
 }
 
 priv fn aw_chg_body_h(m: BtWinModel) -> f32 {
-    std.f32.max(0.0, aw_chg_height(m) - AW_CHG_HEAD_H - aw_chg_files_h(m) - AW_CHG_BAR_H - (if aw_chg_can_commit(m) { AW_CHG_ACT_H } else { 0.0 }))
+    std.f32.max(0.0, aw_chg_height(m) - AW_CHG_HEAD_H - aw_chg_files_h(m) - AW_CHG_BAR_H - aw_remark_bar_h(m) - (if aw_chg_can_commit(m) { AW_CHG_ACT_H } else { 0.0 }))
 }
 
 /// Index of the selected file: the named one, or the first when it has gone.
@@ -163,6 +163,7 @@ priv fn aw_chg_starts(rows: Vec<AwChgRow>) -> Vec<u64> {
     let out: Vec<u64> = []
     let inside: bool = false
     for i in 0..rows.len() {
+        if rows[i].kind is .Remark { continue }
         let changed: bool = rows[i].kind is .Add | .Del
         if changed && !inside { out.push(i) }
         inside = changed
@@ -236,7 +237,7 @@ priv fn aw_chg_take(mut m: BtWinModel, move done: AwChgDone) {
     if move done.changes is .Some(changes) {
         if m.chg.data is .Some(before) { if before.root != changes.root { m.chg.picks = [] } }
         m.chg.data = .Some(move changes)
-        aw_chg_clamp(mut m)
+        aw_chg_remark(mut m)
         m.dirty = true
     }
 }
@@ -328,6 +329,13 @@ priv fn aw_draw_changes(m: BtWinModel, pal: ChPalette, panel_w: f32, avail_h: f3
         let inner: f32 = std.f32.max(0.0, panel_w - AW_CHG_EDGE_W)
         v.col("content", ui.Box { w: .Fixed { pt: inner }, h: .Fill }) { mut v =>
             aw_draw_chg_head(m, pal, inner, mut v)
+            if aw_remark_bar_on(m) {
+                aw_draw_remark_bar(m, pal, mut v)
+                if m.remarks.listed {
+                    aw_draw_remark_list(m, pal, std.f32.max(0.0, avail_h - AW_CHG_HEAD_H - AW_REMARK_BAR_H - 2.0 * HAIRLINE_PT), mut v)
+                    return
+                }
+            }
             match m.chg.data {
                 .Some(d) => {
                     if d.files.is_empty() {
@@ -543,6 +551,7 @@ priv fn aw_draw_chg_rows(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32
             let row = f.rows[i]
             let base: ui.Color = match row.kind {
                 .Hunk => ch_tone(pal, 0x93C8FF, 0x125490).with_alpha(if pal.is_dark { 0.022 } else { 0.06 }),
+                .Remark => aw_tone_ink(pal, aw_remark_tone(aw_row_is_check(row))).with_alpha(if pal.is_dark { 0.10 } else { 0.08 }),
                 _ => aw_chg_wash(pal, row.kind, false),
             }
             v.row_ix(i, ui.Box {
@@ -562,6 +571,7 @@ priv fn aw_draw_chg_rows(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32
                             at: ui.Rect.new(text_x - adv * 1.4, y, std.f32.max(1.0, width - text_x), line_h), color: ch_tone(pal, 0x9DB9D8, 0x3E6187), font: ui.Font.sized(AW_CHG_FONT_PT - 0.5, ui.FACE_MONO),
                         })
                     },
+                    .Remark => aw_draw_remark_row(m, pal, row, gutter, width, mut v),
                     .Note => {
                         let _ = v.paint_text(row.text, ui.PaintText {
                             at: ui.Rect.new(text_x - adv * 1.4, y, std.f32.max(1.0, width - text_x), line_h), color: ch_muted(pal), font: ui.Font.sized(AW_CHG_FONT_PT, ui.FACE_REGULAR),
@@ -586,6 +596,7 @@ priv fn aw_draw_chg_rows(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32
                         if row.kind is .Add { let _ = v.paint_text("+", ui.PaintText { at: ui.Rect.new(gutter + 6.0, y, adv + 2.0, line_h), color: aw_chg_added_ink(pal), font: mono }) }
                         if row.kind is .Del { let _ = v.paint_text("−", ui.PaintText { at: ui.Rect.new(gutter + 6.0, y, adv + 2.0, line_h), color: aw_chg_removed_ink(pal), font: mono }) }
                         aw_paint_code(mut v, pal, row, mono, adv, text_x, y, width, m.chg.left.to_u64())
+                        if aw_remark_bar_on(m) { aw_draw_note_gutter(mut v, pal, gutter, "Write a note on this line", .NoteOnRow(i)) }
                     },
                 }
             }
@@ -598,7 +609,7 @@ priv fn aw_draw_chg_rows(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32
 }
 
 priv fn aw_chg_row_word(kind: AwChgKind) -> str {
-    match kind { .Add => "Added", .Del => "Deleted before", .Hunk => "Change at", _ => "Unchanged" }
+    match kind { .Add => "Added", .Del => "Deleted before", .Hunk => "Change at", .Remark => "Note on", _ => "Unchanged" }
 }
 
 /// Paints the tokens of a line from column `skip` on, each at its own cell so that the columns line up.

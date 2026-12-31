@@ -277,6 +277,12 @@ The Code view reads the file itself, and adds:
 
 The links need agent-map 0.26.26 or newer; with an older one the view says so and shows the file without them.
 
+While the Changes panel or the Code view is open, these are read for the project, every five seconds and after a change:
+
+    agent-loop line-notes list --format=json
+    agent-loop analyzers list --format=json [--workspace=<checkout>]
+    agent-loop analyzers run --format=json [--workspace=<checkout>]   # only after a click on "Run checks"
+
 The Changes panel needs no project. To read, it runs `git rev-parse`, `symbolic-ref`, `merge-base`, `config`, `diff`,
 `ls-files`, `check-attr`, `for-each-ref`, `remote` and `rev-list` in the checkout. External diff programs, text conversion, filters, hooks, the file
 system monitor and fetching are off, so a repository's own configuration starts nothing. For that reason a file
@@ -364,6 +370,22 @@ and a field for the message. Enter starts a new line in it; **Commit** or `Ctrl+
   overwrites commits and sends no tags. When only the push fails, the commit stays and the sheet offers the push again.
 - Git cannot ask you anything here. Settle a password, a passphrase or a new host key in a terminal once. Merging, amending and
   reverting are also done there.
+
+### Notes and problems on lines
+
+A click on a line number in the Changes panel or the Code view opens a sheet for a note to the agent. The note stands below its
+line in the panel and behind it in the Code view. agent-loop keeps it and says where its line is now, also after the file changed;
+when that is not certain, the note is only in the list. A note approves nothing and stops nothing.
+
+**Run checks** runs the analyzers of the project through agent-loop and puts what they found on the same lines: PHPStan, TypeScript,
+ESLint, Stylelint, html-validate, Ruff, mypy, `go vet`, Cargo, Blood, or whatever the project names in its `analyzers` setting.
+They run in the checkout the panel shows, and only when you click. The strip says how many notes and problems there are, which check
+failed, and whether files changed since. **List** shows all of them, also those in files the change does not touch.
+
+**Send to agent** writes a request into the terminal of the task the notes belong to, else into the one in front. It names the
+commands that print the notes and problems. You press Enter. While that agent waits for an answer from you, nothing is written.
+
+This needs an agent-loop with `line-notes` and `analyzers`. With an older one the strip is not there.
 
 ### Starting a coding agent
 
@@ -703,6 +725,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `code_app.blood` | The view's reads in the background, going to a place, its keys |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
 | `changes_view.blood` | Drawing of the Changes panel |
+| `line_notes.blood` | Notes and problems on lines: decoding, reading and checking in the background, their rows, list and sheets |
 | `commit.blood` | Committing and pushing: what is chosen, the check against what was shown, the Git commands, their sheets |
 | `changes_app.blood` | The panel's reads in the background, its clicks and keys, opening the editor |
 | `persist.blood` | Persistent sessions: the state file format and its checks, the tmux command lines and calls |

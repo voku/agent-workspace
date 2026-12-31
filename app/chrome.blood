@@ -305,6 +305,16 @@ priv enum BtMsg {
     /// Opens the sheet of a commit or of a push.
     ChgCommit,
     ChgPush,
+    // Notes on lines (`line_notes.blood`). The first two open the sheet for a row of the patch or a line of the file.
+    NoteOnRow(u64),
+    NoteOnLine(u64),
+    /// The sheet that removes a note, and the place of one, by its position in the list.
+    NoteDrop(u64),
+    NoteGo(u64),
+    /// Shows the list in place of the patch, or the patch again.
+    NoteList,
+    NoteCheck,
+    NoteSend,
     // The Code view (`code_view.blood`).
     /// Show a file that another view names.
     CodeOpen(AwFileAt),
@@ -461,6 +471,7 @@ priv struct BtWinModel {
     priv setup: AwSetupView = AwSetupView {},
     /// Right panel with the changes of the checkout.
     priv chg: AwChgView = AwChgView {},
+    priv remarks: AwRemarkView = AwRemarkView {},
     priv code: AwCodeView = AwCodeView {},
 }
 

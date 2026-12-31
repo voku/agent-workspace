@@ -1,0 +1,899 @@
+namespace agent_workspace
+
+// Notes on single lines of a change: what the person wrote for the agent, and what the analyzers of the project say, for
+// all of its languages. They come from `agent-loop line-notes list` and `agent-loop analyzers list`, which also say where
+// each line stands now. The app shows them below their line in the Changes panel and behind it in the Code view, and
+// hands the agent a fixed sentence that names these commands. Which analyzers there are and how they run, and what their
+// output means, only agent-loop knows.
+
+priv const AW_SRC_LINE_NOTES: str = "line-notes list"
+priv const AW_SRC_ANALYZERS: str = "analyzers list"
+priv const AW_LINE_NOTES_SCHEMA: str = "1.0"
+priv const AW_NOTES_PERIOD_NS: u64 = 5_000_000_000u64
+/// One analyzer may take half an hour, and a project has several.
+priv const AW_CHECK_TIMEOUT_MS: u64 = 7_200_000u64
+/// Rows the list draws. It says when there are more.
+priv const AW_REMARKS_MOST: u64 = 200u64
+priv const AW_REMARK_BAR_H: f32 = 34.0
+/// Rows one remark takes at most in a patch; the list has all of it.
+priv const AW_REMARK_ROWS: u64 = 12u64
+
+/// A note of a person, or with an empty `id` a problem an analyzer found.
+@derive(Eq)
+priv struct AwRemark {
+    id: str,
+    task: str,
+    /// Top of the checkout the path belongs to.
+    root: str,
+    path: str,
+    /// The line was removed by the change, and `was` is its old number.
+    old: bool,
+    /// Where the line was, and where it is now. 0: nobody knows, or it is gone.
+    was: u64,
+    line: u64,
+    place: str,
+    quote: str,
+    who: str,
+    text: str,
+    /// For a problem of an analyzer: the checkout as it was asked for.
+    asked: str = "",
+    /// The checkout of the note was removed; `root` is the project then.
+    moved: bool = false,
+}
+
+/// The last run of one analyzer in one checkout. One that did not run has a `message` when agent-loop refused to look at
+/// that checkout, for example at one of another repository. `asked` is that checkout as it was asked for, empty for the project.
+@derive(Eq)
+priv struct AwAnalyzer { name: str, asked: str, ran: bool, ok: bool, stale: bool, message: str, total: u64, general: Vec<str> }
+
+/// The last answer. With an `error` nothing is known, which is not "no notes".
+@derive(Eq)
+priv struct AwRemarks {
+    list: Vec<AwRemark>,
+    checks: Vec<AwAnalyzer>,
+    /// The project, to tell which checkout a window shows.
+    project: str = "",
+    error: str = "",
+    /// This agent-loop does not have the command.
+    too_old: bool = false,
+}
+
+/// Names a remark in a row of a patch.
+@derive(Copy)
+priv struct AwRemarkRow { index: u64, first: bool, check: bool }
+
+/// What a window shows of them.
+priv struct AwRemarkView {
+    priv data: Option<AwRemarks> = .None,
+    /// All of them are listed in place of the patch.
+    priv listed: bool = false,
+    /// The analyzers are at work.
+    priv running: bool = false,
+    /// Characters of a line the remarks in the patch were wrapped for.
+    priv cols: u64 = 0u64,
+}
+
+/// The line a note is written on, or the note that is removed.
+priv struct AwNoteAt { id: str, task: str, root: str, path: str, old: bool, line: u64, quote: str }
+
+/// `workspaces` are the checkouts the analyzers are read for or run in, empty for the project itself.
+priv struct AwNotesReq { project_root: str, executable: str, workspaces: Vec<str>, hosts: Vec<u64> }
+
+// --- commands ----------------------------------------------------------------------------------------------------
+
+priv fn aw_line_notes_args() -> Vec<str> { ["line-notes", "list", "--format=json"] }
+
+priv fn aw_check_args(verb: str, workspace: str) -> Vec<str> {
+    let out: Vec<str> = ["analyzers", verb.clone(), "--format=json"]
+    if !workspace.is_empty() { out.push("--workspace=${workspace}") }
+    out
+}
+
+/// The command of a sheet. Every value follows a `=`, so that none of them can be read as an option.
+priv fn aw_note_args(form: AwAnswerForm) -> Option<Vec<str>> {
+    let .Some(at) = form.note else { return .None }
+    if form.answer == .RemoveNote { return if aw_is_plain_id(at.id) { .Some(["line-notes", "remove", at.id.clone()]) } else { .None } }
+    if at.line == 0u64 || at.path.is_empty() || at.root.is_empty() { return .None }
+    let out: Vec<str> = [
+        "line-notes", "add", "--file=${at.path}", "--line=${at.line}", "--side=${if at.old { "old" } else { "new" }}", "--quote=${at.quote}",
+        "--text=${aw_form_text(form)}", "--by=${aw_form_name(form)}", "--workspace=${at.root}",
+    ]
+    if aw_is_plain_id(at.task) { out.push("--task=${at.task}") }
+    .Some(out)
+}
+
+// --- reading -----------------------------------------------------------------------------------------------------
+
+priv fn awd_remark_place(n: std.json.DocNode, ctx: str) -> (u64, u64, str) fails { AwShape } {
+    (awd_opt_u64(n, ctx, "line")? ?? 0u64, awd_opt_u64(n, ctx, "current_line")? ?? 0u64, awd_req_str(n, ctx, "place")?)
+}
+
+priv fn awd_remarks(root: std.json.DocNode) -> AwRemarks fails { AwShape } {
+    let list: Vec<AwRemark> = []
+    if !awd_has_array(root, "", "notes")? { fail awd_missing("", "notes", "an array") }
+    if root.get("notes") is .Some(notes) {
+        let it = notes.elems()
+        while it.next(notes) is .Some(n) {
+            let (was, line, place): (u64, u64, str) = awd_remark_place(n, "notes[]")?
+            if awd_req_str(n, "notes[]", "status")? != "open" { continue }
+            list.push(AwRemark {
+                id: awd_req_str(n, "notes[]", "id")?, task: awd_str_or_empty(n, "notes[]", "task")?, root: awd_req_str(n, "notes[]", "workspace")?,
+                path: awd_req_str(n, "notes[]", "file")?, old: awd_req_str(n, "notes[]", "side")? == "old", was, line, place,
+                quote: awd_req_str(n, "notes[]", "quote")?, who: awd_req_str(n, "notes[]", "by")?, text: awd_req_str(n, "notes[]", "text")?,
+                moved: awd_opt_str(n, "notes[]", "removed_workspace")? is .Some(_),
+            })
+        }
+    }
+    AwRemarks { list, checks: [] }
+}
+
+/// Adds what `analyzers list` says about one checkout.
+priv fn awd_checks(root: std.json.DocNode, asked: str, mut into: AwRemarks) -> () fails { AwShape } {
+    let workspace: str = awd_req_str(root, "", "workspace")?
+    if !awd_has_array(root, "", "analyzers")? { fail awd_missing("", "analyzers", "an array") }
+    let .Some(all) = root.get("analyzers") else { return }
+    let it = all.elems()
+    while it.next(all) is .Some(n) {
+        let name: str = awd_req_str(n, "analyzers[]", "name")?
+        let check: AwAnalyzer = AwAnalyzer { name: name.clone(), asked: asked.clone(), ran: false, ok: false, stale: false, message: "", total: 0u64, general: [] }
+        if n.get("result") is .Some(run) {
+            if !run.is_null() {
+                check.ran = true
+                check.ok = awd_req_str(run, "result", "status")? == "ok"
+                check.stale = match run.get("stale") { .Some(b) => b.as_bool() ?? false, .None => false }
+                check.message = awd_str_or_empty(run, "result", "message")?
+                check.total = awd_opt_u64(run, "result", "total")? ?? 0u64
+                check.general = awd_strings(run, "result", "general")?
+                if awd_has_array(run, "result", "problems")? {
+                    if run.get("problems") is .Some(problems) { awd_problems(problems, workspace, name, asked, mut into.list)? }
+                }
+            }
+        }
+        into.checks.push(move check)
+    }
+}
+
+priv fn awd_problems(problems: std.json.DocNode, workspace: str, name: str, asked: str, mut list: Vec<AwRemark>) -> () fails { AwShape } {
+    let it = problems.elems()
+    while it.next(problems) is .Some(n) {
+        let (was, line, place): (u64, u64, str) = awd_remark_place(n, "problems[]")?
+        let text: str = awd_req_str(n, "problems[]", "text")?
+        let rule: str = awd_str_or_empty(n, "problems[]", "rule")?
+        let tip: str = awd_str_or_empty(n, "problems[]", "tip")?
+        if awd_req_str(n, "problems[]", "severity")? == "warning" { text = "Warning: ${text}" }
+        if !rule.is_empty() { text.push(" [${rule}]") }
+        if !tip.is_empty() { text.push("\n${tip}") }
+        list.push(AwRemark { id: "", task: "", root: workspace.clone(), path: awd_req_str(n, "problems[]", "file")?, old: false, was, line, place, quote: "", who: name.clone(), text, asked: asked.clone() })
+    }
+}
+
+priv fn aw_remarks_failed(why: str, too_old: bool = false) -> AwRemarks { AwRemarks { list: [], checks: [], error: why.clone(), too_old } }
+
+priv fn aw_decode_remarks(stdout: str) -> AwRemarks {
+    let doc: std.json.Doc = match aw_note_doc(AW_SRC_LINE_NOTES, stdout) { .Ok(d) => d, .Err(why) => return aw_remarks_failed(why) }
+    try { awd_remarks(doc.root())? } catch { AwShape { message } => aw_remarks_failed("${AW_SRC_LINE_NOTES} has an unexpected shape: ${message}.") }
+}
+
+/// Adds the analyzers of one checkout. When they cannot be read, the notes stay and the reason is shown as a failed check.
+priv fn aw_decode_checks(stdout: str, asked: str, mut into: AwRemarks) {
+    let read: AwRemarks = AwRemarks { list: [], checks: [] }
+    let refused: bool = false
+    let why: str = match aw_note_doc(AW_SRC_ANALYZERS, stdout) {
+        .Ok(doc) => try {
+            awd_checks(doc.root(), asked, mut read)?
+            ""
+        } catch { AwShape { message } => "${AW_SRC_ANALYZERS} has an unexpected shape: ${message}." },
+        .Err(why) => {
+            refused = !asked.is_empty() && aw_is_refusal(stdout)
+            why
+        },
+    }
+    if !why.is_empty() {
+        aw_checks_failed(mut into, asked, why, refused)
+        return
+    }
+    for i in 0..read.list.len() { into.list.push(read.list[i].clone()) }
+    for i in 0..read.checks.len() { into.checks.push(read.checks[i].clone()) }
+}
+
+priv fn aw_checks_failed(mut into: AwRemarks, asked: str, why: str, refused: bool = false) {
+    into.checks.push(AwAnalyzer { name: "analyzers", asked: asked.clone(), ran: !refused, ok: false, stale: false, message: why.clone(), total: 0u64, general: [] })
+}
+
+/// The answer of a command, or why it is none.
+priv fn aw_note_doc(source: str, stdout: str) -> Result<std.json.Doc, str> {
+    let doc: std.json.Doc = match awd_parse(source, stdout) { .Ok(d) => d, .Err(f) => return .Err(f.message) }
+    let root = doc.root()
+    if !root.is_object() { return .Err("${source} printed ${awd_kind_name(root)}, not a JSON object.") }
+    let version: str = match root.get("schema_version") {
+        .Some(v) => v.as_str() ?? awd_raw(v),
+        .None => "none",
+    }
+    if version != AW_LINE_NOTES_SCHEMA { return .Err("${source} reports schema_version ${version}; this app reads \"${AW_LINE_NOTES_SCHEMA}\".") }
+    if aw_note_error(root) is .Some(why) { return .Err(why) }
+    .Ok(move doc)
+}
+
+/// The command gave a reason in its own form, instead of breaking off.
+priv fn aw_is_refusal(stdout: str) -> bool {
+    match awd_parse(AW_SRC_ANALYZERS, stdout) {
+        .Ok(doc) => doc.root().is_object() && (aw_note_error(doc.root()) is .Some(_)),
+        .Err(_) => false,
+    }
+}
+
+/// Why agent-loop refused, in its own words.
+priv fn aw_note_error(root: std.json.DocNode) -> Option<str> {
+    match root.get("error") {
+        .Some(e) => e.as_str(),
+        .None => .None,
+    }
+}
+
+priv fn aw_fetch_remarks(req: AwNotesReq, timeout_ms: u64) -> AwRemarks needs { std.sys.Process } {
+    let read: AwRemarks = match aw_run_read(req.executable, req.project_root, aw_line_notes_args(), timeout_ms) {
+        .Ok(obs) => if aw_links_too_old(obs) {
+            aw_remarks_failed("This agent-loop has no line notes yet. Update voku/agent-loop.", true)
+        } else if obs.stdout.trim().is_empty() && !obs.stderr.trim().is_empty() {
+            aw_remarks_failed(aw_first_line(obs.stderr))
+        } else { aw_decode_remarks(obs.stdout) },
+        .Err(f) => aw_remarks_failed(f.message),
+    }
+    read.project = req.project_root.clone()
+    if !read.error.is_empty() { return read }
+    for i in 0..req.workspaces.len() {
+        match aw_run_read(req.executable, req.project_root, aw_check_args("list", req.workspaces[i]), timeout_ms) {
+            .Ok(obs) => if obs.stdout.trim().is_empty() && !obs.stderr.trim().is_empty() {
+                aw_checks_failed(mut read, req.workspaces[i], aw_first_line(obs.stderr))
+            } else { aw_decode_checks(obs.stdout, req.workspaces[i], mut read) },
+            .Err(f) => aw_checks_failed(mut read, req.workspaces[i], f.message),
+        }
+    }
+    read
+}
+
+/// Runs the analyzers through agent-loop. Empty, or why it did not start or end; what they said is read with the notes.
+priv fn aw_run_checks(req: AwNotesReq) -> str needs { std.sys.Process } {
+    let workspace: str = if req.workspaces.is_empty() { "" } else { req.workspaces[0u64].clone() }
+    let obs: AwRunObs = match aw_run_read(req.executable, req.project_root, aw_check_args("run", workspace), AW_CHECK_TIMEOUT_MS) {
+        .Ok(o) => o,
+        .Err(f) => return if f.kind is .NotRun { "" } else { f.message },
+    }
+    let doc: std.json.Doc = match awd_parse("analyzers run", obs.stdout) {
+        .Ok(d) => d,
+        .Err(f) => return if obs.stderr.trim().is_empty() { f.message } else { aw_first_line(obs.stderr) },
+    }
+    aw_note_error(doc.root()) ?? ""
+}
+
+// --- in the background -------------------------------------------------------------------------------------------
+
+priv fn aw_serve_notes(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, timeout_ms: u64) needs { std.sys.Process, DmHostPostSys } {
+    let waiting: Option<AwNotesReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Option<AwNotesReq>>(shared, |mut stb: Vec<AwShared>| -> Option<AwNotesReq> {
+        std.mem.replace(mut stb[0u64].notes, .None)
+    })
+    let .Some(req) = waiting else { return }
+    if aw_worker_stopping(shared) { return }
+    let read: AwRemarks = aw_fetch_remarks(req, timeout_ms)
+    std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].notes_read = .Some(move read) })
+    aw_wake_hosts(req.hosts)
+}
+
+/// The analyzers can take minutes, so they have a worker of its own where there is a thread for it. `own` says who asks: only
+/// that worker takes the work then.
+priv fn aw_serve_checks(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>, own: bool) needs { std.sys.Process, DmHostPostSys } {
+    let waiting: Option<AwNotesReq> = std.sync.Shared.with_mutex<Vec<AwShared>, Option<AwNotesReq>>(shared, |mut stb: Vec<AwShared>| -> Option<AwNotesReq> {
+        if stb[0u64].own_checker == own { std.mem.replace(mut stb[0u64].check, .None) } else { .None }
+    })
+    let .Some(req) = waiting else { return }
+    if aw_worker_stopping(shared) { return }
+    let said: str = aw_run_checks(req)
+    std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].check_done = .Some(said.clone()) })
+    aw_wake_hosts(req.hosts)
+}
+
+/// `wanted` is false when the Agent Loop worker runs the analyzers as well.
+priv fn aw_check_worker(
+    parent_tid: u64,
+    move shared: std.sync.Shared<std.sync.Mutex<Vec<AwShared>>>,
+    wake: std.sync.Channel<u64>,
+    wanted: bool,
+) needs { std.sys.Process, DmHostPostSys } {
+    if wanted && std.perf.thread_id() != parent_tid {
+        std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].own_checker = true })
+        while !aw_worker_stopping(shared) {
+            aw_serve_checks(shared, true)
+            let _ = std.sync.Channel.recv(wake) catch { std.sync.ChannelClosed { .. } => break }
+        }
+    }
+    aw_release_shared(move shared)
+}
+
+/// Someone sees the notes: in the Changes panel or in the Code view.
+priv fn aw_notes_watched(app: BtApp) -> bool {
+    for wi in 0..app.wins.len() {
+        if app.wins[wi].model.chg.open || (app.wins[wi].model.view is AwView.Code) { return true }
+    }
+    false
+}
+
+priv fn aw_notes_deadline_ns(app: BtApp) -> Option<u64> {
+    if (app.aw.project is .None) || app.aw.notes_busy || !(app.aw.worker is AwWorker.Running) { return .None }
+    if app.aw.want_notes || (app.aw.want_check is .Some(_)) { return .Some(0u64) }
+    let old: bool = match app.aw.notes {
+        .Some(r) => r.too_old,
+        .None => false,
+    }
+    if old || app.cfg.loop_refresh_secs == 0u64 || !aw_notes_watched(app) { return .None }
+    .Some(app.aw.notes_ns.saturating_add(AW_NOTES_PERIOD_NS))
+}
+
+/// One step on the window thread: hands over what was read and starts the read that is due.
+priv fn aw_pump_notes(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.WindowHost, std.sys.Fs } {
+    let (read, ended): (Option<AwRemarks>, Option<str>) = match link {
+        .Active { shared, .. } => std.sync.Shared.with_mutex<Vec<AwShared>, (Option<AwRemarks>, Option<str>)>(shared, |mut stb: Vec<AwShared>| -> (Option<AwRemarks>, Option<str>) {
+            (std.mem.replace(mut stb[0u64].notes_read, .None), std.mem.replace(mut stb[0u64].check_done, .None))
+        }),
+        .None => (.None, .None),
+    }
+    if read is .Some(r) {
+        app.aw.notes_busy = false
+        app.aw.notes_ns = now_ns
+        aw_apply_remarks(mut app, r)
+    }
+    if ended is .Some(said) {
+        app.aw.check_busy = false
+        app.aw.want_notes = true
+        for wi in 0..app.wins.len() {
+            app.wins[wi].model.remarks.running = false
+            app.wins[wi].model.dirty = true
+        }
+        if !said.is_empty() { bt_set_toast(mut app, app.aw.check_win, aw_line(said), now_ns) }
+    }
+    // A narrower panel wraps the notes anew.
+    for wi in 0..app.wins.len() {
+        if app.wins[wi].model.chg.open && aw_remark_cols(app.wins[wi].model) != app.wins[wi].model.remarks.cols { aw_chg_remark(mut app.wins[wi].model) }
+    }
+    let due: bool = match aw_notes_deadline_ns(app) {
+        .Some(at) => now_ns >= at,
+        .None => false,
+    }
+    if std.mem.replace(mut app.aw.want_check, .None) is .Some(workspace) {
+        if aw_notes_request(app, [workspace.clone()]) is .Some(found) {
+            let req: AwNotesReq = AwNotesReq { hosts: aw_host_handles(app), ..found.clone() }
+            if link is .Active { shared, wake, check_wake, .. } {
+                std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].check = .Some(req.clone()) })
+                let _ = std.sync.Sink.send(wake, 1u64)
+                let _ = std.sync.Sink.send(check_wake, 1u64)
+            }
+        }
+    }
+    if !due { return }
+    if aw_notes_request(app, aw_shown_workspaces(app)) is .Some(found) {
+        let req: AwNotesReq = AwNotesReq { hosts: aw_host_handles(app), ..found.clone() }
+        if link is .Active { shared, chg_wake, .. } {
+            app.aw.want_notes = false
+            app.aw.notes_busy = true
+            app.aw.notes_ns = now_ns
+            std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| { stb[0u64].notes = .Some(req.clone()) })
+            let _ = std.sync.Sink.send(chg_wake, 1u64)
+        }
+    }
+}
+
+priv fn aw_notes_request(app: BtApp, workspaces: Vec<str>) -> Option<AwNotesReq> needs { std.sys.Fs } {
+    let .Some(root) = app.aw.project else { return .None }
+    .Some(AwNotesReq {
+        project_root: root.clone(), executable: aw_resolve_executable(app.cfg.agent_loop_bin, root, awtr_is_trusted(app.aw.trusted_roots.view_of(), root)),
+        workspaces: workspaces.clone(), hosts: [],
+    })
+}
+
+/// Gives the read to every window. A window that shows the same already is not drawn again.
+priv fn aw_apply_remarks(mut app: BtApp, read: AwRemarks) {
+    app.aw.notes = .Some(read.clone())
+    for wi in 0..app.wins.len() {
+        if app.wins[wi].model.remarks.data == .Some(read.clone()) { continue }
+        app.wins[wi].model.remarks.data = .Some(read.clone())
+        if read.list.is_empty() && read.checks.is_empty() { app.wins[wi].model.remarks.listed = false }
+        aw_chg_remark(mut app.wins[wi].model)
+        app.wins[wi].model.dirty = true
+    }
+}
+
+/// The notes for a run without a worker.
+priv fn aw_headless_remarks(mut app: BtApp) needs { std.sys.Fs, std.sys.Process } {
+    if aw_notes_request(app, aw_shown_workspaces(app)) is .Some(req) { aw_apply_remarks(mut app, aw_fetch_remarks(req, AW_FETCH_TIMEOUT_MS)) }
+}
+
+// --- in the patch ------------------------------------------------------------------------------------------------
+
+priv fn aw_remark_file(r: AwRemark) -> str { if r.path.starts_with("/") { r.path.clone() } else { std.path.join(r.root, r.path) } }
+
+/// Characters of proportional text that fit behind the line numbers.
+priv fn aw_remark_cols(m: BtWinModel) -> u64 { std.f32.max(24.0, (aw_chg_width(m) - 150.0) / 6.2).to_u64() }
+
+/// The text in lines of at most `cols` cells, for rows of one height. A text that is longer than `most` rows ends with "…".
+priv fn aw_remark_lines(text: str, cols: u64, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = text.split("\n")
+    for i in 0..parts.len() {
+        let line: str = aw_line(parts[i])
+        let at: u64 = 0u64
+        while at < line.len() {
+            let b: ui.tokens.LineBreak = ui.tokens.wrap_break(line, at, line.len(), cols)
+            if out.len() == most {
+                out[most - 1u64] = "${out[most - 1u64]} …"
+                return out
+            }
+            out.push(line[at..b.end].clone())
+            if b.next <= at { break }
+            at = b.next
+        }
+    }
+    if out.is_empty() { out.push("") }
+    out
+}
+
+/// The row a remark stands below, when the patch shows its line. A removed line is found by its old number and its text,
+/// because the number means another line when the patch is against another commit.
+priv fn aw_remark_after(rows: Vec<AwChgRow>, r: AwRemark) -> Option<u64> {
+    for i in 0..rows.len() {
+        let row = rows[i]
+        if r.old {
+            if (row.kind is .Del) && row.old_line == r.was && row.text == aw_code_line(r.quote) { return .Some(i) }
+        } else if (row.kind is .Add | .Same) && r.line > 0u64 && row.new_line == r.line { return .Some(i) }
+    }
+    .None
+}
+
+/// Puts the remarks into the rows of the patch, in place of those that were there.
+priv fn aw_chg_remark(mut m: BtWinModel) {
+    let cols: u64 = aw_remark_cols(m)
+    m.remarks.cols = cols
+    let .Some(taken) = std.mem.replace(mut m.chg.data, .None) else { return }
+    let d: AwChanges = move taken
+    let workspace: str = match m.remarks.data {
+        .Some(r) => aw_check_workspace(r.project, d.root),
+        .None => "",
+    }
+    let list: Vec<AwRemark> = match m.remarks.data {
+        .Some(r) => if m.chg.scope is .Task { [] } else { r.list.clone() },
+        .None => [],
+    }
+    for fi in 0..d.files.len() {
+        let had: bool = false
+        for i in 0..d.files[fi].rows.len() { if d.files[fi].rows[i].kind is .Remark { had = true } }
+        if had {
+            let kept: Vec<AwChgRow> = []
+            for i in 0..d.files[fi].rows.len() { if !(d.files[fi].rows[i].kind is .Remark) { kept.push(d.files[fi].rows[i].clone()) } }
+            d.files[fi].rows = move kept
+        }
+        let file: str = std.path.join(d.root, d.files[fi].path)
+        let below: Vec<(u64, u64)> = []
+        for i in 0..list.len() {
+            if aw_remark_file(list[i]) != file || !aw_remark_shown(list[i], workspace) { continue }
+            if aw_remark_after(d.files[fi].rows, list[i]) is .Some(row) { below.push((row, i)) }
+        }
+        if below.is_empty() { continue }
+        let out: Vec<AwChgRow> = []
+        for i in 0..d.files[fi].rows.len() {
+            out.push(d.files[fi].rows[i].clone())
+            for k in 0..below.len() {
+                let (row, index) = below[k]
+                if row != i { continue }
+                let lines: Vec<str> = aw_remark_lines(list[index].text, cols, AW_REMARK_ROWS)
+                for n in 0..lines.len() {
+                    out.push(AwChgRow {
+                        kind: .Remark, old_line: 0u64, new_line: d.files[fi].rows[i].new_line, text: lines[n].clone(), spans: [], hot_from: 0u64, hot_to: 0u64,
+                        remark: .Some(AwRemarkRow { index, first: n == 0u64, check: list[index].id.is_empty() }),
+                    })
+                }
+            }
+        }
+        d.files[fi].rows = move out
+    }
+    m.chg.data = .Some(move d)
+    aw_chg_clamp(mut m)
+}
+
+// --- what a person does ------------------------------------------------------------------------------------------
+
+/// The task of the agent whose pane is in front.
+priv fn aw_note_task(m: BtWinModel) -> str {
+    let .Some(pane) = ly_active_pane(m.ws) else { return "" }
+    match bt_find_pane_idx(m.panes.view_of(), pane) {
+        .Some(pi) => m.panes[pi].task.clone(),
+        .None => "",
+    }
+}
+
+/// The line a row of the selected file is, for a note. `.None` for a row that is no line of a file.
+priv fn aw_note_row_at(m: BtWinModel, row: u64) -> Option<AwNoteAt> {
+    if m.chg.scope is .Task { return .None }
+    let .Some(d) = m.chg.data else { return .None }
+    if d.files.is_empty() { return .None }
+    let f = d.files[aw_chg_index(m)]
+    if row >= f.rows.len() || !(f.rows[row].kind is .Add | .Same | .Del) { return .None }
+    let old: bool = f.rows[row].kind is .Del
+    .Some(AwNoteAt {
+        id: "", task: aw_note_task(m), root: d.root.clone(), path: if old && !f.was.is_empty() { f.was.clone() } else { f.path.clone() }, old,
+        line: if old { f.rows[row].old_line } else { f.rows[row].new_line }, quote: f.rows[row].text.clone(),
+    })
+}
+
+priv fn aw_note_form(at: AwNoteAt, name: str) -> AwAnswerForm {
+    let text: AwField = aw_needed_field("Note", "", false)
+    text.many_lines = true
+    AwAnswerForm {
+        task_id: at.task.clone(), answer: .NoteLine, label: "Keep note",
+        effect: "agent-loop keeps it for the agent until it is dealt with. A note approves nothing and stops nothing.",
+        question: "${if at.old { "Removed line" } else { "Line" }} ${at.line} of ${aw_line(at.path)}", bound: aw_no_status(), card: .None,
+        fields: [text, aw_needed_field("Your name", name, true)], at: 0u64, sending: false, error: "", note: .Some(at.clone()),
+    }
+}
+
+priv fn aw_remove_note_form(r: AwRemark) -> AwAnswerForm {
+    AwAnswerForm {
+        task_id: r.task.clone(), answer: .RemoveNote, label: "Remove note", effect: "The agent no longer sees it.",
+        question: "Line ${r.was} of ${aw_line(r.path)}: ${ch_truncate_utf8(r.text, 600u64)}", bound: aw_no_status(), card: .None, fields: [], at: 0u64, sending: false, error: "",
+        note: .Some(AwNoteAt { id: r.id.clone(), task: r.task.clone(), root: r.root.clone(), path: r.path.clone(), old: r.old, line: r.was, quote: r.quote.clone() }),
+    }
+}
+
+priv fn aw_remark_at(m: BtWinModel, index: u64) -> Option<AwRemark> {
+    match m.remarks.data {
+        .Some(r) => if index < r.list.len() { .Some(r.list[index].clone()) } else { .None },
+        .None => .None,
+    }
+}
+
+/// The checkout a window shows, as the analyzers are asked for it.
+priv fn aw_shown_workspace(m: BtWinModel, project: str) -> str {
+    let shown: str = match m.chg.data {
+        .Some(d) => if m.chg.open { d.root.clone() } else { "" },
+        .None => "",
+    }
+    if shown.is_empty() { if m.code.file is .Some(f) { shown = f.root.clone() } }
+    aw_check_workspace(project, shown)
+}
+
+/// The checkouts all windows show, each once.
+priv fn aw_shown_workspaces(app: BtApp) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(project) = app.aw.project else { return out }
+    for wi in 0..app.wins.len() {
+        let one: str = aw_shown_workspace(app.wins[wi].model, project)
+        if !out.contains(one) { out.push(one) }
+    }
+    out
+}
+
+/// Whether a remark is for this window: every note, and the problems of the checkout it shows.
+priv fn aw_remark_shown(r: AwRemark, workspace: str) -> bool { !r.id.is_empty() || r.asked == workspace }
+
+/// Notes, and the problems of the checkout that is shown.
+priv fn aw_remark_counts(m: BtWinModel) -> (u64, u64) {
+    let notes: u64 = 0u64
+    let problems: u64 = 0u64
+    if m.remarks.data is .Some(r) {
+        let workspace: str = aw_shown_workspace(m, r.project)
+        for i in 0..r.list.len() { if !r.list[i].id.is_empty() { notes += 1u64 } }
+        for i in 0..r.checks.len() { if r.checks[i].asked == workspace { problems += r.checks[i].total } }
+    }
+    (notes, problems)
+}
+
+/// What the agent is asked. Fixed text and the paths: a note itself is only in what agent-loop prints.
+priv fn aw_notes_prompt(root: str, executable: str, workspace: str, notes: u64, problems: u64) -> str {
+    let run: str = aw_plain_path(executable)
+    let where_: str = "In ${aw_plain_path(root)}, run `${run}"
+    let tree: str = if workspace.is_empty() { "" } else { " --workspace=${aw_plain_path(workspace)}" }
+    let fix: str = "`${run} analyzers list${tree}` and fix the problems it lists in the files you changed. Then run `${run} analyzers run${tree}` to check again."
+    if notes == 0u64 { return "In ${aw_plain_path(root)}, run ${fix}" }
+    let more: str = if problems > 0u64 { " After that, run ${fix}" } else { "" }
+    "I wrote notes on lines of your change. ${where_} line-notes list`, deal with each open note and mark it as done the way the output says.${more}"
+}
+
+/// Puts that sentence into the terminal of the agent. The person sends it: Enter could also answer a question there.
+priv fn aw_send_notes(
+    mut app: BtApp,
+    win_id: u64,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(req) = aw_notes_request(app, []) else { return }
+    let (notes, problems): (u64, u64) = aw_remark_counts(app.wins[wi].model)
+    let workspace: str = aw_shown_workspace(app.wins[wi].model, req.project_root)
+    let .Some(pane) = aw_notes_pane(app.wins[wi].model) else {
+        bt_set_toast(mut app, win_id, "No terminal runs in this window. Start an agent first.", now_ns)
+        return
+    }
+    if aw_pane_needs_person(app.wins[wi].model, pane) {
+        bt_set_toast(mut app, win_id, "The agent waits for your answer. Answer it first, then send the notes.", now_ns)
+        return
+    }
+    aw_go_pane(mut app, win_id, pane, mux, now_ns)
+    bt_send_focused_input(mut app, win_id, ui.terminal.PaneInput.Paste(aw_notes_prompt(req.project_root, req.executable, workspace, notes, problems)), mux, now_ns)
+    bt_set_toast(mut app, win_id, "Press Enter in the terminal to send it to the agent.", now_ns)
+}
+
+/// The pane of the task a note is about, else the one in front.
+priv fn aw_notes_pane(m: BtWinModel) -> Option<PaneId> {
+    if m.remarks.data is .Some(r) {
+        for i in 0..r.list.len() { if aw_task_pane(m, r.list[i].task) is .Some(pane) { return .Some(pane) } }
+    }
+    let .Some(pane) = ly_active_pane(m.ws) else { return .None }
+    let .Some(pi) = bt_find_pane_idx(m.panes.view_of(), pane) else { return .None }
+    if m.panes[pi].running { .Some(pane) } else { .None }
+}
+
+priv fn aw_pane_needs_person(m: BtWinModel, pane: PaneId) -> bool {
+    if m.agents is .Some(list) {
+        for i in 0..list.agents.len() { if aw_agent_group(list.agents[i]) == .Needs && aw_agent_pane(m, list.agents[i]) == .Some(pane) { return true } }
+    }
+    false
+}
+
+/// The checkout the analyzers run in: the one that is shown, or nothing for the project itself.
+priv fn aw_check_workspace(project: str, shown: str) -> str {
+    if shown.is_empty() || shown == project || project.starts_with("${shown}/") { "" } else { shown.clone() }
+}
+
+priv fn aw_start_checks(mut app: BtApp, win_id: u64, link_ready: bool, now_ns: u64) needs { ui.WindowHost } {
+    if app.aw.check_busy { return }
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let .Some(project) = app.aw.project else { return }
+    if !link_ready {
+        bt_set_toast(mut app, win_id, "The analyzers cannot be started in this run.", now_ns)
+        return
+    }
+    app.aw.want_check = .Some(aw_shown_workspace(app.wins[wi].model, project))
+    app.aw.check_busy = true
+    app.aw.check_win = win_id
+    for i in 0..app.wins.len() {
+        app.wins[i].model.remarks.running = true
+        app.wins[i].model.dirty = true
+    }
+}
+
+priv fn aw_handle_note_msg(
+    mut app: BtApp,
+    win_id: u64,
+    msg: BtMsg,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    match msg {
+        .NoteOnRow(row) => if aw_note_row_at(app.wins[wi].model, row) is .Some(at) { aw_open_note(mut app, wi, at, now_ns) },
+        .NoteOnLine(line) => if app.wins[wi].model.code.file is .Some(f) {
+            if line > 0u64 && line <= f.rows.len() {
+                let at: AwNoteAt = AwNoteAt {
+                    id: "", task: aw_note_task(app.wins[wi].model), root: f.root.clone(), path: f.path.clone(), old: false, line, quote: f.rows[line - 1u64].text.clone(),
+                }
+                aw_open_note(mut app, wi, at, now_ns)
+            }
+        },
+        .NoteDrop(index) => if aw_remark_at(app.wins[wi].model, index) is .Some(r) { if !r.id.is_empty() { aw_show_sheet(mut app.wins[wi], aw_remove_note_form(r)) } },
+        .NoteGo(index) => if aw_remark_at(app.wins[wi].model, index) is .Some(r) {
+            if !r.path.starts_with("/") { aw_open_place(mut app, win_id, AwPlace { root: r.root.clone(), path: r.path.clone(), line: if r.line > 0u64 { r.line } else { r.was } }, mux, now_ns) }
+        },
+        .NoteList => {
+            app.wins[wi].model.remarks.listed = !app.wins[wi].model.remarks.listed
+            app.wins[wi].model.dirty = true
+        },
+        .NoteCheck => aw_start_checks(mut app, win_id, app.aw.worker is AwWorker.Running, now_ns),
+        .NoteSend => aw_send_notes(mut app, win_id, mux, now_ns),
+        _ => {},
+    }
+}
+
+/// Opens the sheet for a note, or says why this agent-loop cannot keep one.
+priv fn aw_open_note(mut app: BtApp, wi: u64, at: AwNoteAt, now_ns: u64) needs { ui.WindowHost } {
+    let win_id: u64 = app.wins[wi].model.win_id
+    if app.aw.project is .None {
+        bt_set_toast(mut app, win_id, "A note needs an Agent Loop project.", now_ns)
+        return
+    }
+    if app.wins[wi].model.remarks.data is .Some(r) {
+        if r.too_old {
+            let why: str = r.error.clone()
+            bt_set_toast(mut app, win_id, why, now_ns)
+            return
+        }
+    }
+    let name: str = app.aw.actor.clone()
+    if name.is_empty() { if app.wins[wi].model.loop_snap is .Some(snap) { name = snap.git_user.clone() } }
+    aw_show_sheet(mut app.wins[wi], aw_note_form(at, name))
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+priv fn aw_remark_tone(check: bool) -> AwTone { if check { .Blocked } else { .Attention } }
+
+priv fn aw_row_is_check(row: AwChgRow) -> bool {
+    match row.remark {
+        .Some(at) => at.check,
+        .None => false,
+    }
+}
+
+/// The strip exists once agent-loop has answered, so a project without line notes looks as before.
+priv fn aw_remark_bar_on(m: BtWinModel) -> bool { !(m.chg.scope is .Task) && aw_notes_known(m) }
+
+/// agent-loop has answered and has the command. Before that a click on a line number does what it always did.
+priv fn aw_notes_known(m: BtWinModel) -> bool {
+    match m.remarks.data {
+        .Some(r) => !r.too_old,
+        .None => false,
+    }
+}
+
+priv fn aw_remark_bar_h(m: BtWinModel) -> f32 { if aw_remark_bar_on(m) { AW_REMARK_BAR_H } else { 0.0 } }
+
+priv fn aw_count_word(n: u64, one: str) -> str { if n == 1u64 { "1 ${one}" } else { "${n} ${one}s" } }
+
+/// What the strip says, and whether that is a failure.
+priv fn aw_remark_said(m: BtWinModel) -> (str, bool) {
+    let .Some(r) = m.remarks.data else { return ("", false) }
+    if !r.error.is_empty() { return ("The notes cannot be read: ${aw_line(r.error)}", true) }
+    let workspace: str = aw_shown_workspace(m, r.project)
+    let (notes, problems): (u64, u64) = aw_remark_counts(m)
+    let ran: u64 = 0u64
+    let failed: Vec<str> = []
+    let stale: bool = false
+    for i in 0..r.checks.len() {
+        let c = r.checks[i]
+        if c.asked != workspace { continue }
+        if !c.ran {
+            if !c.message.is_empty() { return (aw_line(c.message), false) }
+            continue
+        }
+        ran += 1u64
+        if c.stale { stale = true }
+        if !c.ok { failed.push(aw_line(c.name)) }
+    }
+    let parts: Vec<str> = []
+    // First, because a narrow panel cuts the end off.
+    if !failed.is_empty() { parts.push("${std.text.join(failed, ", ")} failed") }
+    if notes > 0u64 { parts.push(aw_count_word(notes, "note")) }
+    if ran > failed.len() { parts.push(if problems == 0u64 { "no problem" } else { aw_count_word(problems, "problem") }) }
+    if parts.is_empty() { return ("Click a line number to write a note", false) }
+    if stale { parts.push("files changed since the check") }
+    (std.text.join(parts, " · "), !failed.is_empty())
+}
+
+priv fn aw_draw_remark_bar(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    let (notes, problems): (u64, u64) = aw_remark_counts(m)
+    let (said, failed): (str, bool) = aw_remark_said(m)
+    v.row("remarks", ui.Box {
+        w: .Fill, h: .Fixed { pt: AW_REMARK_BAR_H - HAIRLINE_PT }, gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: 10.0, bottom: 0.0 },
+        style: v.style(ui.Style { clip_children: true }),
+    }) { mut v =>
+        v.text_box("said", said, .Fill, .Hug, ch_text_style(mut v, if failed { aw_tone_ink(pal, .Blocked) } else { ch_quiet(pal) }, 11.5, ui.FACE_REGULAR))
+        if m.remarks.listed || notes + problems > 0u64 || failed {
+            draw_small_button(mut v, pal, if m.remarks.listed { "Show patch" } else { "List" }, if m.remarks.listed { "Show the patch again" } else { "List all notes and problems" }, .NoteList)
+        }
+        if m.remarks.running {
+            v.text("running", "Checks run…", ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
+            v.describe_live_polite()
+        } else {
+            draw_small_button(mut v, pal, "Run checks", "Run the analyzers of the project, for all its languages, and show their problems on their lines", .NoteCheck)
+        }
+        if notes + problems > 0u64 { draw_small_button(mut v, pal, "Send to agent", "Put a request to read the notes and problems into the terminal of the agent", .NoteSend) }
+    }
+    ch_hairline_at(mut v, "remarks_line", pal)
+}
+
+/// A row of a remark in the patch.
+priv fn aw_draw_remark_row(m: BtWinModel, pal: ChPalette, row: AwChgRow, x: f32, width: f32, mut v: ui.View<BtMsg>) {
+    let .Some(at) = row.remark else { return }
+    let ink: ui.Color = aw_tone_ink(pal, aw_remark_tone(at.check))
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 0.0, 3.0, AW_CHG_ROW_H), fill: ink, radius: 0.0 })
+    if at.first {
+        let who: str = match aw_remark_at(m, at.index) {
+            .Some(r) => aw_line(r.who),
+            .None => "",
+        }
+        let _ = v.paint_text(ui.tokens.fit(who, 12u64, .Right), ui.PaintText { at: ui.Rect.new(4.0, 0.5, x - 10.0, AW_CHG_ROW_H), color: ink, font: ui.Font.aligned(AW_CHG_FONT_PT - 1.0, ui.FACE_MEDIUM, .Right) })
+    }
+    let _ = v.paint_text(row.text, ui.PaintText { at: ui.Rect.new(x + 11.0, 0.5, std.f32.max(1.0, width - x - 36.0), AW_CHG_ROW_H), color: ch_ink(pal), font: ui.Font.sized(AW_CHG_FONT_PT, ui.FACE_REGULAR) })
+    if at.first && !at.check {
+        v.space()
+        ch_bar_button(mut v, "drop", pal, "xmark", "Remove this note", .NoteDrop(at.index), AW_CHG_ROW_H, 9.0, ch_bg(pal, 1.0), ch_quiet(pal))
+        v.spacer("end", .Fixed { pt: 8.0 }, .Fixed { pt: 1.0 })
+    }
+}
+
+/// A button over the line numbers of a row. It is only seen while the pointer is on it.
+priv fn aw_draw_note_gutter(mut v: ui.View<BtMsg>, pal: ChPalette, w: f32, spoken: str, msg: BtMsg) {
+    let ink: ui.Color = aw_tone_ink(pal, .Attention)
+    v.row("note", ui.Box {
+        w: .Fixed { pt: w }, h: .Fixed { pt: AW_CHG_ROW_H },
+        style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ink.with_alpha(0.22)), pressed_bg: .Some(ink.with_alpha(0.34)), corners: .Squircle, radius: 3.0 }),
+    }) { mut v =>
+        v.on_click(msg)
+        v.describe_label(spoken)
+    }
+}
+
+/// All notes and problems in place of the patch: also those on lines and files the patch does not show.
+priv fn aw_draw_remark_list(m: BtWinModel, pal: ChPalette, h: f32, mut v: ui.View<BtMsg>) {
+    let .Some(r) = m.remarks.data else { return }
+    v.scroll("remark_list", ui.Box { w: .Fill, h: .Fixed { pt: h }, gap: 2.0, pad: ui.Insets.xy(8.0, 8.0) }) { mut v =>
+        v.describe_label("Notes and problems")
+        let workspace: str = aw_shown_workspace(m, r.project)
+        for i in 0..r.checks.len() {
+            let c = r.checks[i]
+            if c.asked != workspace || !c.ran { continue }
+            let name: str = aw_line(c.name)
+            if !c.ok { aw_lines(mut v, "failed${i}", "${name}: ${c.message}", aw_para(mut v, aw_tone_ink(pal, .Blocked), 12.0, ui.FACE_REGULAR)) }
+            for k in 0..c.general.len() { aw_lines(mut v, "general${i}_${k}", "${name}: ${c.general[k]}", aw_para(mut v, aw_tone_ink(pal, .Blocked), 12.0, ui.FACE_REGULAR)) }
+        }
+        let shown: Vec<u64> = []
+        let more: u64 = 0u64
+        for i in 0..r.list.len() {
+            if !aw_remark_shown(r.list[i], workspace) { continue }
+            if shown.len() < AW_REMARKS_MOST { shown.push(i) } else { more += 1u64 }
+        }
+        for k in 0..shown.len() {
+            let i: u64 = shown[k]
+            let n = r.list[i]
+            let check: bool = n.id.is_empty()
+            v.row_ix(i, ui.Box {
+                w: .Fill, gap: 8.0, pad: ui.Insets.xy(8.0, 6.0),
+                style: v.style(ui.Style { corners: .Squircle, radius: 6.0, ..press_fills(pal, ch_bg(pal, 1.0), .Idle) }),
+            }) { mut v =>
+                v.on_click(.NoteGo(i))
+                v.describe_label("${aw_line(n.who)}, ${aw_line(n.path)} line ${if n.line > 0u64 { n.line } else { n.was }}: ${aw_line(n.text)}")
+                v.col("body", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    let at: u64 = if n.line > 0u64 { n.line } else { n.was }
+                    let state: str = match n.place {
+                        "changed" => " · this line was changed or removed since",
+                        "missing" => " · the file is gone",
+                        "removed" => " · a line the change removed",
+                        _ => "",
+                    }
+                    v.row("place", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        v.text("who", ui.tokens.fit(aw_line(n.who), 20u64, .Right), ch_text_style(mut v, aw_tone_ink(pal, aw_remark_tone(check)), 11.5, ui.FACE_MEDIUM))
+                        v.text_box("path", "${aw_line(n.path)}${if at > 0u64 { ":${at}" } else { "" }}${state}${if n.moved { " · written in a checkout that was removed" } else { "" }}", .Fill, .Hug, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
+                    }
+                    aw_lines(mut v, "text", n.text, aw_para(mut v, ch_ink(pal), 12.0, ui.FACE_REGULAR))
+                }
+                if !check { ch_bar_button(mut v, "drop", pal, "xmark", "Remove this note", .NoteDrop(i), 22.0, 10.0, ch_bg(pal, 1.0), ch_quiet(pal)) }
+            }
+        }
+        if more > 0u64 { v.text("more", "${more} more. `agent-loop line-notes list` and `agent-loop analyzers list` print all of them.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)) }
+        if shown.is_empty() { v.text("none", "There is no note.", aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR)) }
+    }
+}
+
+/// For each visible line of the file in the Code view what is said about it, in one line.
+priv fn aw_code_remarks(m: BtWinModel, file: str, first: u64, end: u64) -> Vec<(str, bool)> {
+    let out: Vec<(str, bool)> = []
+    for _ in first..end { out.push(("", true)) }
+    if m.remarks.data is .Some(r) {
+        for i in 0..r.list.len() {
+            let n = r.list[i]
+            if n.old || n.line <= first || n.line > end || aw_remark_file(n) != file { continue }
+            let (said, check) = out[n.line - 1u64 - first].clone()
+            let text: str = "${aw_line(n.who)}: ${aw_line(aw_first_line(n.text))}"
+            out[n.line - 1u64 - first] = (if said.is_empty() { text } else { "${said} · ${text}" }, check && n.id.is_empty())
+        }
+    }
+    out
+}
+
+/// What is said about a line, behind its end.
+priv fn aw_draw_code_remark(mut v: ui.View<BtMsg>, pal: ChPalette, said: (str, bool), x: f32, width: f32) {
+    let (text, check) = said.clone()
+    if text.is_empty() { return }
+    let ink: ui.Color = aw_tone_ink(pal, aw_remark_tone(check))
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, 0.0, 3.0, AW_CHG_ROW_H), fill: ink, radius: 0.0 })
+    let room: f32 = width - x - 12.0
+    // A long line leaves no room; its mark at the edge and the list still tell.
+    if room < 90.0 { return }
+    let _ = v.paint_text(ui.tokens.fit(text, (room / 6.2).to_u64(), .Right), ui.PaintText { at: ui.Rect.new(x, 0.5, room, AW_CHG_ROW_H), color: ink, font: ui.Font.sized(AW_CHG_FONT_PT, ui.FACE_REGULAR) })
+}

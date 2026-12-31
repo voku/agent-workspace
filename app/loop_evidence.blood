@@ -512,6 +512,10 @@ priv fn aw_answer_binding(form: AwAnswerForm) -> str {
             .Some(record) => "Revision ${aw_line(record.revision)}",
             .None => "",
         },
+        .NoteLine | .RemoveNote => match form.note {
+            .Some(at) => aw_line(at.quote.trim()),
+            .None => "",
+        },
         .NewCard | .EditCard | .SetValue | .SetUpProject | .InstallAgent => "",
         .SaveSetup => match form.setup {
             .Some(job) => "Digest ${aw_line(job.digest)}",

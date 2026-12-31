@@ -100,7 +100,7 @@ priv struct AwTaskData {
 
 /// The answers this app can send. Everything else a decision offers stays in the terminal.
 @derive(Copy, Eq, Show)
-priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge, Pause, Continue, AbandonRun, AbandonContract, MoveCard, NewCard, EditCard, ArchiveCard, RestoreCard, WriteContract, PlanAgain, ApproveProposal, RejectProposal, CloseProposal, ChangeFinding, Commit, Push, SetValue, SaveSetup, SetUpProject, InstallAgent }
+priv enum AwAnswer { Approve, RequestChanges, Reject, AnswerQuestion, WaiveQuestion, AnswerStage, Resolve, Repair, Acknowledge, Pause, Continue, AbandonRun, AbandonContract, MoveCard, NewCard, EditCard, ArchiveCard, RestoreCard, WriteContract, PlanAgain, ApproveProposal, RejectProposal, CloseProposal, ChangeFinding, Commit, Push, SetValue, SaveSetup, SetUpProject, InstallAgent, NoteLine, RemoveNote }
 
 /// One line of the sheet. The last field of a decision is the person's name.
 priv struct AwField {
@@ -144,6 +144,8 @@ priv struct AwAnswerForm {
     git: Option<AwGitJob> = .None,
     /// For the Setup view: what agent-loop is to write.
     setup: Option<AwSetupJob> = .None,
+    /// For a note on a line.
+    note: Option<AwNoteAt> = .None,
 }
 
 priv struct AwAnswerReq {
@@ -293,7 +295,7 @@ priv fn aw_answer_args(task_id: str, bound: AwTaskStatus, answer: AwAnswer, acto
             if answer == .Repair { out.push("--repair") }
         },
         .Acknowledge | .Pause | .Continue | .MoveCard | .NewCard | .EditCard | .ArchiveCard | .RestoreCard | .WriteContract | .PlanAgain
-        | .ApproveProposal | .RejectProposal | .CloseProposal | .ChangeFinding | .Commit | .Push | .SetValue | .SaveSetup | .SetUpProject | .InstallAgent => return .None,
+        | .ApproveProposal | .RejectProposal | .CloseProposal | .ChangeFinding | .Commit | .Push | .SetValue | .SaveSetup | .SetUpProject | .InstallAgent | .NoteLine | .RemoveNote => return .None,
     }
     .Some(out)
 }
@@ -357,6 +359,7 @@ priv fn aw_form_args(form: AwAnswerForm) -> Option<Vec<str>> {
         },
         .ArchiveCard | .RestoreCard => aw_archive_command(form),
         .WriteContract | .PlanAgain => aw_contract_args(form),
+        .NoteLine | .RemoveNote => aw_note_args(form),
         .ApproveProposal | .RejectProposal | .CloseProposal | .ChangeFinding => aw_learn_command(form),
         _ => aw_answer_args(form.task_id, form.bound, form.answer, aw_form_name(form), aw_form_text(form)),
     }
@@ -371,6 +374,8 @@ priv fn aw_card_done(form: AwAnswerForm) -> Option<str> {
             .None => .None,
         },
         .EditCard => .Some("${aw_line(form.task_id)} changed"),
+        .NoteLine => .Some("The note is kept. Send it to the agent when you are done."),
+        .RemoveNote => .Some("The note is removed."),
         .ArchiveCard => .Some("${aw_line(form.task_id)} is in the archive"),
         .RestoreCard => .Some("${aw_line(form.task_id)} is back on the board"),
         .WriteContract | .PlanAgain => .Some("The Contract of ${aw_line(form.task_id)} is written and waits for approval"),
@@ -545,7 +550,7 @@ priv fn aw_answer_still_open(form: AwAnswerForm, now: AwTaskStatus) -> bool {
 priv fn aw_answer_missing(form: AwAnswerForm) -> str {
     for i in 0..form.fields.len() {
         let f = form.fields[i]
-        if f.required && f.value.trim().is_empty() { return if f.is_name { "Say who decides first." } else { "Fill in “${f.label}” first." } }
+        if f.required && f.value.trim().is_empty() { return if f.is_name && form.answer != .NoteLine { "Say who decides first." } else { "Fill in “${f.label}” first." } }
     }
     if form.answer == .EditCard && aw_edit_options(form).is_empty() { return "Nothing is changed yet." }
     if form.answer == .WriteContract && !aw_contract_changed(form) { return "Nothing is changed yet." }

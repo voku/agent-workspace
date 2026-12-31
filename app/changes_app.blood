@@ -49,6 +49,7 @@ priv fn aw_changes_worker(
             aw_serve_learning(shared, AW_FETCH_TIMEOUT_MS)
             aw_serve_setup(shared, AW_FETCH_TIMEOUT_MS)
             aw_serve_agents(shared)
+            aw_serve_notes(shared, AW_FETCH_TIMEOUT_MS)
             let _ = std.sync.Channel.recv(wake) catch { std.sync.ChannelClosed { .. } => break }
         }
     }
@@ -107,6 +108,8 @@ priv fn aw_pump_changes(mut app: BtApp, link: view AwLink, now_ns: u64) needs { 
     }
     for i in 0..done.len() {
         if bt_find_win_idx(app.wins.view_of(), done[i].win_id) is .Some(wi) {
+            // Lines have moved, and only agent-loop says where a note stands now.
+            if done[i].changes is .Some(_) { app.aw.want_notes = true }
             aw_chg_take(mut app.wins[wi].model, done[i].clone())
             if app.wins[wi].model.chg.sheet is .Some(push) {
                 if app.wins[wi].model.chg.data is .Some(_) { aw_open_git_sheet(mut app, wi, push, now_ns) }
@@ -227,6 +230,7 @@ priv fn aw_handle_changes_msg(
         .ChgRefresh => {
             if app.wins[wi].model.chg.scope is .Task { return }
             app.wins[wi].model.chg.dir = aw_chg_directory(app, win_id)
+            app.aw.want_notes = true
             aw_ask_changes(mut app, wi, true, now_ns)
         },
         .ChgScope(scope) => {
@@ -427,5 +431,6 @@ priv fn aw_headless_changes(mut app: BtApp, win_id: u64, cwd: str, now_ns: u64) 
     app.wins[wi].model.chg.dir = dir.clone()
     app.wins[wi].model.chg.asked_ns = now_ns
     app.wins[wi].model.chg.data = aw_fetch_changes(AwChgReq { win_id, dir, scope: .Uncommitted, known: 0u64, hosts: [] }, AW_CHG_TIMEOUT_MS)
+    aw_headless_remarks(mut app)
     app.wins[wi].model.dirty = true
 }

@@ -58,6 +58,8 @@ priv struct AwCodeView {
     priv found_at: u64 = 0u64,
     /// The search in all files (`code_search.blood`).
     priv finder: AwFinder = AwFinder {},
+    /// The history of the shown file (`file_history.blood`).
+    priv past: AwPast = AwPast {},
     priv places: Option<AwCodePlaces> = .None,
     /// Files opened before, newest first.
     priv seen: Vec<AwPlace> = [],
@@ -153,6 +155,7 @@ priv fn aw_code_links(m: BtWinModel) -> Option<AwCodeLinks> {
 /// Puts a line a third of the way down.
 priv fn aw_code_show_line(mut m: BtWinModel, line: u64) {
     m.code.at.line = line
+    m.code.past.shown = false
     let row: f32 = if line > 0u64 { (line - 1u64).to_f32() } else { 0.0 }
     m.code.top = std.f32.floor((row * AW_CHG_ROW_H - aw_code_body_h(m) / 3.0) / AW_CHG_ROW_H) * AW_CHG_ROW_H
     m.code.left = 0.0
@@ -188,6 +191,7 @@ priv fn aw_code_place(mut m: BtWinModel, to: AwPlace) -> bool {
     m.code.at = to.clone()
     m.code.typing = false
     m.code.help = false
+    m.code.past.shown = false
     m.code.pane = .Code
     m.code.name = .None
     m.code.files.value = ""
@@ -229,6 +233,11 @@ priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone, now_ns: u64 = 0u6
     if move done.book is .Some(book) { aw_code_take_book(mut m, move book, now_ns) }
     if move done.search is .Some(found) { aw_search_take(mut m, move found) }
     if move done.names is .Some(names) { aw_any_take(mut m, move names) }
+    if move done.patch is .Some(read) {
+        let (id, file) = read
+        aw_past_take_patch(mut m, id, file.clone())
+    }
+    if move done.past is .Some(list) { aw_past_take(mut m, move list) }
     if done.path.is_empty() || done.root != m.code.at.root || done.path != m.code.at.path { return }
     if done.last {
         m.code.loading = false
@@ -397,6 +406,7 @@ priv fn aw_code_name_text(m: BtWinModel) -> str {
 priv fn aw_code_focus(mut m: BtWinModel, mode: AwFindMode) {
     m.code.typing = true
     m.code.mode = mode
+    if mode is .Text { m.code.past.shown = false }
     if mode is .Files {
         m.code.files.value = ""
         m.code.files.caret = 0u64
@@ -547,6 +557,14 @@ priv fn aw_code_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
         aw_search_scroll(mut m, dy)
         return true
     }
+    match msg {
+        .PastShow => aw_past_toggle(mut m),
+        .PastPick(gen, ix) => if gen == m.code.past.gen { aw_past_choose(mut m, ix) },
+        .PastScroll(dy, dx) => aw_past_scroll(mut m, dy, dx),
+        .PastSeek(dy) => aw_past_seek(mut m, dy),
+        _ => {},
+    }
+    if (msg is .PastShow) || (msg is .PastPick(_, _)) || (msg is .PastScroll(_, _)) || (msg is .PastSeek(_)) { return true }
     // To look around in the tree does not end what is typed.
     m.code.typing = (msg is .CodeFind(_)) || (m.code.typing && (msg is .CodeRail(_, _)))
     match msg {
@@ -705,6 +723,10 @@ priv fn aw_draw_code(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
                 aw_draw_code_keys(m, pal, width - side, mut v)
                 return
             }
+            if aw_past_on(m) {
+                aw_draw_past(m, pal, width - side, mut v)
+                return
+            }
             match m.code.file {
                 .Some(f) => {
                     if !f.problem.is_empty() {
@@ -741,7 +763,7 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
             return
         }
         let path: str = aw_line(m.code.at.path)
-        let name: str = aw_fit(mut v, if aw_code_dirty(m) { "${aw_base_name(path)} •" } else { aw_base_name(path) }, 15.0, ui.FACE_SEMIBOLD, std.f32.max(60.0, width - 400.0))
+        let name: str = aw_fit(mut v, if aw_code_dirty(m) { "${aw_base_name(path)} •" } else { aw_base_name(path) }, 15.0, ui.FACE_SEMIBOLD, std.f32.max(60.0, width - 470.0))
         v.text("title", name, ch_text_style(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
         v.describe_heading()
         let here: str = aw_dir_name(path)
@@ -751,11 +773,12 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
             .None => false,
         }
         if other { here = if here.is_empty() { aw_base_name(m.code.at.root) } else { "${aw_base_name(m.code.at.root)}/${here}" } }
-        let left: f32 = width - 400.0 - v.measure_text(name, ui.Font.sized(15.0, ui.FACE_SEMIBOLD))
+        let left: f32 = width - 470.0 - v.measure_text(name, ui.Font.sized(15.0, ui.FACE_SEMIBOLD))
         if !here.is_empty() && left > 50.0 { v.text("dir", aw_fit(mut v, here, 12.0, ui.FACE_REGULAR, left), ch_text_style(mut v, ch_muted(pal), 12.0, ui.FACE_REGULAR)) }
         v.space()
         if aw_code_dirty(m) { draw_small_button(mut v, pal, "Save", "Save ${path}", .CodeSave) }
         draw_small_button(mut v, pal, if aw_editing(m) { "Done" } else { "Edit" }, if aw_editing(m) { "Stop editing and read" } else { "Edit ${path} here" }, .CodeWrite)
+        draw_small_button(mut v, pal, if aw_past_on(m) { "Code" } else { "History" }, if aw_past_on(m) { "Back to the code" } else { aw_with_key(m, "The commits that changed ${path}", .Go(.History)) }, .PastShow)
         draw_small_button(mut v, pal, "Keys", "Show the shortcuts of this view", .CodeKeys)
         draw_small_button(mut v, pal, "Copy path", "Copy the path with the line", .CodeCopy)
         draw_small_button(mut v, pal, "Open in editor", "Open ${path} in the editor at this line", .CodeEdit)

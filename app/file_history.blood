@@ -1,0 +1,378 @@
+namespace agent_workspace
+
+// The history of the shown file, in place of its code: the commits that changed it, and below them what the chosen one
+// changed. git finds both in the background and follows a file through a new name. It only reads.
+
+/// Commits kept of a file, and lines of a commit message.
+priv const AW_PAST_MOST: u64 = 300u64
+priv const AW_PAST_SAID: u64 = 60u64
+/// Height of the line above the list, and room for the author and for the date in a row.
+priv const AW_PAST_HEAD_H: f32 = 30.0
+priv const AW_PAST_WHO_W: f32 = 116.0
+priv const AW_PAST_WHEN_W: f32 = 112.0
+
+@derive(Eq)
+priv struct AwPastCommit {
+    id: str,
+    short: str,
+    /// Its first parent; empty for the first commit and where a shallow clone ends.
+    parent: str,
+    who: str,
+    when: str,
+    subject: str,
+    /// The rest of the message.
+    said: str,
+    /// "A", "M", "D" or "R".
+    status: str,
+    /// The name of the file in this commit, and the one before it when the commit gave it a new one.
+    path: str,
+    was: str,
+}
+
+/// What a window asks for: the commits, unless `head` is still checked out, and what `commit` changed.
+priv struct AwPastReq { head: str, commit: Option<AwPastCommit> }
+
+priv struct AwPastList { root: str, path: str, head: str, commits: Vec<AwPastCommit>, more: bool, error: str }
+
+priv struct AwPast {
+    /// Shown in place of the code.
+    priv shown: bool = false,
+    /// Something has to be read.
+    priv ask: bool = false,
+    priv got: Option<AwPastList> = .None,
+    /// Counts the lists, so a click on an older one does not count for this one.
+    priv gen: u64 = 0u64,
+    /// The chosen commit is `rail.at`.
+    priv rail: AwRail = AwRail {},
+    /// What a commit changed, with the id of that commit.
+    priv patch: Option<(str, AwChgFile)> = .None,
+    priv top: f32 = 0.0,
+    priv left: f32 = 0.0,
+}
+
+// --- reading -----------------------------------------------------------------------------------------------------
+
+/// Each commit begins with a byte 1. The path is taken as it is, whatever characters it has.
+priv fn aw_past_args(path: str) -> Vec<str> {
+    aw_git_args([
+        "--literal-pathspecs", "log", "--follow", "--no-show-signature", "--no-ext-diff", "--no-textconv", "--no-color", "--name-status", "-M", "-z",
+        "--date=format-local:%Y-%m-%d %H:%M", "--format=%x01%H%x00%P%x00%h%x00%an%x00%ad%x00%s%x00%b", "-n", "${AW_PAST_MOST + 1u64}", "--", path.clone(),
+    ])
+}
+
+/// The commits git printed: seven fields, then the status and one or two names, each ended by a zero byte.
+priv fn aw_past_commits(printed: str) -> Vec<AwPastCommit> {
+    let words = printed.split("\0")
+    let out: Vec<AwPastCommit> = []
+    let i: u64 = 0u64
+    while i + 6u64 < words.len() {
+        if !words[i].starts_with("\u{1}") {
+            i += 1u64
+            continue
+        }
+        let parents = words[i + 1u64].split(" ")
+        let c: AwPastCommit = AwPastCommit {
+            id: words[i][1u64..words[i].len()].clone(), parent: parents[0].clone(), short: words[i + 2u64].clone(), who: aw_line(words[i + 3u64]), when: words[i + 4u64].clone(),
+            subject: aw_line(words[i + 5u64]), said: words[i + 6u64].trim().clone(), status: "", path: "", was: "",
+        }
+        i += 7u64
+        if i + 1u64 < words.len() && !words[i].starts_with("\u{1}") {
+            let status: str = words[i].trim().clone()
+            c.status = if status.is_empty() { "M" } else { status[0u64..1u64].clone() }
+            c.path = words[i + 1u64].clone()
+            i += 2u64
+            if (c.status == "R" || c.status == "C") && i < words.len() {
+                c.was = c.path.clone()
+                c.path = words[i].clone()
+                i += 1u64
+            }
+        }
+        if !c.path.is_empty() { out.push(move c) }
+    }
+    out
+}
+
+priv fn aw_read_past(root: str, path: str, known: str, timeout_ms: u64) -> Option<AwPastList> needs { std.sys.Process } {
+    let head: str = aw_git_line(root, ["rev-parse", "--verify", "-q", "HEAD"], timeout_ms)
+    if !head.is_empty() && head == known { return .None }
+    let out: AwPastList = AwPastList { root: root.clone(), path: path.clone(), head: head.clone(), commits: [], more: false, error: "" }
+    // Without a commit there is no history. A directory that is in no checkout says so itself.
+    if head.is_empty() && !aw_git_line(root, ["rev-parse", "--git-dir"], timeout_ms).is_empty() { return .Some(out) }
+    match aw_git(root, aw_past_args(path), timeout_ms) {
+        .Ok(printed) => {
+            out.commits = aw_past_commits(printed)
+            if out.commits.len() > AW_PAST_MOST {
+                out.commits = out.commits[0u64..AW_PAST_MOST].to_vec()
+                out.more = true
+            }
+        },
+        .Err(why) => out.error = why,
+    }
+    .Some(out)
+}
+
+/// What a commit changed in the file, below what its message says.
+priv fn aw_read_past_patch(root: str, c: AwPastCommit, timeout_ms: u64) -> AwChgFile needs { std.sys.Process } {
+    let args: Vec<str> = [if c.parent.is_empty() { AW_GIT_EMPTY_TREE.clone() } else { c.parent.clone() }, c.id.clone(), "--"]
+    if !c.was.is_empty() { args.push(c.was.clone()) }
+    args.push(c.path.clone())
+    let file: AwChgFile = AwChgFile { path: c.path.clone(), status: c.status.clone(), added: 0u64, removed: 0u64, rows: [] }
+    let all: Vec<str> = ["--literal-pathspecs"]
+    let patch: Vec<str> = aw_patch_args(args)
+    for i in 0..patch.len() { all.push(patch[i].clone()) }
+    match aw_git(root, all, timeout_ms) {
+        .Ok(text) => {
+            let files: Vec<AwChgFile> = aw_patch_files(text)
+            for i in 0..files.len() { if i == 0u64 || files[i].path == c.path { file = files[i].clone() } }
+        },
+        .Err(why) => file.rows = [aw_note_row(why)],
+    }
+    let rows: Vec<AwChgRow> = []
+    if !c.said.is_empty() {
+        let lines = c.said.split("\n")
+        for i in 0..lines.len() {
+            if i >= AW_PAST_SAID {
+                rows.push(aw_note_row("… ${lines.len() - i} more lines"))
+                break
+            }
+            rows.push(aw_note_row(lines[i]))
+        }
+        rows.push(aw_note_row(""))
+    }
+    for i in 0..file.rows.len() { rows.push(file.rows[i].clone()) }
+    if file.rows.is_empty() { rows.push(aw_note_row("No line of the file changed.")) }
+    file.rows = move rows
+    file
+}
+
+// --- state -------------------------------------------------------------------------------------------------------
+
+/// Whether the history stands where the code was.
+priv fn aw_past_on(m: BtWinModel) -> bool { m.code.past.shown && !m.code.at.path.is_empty() }
+
+/// The list, when it is for the shown file.
+priv fn aw_past_list(m: BtWinModel) -> Option<AwPastList> {
+    match m.code.past.got {
+        .Some(l) => if l.root == m.code.at.root && l.path == m.code.at.path { .Some(l.clone()) } else { .None },
+        .None => .None,
+    }
+}
+
+priv fn aw_past_len(m: BtWinModel) -> u64 {
+    match m.code.past.got {
+        .Some(l) => if l.root == m.code.at.root && l.path == m.code.at.path { l.commits.len() } else { 0u64 },
+        .None => 0u64,
+    }
+}
+
+priv fn aw_past_chosen(m: BtWinModel) -> Option<AwPastCommit> {
+    match m.code.past.got {
+        .Some(l) => if m.code.past.rail.at < aw_past_len(m) { .Some(l.commits[m.code.past.rail.at].clone()) } else { .None },
+        .None => .None,
+    }
+}
+
+/// Whether the lines on screen are those of the chosen commit.
+priv fn aw_past_read(m: BtWinModel) -> bool {
+    let .Some(c) = aw_past_chosen(m) else { return true }
+    match m.code.past.patch {
+        .Some((id, _)) => id == c.id,
+        .None => false,
+    }
+}
+
+/// The list takes what it needs, but leaves most of the room to the lines.
+priv fn aw_past_list_h(m: BtWinModel) -> f32 {
+    let room: f32 = std.f32.max(0.0, aw_side_h(m) - AW_PAST_HEAD_H)
+    std.f32.min(aw_past_len(m).to_f32() * AW_SIDE_ROW_H, std.f32.floor(room * 0.36 / AW_SIDE_ROW_H) * AW_SIDE_ROW_H)
+}
+
+priv fn aw_past_patch_h(m: BtWinModel) -> f32 { std.f32.max(0.0, aw_side_h(m) - AW_PAST_HEAD_H - aw_past_list_h(m) - HAIRLINE_PT) }
+
+priv fn aw_past_clamp(mut m: BtWinModel) {
+    let (rows, wide): (u64, u64) = match m.code.past.patch {
+        .Some((_, f)) => (if m.cfg.changes_split { aw_chg_pairs(f.rows).len() } else { f.rows.len() }, f.wide),
+        .None => (0u64, 0u64),
+    }
+    m.code.past.top = ch_clamp_f32(m.code.past.top, 0.0, std.f32.max(0.0, rows.to_f32() * AW_CHG_ROW_H - aw_past_patch_h(m) + 2.0 * AW_CHG_ROW_H))
+    m.code.past.left = ch_clamp_f32(m.code.past.left, 0.0, std.f32.max(0.0, wide.to_f32() - 20.0))
+}
+
+/// Shows the history of the shown file, or its code again.
+priv fn aw_past_toggle(mut m: BtWinModel) {
+    if m.code.at.path.is_empty() { return }
+    m.code.past.shown = !m.code.past.shown
+    m.code.typing = false
+    m.code.help = false
+    m.code.pane = .Code
+    m.code.places = .None
+    m.dirty = true
+    if !m.code.past.shown { return }
+    if aw_past_len(m) == 0u64 {
+        m.code.past.got = .None
+        m.code.past.patch = .None
+        m.code.past.rail = AwRail {}
+    }
+    m.code.past.ask = true
+}
+
+priv fn aw_past_choose(mut m: BtWinModel, ix: u64) {
+    if ix >= aw_past_len(m) { return }
+    m.code.past.rail = aw_rail_to(m.code.past.rail, ix, aw_past_len(m), AW_SIDE_ROW_H, aw_past_list_h(m))
+    m.code.pane = .Code
+    m.code.typing = false
+    if !aw_past_read(m) { m.code.past.ask = true }
+    m.dirty = true
+}
+
+/// Takes the commits. The chosen one stays chosen when newer ones come before it.
+priv fn aw_past_take(mut m: BtWinModel, move list: AwPastList) {
+    if list.root != m.code.at.root || list.path != m.code.at.path { return }
+    let at: u64 = 0u64
+    if aw_past_chosen(m) is .Some(c) { for i in 0..list.commits.len() { if list.commits[i].id == c.id { at = i } } }
+    m.code.past.got = .Some(move list)
+    m.code.past.gen += 1u64
+    m.code.past.rail = aw_rail_to(m.code.past.rail, at, aw_past_len(m), AW_SIDE_ROW_H, aw_past_list_h(m))
+    if m.code.past.shown && !aw_past_read(m) { m.code.past.ask = true }
+    m.dirty = true
+}
+
+/// Takes the lines of a commit. The answer for one that is not chosen any more is dropped.
+priv fn aw_past_take_patch(mut m: BtWinModel, id: str, move file: AwChgFile) {
+    let .Some(c) = aw_past_chosen(m) else { return }
+    if c.id != id { return }
+    m.code.past.patch = .Some((id.clone(), move file))
+    m.code.past.top = 0.0
+    m.code.past.left = 0.0
+    m.dirty = true
+}
+
+/// A key while the history has the keys: the arrows choose a commit, the page keys move through its lines.
+priv fn aw_past_key(mut m: BtWinModel, key: i32) -> bool {
+    let page: f32 = std.f32.max(AW_CHG_ROW_H, aw_past_patch_h(m) - 2.0 * AW_CHG_ROW_H)
+    if key == ui.engine.HOST_KEY_PAGE_UP || key == ui.engine.HOST_KEY_PAGE_DOWN {
+        m.code.past.top += if key == ui.engine.HOST_KEY_PAGE_UP { -page } else { page }
+    } else if key == ui.engine.HOST_KEY_LEFT || key == ui.engine.HOST_KEY_RIGHT {
+        m.code.past.left += if key == ui.engine.HOST_KEY_LEFT { -8.0 } else { 8.0 }
+    } else {
+        let to: u64 = aw_rail_key(m.code.past.rail, key, aw_past_len(m), AW_SIDE_ROW_H, aw_past_list_h(m)) ?? return false
+        aw_past_choose(mut m, to)
+        return true
+    }
+    aw_past_clamp(mut m)
+    m.dirty = true
+    true
+}
+
+priv fn aw_past_scroll(mut m: BtWinModel, dy: f32, dx: f32) {
+    m.code.past.top += dy
+    m.code.past.left += dx / 7.0
+    aw_past_clamp(mut m)
+    m.dirty = true
+}
+
+priv fn aw_past_seek(mut m: BtWinModel, dy: f32) {
+    m.code.past.rail.top += dy
+    m.code.past.rail = aw_rail_clamp(m.code.past.rail, aw_past_len(m), AW_SIDE_ROW_H, aw_past_list_h(m))
+    m.dirty = true
+}
+
+/// Asks for the commits when another one is checked out than the list was read with, and for the lines that are missing.
+priv fn aw_ask_past(mut app: BtApp, wi: u64) {
+    app.wins[wi].model.code.past.ask = false
+    if !aw_past_on(app.wins[wi].model) { return }
+    let head: str = match aw_past_list(app.wins[wi].model) {
+        .Some(l) => l.head,
+        .None => "",
+    }
+    let commit: Option<AwPastCommit> = if aw_past_read(app.wins[wi].model) { .None } else { aw_past_chosen(app.wins[wi].model) }
+    let at: AwPlace = app.wins[wi].model.code.at.clone()
+    app.aw.code = aw_code_join(app.aw.code, AwCodeReq {
+        win_id: app.wins[wi].model.win_id, root: at.root, path: at.path, executable: "", known: 0u64, links: false, books: [], hosts: [], past: .Some(AwPastReq { head, commit }),
+    })
+}
+
+/// What stands above the list.
+priv fn aw_past_said(m: BtWinModel) -> (str, AwTone) {
+    let .Some(l) = aw_past_list(m) else { return (if m.loop_refresh_off { "The history cannot be read in this run." } else { "Reading the history…" }, .Neutral) }
+    if !l.error.is_empty() { return ("The history cannot be read: ${l.error}", .Attention) }
+    let n: u64 = l.commits.len()
+    if n == 0u64 { return ("No commit has this file yet.", .Neutral) }
+    if l.more { return ("The last ${n} commits that changed this file", .Neutral) }
+    (if n == 1u64 { "1 commit changed this file" } else { "${n} commits changed this file" }, .Neutral)
+}
+
+/// What the commit did to the file, where that is more than to change lines.
+priv fn aw_past_word(c: AwPastCommit) -> str {
+    match c.status {
+        "A" => "new",
+        "D" => "deleted",
+        "R" => "renamed from ${aw_line(if aw_dir_name(c.was) == aw_dir_name(c.path) { aw_base_name(c.was) } else { c.was })}",
+        "C" => "copied from ${aw_line(c.was)}",
+        _ => "",
+    }
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+priv fn aw_draw_past(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    v.col("past", ui.Box { w: .Fixed { pt: width }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        let (said, tone): (str, AwTone) = aw_past_said(m)
+        v.row("said", ui.Box { w: .Fill, h: .Fixed { pt: AW_PAST_HEAD_H }, gap: 6.0, align: .Center, pad: ui.Insets { left: AW_PAD + 6.0, top: 0.0, right: AW_PAD, bottom: 0.0 } }) { mut v =>
+            v.text("t", aw_fit(mut v, aw_line(said), 12.0, ui.FACE_REGULAR, width - 130.0), ch_text_style(mut v, if tone == .Neutral { ch_quiet(pal) } else { aw_tone_ink(pal, tone) }, 12.0, ui.FACE_REGULAR))
+            v.describe_live_polite()
+            v.space()
+            if aw_past_chosen(m) is .Some(c) { draw_small_button(mut v, pal, "Copy id", "Copy the id of commit ${c.short}", .PastCopy) }
+        }
+        let .Some(l) = aw_past_list(m) else { return }
+        if l.commits.is_empty() { return }
+        let h: f32 = aw_past_list_h(m)
+        v.col("list", ui.Box { w: .Fill, h: .Fixed { pt: h }, pad: ui.Insets.xy(AW_PAD, 0.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            v.describe_label("Commits that changed this file, newest first")
+            let (first, end): (u64, u64) = aw_rail_range(m.code.past.rail, l.commits.len(), AW_SIDE_ROW_H, h)
+            for i in first..end { aw_draw_past_row(m, pal, l.commits[i], i, width - 2.0 * AW_PAD, mut v) }
+            v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| match ev.kind {
+                .Wheel { dy, .. } => ui.Reply.Send(BtMsg.PastSeek(dy)),
+                _ => ui.Reply.Pass,
+            })
+        }
+        ch_hairline_at(mut v, "line", pal)
+        // Until the lines of the chosen commit are there, the last ones stay, so that nothing flickers.
+        if m.code.past.patch is .Some(read) {
+            let (_, file) = read
+            v.col("lines", ui.Box { w: .Fill, h: .Fixed { pt: aw_past_patch_h(m) } }) { mut v =>
+                aw_draw_patch(m, pal, file, width, aw_past_patch_h(m), m.code.past.top, m.code.past.left, false, mut v)
+                v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| match ev.kind {
+                    .Wheel { dx, dy, .. } => ui.Reply.Send(BtMsg.PastScroll(dy, dx)),
+                    _ => ui.Reply.Pass,
+                })
+            }
+        }
+    }
+}
+
+priv fn aw_draw_past_row(m: BtWinModel, pal: ChPalette, c: AwPastCommit, i: u64, width: f32, mut v: ui.View<BtMsg>) {
+    let on: bool = i == m.code.past.rail.at
+    v.row_at("${m.code.past.gen}", i, ui.Box {
+        w: .Fill, h: .Fixed { pt: AW_SIDE_ROW_H }, gap: 8.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0),
+        style: v.style(ui.Style { corners: .Squircle, radius: 5.0, clip_children: true, ..press_fills(pal, ch_bg(pal, 1.0), if on { .Selected } else { .Idle }) }),
+    }) { mut v =>
+        let word: str = aw_past_word(c)
+        v.on_click(.PastPick(m.code.past.gen, i))
+        v.describe_label("${c.subject}, ${c.who}, ${c.when}${if word.is_empty() { "" } else { ", ${word}" }}")
+        v.describe(ch_selection(on), "")
+        let quiet: ui.Color = if on { ch_ink(pal) } else { ch_muted(pal) }
+        // A narrow view keeps what the commit says.
+        let wide: bool = width >= 480.0
+        if wide { v.text_box("when", c.when, .Fixed { pt: AW_PAST_WHEN_W }, .Hug, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(quiet) })) }
+        if wide { v.text_box("who", aw_fit(mut v, c.who, 12.0, ui.FACE_REGULAR, AW_PAST_WHO_W), .Fixed { pt: AW_PAST_WHO_W }, .Hug, ch_text_style(mut v, quiet, 12.0, ui.FACE_REGULAR)) }
+        let tag: str = if word.is_empty() { "" } else { aw_fit(mut v, word, 11.0, ui.FACE_REGULAR, width * 0.3) }
+        let tag_w: f32 = if tag.is_empty() { 0.0 } else { v.measure_text(tag, ui.Font.sized(11.0, ui.FACE_REGULAR)) + 8.0 }
+        let id_w: f32 = v.measure_text(c.short, ui.Font.sized(11.0, ui.FACE_MONO)) + 8.0
+        let room: f32 = std.f32.max(40.0, width - 14.0 - tag_w - id_w - if wide { AW_PAST_WHEN_W + AW_PAST_WHO_W + 16.0 } else { 0.0 })
+        v.text("subject", aw_fit(mut v, c.subject, 12.0, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, room), ch_text_style(mut v, ch_ink(pal), 12.0, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }))
+        v.space()
+        if !tag.is_empty() { v.text("tag", tag, ch_text_style(mut v, aw_chg_status_ink(pal, c.status), 11.0, ui.FACE_REGULAR)) }
+        v.text("id", c.short, v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MONO), color: .Some(quiet) }))
+    }
+}

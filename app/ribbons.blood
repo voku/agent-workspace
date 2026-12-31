@@ -71,10 +71,20 @@ priv fn aw_sides_from(s: AwSides, first: u64) -> (u64, u64) {
     (if a > above { a - above } else { 0u64 }, if b > above { b - above } else { 0u64 })
 }
 
-/// Rows in two columns need lines on both sides to tell something.
+/// Two columns need lines on both sides to tell something. A new or deleted file takes the whole width: its pairs are
+/// its rows, so that every place in it stays the same.
 priv fn aw_sides_fit(f: AwChgFile) -> bool {
-    for i in 0..f.rows.len() { if !(f.rows[i].kind is .Note) { return true } }
-    false
+    let old: bool = false
+    let new: bool = false
+    for i in 0..f.rows.len() {
+        match f.rows[i].kind {
+            .Same => return true,
+            .Del => old = true,
+            .Add => new = true,
+            _ => {},
+        }
+    }
+    old && new
 }
 
 priv fn aw_draw_sides(m: BtWinModel, pal: ChPalette, f: AwChgFile, pairs: Vec<(u64, u64)>, first: u64, h: f32, c: AwChgCells, mut v: ui.View<BtMsg>) {

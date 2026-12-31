@@ -98,7 +98,8 @@ numbers leaves them out. An agent that waits in a terminal has its own hint in t
   (below), and a turn begins with its first report. Code has syntax
   colours, and the words that differ in a changed line are marked. **◫** shows old and new lines side by side; the app remembers it.
   Each side then has only its own lines, a band between them leads from the old lines to the ones in their place, and while
-  one side has nothing for a change, it waits for the other. The arrows go to the previous and next
+  one side has nothing for a change, it waits for the other. A new or deleted file has only one side and takes the whole
+  width. The arrows go to the previous and next
   change, also across files. A block of three lines or more that only moved, also to another file or with another
   indentation, is blue instead of red and green, and its first line says where it went or came from. A click on that
   shows the other place. A line that changed on the way stays red and green. A click on a line shows the file there in the Code view, **Open** opens it in your editor. Agent Loop's own records

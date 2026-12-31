@@ -204,10 +204,11 @@ priv fn aw_chg_max_left(m: BtWinModel) -> f32 {
     if d.files.is_empty() { return 0.0 }
     let at: u64 = aw_chg_index(m)
     let adv: f32 = AW_CHG_FONT_PT * 0.6
-    let sides: f32 = if m.cfg.changes_split { 1.0 } else { 2.0 }
+    let split: bool = m.cfg.changes_split && aw_sides_fit(d.files[at])
+    let sides: f32 = if split { 1.0 } else { 2.0 }
     let numbers: f32 = sides * aw_chg_digits(d.files[at].rows).to_f32() * adv
     // Four columns to spare: the real font may be a little wider than this estimate.
-    let room: f32 = if m.cfg.changes_split { (aw_chg_width(m) - AW_STRIP_W - AW_RIBBON_W) / 2.0 } else { aw_chg_width(m) - AW_STRIP_W }
+    let room: f32 = if split { (aw_chg_width(m) - AW_STRIP_W - AW_RIBBON_W) / 2.0 } else { aw_chg_width(m) - AW_STRIP_W }
     let seen: f32 = (room - numbers - 26.0) / adv - 1.4 - 4.0
     std.f32.max(0.0, d.files[at].wide.to_f32() - std.f32.max(1.0, seen))
 }

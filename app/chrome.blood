@@ -2079,6 +2079,7 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .ShowEvidence => "doc.text",
         .ShowLearning => "lightbulb",
         .ShowSetup => "gearshape",
+        .NewCard => "plus",
         .ShowCode => "chevron.left.forwardslash.chevron.right",
         .SearchEverywhere => "magnifyingglass",
         .RefreshLoopData => "arrow.clockwise",

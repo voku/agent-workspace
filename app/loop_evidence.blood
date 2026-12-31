@@ -277,7 +277,7 @@ priv fn aw_ev_learning(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, r: 
 }
 
 /// The files of the accepted change. A click shows the patch in the Changes panel, beside the decision.
-priv fn aw_ev_diff(mut v: ui.View<BtMsg>, pal: ChPalette, diff: Result<Vec<AwChgFile>, str>, width: f32) {
+priv fn aw_ev_diff(mut v: ui.View<BtMsg>, pal: ChPalette, diff: Result<Vec<AwChgFile>, str>, width: f32, over: bool) {
     v.col("diff", aw_ev_card(mut v, pal)) { mut v =>
         aw_section(mut v, pal, "head", "Accepted change", "git diff")
         match diff {
@@ -299,7 +299,13 @@ priv fn aw_ev_diff(mut v: ui.View<BtMsg>, pal: ChPalette, diff: Result<Vec<AwChg
                         }
                     }
                 }
-                if !files.is_empty() { draw_small_button(mut v, pal, "Review the change", "Show the accepted change in the Changes panel", .ChgTask(0u64)) }
+                if !files.is_empty() {
+                    v.row("next", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+                        draw_small_button(mut v, pal, "Review the change", "Show the accepted change in the Changes panel", .ChgTask(0u64))
+                        // A finished task leaves its change uncommitted. What goes in is chosen in the Changes panel.
+                        if over { draw_small_button(mut v, pal, "Commit…", "Open the Changes panel and commit", .ChgCommit) }
+                    }
+                }
             },
         }
     }
@@ -341,8 +347,8 @@ priv fn aw_ev_decision(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, dat
 }
 
 /// What a person can do to the task without being asked. agent-loop says whether it can be paused or given up now.
-priv fn aw_ev_actions(mut v: ui.View<BtMsg>, pal: ChPalette, data: AwTaskData) {
-    draw_small_button(mut v, pal, "Start agent", "Open a tab with a coding agent that works on this task", .AwStartAgent)
+priv fn aw_ev_actions(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, data: AwTaskData) {
+    if !aw_is_completed(m.loop_snap, data.task_id) { draw_small_button(mut v, pal, "Start agent", "Open a tab with a coding agent that works on this task", .AwStartAgent) }
     if data.status.result is .Ok(s) {
         if aw_own_action(s, data.task_id, .Pause) is .Some(_) { draw_small_button(mut v, pal, "Pause…", "Pause this task, asks for confirmation", .AwAnswerOpen(.Pause)) }
         // A pending decision that offers the same has the button already.
@@ -363,17 +369,17 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
         w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_PAD },
     }) { mut v =>
         v.row("title", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            v.text("id", aw_fit(mut v, id, 12.5, ui.FACE_MONO, inner * 0.6), ch_text_style(mut v, ch_ink(pal), 12.5, ui.FACE_MONO))
+            v.text("id", aw_fit_id(mut v, id, 12.5, inner * 0.6), ch_text_style(mut v, ch_ink(pal), 12.5, ui.FACE_MONO))
             if data.status.result is .Ok(s) { aw_pill(mut v, "state", pal, ch_truncate_utf8(aw_line(s.state), 30u64), aw_tone(s.state)) }
             if data.report.result is .Ok(r) {
                 v.text("pipeline", "pipeline ${aw_line(r.pipeline)}", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
             }
             if !narrow {
                 v.space()
-                aw_ev_actions(mut v, pal, data)
+                aw_ev_actions(mut v, m, pal, data)
             }
         }
-        if narrow { v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v => aw_ev_actions(mut v, pal, data) } }
+        if narrow { v.row("actions", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v => aw_ev_actions(mut v, m, pal, data) } }
         match data.report.result {
             .Err(f) => {
                 aw_ev_decision(mut v, m, pal, data)
@@ -387,7 +393,7 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
                     aw_ev_graph(mut v, pal, aw_ev_nodes(r), inner)
                 }
                 aw_ev_decision(mut v, m, pal, data)
-                if data.diff is .Some(diff) { aw_ev_diff(mut v, pal, diff, inner) }
+                if data.diff is .Some(diff) { aw_ev_diff(mut v, pal, diff, inner, aw_is_completed(m.loop_snap, data.task_id)) }
                 if inner >= AW_EV_TWO_COLS_W {
                     let col_w: f32 = (inner - 12.0) / 2.0
                     v.row("cols", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
@@ -456,7 +462,7 @@ priv fn aw_ev_task_list(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, mut v: 
                                 v.col("words", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                                     let room: f32 = AW_EV_LIST_W - 56.0
                                     if !title.is_empty() { v.text("title", aw_fit(mut v, title, 12.0, ui.FACE_MEDIUM, room), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM)) }
-                                    v.text("id", aw_fit(mut v, id, 11.0, ui.FACE_MONO, room), ch_text_style(mut v, if title.is_empty() { ch_ink(pal) } else { ch_muted(pal) }, 11.0, ui.FACE_MONO))
+                                    v.text("id", aw_fit_id(mut v, id, 11.0, room), ch_text_style(mut v, if title.is_empty() { ch_ink(pal) } else { ch_muted(pal) }, 11.0, ui.FACE_MONO))
                                 }
                             }
                         }

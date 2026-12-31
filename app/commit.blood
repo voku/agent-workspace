@@ -348,13 +348,19 @@ priv fn aw_commit_form(d: AwChanges, picks: Vec<AwPick>, draft: str) -> Option<A
     if files.is_empty() || !d.error.is_empty() { return .None }
     let names: Vec<str> = []
     for i in 0..files.len() { names.push(files[i].path.clone()) }
+    // Agent Loop writes many records for a task: they are counted, so that a forgotten file of the project is seen.
     let left: Vec<str> = []
-    for i in 0..d.files.len() { if d.files[i].fresh && !aw_is_picked(picks, d.files[i]) { left.push(d.files[i].path.clone()) } }
+    let records: u64 = 0u64
+    for i in 0..d.files.len() {
+        if !d.files[i].fresh || aw_is_picked(picks, d.files[i]) { continue }
+        if d.files[i].path.starts_with(AW_RECORDS_DIR) { records += 1u64 } else { left.push(d.files[i].path.clone()) }
+    }
     let where_: str = if d.ref.is_empty() { "on no branch" } else { "on ${aw_line(d.branch)}" }
     let form: AwAnswerForm = aw_git_form(.Commit, "Commit", AwGitJob { root: d.root.clone(), ref: d.ref.clone(), head: d.head.clone(), files, push: d.push.clone() })
     form.question = "${aw_count_files(names.len())} ${where_}: ${aw_named(names)}"
     form.effect = "Git commits these files as they are now, in the name it is configured with, and runs the hooks of the repository."
     if !left.is_empty() { form.effect.push("\nNew and not part of it: ${aw_named(left)}") }
+    if records > 0u64 { form.effect.push("\nNew below .agent-loop and not part of it: ${aw_count_files(records)}") }
     let message: AwField = aw_needed_field("Message", draft, false)
     message.many_lines = true
     form.fields = [message]

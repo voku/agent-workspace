@@ -21,6 +21,7 @@ A task from start to end:
    it in its file, and a name there to go where it is declared.
 5. When a review report or a question waits for you, it is under "Needs you" again. Agent Loop closes the
    task and its card when the agent finishes it.
+6. **Commit…** on the finished task, in **Evidence**, opens its change beside it and the sheet for your message.
 
 ## Building and running
 
@@ -484,6 +485,7 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+D` (macOS `Cmd+Shift+U`) | Toggle Changes | `toggle_changes` |
 | no key by default | Commit, Push | `commit`, `push` |
 | no key by default | Set Up Agent Loop | `show_setup` |
+| no key by default | New Card | `new_card` |
 | `Shift`, `Shift` | Search everywhere | `search_everywhere` |
 | `/`, `Ctrl+Shift+F` (in Board, Workflow, Learning or Code) | Search; in Code, `Enter` and `Shift+Enter` go to the next and previous match | `start_search` |
 | `Alt+Left`, `Alt+Right` (in Code) | Back and forward | |

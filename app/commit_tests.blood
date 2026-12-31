@@ -65,19 +65,19 @@ test "commit: exactly the chosen files are committed, as they were shown" {
             let _ = cmt_sh(dir, CMT_REPO)?
             let top: str = std.path.join(dir, "top")
             // A staged change that is not chosen, a rename, a deletion, two new files and a name with pathspec magic.
-            let _ = cmt_sh(top, "printf 'two\\n' > a.txt; printf 'two\\n' > b.txt; git add b.txt; git mv old.txt new.txt; rm gone.txt; printf 'n\\n' > ':(top)n'; printf 'x\\n' > extra.txt")?
+            let _ = cmt_sh(top, "printf 'two\\n' > a.txt; printf 'two\\n' > b.txt; git add b.txt; git mv old.txt new.txt; rm gone.txt; printf 'n\\n' > ':(top)n'; printf 'x\\n' > extra.txt; mkdir .agent-loop; printf 'r\\n' > .agent-loop/run.json")?
             let d = cmt_read(top)
             std.test.assert_msg(d.error.is_empty(), d.error)
             assert d.ref == "refs/heads/main" && d.head.len() == 40u64
             let picks: Vec<AwPick> = [AwPick { path: "b.txt", on: false }, AwPick { path: ":(top)n", on: true }]
             let .Some(form) = aw_commit_form(d, picks, "") else { assert false; return }
-            assert form.question.starts_with("4 files on main: ") && form.effect.contains("New and not part of it: extra.txt")
+            assert form.question.starts_with("4 files on main: ") && form.effect.ends_with("New and not part of it: extra.txt\nNew below .agent-loop and not part of it: 1 file")
             assert aw_answer_missing(form) == "Fill in “Message” first."
             let done = cmt_send(form.clone(), "Say it\n\n#1 stays, \"quoted\" $$HOME", false)
             std.test.assert_msg(done.accepted && done.message.ends_with(": 4 files"), done.message)
             assert cmt_sh(top, "git log -1 --format=%B")? == "Say it\n\n#1 stays, \"quoted\" $$HOME"
             assert cmt_sh(top, "git -c core.quotepath=false show --format= --name-status -M HEAD")? == "A\t:(top)n\nM\ta.txt\nD\tgone.txt\nR100\told.txt\tnew.txt"
-            assert cmt_sh(top, "git status --short")? == "M  b.txt\n?? extra.txt"
+            assert cmt_sh(top, "git status --short")? == "M  b.txt\n?? .agent-loop/\n?? extra.txt"
             // The same sheet once more: its commit is no longer the one that is checked out.
             let again = cmt_send(form, "Twice", false)
             assert !again.accepted && again.message.contains("Another commit")

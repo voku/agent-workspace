@@ -127,6 +127,8 @@ priv struct AwDecision {
 /// One task of `workflow status --all`. `next_action` is text to show; nothing in this app executes it.
 priv struct AwTask {
     task_id: str,
+    /// The owner's name for the task; empty before agent-loop 0.26.9.
+    title: str = "",
     run_id: Option<str>,
     contract_revision: Option<i64>,
     board: Option<AwBoardRef>,
@@ -430,6 +432,27 @@ priv fn aw_task_at(wf: AwWorkflow, at: AwTaskRef) -> Option<AwTask> {
     .Some(wf.groups[at.group].tasks[at.index].clone())
 }
 
+/// The group agent-loop put this task in, and the task.
+priv fn aw_find_task(snap: AwSnapshot, id: str) -> Option<(str, AwTask)> {
+    if snap.workflow.result is .Ok(wf) {
+        for g in 0..wf.groups.len() {
+            for t in 0..wf.groups[g].tasks.len() {
+                if wf.groups[g].tasks[t].task_id == id { return .Some((wf.groups[g].key.clone(), wf.groups[g].tasks[t].clone())) }
+            }
+        }
+    }
+    .None
+}
+
+/// True when agent-loop lists the task as completed: no agent has anything to do on it.
+priv fn aw_is_completed(snap: Option<AwSnapshot>, id: str) -> bool {
+    let .Some(s) = snap else { return false }
+    match aw_find_task(s, id) {
+        .Some((key, _)) => key == "completed",
+        .None => false,
+    }
+}
+
 priv fn aw_task_count(wf: AwWorkflow) -> u64 {
     let n: u64 = 0u64
     let g: u64 = 0u64
@@ -643,6 +666,9 @@ priv fn awj_task(mut out: std.bytes.Bytes, task: AwTask) {
     awj_key(mut out, "task_id")
     awj_str(mut out, task.task_id)
     out.push_str(",")
+    awj_key(mut out, "title")
+    awj_str(mut out, task.title)
+    out.push_str(",")
     awj_key(mut out, "state")
     awj_opt_str(mut out, task.state)
     out.push_str(",")
@@ -778,7 +804,7 @@ priv fn awj_task(mut out: std.bytes.Bytes, task: AwTask) {
 ///     "observed_at": str,
 ///     "groups": [                      // Agent Loop's declared group order, then unknown keys as received
 ///       { "key": str, "label": str, "count": int | null,          // count = owner's counts value
-///         "tasks": [ { "task_id": str, "state", "run_id": str | null, "contract_revision": int | null,
+///         "tasks": [ { "task_id": str, "title": str, "state", "run_id": str | null, "contract_revision": int | null,
 ///                      "lane", "next_action_kind", "next_action", "error", "claim_actor": str | null,
 ///                      "sessions": [ { "session_id": str, "status": str } ],
 ///                      "blockers" and "disagreements": [ { "code", "owner", "message": str } ],

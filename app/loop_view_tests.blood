@@ -283,7 +283,7 @@ test "aw view: no project, not fetched, refreshing and an empty board are each s
     m.loop_refreshing = false
     aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_empty_summary(), awfx_empty_cards(), awfx_empty_workflow())))
     let empty = awv_board_spoken(m)
-    assert empty.contains("This board has no cards yet.")
+    assert empty.contains("This board has no open cards.")
     assert empty.contains("DEMO · total 0 · done 0")
     let lanes: [str; 5] = ["BACKLOG", "READY", "DOING", "VERIFY", "BLOCKED"]
     let at: u64 = 0u64
@@ -718,4 +718,55 @@ test "aw view: the window draws the selected view in place of the terminal" {
     m.view = .Workflow
     let (_, flow) = cht_render_a11y(m)
     assert flow.contains("Needs you") && flow.contains("5 tasks")
+}
+
+test "aw view: a finished task keeps its name without a card, and no agent is offered for it" {
+    let done: str = r#"{"schema_version":"1.0","command":"workflow status","scope":"project","observed_at":"2026-12-30T10:00:00+00:00","counts":{"completed":1},"groups":{"completed":[{"task_id":"GONE-1","title":"Print a greeting","run_id":null,"contract_revision":1,"board":null,"claim":null,"sessions":[],"state":"complete","next_action_kind":"none","next_action":"none","blockers":[],"disagreements":[],"human_decision":null,"error":null}]},"unreadable_sources":[]}"#
+    let snap = awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), done)
+    assert aw_card_title(snap, "GONE-1") == "Print a greeting" && aw_is_completed(.Some(snap.clone()), "GONE-1") && !aw_is_completed(.Some(snap.clone()), "DEMO-1")
+    let m = awv_model(1200.0, 900.0)
+    aw_set_snapshot(mut m, .Some(snap))
+    m.loop_selected = .Some("GONE-1")
+    let said: str = awv_workflow_spoken(m)
+    assert said.contains("Print a greeting") && !said.contains("Start agent") && !said.contains("coding agent that works")
+    // An agent-loop from before the title says nothing instead.
+    let old = awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), done.replace("\"title\":\"Print a greeting\",", ""))
+    assert aw_card_title(old, "GONE-1") == ""
+}
+
+priv fn awv_draw_id(m: BtWinModel, mut v: ui.View<BtMsg>) {
+    v.col("ids", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let ink = ch_text_style(mut v, ch_ink(awv_pal(m)), 11.0, ui.FACE_MONO)
+        v.text("long", aw_fit_id(mut v, "SHOP-483898625747417024", 11.0, 80.0), ink)
+        v.text("short", aw_fit_id(mut v, "SHOP-12", 11.0, 80.0), ink)
+    }
+}
+
+test "aw view: a long id keeps its end, by which ids of one project differ" {
+    let scene = ui.Scene.open<BtMsg>(1024u64, 400.0, 200.0)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(awv_model(400.0, 200.0), mut shell, ui.OutlineText {}, awv_draw_id)
+    let nodes = Vec.new<ui.engine.A11yNode>()
+    let removed = Vec.new<u64>()
+    let bytes = Vec.new<u8>()
+    let _ = scene.a11y.pack_full(mut nodes, mut removed, mut bytes)
+    let said: str = std.text.from_utf8_slice(bytes.view_of()) ?? ""
+    std.test.assert_msg(said.contains("SHOP-") && said.contains("…") && said.contains("7024") && !said.contains("483898625747417024") && said.contains("SHOP-12"), said)
+}
+
+test "aw view: New Card opens the board and its sheet" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.project = .Some("/work/demo")
+        aw_set_snapshot(mut app.wins[0].model, .Some(awv_demo()))
+        bt_exec_action(mut app, 1u64, BtAction.NewCard, mux, 5u64)
+        assert app.wins[0].model.view is AwView.Board
+        let .Some(form) = app.wins[0].model.loop_answer else { assert false; return }
+        assert form.answer == .NewCard && (app.wins[0].model.overlay is BtOverlay.Answer)
+    }
 }

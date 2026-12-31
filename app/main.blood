@@ -4639,6 +4639,10 @@ priv fn bt_exec_action(
         .ShowEvidence => aw_show_view(mut app, win_id, AwView.Evidence, mux, now_ns),
         .ShowLearning => aw_show_view(mut app, win_id, AwView.Learning, mux, now_ns),
         .ShowSetup => aw_show_view(mut app, win_id, AwView.Setup, mux, now_ns),
+        .NewCard => {
+            aw_show_view(mut app, win_id, AwView.Board, mux, now_ns)
+            bt_handle_msg(mut app, win_id, .AwCardNew, mux, now_ns)
+        },
         .ShowCode => aw_show_code(mut app, win_id, mux, now_ns),
         .SearchEverywhere => aw_toggle_everywhere(mut app, win_id, now_ns),
         .RefreshLoopData => aw_exec_refresh(mut app, win_id, now_ns),

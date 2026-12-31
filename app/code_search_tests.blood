@@ -234,3 +234,37 @@ test "search: a request of its own" {
     let then = aw_code_join(waiting, chosen)
     assert then.len() == 2u64 && then[0].path == "b.php" && then[0].links && then[1].find == "abc"
 }
+
+test "search: from this file to all files and back the typed text goes along" {
+    let m = cdt_model()
+    aw_code_focus(mut m, .Text)
+    aw_code_type(mut m, "run")
+    let _ = aw_code_apply(mut m, .CodeFind(.Project))
+    assert aw_searching(m) && m.code.finder.field.value == "run" && m.code.whole && m.code.finder.ask
+    aw_code_type(mut m, "stop")
+    let _ = aw_code_apply(mut m, .CodeFind(.Text))
+    assert m.code.typing && m.code.text.value == "stop"
+    // Once the field was left, each search keeps its own text.
+    m.code.typing = false
+    let _ = aw_code_apply(mut m, .CodeFind(.Project))
+    assert m.code.typing && m.code.finder.field.value == "stop"
+    m.code.finder.field.value = "run"
+    m.code.typing = false
+    let _ = aw_code_apply(mut m, .CodeFind(.Text))
+    assert m.code.text.value == "stop"
+}
+
+test "code: without a file the view takes what is typed as the name of one, with one it does not" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        bt_handle_msg(mut app, 1u64, .SetView(.Code), mux, 5u64)
+        assert app.wins[0].model.code.typing && (app.wins[0].model.code.mode is .Files)
+        bt_handle_msg(mut app, 1u64, .SetView(.Board), mux, 6u64)
+        app.wins[0].model.code = cdt_model().code.clone()
+        bt_handle_msg(mut app, 1u64, .SetView(.Code), mux, 7u64)
+        assert !app.wins[0].model.code.at.path.is_empty() && !app.wins[0].model.code.typing
+    }
+}

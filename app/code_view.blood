@@ -49,7 +49,7 @@ priv struct AwCodeView {
     priv whole: bool = false,
     priv mode: AwFindMode = .Files,
     priv files: AwField = AwField { label: "Go to file", value: "", required: false, is_name: false, many_lines: false, caret: 0u64, option: "", was: "" },
-    priv text: AwField = AwField { label: "Find in file", value: "", required: false, is_name: false, many_lines: false, caret: 0u64, option: "", was: "" },
+    priv text: AwField = AwField { label: "Find in this file", value: "", required: false, is_name: false, many_lines: false, caret: 0u64, option: "", was: "" },
     /// The paths offered for what was typed, and the one Enter opens.
     priv hits: Vec<str> = [],
     priv pick: u64 = 0u64,
@@ -422,6 +422,16 @@ priv fn aw_code_name_text(m: BtWinModel) -> str {
 /// Gives one of the fields the caret. A search starts with the name that is chosen in the code, or else with the text
 /// before, marked as a whole.
 priv fn aw_code_focus(mut m: BtWinModel, mode: AwFindMode) {
+    // From one search to the other, the text that is being typed goes along.
+    let along: str = if !m.code.typing {
+        ""
+    } else if (m.code.mode is .Text) && (mode is .Project) {
+        m.code.text.value.clone()
+    } else if (m.code.mode is .Project) && (mode is .Text) {
+        m.code.finder.field.value.clone()
+    } else {
+        ""
+    }
     m.code.typing = true
     m.code.mode = mode
     if mode is .Text { m.code.past.shown = false }
@@ -431,7 +441,7 @@ priv fn aw_code_focus(mut m: BtWinModel, mode: AwFindMode) {
         m.code.whole = false
         aw_code_offer(mut m)
     } else {
-        let name: str = aw_code_name_text(m)
+        let name: str = if along.is_empty() { aw_code_name_text(m) } else { along }
         if mode is .Text {
             if !name.is_empty() { m.code.text.value = name }
             m.code.text.caret = m.code.text.value.len()
@@ -623,7 +633,7 @@ priv fn aw_code_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
     }
     if (msg is .PastShow) || (msg is .CodeLoaders) || (msg is .PastPick(_, _)) || (msg is .PastScroll(_, _)) || (msg is .PastSeek(_)) || (msg is .AuthorShow) || (msg is .AuthorOpen(_)) { return true }
     // To look around in the tree does not end what is typed.
-    m.code.typing = (msg is .CodeFind(_)) || (m.code.typing && (msg is .CodeRail(_, _)))
+    m.code.typing = m.code.typing && ((msg is .CodeFind(_)) || (msg is .CodeRail(_, _)))
     match msg {
         .CodeFind(mode) => aw_code_focus(mut m, mode),
         .CodeStep(forward) => aw_code_step(mut m, if forward { 1i64 } else { -1i64 }),
@@ -813,6 +823,9 @@ priv fn aw_draw_code(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
     }
 }
 
+/// Below this a header has no room for the button that shows the shortcuts.
+priv const AW_CODE_SMALL_W: f32 = 460.0
+
 priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
     v.row("head", ui.Box { w: .Fill, h: .Fixed { pt: AW_CODE_HEAD_H }, gap: 6.0, align: .Center, pad: ui.Insets { left: 8.0, top: 0.0, right: AW_PAD + 2.0, bottom: 0.0 } }) { mut v =>
         let face: ui.Color = ch_bg(pal, 1.0)
@@ -829,8 +842,8 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
         let path: str = aw_line(m.code.at.path)
         // A text that is written needs only the way out of it. A narrow view leaves the rest to the shortcuts.
         let reads: bool = !aw_editing(m)
-        let wide: bool = width >= 700.0
-        let room: f32 = if !reads { 280.0 } else if wide { 580.0 } else { 340.0 }
+        let wide: bool = width >= 740.0
+        let room: f32 = if !reads { 280.0 } else if wide { 620.0 } else if width >= AW_CODE_SMALL_W { 400.0 } else { 320.0 }
         let name: str = aw_fit(mut v, if aw_code_dirty(m) { "${aw_base_name(path)} •" } else { aw_base_name(path) }, 15.0, ui.FACE_SEMIBOLD, std.f32.max(60.0, width - room))
         let quiet: ui.StyleId = v.style(ui.Style { corners: .Squircle, radius: 6.5, ..press_fills(pal, card_fill(pal), .Idle) })
         v.row("name", ui.Box { w: .Hug, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: quiet }) { mut v =>
@@ -855,15 +868,14 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
         }
         v.space()
         if reads {
-            if wide { draw_quiet_button(mut v, pal, "Search", aw_with_key(m, "Search all files", .Go(.AllFiles)), .CodeFind(.Project)) }
-            draw_quiet_button(mut v, pal, "Find", aw_with_key(m, "Find in this file", .Go(.Text)), .CodeFind(.Text))
+            draw_quiet_button(mut v, pal, "Find", "${aw_with_key(m, "Find in this file", .Go(.Text))}, ${aw_with_key(m, "or in all files", .Go(.AllFiles))}", .CodeFind(.Text))
             draw_quiet_button(mut v, pal, if aw_past_on(m) { "Code" } else { "History" }, if aw_past_on(m) { "Back to the code" } else { aw_with_key(m, "The commits that changed ${path}", .Go(.History)) }, .PastShow)
             if wide {
                 let on: bool = m.code.authors.on && !aw_past_on(m)
                 draw_quiet_button(mut v, pal, if on { "Hide authors" } else { "Authors" }, aw_with_key(m, if on { "Show the code without its authors" } else { "Who changed each line of ${path}" }, .Go(.Authors)), .AuthorShow)
                 draw_quiet_button(mut v, pal, "Open in editor", "Open ${path} in the editor at this line", .CodeEdit)
             }
-            draw_quiet_button(mut v, pal, "Keys", "Show the shortcuts of this view", .CodeKeys)
+            if width >= AW_CODE_SMALL_W { draw_quiet_button(mut v, pal, "Keys", "Show the shortcuts of this view", .CodeKeys) }
         }
         if aw_code_dirty(m) { draw_small_button(mut v, pal, "Save", "Save ${path}", .CodeSave) }
         draw_small_button(mut v, pal, if aw_editing(m) { "Done" } else { "Edit" }, if aw_editing(m) { "Stop editing and read" } else { "Edit ${path} here" }, .CodeWrite)
@@ -897,12 +909,12 @@ priv fn aw_draw_code_bar(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.Vi
         let every: bool = aw_searching(m)
         let narrow: bool = width < 520.0
         if !narrow || every {
-            aw_draw_code_field(mut v, pal, "every", m.code.finder.field, every, aw_with_key(m, "Search all files", .Go(.AllFiles)), ch_clamp_f32(width * 0.24, 130.0, 260.0), .CodeFind(.Project), m.code.whole)
+            aw_draw_code_field(mut v, pal, "every", m.code.finder.field, every, aw_with_key(m, "Find in all files", .Go(.AllFiles)), ch_clamp_f32(width * 0.24, 130.0, 260.0), .CodeFind(.Project), m.code.whole)
         }
         if narrow && every { return }
         if m.code.at.path.is_empty() { return }
         let text: bool = m.code.typing && (m.code.mode is .Text)
-        aw_draw_code_field(mut v, pal, "text", m.code.text, text, if aw_editing(m) { aw_with_key(m, "Find in file", .Go(.Text)) } else { "Find in file, press /" }, ch_clamp_f32(width * 0.2, 110.0, 200.0), .CodeFind(.Text), m.code.whole)
+        aw_draw_code_field(mut v, pal, "text", m.code.text, text, if aw_editing(m) { aw_with_key(m, "Find in this file", .Go(.Text)) } else { "Find in this file, press /" }, ch_clamp_f32(width * 0.2, 110.0, 200.0), .CodeFind(.Text), m.code.whole)
         if !m.code.text.value.is_empty() {
             let n: u64 = m.code.found.len()
             v.text("found", if n == 0u64 { "No match" } else { "${m.code.found_at + 1u64} of ${n}${if n >= AW_CODE_FOUND { "+" } else { "" }}" }, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))

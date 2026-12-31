@@ -119,7 +119,7 @@ test "everywhere: names, files, tasks and actions stand together, best first" {
     aw_any_type(mut m, "foo")
     assert m.any.ask
     std.test.assert_msg(evt_lines(m).len() == 5u64, std.text.join(evt_lines(m), ", "))
-    assert evt_lines(m) == ["Files: Foo.php", "Files: Foo.php", "Files: FooTest.php", "Files: FooFactory.php", "Text: Search all files for “foo”"]
+    assert evt_lines(m) == ["Files: Foo.php", "Files: Foo.php", "Files: FooTest.php", "Files: FooFactory.php", "Text: Find in all files: “foo”"]
     let .Ok((list, _, _)) = aw_decode_names(EVT_NAMES, "foo") else { assert false; return }
     let names: AwNames = AwNames { root: "/work/shop", query: "foo", list, note: "Names may be missing" }
     let root: str = aw_code_root(m)

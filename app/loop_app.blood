@@ -730,7 +730,8 @@ priv fn aw_show_view(
     if view is AwView.Learning { aw_ask_learning(mut app, wi, true) }
     if view is AwView.Setup { aw_ask_setup(mut app.wins[wi].model) }
     if view is AwView.Code {
-        aw_code_offer(mut app.wins[wi].model)
+        // Without a file the view shows the list of files, so what is typed looks for one.
+        if app.wins[wi].model.code.at.path.is_empty() { aw_code_focus(mut app.wins[wi].model, .Files) } else { aw_code_offer(mut app.wins[wi].model) }
         aw_ask_code(mut app, wi, false, now_ns)
     }
     if !(view is AwView.Terminal) {

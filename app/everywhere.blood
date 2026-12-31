@@ -382,7 +382,7 @@ priv fn aw_any_offer(mut m: BtWinModel) {
     if every || tab == .Actions { hits.append_move(aw_any_action_hits(m, if every && typed.is_empty() { "Show" } else { typed }, most)) }
     hits.append_move(move loose)
     if every && !root.is_empty() && typed.char_count() >= AW_SEARCH_LEAST {
-        hits.push(AwAnyHit { group: "Text", title: "Search all files for “${typed}”", note: "", side: "", sign: "magnifyingglass", to: .Text })
+        hits.push(AwAnyHit { group: "Text", title: "Find in all files: “${typed}”", note: "", side: "", sign: "magnifyingglass", to: .Text })
     }
     let at: u64 = 0u64
     let kept: bool = false

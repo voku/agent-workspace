@@ -515,7 +515,7 @@ priv fn aw_show_code(
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let there: bool = app.wins[wi].model.view is AwView.Code
     if !there { aw_show_view(mut app, win_id, AwView.Code, mux, now_ns) }
-    if there || app.wins[wi].model.code.at.path.is_empty() { aw_code_focus(mut app.wins[wi].model, .Files) }
+    if there { aw_code_focus(mut app.wins[wi].model, .Files) }
 }
 
 /// A key while the Code view is shown. False when the view has no use for it.

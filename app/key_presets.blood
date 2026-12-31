@@ -57,7 +57,7 @@ priv const AW_PRESET_ROWS: [AwPresetRow; 33] = [
     AwPresetRow { action: .Go(.File), what: "Go to file", keys: ["Primary+N Primary+Shift+N | Cmd+O Cmd+Shift+O", "Primary+P", "Primary+Shift+R", "Alt+Shift+O", "Primary+P"] },
     AwPresetRow { action: .Go(.Recent), what: "Files opened before", keys: ["Primary+E", "Primary+E", "Primary+E", "Primary+Shift+E", "Primary+E"] },
     AwPresetRow { action: .SearchEverywhere, what: "Search everywhere: classes, methods, files, tasks and actions", keys: ["Primary+Alt+Shift+N | Cmd+Alt+O", "Primary+T", "Primary+Shift+T", "Primary+O", "Primary+Shift+R"] },
-    AwPresetRow { action: .Go(.AllFiles), what: "Search all files, first for the chosen name", keys: ["Primary+Shift+F", "Primary+Shift+F", "Primary+H", "Primary+Shift+F", "Primary+Shift+F"] },
+    AwPresetRow { action: .Go(.AllFiles), what: "Find in all files, first for the chosen name", keys: ["Primary+Shift+F", "Primary+Shift+F", "Primary+H", "Primary+Shift+F", "Primary+Shift+F"] },
     AwPresetRow { action: .OpenPalette, what: "Every action by its name", keys: ["Primary+Shift+A", "Primary+Shift+P F1", "Primary+3", "Primary+I", "Primary+Shift+P"] },
     AwPresetRow { action: .RefreshLoopData, what: "Read the data of Agent Loop again", keys: ["Primary+Shift+R", "Primary+Shift+R", "F5", "Primary+Shift+R", "F5"] },
     AwPresetRow { action: .Commit, what: "Commit the files chosen in the Changes panel", keys: ["Primary+K", "Primary+K", "Primary+Alt+K", "Primary+K", "Primary+K"] },

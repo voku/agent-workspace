@@ -1,0 +1,21 @@
+namespace agent_workspace
+
+// The signs at the buttons.
+
+test "icons: every button with a sign has one that can be drawn without a font for it" {
+    let words: Vec<str> = [
+        "Find", "History", "Authors", "Hide authors", "Code", "Open in editor", "Open", "Keys", "Edit", "Edit card", "Archive", "Back to the board",
+        "New card", "Setup", "Start agent", "Done", "Commit…", "Sync board (3)", "Push 2 commits…",
+    ]
+    for word in words {
+        let sign: str = ch_button_sign(word)
+        std.test.assert_msg(!sign.is_empty(), word)
+        let strokes: Vec<ChStroke> = ch_sign_strokes(sign)
+        std.test.assert_msg(!strokes.is_empty() || sign == "plus" || sign == "gearshape" || sign == "checkmark" || sign == "arrow.up" || sign == "arrow.left", sign)
+        for s in strokes {
+            let ends: Vec<f32> = [s.x0, s.y0, s.x1, s.y1]
+            for at in ends { std.test.assert_msg(at >= 0.0 && at <= 1.0, sign) }
+        }
+    }
+    assert ch_button_sign("Cancel").is_empty() && ch_button_sign("").is_empty()
+}

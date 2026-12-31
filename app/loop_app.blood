@@ -69,6 +69,9 @@ priv struct AwAppState {
     priv check_busy: bool = false,
     /// The window that asked for it.
     priv check_win: u64 = 0u64,
+    /// Language servers the person started, as checkout and command, and those that ended, with the reason.
+    priv lang_on: Vec<(str, str)> = [],
+    priv lang_failed: Vec<(str, str, str)> = [],
     /// Persistent sessions; see `persist.blood`.
     priv ps: AwpRuntime = AwpRuntime {},
 }
@@ -425,6 +428,12 @@ priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
             .None => .Some(due),
         }
     }
+    if aw_lang_deadline_ns(app, now_ns) is .Some(due) {
+        next = match next {
+            .Some(n) => .Some(if due < n { due } else { n }),
+            .None => .Some(due),
+        }
+    }
     if aw_notes_deadline_ns(app) is .Some(due) {
         next = match next {
             .Some(n) => .Some(if due < n { due } else { n }),
@@ -611,6 +620,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
     aw_pump_learning(mut app, link)
     aw_pump_setup(mut app, link)
     aw_pump_code(mut app, link, now_ns)
+    aw_pump_langs(mut app, now_ns)
     aw_pump_agents(mut app, link, now_ns)
     aw_pump_notes(mut app, link, now_ns)
     aw_see_notices(mut app)

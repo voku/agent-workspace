@@ -875,6 +875,12 @@ priv fn aw_draw_remark_list(m: BtWinModel, pal: ChPalette, h: f32, mut v: ui.Vie
 priv fn aw_code_remarks(m: BtWinModel, file: str, first: u64, end: u64) -> Vec<(str, bool)> {
     let out: Vec<(str, bool)> = []
     for _ in first..end { out.push(("", true)) }
+    let faults: Vec<AwProblem> = aw_lang_faults(m, first, end)
+    for i in 0..faults.len() {
+        let (said, check) = out[faults[i].line - 1u64 - first].clone()
+        let text: str = aw_line(aw_first_line(faults[i].text))
+        out[faults[i].line - 1u64 - first] = (if said.is_empty() { text } else { "${said} · ${text}" }, check && faults[i].wrong)
+    }
     if aw_code_dirty(m) { return out }
     if m.remarks.data is .Some(r) {
         for i in 0..r.list.len() {

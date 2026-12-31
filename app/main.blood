@@ -2098,6 +2098,8 @@ priv struct BtApp {
     ev_buf: buf<ui.engine.HostEvent>,
     rx_buf: std.bytes.Bytes,
     priv aw: AwAppState = AwAppState {},
+    /// Running language servers (`lang_app.blood`).
+    priv langs: Vec<AwLang> = [],
 }
 
 /// Records the first natural exit code of the initial `--cmd` pane (ignoring interactive shells
@@ -4919,7 +4921,7 @@ priv fn bt_handle_msg(
             aw_handle_changes_msg(mut app, win_id, msg, mux, now_ns)
         }
         .NoteOnRow(_) | .NoteOnLine(_) | .NoteDrop(_) | .NoteGo(_) | .NoteList | .NoteCheck | .NoteSend => aw_handle_note_msg(mut app, win_id, msg, mux, now_ns),
-        .CodeOpen(_) | .CodePick(_) | .CodeLink(_) | .CodeUses(_) | .CodeTo(_) | .CodeGo(_) | .CodeLine(_) | .CodeTurn(_) | .CodeScroll(_, _) | .CodeSlide(_) | .CodeFind(_) | .CodeHit(_) | .CodeSeek(_) | .CodeStep(_)
+        .CodeOpen(_) | .CodePick(_) | .CodeLink(_) | .CodeUses(_) | .CodeTo(_) | .CodeGo(_) | .CodeLine(_) | .CodeTurn(_) | .CodeScroll(_, _) | .CodeSlide(_) | .CodeWord(_, _) | .LangStart | .LangProblems | .CodeFind(_) | .CodeHit(_) | .CodeSeek(_) | .CodeStep(_)
         | .CodeClose | .CodeTree(_) | .CodeOnly | .CodeRail(_, _) | .CodePane(_) | .CodeKeys | .CodeCopy | .CodeEdit
         | .CodeWrite | .CodeWriteAt(_, _) | .CodePress(_, _, _, _, _) | .CodeLoose | .CodeSettle(_) | .CodeSave | .CodeKept
         | .CodeLoaders | .PastShow | .PastPick(_, _) | .PastScroll(_, _) | .PastSeek(_) | .PastCopy | .AuthorShow | .AuthorOpen(_) => {
@@ -6873,8 +6875,12 @@ priv fn bt_run_app_inner(
     dm_finish_cmd_exit_code(true, app.initial_cmd_exit_code)
 }
 
-priv fn bt_consume_app(move app: BtApp) needs { ui.WindowHost, pty.PtySys, std.os.Libc } {
-    let BtApp { wins, inline_locals, hotkey_win_id, .. } = move app
+priv fn bt_consume_app(move app: BtApp) needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process } {
+    let BtApp { wins, inline_locals, hotkey_win_id, langs, .. } = move app
+    for lang in move langs {
+        let AwLang { child, .. } = move lang
+        std.sys.IoChild.abort(move child)
+    }
     for win in move wins {
         let BtWin { sh, scene, model, .. } = move win
         if hotkey_win_id == model.win_id {

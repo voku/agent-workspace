@@ -178,7 +178,23 @@ In a PHP file, move the pointer over a name:
 In a page, a stylesheet or a script (HTML, Twig, Smarty, Vue, Svelte, CSS, SCSS, Less, JavaScript, TypeScript) the files it loads
 or imports are links. **Loaded by 2 files** at the bottom, or the key for the uses of a declaration, lists the files that load the
 shown one. Where an address can mean several files they are listed, and one that leads nowhere is named at the bottom with the
-reason. Names in these files are not followed.
+reason.
+
+For names in every language but PHP the app asks the **language server** of the language, the program other editors use for the same.
+When one is on `PATH`, the line at the bottom offers it, for example **Follow names with gopls**. It starts on that click and not
+before, because a language server can run code of the project, such as a build script. From then on:
+
+- A click on any name goes to its declaration, and a click on a declaration lists where it is used. A server that does not know the
+  uses gives way to the search in all files.
+- **Structure** lists the declarations, also while you type.
+- What is wrong is underlined, with the message behind the line. **2 problems** at the bottom lists them. It is about the text on
+  screen, saved or not.
+- **Search everywhere** finds the names of the project.
+
+Known are `blood lsp`, `gopls`, `rust-analyzer`, `basedpyright`, `pyright`, `pylsp`, `typescript-language-server`, `jdtls`,
+`kotlin-language-server`, `clangd`, `zls`, `ruby-lsp`, `lua-language-server` and `vscode-css-language-server`. Another one, or one that
+shall start by itself, goes into [`language_servers`](#configuration). A server ends with the app, and after half an hour in which no
+window showed one of its files.
 
 In all of them:
 
@@ -660,6 +676,7 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 |---|---|---|
 | `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else the installed bundle or `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
 | `agent` | `""` | Command of the coding agent that **Start agent** runs, for example `claude --model opus`. The prompt is added as one argument. Empty means: the first known one on `PATH`. |
+| `language_servers` | `[]` | Language servers that start with the first file of their kind, as endings and command: `["go: gopls", "py pyi: pylsp"]`. They come before the known ones, which start on a click. |
 | `editor` | `""` | Command that opens a file from the Code view or the Changes panel, for example `code` or `phpstorm`. Empty means `$VISUAL`, `$EDITOR`, then `vi`. A terminal editor opens in a tab. |
 | `changes_split` | `false` | The Changes panel shows old and new lines side by side. The button **◫** in the panel changes it. |
 | `key_preset` | `"phpstorm"` | The editor whose shortcuts the views have: `phpstorm`, `vscode`, `eclipse`, `netbeans` or `sublime`. |
@@ -809,6 +826,8 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `file_history.blood` | The history of a file: asking Git, the list of commits, the lines of the chosen one |
 | `code_search.blood` | The search in all files: asking Git, its list, drawing |
 | `everywhere.blood` | Search everywhere: the two presses of Shift, asking for names, the list, going there |
+| `lang_server.blood` | The talk with a language server: which one, what is asked, what its answers mean |
+| `lang_app.blood` | Running language servers: starting, giving them the shown text, what a click on a name does |
 | `term_links.blood` | Which word of a terminal is a file, the line it names, and the click on it |
 | `code_app.blood` | The view's reads in the background, going to a place, its keys |
 | `watching.blood` | Noticing changes on disk with Blood's `watch`, so that a shown checkout is read when something happened |

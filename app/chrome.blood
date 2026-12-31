@@ -337,6 +337,12 @@ priv enum BtMsg {
     CodeScroll(f32, f32),
     /// Go to this row of the text, from the strip beside it.
     CodeSlide(u64),
+    /// Ask the language server about the name at this row and byte.
+    CodeWord(u64, u64),
+    /// Start the language server for this kind of file.
+    LangStart,
+    /// List what the language server says is wrong in the shown file.
+    LangProblems,
     ChgSlide(u64),
     CodeFind(AwFindMode),
     /// Go to this line of the search in all files, or scroll its list.

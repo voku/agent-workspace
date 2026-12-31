@@ -113,7 +113,7 @@ test "authors: a click opens the history at that commit, also when the list come
     scene.prefer(.Instant)
     let shell = ui.Window.headless(.Dark)
     let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
-    let row = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").child("aw_code").child("body").child("text").child("code").index(1u64)
+    let row = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").child("aw_code").child("body").child("text").child("rows").child("code").index(1u64)
     let .Some(at) = scene.rect_of(row.child("who")) else { assert false; return }
     cdt_click(mut scene, mut m, at)
     assert m.pending_msgs == [BtMsg.AuthorOpen(2u64)]

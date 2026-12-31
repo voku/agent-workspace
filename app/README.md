@@ -182,6 +182,10 @@ In all of them:
 
 - `Alt+Left` and `Alt+Right`, or the arrows at the top, go back and forward through the places you visited.
 
+The strip at the right shows the whole file at once: green for new or changed lines and red where lines were deleted, both since the
+last commit, and beside them the problems, the notes and the matches of a search. The thin line is the current line. A click on
+the strip, or a drag, goes there. The diff in the Changes panel has the same strip.
+
 The left column has the files of the checkout as a tree and below it, under **Structure**, the declarations of the shown
 file with the number of known uses. The tree unfolds to the file you open. It lists files and does not rename or delete them. In a
 window too narrow for it, use **Go to file**.
@@ -797,6 +801,8 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `code_view.blood` | Drawing of the Code view, and the links in the other views |
 | `key_presets.blood` | The shortcuts of other editors: one table, and which key wins where |
 | `code_tree.blood` | The left column of the view, its lists, and moving in the view with the keyboard |
+| `strip.blood` | The strip at the right of a file and of a diff: what is where, going there |
+| `line_changes.blood` | Which lines of the shown file are not committed yet |
 | `line_authors.blood` | Who changed each line: asking Git, the column beside the line numbers, the way into the history |
 | `file_history.blood` | The history of a file: asking Git, the list of commits, the lines of the chosen one |
 | `code_search.blood` | The search in all files: asking Git, its list, drawing |

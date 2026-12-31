@@ -137,6 +137,8 @@ priv struct AwCodeReq {
     past: Option<AwPastReq> = .None,
     /// Who changed each line of `path`. Such a request asks for nothing else.
     authors: Option<AwAuthorsReq> = .None,
+    /// `AwLineChanges.state` of what the window shows.
+    changes: u64 = 0u64,
     hosts: Vec<u64>,
 }
 
@@ -154,6 +156,7 @@ priv struct AwCodeDone {
     /// What a commit changed, with its id.
     patch: Option<(str, AwChgFile)> = .None,
     names: Option<AwNames> = .None,
+    changes: Option<AwLineChanges> = .None,
     /// No more of this read follows.
     last: bool,
 }

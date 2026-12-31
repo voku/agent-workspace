@@ -185,7 +185,7 @@ test "code: a click on a name, on a line and on a declaration asks for what stan
     let shell = ui.Window.headless(.Dark)
     let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
     let body = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").child("aw_code").child("body")
-    let row = body.child("text").child("code").index(3u64)
+    let row = body.child("text").child("rows").child("code").index(3u64)
     let .Some(name) = scene.rect_of(row.child("k27")) else { assert false; return }
     let .Some(line) = scene.rect_of(row) else { assert false; return }
     let .Some(decl) = scene.rect_of(body.child("side").child("outline").index(1u64)) else { assert false; return }

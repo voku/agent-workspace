@@ -61,6 +61,8 @@ priv struct AwFetchReq {
     board: str,
     /// Someone looks at the archive of the board.
     archive: bool,
+    /// Also ask what agent-loop says about commits.
+    authority: bool = false,
     /// Tasks shown in an Evidence view. They are read first, because someone is looking at them.
     tasks: Vec<str>,
     /// Windows to wake when the snapshot is ready.
@@ -234,6 +236,11 @@ priv fn aw_worker_main(
                 } else {
                     .None
                 }
+                let authority: Option<AwSource<Vec<AwCommitWord>>> = if r.authority && !aw_worker_stopping(shared) {
+                    .Some(aw_fetch_authority(r.project_root, r.executable, timeout_ms))
+                } else {
+                    .None
+                }
                 if aw_worker_stopping(shared) { break }
                 let snap: AwSnapshot = AwSnapshot {
                     project_root: r.project_root.clone(),
@@ -246,6 +253,8 @@ priv fn aw_worker_main(
                     git_user: aw_git_user(r.project_root, timeout_ms),
                     board: r.board.clone(),
                     archive,
+                    shared: if authority is .Some(_) { aw_git_shared(r.project_root, timeout_ms) } else { "" },
+                    authority,
                 }
                 std.sync.Shared.with_mutex<Vec<AwShared>, ()>(shared, |mut stb: Vec<AwShared>| {
                     stb[0u64].results.push(move snap)
@@ -466,6 +475,7 @@ priv fn aw_apply_task(mut app: BtApp, task: AwTaskData, now_ns: u64) {
 /// Shows how an answer ended, in agent-loop's words. Accepted or refused, the task is read again: what counts
 /// is the state agent-loop reports next.
 priv fn aw_apply_answer(mut app: BtApp, done: AwAnswerDone, now_ns: u64) {
+    if done.accepted { aw_after_commit(mut app, done, now_ns) }
     for wi in 0..app.wins.len() {
         let shown: bool = match app.wins[wi].model.loop_task {
             .Some(t) => t.task_id == done.task_id,
@@ -490,7 +500,13 @@ priv fn aw_apply_answer(mut app: BtApp, done: AwAnswerDone, now_ns: u64) {
                 if aw_is_learn_answer(f.answer) { aw_ask_learning(mut app, wi, true) }
                 // The card is now in the list that is not shown.
                 if f.answer == .ArchiveCard || f.answer == .RestoreCard { app.wins[wi].model.loop_selected = .None }
-                if open { app.wins[wi].model.overlay = BtOverlay.None }
+                if done.left is .Some(job) {
+                    // The commit is made; what is left to confirm again is its push.
+                    let again: AwAnswerForm = aw_push_sheet(job)
+                    again.error = done.message.clone()
+                    app.wins[wi].model.loop_answer = .Some(move again)
+                    in_sheet = open
+                } else if open { app.wins[wi].model.overlay = BtOverlay.None }
             } else if open {
                 f.sending = false
                 f.error = done.message.clone()
@@ -553,6 +569,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
                 vendored_unused: aw_unused_vendored(app.cfg.agent_loop_bin, root, trusted),
                 board: app.aw.board.clone(),
                 archive: aw_wants_archive(app),
+                authority: aw_any_changes_open(app),
                 tasks: aw_shown_tasks(app),
                 hosts: aw_host_handles(app),
             }
@@ -597,7 +614,7 @@ priv fn aw_action_scope(action: BtAction) -> AwActionScope {
         .Unbound | .CloseWindow | .QuitApp | .NewWindow | .ToggleQuickTerminal | .OpenSettings | .OpenPalette
         | .FontIncrease | .FontDecrease | .FontReset | .ReloadConfig
         | .ShowTerminal | .ShowBoard | .ShowWorkflow | .ShowEvidence | .ShowLearning | .ShowCode | .SearchEverywhere | .RefreshLoopData | .ToggleOverview
-        | .ToggleChanges | .NextChange | .PrevChange | .Go(_) => .Global,
+        | .ToggleChanges | .Commit | .Push | .NextChange | .PrevChange | .Go(_) => .Global,
         .NewTab | .NextTab | .PrevTab | .SelectTab(_) | .MoveTabLeft | .MoveTabRight | .SplitRight | .SplitDown => .ShowsTerminal,
         .CloseTab | .ClosePane | .FocusLeft | .FocusRight | .FocusUp | .FocusDown | .EqualizeSplits | .ToggleZoom
         | .ResizeLeft | .ResizeRight | .ResizeUp | .ResizeDown | .OpenFind | .Copy | .Paste
@@ -876,14 +893,15 @@ priv fn aw_start_agent(
 priv fn aw_cancel_answer(mut win: BtWin) {
     if win.model.loop_answer is .Some(f) {
         if f.sending { return }
+        if f.answer == .Commit { win.model.chg.draft = f.fields[0].value.clone() }
     }
     win.model.loop_answer = .None
     win.model.overlay = BtOverlay.None
     win.model.dirty = true
 }
 
-/// Sends the answer as it is written in the sheet, once.
-priv fn aw_send_from_sheet(mut app: BtApp, win_id: u64) needs { std.sys.Fs } {
+/// Sends the answer as it is written in the sheet, once. `then_push` is the second button of a commit.
+priv fn aw_send_from_sheet(mut app: BtApp, win_id: u64, then_push: bool = false) needs { std.sys.Fs } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(taken) = std.mem.replace(mut app.wins[wi].model.loop_answer, .None) else { return }
     let form: AwAnswerForm = move taken
@@ -891,7 +909,13 @@ priv fn aw_send_from_sheet(mut app: BtApp, win_id: u64) needs { std.sys.Fs } {
     if !form.sending {
         form.error = aw_answer_missing(form)
         if form.error.is_empty() && !(app.aw.worker is AwWorker.Running) { form.error = AW_ANSWER_OFF.clone() }
-        if form.error.is_empty() {
+        if form.error.is_empty() && (form.git is .Some(_)) {
+            let .Some(job) = form.git.clone() else { return }
+            job.message = aw_form_text(form)
+            job.push_after = then_push && (job.push is .Some(_))
+            app.aw.answers.push(AwAnswerReq { win_id, task_id: "", project_root: job.root.clone(), executable: "", args: [], hosts: [], git: .Some(job) })
+            form.sending = true
+        } else if form.error.is_empty() {
             if app.aw.project is .Some(root) {
                 match aw_form_args(form) {
                     .Some(args) => {
@@ -921,6 +945,7 @@ priv fn aw_answer_append(mut win: BtWin, extra: str) {
 
 /// A key that edits or leaves the field with the caret. `far` steps over words and `shift` turns Tab around.
 priv fn aw_answer_edit_key(mut form: AwAnswerForm, key: i32, far: bool, shift: bool) {
+    if form.fields.is_empty() { return }
     if key == ui.engine.HOST_KEY_ENTER && form.fields[form.at].many_lines {
         aw_answer_type(mut form, "\n")
     } else if key == ui.engine.HOST_KEY_TAB || key == ui.engine.HOST_KEY_ENTER {
@@ -940,7 +965,7 @@ priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) need
         return
     }
     if ev.a == ui.engine.HOST_KEY_ENTER && (mods.ctrl || mods.super_key) {
-        if !again { aw_send_from_sheet(mut app, win_id) }
+        if !again { aw_send_from_sheet(mut app, win_id, mods.shift) }
         return
     }
     if ev.a == ui.engine.HOST_KEY_SPACE && !mods.ctrl && !mods.alt && !mods.super_key {
@@ -974,6 +999,10 @@ priv fn aw_handle_view_msg(
         },
         .AwAnswerSend => {
             aw_send_from_sheet(mut app, win_id)
+            return
+        },
+        .AwCommitPush => {
+            aw_send_from_sheet(mut app, win_id, true)
             return
         },
         .AwAnswerCancel => {

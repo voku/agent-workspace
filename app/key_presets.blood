@@ -42,13 +42,14 @@ priv const AW_KEY_PRESETS: [(AwKeyPreset, str, str); 5] = [
 /// and `|` before those of macOS where they are others. `Primary` is Cmd on macOS and Ctrl elsewhere.
 priv struct AwPresetRow { action: BtAction, what: str, keys: [str; 5] }
 
-priv const AW_PRESET_ROWS: [AwPresetRow; 21] = [
+priv const AW_PRESET_ROWS: [AwPresetRow; 22] = [
     AwPresetRow { action: .Go(.File), what: "Go to file", keys: ["Primary+N Primary+Shift+N | Cmd+O Cmd+Shift+O", "Primary+P", "Primary+Shift+R", "Alt+Shift+O", "Primary+P"] },
     AwPresetRow { action: .Go(.Recent), what: "Files opened before", keys: ["Primary+E", "Primary+E", "Primary+E", "Primary+E", "Primary+E"] },
     AwPresetRow { action: .SearchEverywhere, what: "Search everywhere: classes, methods, files, tasks and actions", keys: ["Primary+Alt+Shift+N | Cmd+Alt+O", "Primary+T", "Primary+Shift+T", "Primary+O", "Primary+Shift+R"] },
     AwPresetRow { action: .Go(.AllFiles), what: "Search all files, first for the chosen name", keys: ["Primary+Shift+F", "Primary+Shift+F", "Primary+H", "Primary+Shift+F", "Primary+Shift+F"] },
     AwPresetRow { action: .OpenPalette, what: "Every action by its name", keys: ["Primary+Shift+A", "Primary+Shift+P F1", "Primary+3", "Primary+I", "Primary+Shift+P"] },
     AwPresetRow { action: .RefreshLoopData, what: "Read the data of Agent Loop again", keys: ["Primary+Shift+R", "Primary+Shift+R", "F5", "Primary+Shift+R", "F5"] },
+    AwPresetRow { action: .Commit, what: "Commit the files chosen in the Changes panel", keys: ["Primary+K", "Primary+K", "Primary+Alt+K", "Primary+K", "Primary+K"] },
     AwPresetRow { action: .Go(.Tree), what: "Files: go to the tree, again to hide it", keys: ["Alt+1 | Cmd+1", "Primary+Shift+E", "Alt+1 | Cmd+1", "Primary+1", "Alt+1 | Cmd+1"] },
     AwPresetRow { action: .Go(.Outline), what: "Structure: the declarations of this file", keys: ["Alt+7 Primary+F12 | Cmd+7 Cmd+F12", "Primary+Shift+O", "Primary+O", "Primary+7", "Primary+R"] },
     AwPresetRow { action: .Go(.Line), what: "Go to line", keys: ["Primary+G | Cmd+L", "Ctrl+G", "Primary+L", "Ctrl+G", "Ctrl+G"] },

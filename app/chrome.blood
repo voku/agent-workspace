@@ -256,6 +256,8 @@ priv enum BtMsg {
     AwLearnDecide(u64),
     AwAnswerSend,
     AwAnswerCancel,
+    /// The second button of a commit.
+    AwCommitPush,
     // The Changes panel (`changes_view.blood`).
     ChgToggle,
     ChgRefresh,
@@ -274,6 +276,13 @@ priv enum BtMsg {
     ChgEdit,
     /// Show the accepted change of the task in the Evidence view, at this file.
     ChgTask(u64),
+    /// Takes a file into the next commit, or out of it.
+    ChgPick(u64),
+    /// The same for all files.
+    ChgPickAll(bool),
+    /// Opens the sheet of a commit or of a push.
+    ChgCommit,
+    ChgPush,
     // The Code view (`code_view.blood`).
     /// Show a file that another view names.
     CodeOpen(AwFileAt),
@@ -2056,6 +2065,8 @@ priv fn ch_command_symbol(action: BtAction) -> str {
         .RefreshLoopData => "arrow.clockwise",
         .ToggleOverview => "sidebar.left",
         .ToggleChanges => "sidebar.right",
+        .Commit => "checkmark",
+        .Push => "arrow.up",
         .NextChange => "arrow.down",
         .PrevChange => "arrow.up",
         .FontIncrease => "textformat.size.larger",

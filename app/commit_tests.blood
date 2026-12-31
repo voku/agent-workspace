@@ -1,0 +1,291 @@
+namespace agent_workspace
+
+// Committing and pushing: what is chosen, what git is told, and what a real repository with hooks and a remote does.
+
+priv fn cmt_read(dir: str) -> AwChanges needs { std.sys.Process, std.sys.Fs } {
+    aw_read_changes(AwChgReq { win_id: 1u64, dir: dir.clone(), scope: .Uncommitted, known: 0u64, hosts: [] }, 20_000u64)
+}
+
+priv fn cmt_send(move form: AwAnswerForm, message: str, then_push: bool) -> AwAnswerDone needs { std.sys.Process, std.sys.Fs } {
+    let .Some(job) = form.git else { return AwAnswerDone { win_id: 0u64, task_id: "", accepted: false, message: "no job" } }
+    job.message = message.clone()
+    job.push_after = then_push
+    aw_run_answer(AwAnswerReq { win_id: 1u64, task_id: "", project_root: job.root.clone(), executable: "", args: [], hosts: [], git: .Some(job.clone()) }, 60_000u64)
+}
+
+priv fn cmt_sh(dir: str, script: str) -> str needs { std.sys.Process, std.test.Asserts } fails { std.sys.IoError } {
+    let ran = awt_run("/bin/sh", ["-c", "set -e\n${script}"], dir)?
+    std.test.assert_msg(awt_ok(ran), ran.stderr)
+    ran.stdout.trim().clone()
+}
+
+priv const CMT_REPO: str = r#"git init -q --bare there.git
+git init -qb main top; cd top
+git config user.name T; git config user.email t@example.org; git config commit.gpgsign false
+printf 'one\n' > a.txt; printf 'one\n' > b.txt; printf 'one\ntwo\nthree\nfour\n' > old.txt; printf 'gone\n' > gone.txt
+git add -A; git commit -qm start
+git remote add origin ../there.git; git push -qu origin main 2>/dev/null
+"#
+
+test "commit: changed files are chosen and new ones are not, until the person says otherwise" {
+    let changed: AwChgFile = AwChgFile { path: "a", status: "M", added: 0u64, removed: 0u64, rows: [] }
+    let fresh: AwChgFile = AwChgFile { path: "b", status: "A", added: 0u64, removed: 0u64, rows: [], fresh: true }
+    let cut: AwChgFile = aw_left_out(3u64)
+    let files: Vec<AwChgFile> = [changed.clone(), fresh.clone(), cut]
+    let picks: Vec<AwPick> = []
+    let (on, all): (u64, u64) = aw_pick_counts(picks, files)
+    assert on == 1u64 && all == 2u64
+    aw_set_pick(mut picks, "b", true)
+    aw_set_pick(mut picks, "a", false)
+    aw_set_pick(mut picks, "a", false)
+    assert picks.len() == 2u64 && !aw_is_picked(picks, changed) && aw_is_picked(picks, fresh)
+    let taken = aw_picked_files(picks, files)
+    assert taken.len() == 1u64 && taken[0].path == "b" && taken[0].fresh
+}
+
+test "commit: a message and a path are only ever a message and a path, and a push cannot overwrite" {
+    let files: Vec<AwPicked> = [AwPicked { path: "-f", was: ":(top)x", fresh: true, digest: 1u64 }]
+    let args = aw_commit_args("--amend", files)
+    assert std.text.join(args, "|") == "--literal-pathspecs|commit|--only|--message=--amend|--|-f|:(top)x"
+    assert std.text.join(aw_name_args(files, false), "|") == "--literal-pathspecs|add|--intent-to-add|--|-f"
+    assert std.text.join(aw_name_args(files, true), "|") == "--literal-pathspecs|reset|--quiet|--|-f"
+    let to: AwPush = AwPush { remote: "origin", branch: "refs/heads/x", known: true, follows: true, ahead: 1u64, commits: [] }
+    assert std.text.join(aw_push_args("refs/heads/y", to), "|") == "push|--no-follow-tags|--|origin|refs/heads/y:refs/heads/x"
+    to.follows = false
+    assert aw_push_args("refs/heads/y", to).contains("--set-upstream")
+    for word in aw_push_args("refs/heads/y", to) { assert !word.starts_with("+") && !word.contains("force") }
+}
+
+test "commit: exactly the chosen files are committed, as they were shown" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("commit")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let _ = cmt_sh(dir, CMT_REPO)?
+            let top: str = std.path.join(dir, "top")
+            // A staged change that is not chosen, a rename, a deletion, two new files and a name with pathspec magic.
+            let _ = cmt_sh(top, "printf 'two\\n' > a.txt; printf 'two\\n' > b.txt; git add b.txt; git mv old.txt new.txt; rm gone.txt; printf 'n\\n' > ':(top)n'; printf 'x\\n' > extra.txt")?
+            let d = cmt_read(top)
+            std.test.assert_msg(d.error.is_empty(), d.error)
+            assert d.ref == "refs/heads/main" && d.head.len() == 40u64
+            let picks: Vec<AwPick> = [AwPick { path: "b.txt", on: false }, AwPick { path: ":(top)n", on: true }]
+            let .Some(form) = aw_commit_form(d, picks, "") else { assert false; return }
+            assert form.question.starts_with("4 files on main: ") && form.effect.contains("New and not part of it: extra.txt")
+            assert aw_answer_missing(form) == "Fill in “Message” first."
+            let done = cmt_send(form.clone(), "Say it\n\n#1 stays, \"quoted\" $$HOME", false)
+            std.test.assert_msg(done.accepted && done.message.ends_with(": 4 files"), done.message)
+            assert cmt_sh(top, "git log -1 --format=%B")? == "Say it\n\n#1 stays, \"quoted\" $$HOME"
+            assert cmt_sh(top, "git -c core.quotepath=false show --format= --name-status -M HEAD")? == "A\t:(top)n\nM\ta.txt\nD\tgone.txt\nR100\told.txt\tnew.txt"
+            assert cmt_sh(top, "git status --short")? == "M  b.txt\n?? extra.txt"
+            // The same sheet once more: its commit is no longer the one that is checked out.
+            let again = cmt_send(form, "Twice", false)
+            assert !again.accepted && again.message.contains("Another commit")
+        } catch { e => std.test.fail_msg("${e}") }
+    }
+}
+
+test "commit: a file that changed since it was shown stops it, and a refusing hook leaves nothing behind" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("commit-hook")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let _ = cmt_sh(dir, CMT_REPO)?
+            let top: str = std.path.join(dir, "top")
+            let _ = cmt_sh(top, "printf 'two\\n' > a.txt; printf 'n\\n' > n.txt; printf 'bin\\0ary' > c.bin")?
+            let picks: Vec<AwPick> = [AwPick { path: "n.txt", on: true }, AwPick { path: "c.bin", on: true }]
+            let .Some(form) = aw_commit_form(cmt_read(top), picks, "") else { assert false; return }
+            // Another file may change meanwhile; a chosen one may not, also when git shows no line of it.
+            let _ = cmt_sh(top, "printf 'two\\n' > b.txt; printf 'bin\\0ory' > c.bin")?
+            let late = cmt_send(form.clone(), "Late", false)
+            std.test.assert_msg(!late.accepted && late.message.starts_with("Changed since this was shown: c.bin."), late.message)
+            let _ = cmt_sh(top, "printf 'bin\\0ary' > c.bin; printf '#!/bin/sh\\necho \"line one\"; echo \"line two\" >&2; exit 1\\n' > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit")?
+            let before: str = cmt_sh(top, "git status --short")?
+            let refused = cmt_send(form.clone(), "Refused", false)
+            std.test.assert_msg(!refused.accepted && refused.message.contains("line one") && refused.message.contains("line two"), refused.message)
+            assert cmt_sh(top, "git status --short")? == before && cmt_sh(top, "git log --format=%s")? == "start"
+            let _ = cmt_sh(top, "rm .git/hooks/pre-commit")?
+            let done = cmt_send(form, "Now", false)
+            std.test.assert_msg(done.accepted, done.message)
+            assert cmt_sh(top, "git show --format= --name-only HEAD")? == "a.txt\nc.bin\nn.txt"
+        } catch { e => std.test.fail_msg("${e}") }
+    }
+}
+
+test "commit: a push goes where it was shown, and a refused one is left to confirm again" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("push")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let _ = cmt_sh(dir, CMT_REPO)?
+            let top: str = std.path.join(dir, "top")
+            let d = cmt_read(top)
+            assert (d.push is .Some(_)) && (aw_push_form(d) is .None)
+            let _ = cmt_sh(top, "printf 'two\\n' > a.txt")?
+            let .Some(form) = aw_commit_form(cmt_read(top), [], "") else { assert false; return }
+            assert aw_can_push(form)
+            let done = cmt_send(form, "Two", true)
+            std.test.assert_msg(done.accepted && done.message.ends_with("pushed to origin/main"), done.message)
+            assert cmt_sh(top, "git -C ../there.git log --format=%s main")? == "Two\nstart"
+
+            // Somebody else pushed: the commit is made, the push is refused and nothing there is overwritten.
+            let _ = cmt_sh(dir, "git clone -q there.git other; cd other; git switch -q main; git config user.name O; git config user.email o@example.org; git config commit.gpgsign false; printf 'o\\n' > o.txt; git add -A; git commit -qm Theirs; git push -q origin main 2>/dev/null; cd ../top; printf 'three\\n' > a.txt")?
+            let .Some(second) = aw_commit_form(cmt_read(top), [], "") else { assert false; return }
+            let half = cmt_send(second, "Three", true)
+            std.test.assert_msg(half.accepted && half.message.contains("The push failed:") && half.message.contains("rejected"), half.message)
+            assert cmt_sh(top, "git -C ../there.git log -1 --format=%s main")? == "Theirs"
+            let .Some(left) = half.left else { assert false; return }
+            let sheet = aw_push_sheet(left)
+            assert sheet.answer == .Push && sheet.question == "main to origin/main" && sheet.effect.contains(" Three") && aw_answer_missing(sheet).is_empty()
+            let _ = cmt_sh(top, "git -c pull.rebase=true pull -q origin main 2>/dev/null")?
+            let moved = cmt_send(sheet, "", false)
+            assert !moved.accepted && moved.message.contains("Another commit")
+
+            // A new branch goes to the same name, and follows it from then on.
+            let _ = cmt_sh(top, "git switch -qc feature --track origin/main 2>/dev/null; printf 'four\\n' > a.txt; git commit -qam Four")?
+            let .Some(fresh) = aw_push_form(cmt_read(top)) else { assert false; return }
+            assert fresh.question == "feature to origin/feature" && fresh.effect.contains("the push creates it")
+            let made = cmt_send(fresh, "", false)
+            std.test.assert_msg(made.accepted && made.message == "Pushed to origin/feature", made.message)
+            assert aw_push_form(cmt_read(top)) is .None
+        } catch { e => std.test.fail_msg("${e}") }
+    }
+}
+
+test "commit: the first commit of a repository, and one on no branch" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("commit-first")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let _ = cmt_sh(dir, "git init -qb main .; git config user.name T; git config user.email t@example.org; git config commit.gpgsign false; printf 'one\\n' > a.txt; mkdir in; git init -q in; printf 'i\\n' > in/i.txt")?
+            let d = cmt_read(dir)
+            assert d.head.is_empty() && d.ref == "refs/heads/main" && (d.push is .None)
+            assert aw_commit_form(d, [], "") is .None
+            // A checkout inside this one cannot be chosen.
+            let .Some(form) = aw_commit_form(d, [AwPick { path: "a.txt", on: true }, AwPick { path: "in/", on: true }], "") else { assert false; return }
+            assert form.question == "1 file on main: a.txt" && !aw_can_push(form)
+            let done = cmt_send(form, "First", false)
+            std.test.assert_msg(done.accepted, done.message)
+            let _ = cmt_sh(dir, "git switch -q --detach; printf 'two\\n' > a.txt")?
+            let .Some(loose) = aw_commit_form(cmt_read(dir), [], "") else { assert false; return }
+            assert loose.question.contains("on no branch")
+            let ok = cmt_send(loose, "Second", false)
+            std.test.assert_msg(ok.accepted, ok.message)
+            assert cmt_sh(dir, "git log --format=%s")? == "Second\nFirst"
+        } catch { e => std.test.fail_msg("${e}") }
+    }
+}
+
+test "commit: what agent-loop says about commits is passed on, and nothing is read into it" {
+    let json: str = r#"{"schema_version":"1.0","command":"pipeline status","pipelines":[
+{"task_id":"A-1","run_id":"r","pipeline_state":"in_progress","commit_authority":{"status":"denied","reason_code":"pipeline_owns_candidate","reason":"The pipeline owns it.","task_id":"A-1","run_id":"r"}},
+{"task_id":"A-2","run_id":null,"pipeline_state":"none","commit_authority":{"status":"unknown","reason_code":"no_active_pipeline","reason":"No pipeline.","task_id":"A-2","run_id":null}},
+{"task_id":"A-3","run_id":"r","pipeline_state":"x","commit_authority":{"status":"unknown","reason_code":"pipeline_state_unreadable","reason":"Unreadable.","task_id":"A-3","run_id":"r"}},
+{"task_id":"A-4","run_id":"r","pipeline_state":"x","commit_authority":{"status":"later","reason_code":"new","reason":"Something new.","task_id":"A-4","run_id":"r"}}]}"#
+    let .Ok(words) = aw_decode_authority(json) else { assert false; return }
+    assert words.len() == 4u64
+    let read: AwSource<Vec<AwCommitWord>> = AwSource<Vec<AwCommitWord>> { exit: .Code(0u8), elapsed_ms: 1u64, stderr: "", result: .Ok(words) }
+    let snap: AwSnapshot = awv_demo()
+    snap.shared = "/r/.git"
+    assert aw_commit_warnings(.Some(snap.clone()), "/r/.git").contains("has not said yet") && aw_commit_warnings(.None, "/r/.git").is_empty()
+    snap.authority = .Some(read)
+    // Another repository in the pane has nothing to do with these tasks.
+    assert aw_commit_warnings(.Some(snap.clone()), "/other/.git").is_empty()
+    let said: str = aw_commit_warnings(.Some(snap), "/r/.git")
+    assert said == "A-1: agent-loop forbids a commit. The pipeline owns it.\nA-3: agent-loop says unknown. Unreadable.\nA-4: agent-loop says later. Something new."
+    assert aw_decode_authority(json.replace("\"1.0\"", "\"2.0\"")) is .Err(_)
+    assert aw_decode_authority(json.replace("reason_code", "code")) is .Err(_)
+}
+
+test "commit: the sheet follows the read, keeps its message when it is closed, and sends once" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.worker = AwWorker.Running
+        app.aw.project = .Some("/work/shop")
+        let d: AwChanges = AwChanges {
+            root: "/work/shop", branch: "main", base: "last commit", files: aw_patch_files(CHGT_PATCH), error: "", digest: 7u64, head: "abc", ref: "refs/heads/main",
+            push: .Some(AwPush { remote: "origin", branch: "refs/heads/main", known: true, follows: true, ahead: 2u64, commits: ["1a2b3c4 One", "2b3c4d5 Two"] }),
+        }
+        // Asked for with the panel closed: it opens, and the sheet waits until the checkout was read.
+        bt_exec_action(mut app, 1u64, BtAction.Commit, mux, 5u64)
+        assert app.wins[0].model.chg.open && app.wins[0].model.chg.sheet == .Some(false) && (app.wins[0].model.loop_answer is .None)
+        assert app.aw.want_fetch
+        app.wins[0].model.chg.data = .Some(d)
+        aw_open_git_sheet(mut app, 0u64, false, 6u64)
+        assert app.wins[0].model.overlay is BtOverlay.Answer
+        aw_answer_append(mut app.wins[0], "Say why")
+        bt_handle_msg(mut app, 1u64, .AwAnswerCancel, mux, 7u64)
+        assert app.wins[0].model.chg.draft == "Say why" && (app.wins[0].model.loop_answer is .None)
+        bt_handle_msg(mut app, 1u64, .ChgPick(0u64), mux, 8u64)
+        bt_handle_msg(mut app, 1u64, .ChgCommit, mux, 8u64)
+        bt_handle_msg(mut app, 1u64, .AwCommitPush, mux, 9u64)
+        bt_handle_msg(mut app, 1u64, .AwCommitPush, mux, 9u64)
+        assert app.aw.answers.len() == 1u64
+        let .Some(job) = app.aw.answers[0].git else { assert false; return }
+        assert job.message == "Say why" && job.push_after && job.files.len() == 4u64 && job.files[0].path == "c d.txt" && job.files[0].was == "a b.txt"
+        // The commit is made and its push refused: the sheet of the push takes its place.
+        let left: AwGitJob = job.clone()
+        left.files = []
+        aw_apply_answer(mut app, AwAnswerDone { win_id: 1u64, task_id: "", accepted: true, message: "Committed. The push failed:\nno", left: .Some(left) }, 10u64)
+        let .Some(next) = app.wins[0].model.loop_answer else { assert false; return }
+        assert next.answer == .Push && next.error.contains("no") && next.fields.is_empty() && (app.wins[0].model.overlay is BtOverlay.Answer)
+        assert app.wins[0].model.chg.draft.is_empty() && app.wins[0].model.chg.picks.is_empty()
+        // A sheet without a field takes no text.
+        aw_answer_append(mut app.wins[0], "x")
+        aw_apply_answer(mut app, AwAnswerDone { win_id: 1u64, task_id: "", accepted: true, message: "Pushed" }, 11u64)
+        assert (app.wins[0].model.loop_answer is .None) && (app.wins[0].model.overlay is BtOverlay.None)
+    }
+}
+
+test "commit: the panel offers the boxes and both buttons only against the last commit" {
+    let m = chgt_model()
+    let .Some(d) = m.chg.data.clone() else { assert false; return }
+    d.push = .Some(AwPush { remote: "origin", branch: "refs/heads/feature", known: true, follows: true, ahead: 2u64, commits: [] })
+    m.chg.data = .Some(d)
+    let scene = ui.Scene.open<BtMsg>(2048u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+    let content = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("aw_changes").child("content")
+    let places = [
+        content.child("files").index(3u64).child("pick"), content.child("commit").child("all"),
+        content.child("commit").child("Push 2 commits…"), content.child("commit").child("Commit…"),
+    ]
+    for i in 0u64..4u64 {
+        let .Some(at) = scene.rect_of(places[i]) else { std.test.fail_msg("no place ${i}"); return }
+        scene.input_with(mut m, .Down { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 }, bt_draw_window, bt_on_msg)
+        scene.input_with(mut m, .Up { x: at.x + at.w / 2.0, y: at.y + at.h / 2.0 }, bt_draw_window, bt_on_msg)
+    }
+    assert m.pending_msgs == [BtMsg.ChgPick(3u64), BtMsg.ChgPickAll(false), BtMsg.ChgPush, BtMsg.ChgCommit]
+    m.chg.scope = .Branch
+    scene.invalidate()
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+    assert scene.rect_of(content.child("commit")) is .None
+}
+
+/// Run by tests/acceptance/run.sh, which then asks Git what was committed.
+@timeout(ms: 120000)
+test "aw owner commit: the chosen files are committed and the task that forbids it is named" {
+    provide { AwTaskLayers } {
+        let exe: str = std.sys.Env.var_non_empty("AW_OWNER_BIN") ?? ""
+        let root: str = std.sys.Env.var_non_empty("AW_OWNER_PROJECT") ?? ""
+        if exe.is_empty() || root.is_empty() { return () }
+        let d = cmt_read(root)
+        let snap: AwSnapshot = awv_demo()
+        snap.shared = aw_git_shared(root, 20_000u64)
+        snap.authority = .Some(aw_fetch_authority(root, exe, 60_000u64))
+        let said: str = aw_commit_warnings(.Some(snap), d.shared)
+        std.test.assert_msg(said.starts_with("DEMO-3: agent-loop forbids a commit. "), said)
+        let .Some(form) = aw_commit_form(d, [AwPick { path: "new.txt", on: true }], "") else { assert false; return }
+        assert form.effect.contains("New and not part of it: other.txt")
+        let done = cmt_send(form, "Commit from the app", false)
+        std.test.assert_msg(done.accepted, done.message)
+    }
+}

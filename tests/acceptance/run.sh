@@ -645,6 +645,23 @@ ac27_code() {
   [ "$before" = "$(cd "$dir" && find . -type f -print0 | sort -z | xargs -0 sha256sum)" ] || { echo "reading changed the project"; return 1; }
 }
 
+# The test commits one changed and one new file while a Run is open, and leaves out what it did not choose.
+ac28_commit() {
+  local dir="$WORK/commit"
+  cp -a "$P" "$dir"
+  (cd "$dir" && "$AL" enter DEMO-3 --format=json) | jq -e '.run_id != null' || return 1
+  (cd "$dir" && git init -q . && git config user.name "Demo Dev" && git config user.email demo@example.invalid && git config commit.gpgsign false \
+    && git add -A && git commit -qm base && echo changed >> README.md && echo new > new.txt && echo other > other.txt) || return 1
+  (cd "$dir" && "$AL" pipeline status --all --format=json) > "$OUT/json/ac28-owner-pipelines.json" || return 1
+  jq -e '[.pipelines[] | select(.task_id == "DEMO-3") | .commit_authority.status] == ["denied"]' "$OUT/json/ac28-owner-pipelines.json" || return 1
+  shot "$dir" "$WORK/real.toml" changes "$OUT/screenshots/ac28-changes.png" && is_png "$OUT/screenshots/ac28-changes.png" || return 1
+  (cd "$ROOT" && AW_OWNER_BIN="$AL" AW_OWNER_PROJECT="$dir" BLOOD_CC="${BLOOD_CC:-clang-19}" blood test app -k "aw owner commit") 2>&1 \
+    | tee "$OUT/logs/blood-owner-commit.txt"
+  grep -Eq 'executed=1 passed=1 failed=0 skipped=0 refused=0' "$OUT/logs/blood-owner-commit.txt" || return 1
+  [ "$(git -C "$dir" show --format=%s:%an --name-only HEAD | sed '/^$/d' | paste -sd' ')" = "Commit from the app:Demo Dev README.md new.txt" ] || { git -C "$dir" show --stat HEAD; return 1; }
+  [ "$(git -C "$dir" status --porcelain -- other.txt)" = "?? other.txt" ]
+}
+
 # A project with a second board: each is shown as the owner prints it, and a board that does not exist is an error.
 ac22_boards() {
   local dir="$WORK/boards" config=.agent-loop/todo/kanban.config.json
@@ -673,6 +690,7 @@ if command -v blood > /dev/null; then
   check AC-25 "a Contract written in the app waits for approval, and only the shown revision can be replaced" ac25_contract
   check AC-26 "the Learning view lists what agent-learning reports, and a Finding is confirmed only as it was shown" ac26_learning
   check AC-27 "the Code view shows a file and where its names lead, and reading it changes nothing" ac27_code
+  check AC-28 "a commit from the Changes panel holds the chosen files only, and names the task for which agent-loop forbids it" ac28_commit
   check AC-18 "an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name" ac18_decision
 elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-18 "blood is not on PATH, so the decision commands were not run"
@@ -683,6 +701,7 @@ elif [ "${AW_ACCEPTANCE_REQUIRE_BLOOD:-0}" = "1" ]; then
   fail AC-25 "blood is not on PATH, so no Contract was written"
   fail AC-26 "blood is not on PATH, so the Learning records were not read"
   fail AC-27 "blood is not on PATH, so the links of a file were not read"
+  fail AC-28 "blood is not on PATH, so nothing was committed"
 else
   skip AC-18 "blood is not on PATH"
   skip AC-19 "blood is not on PATH"
@@ -692,6 +711,7 @@ else
   skip AC-25 "blood is not on PATH"
   skip AC-26 "blood is not on PATH"
   skip AC-27 "blood is not on PATH"
+  skip AC-28 "blood is not on PATH"
 fi
 
 # ---- AC-01 and AC-03: the build and the whole test suite, which run before this script -------------------------

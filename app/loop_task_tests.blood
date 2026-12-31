@@ -462,7 +462,7 @@ test "aw diff: compares the accepted objects without running a configured progra
     }
 }
 
-priv fn awtt_send(root: str, exe: str, form: AwAnswerForm, bound: AwTaskStatus) -> AwAnswerDone needs { std.sys.Process } fails { AwFailure } {
+priv fn awtt_send(root: str, exe: str, form: AwAnswerForm, bound: AwTaskStatus) -> AwAnswerDone needs { std.sys.Process, std.sys.Fs } fails { AwFailure } {
     let args = awtt_some(aw_answer_args("DEMO-2", bound, .Approve, aw_form_name(form), ""), "a command")?
     aw_run_answer(AwAnswerReq { win_id: 1u64, task_id: "DEMO-2", project_root: root.clone(), executable: exe.clone(), args, hosts: [] }, 60_000u64)
 }
@@ -491,7 +491,7 @@ test "aw owner acceptance: a stale approval is refused and a current one is reco
     }
 }
 
-priv fn awtt_send_card(root: str, exe: str, form: AwAnswerForm) -> AwAnswerDone needs { std.sys.Process } fails { AwFailure } {
+priv fn awtt_send_card(root: str, exe: str, form: AwAnswerForm) -> AwAnswerDone needs { std.sys.Process, std.sys.Fs } fails { AwFailure } {
     let args = awtt_some(aw_form_args(form), "a command")?
     aw_run_answer(AwAnswerReq { win_id: 1u64, task_id: form.task_id.clone(), project_root: root.clone(), executable: exe.clone(), args, hosts: [] }, 60_000u64)
 }
@@ -530,7 +530,7 @@ test "aw owner cards: a card is created and moved, and a move of a changed card 
     }
 }
 
-priv fn awtt_do(root: str, exe: str, answer: AwAnswer, text: str) -> AwTaskStatus needs { std.sys.Process } fails { AwFailure } {
+priv fn awtt_do(root: str, exe: str, answer: AwAnswer, text: str) -> AwTaskStatus needs { std.sys.Process, std.sys.Fs } fails { AwFailure } {
     let form = awtt_some(aw_answer_open(aw_fetch_task(root, exe, "DEMO-3", 60_000u64), answer, "Acceptance Person"), "${answer} offered")?
     if !text.is_empty() { aw_answer_type(mut form, text) }
     let done = awtt_send_card(root, exe, form)?

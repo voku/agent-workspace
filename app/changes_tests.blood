@@ -268,6 +268,8 @@ git -C top config diff.external "$(mark external)"
 git -C top config diff.probe.textconv "$(mark textconv)"; printf '*.txt diff=probe\n' > top/.git/info/attributes
 git -C top config core.pager "$(mark pager)"; git -C top config submodule.recurse true
 git -C top config core.fsmonitor "$(mark monitor)"
+git -C top config log.showSignature true; git -C top config gpg.program "$root/hooks/post-index-change"
+git -C top remote add origin ssh://nowhere.invalid/x; git -C top config core.sshCommand "$(mark ssh)"
 mkdir hooks && printf '#!/bin/sh\ntouch "%s/ran-hook"\n' "$root" > hooks/post-index-change && chmod +x hooks/post-index-change
 git -C top config core.hooksPath "$root/hooks"
 printf 'two\n' > top/a.txt; printf 'two\n' > top/inner/s.txt; printf 'THREE\n' > top/c.md
@@ -288,6 +290,9 @@ rm -f ran-*
             std.test.assert_msg(c.error.is_empty(), c.error)
             let ran = awt_run("/bin/sh", ["-c", "ls | grep ran- || true"], dir)?.stdout.clone()
             std.test.assert_msg(ran.is_empty(), ran)
+            // Where a push would go is known without asking the remote.
+            let .Some(to) = c.push else { assert false; return }
+            assert to.ahead == 1u64 && to.commits.len() == 1u64 && !to.known
             // The file with a filter is named without lines, the unchanged one and the submodule's inside are not listed.
             assert c.files.len() == 2u64 && c.files[0].path == "a.txt" && c.files[0].rows.len() == 1u64 && c.files[0].added == 0u64
             assert c.files[0].rows[0].text.contains("the filter probe") && c.files[1].path == "c.md" && c.files[1].added == 1u64

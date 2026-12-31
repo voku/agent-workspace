@@ -248,6 +248,8 @@ priv fn bt_action_name(action: BtAction) -> Option<str> {
         .RefreshLoopData => BtAction.RefreshLoopData,
         .ToggleOverview => BtAction.ToggleOverview,
         .ToggleChanges => BtAction.ToggleChanges,
+        .Commit => BtAction.Commit,
+        .Push => BtAction.Push,
         .NextChange => BtAction.NextChange,
         .PrevChange => BtAction.PrevChange,
         .Go(go) => BtAction.Go(go),

@@ -1,0 +1,463 @@
+namespace agent_workspace
+
+// Committing and pushing from the Changes panel. A person does it, for a file list and a destination they saw: the app
+// commits only files that still are as they were shown, and pushes only the commit that was shown. Unlike everything in
+// `changes.blood` this runs git as the person would in a terminal, with the hooks, filters and signing of the repository.
+// agent-loop says where a task's pipeline forbids a commit; the app passes that on and decides nothing itself.
+
+priv const AW_SRC_AUTHORITY: str = "pipeline status --all"
+/// Commits and files a sheet names before it only counts them.
+priv const AW_GIT_NAMED: u64 = 10u64
+
+/// Where `git push` sends the branch. `ahead` are the commits the remote does not have, as far as this checkout knows.
+@derive(Eq)
+priv struct AwPush {
+    remote: str,
+    /// Full name of the branch there.
+    branch: str,
+    /// Whether this checkout has seen that branch.
+    known: bool,
+    /// Whether the local branch already follows one.
+    follows: bool,
+    ahead: u64,
+    /// The newest of them, as "1a2b3c4 subject".
+    commits: Vec<str>,
+}
+
+/// A file as it was shown when the sheet opened.
+priv struct AwPicked { path: str, was: str, fresh: bool, digest: u64 }
+
+/// What a confirmed sheet does: commit `files`, or push when there are none.
+priv struct AwGitJob {
+    root: str,
+    /// Full name of the branch, empty when HEAD is on none.
+    ref: str,
+    head: str,
+    files: Vec<AwPicked>,
+    push: Option<AwPush>,
+    /// Push after the commit.
+    push_after: bool = false,
+    message: str = "",
+}
+
+/// What agent-loop says about commits for one task.
+priv struct AwCommitWord { task_id: str, status: str, code: str, reason: str }
+
+// --- reading -----------------------------------------------------------------------------------------------------
+
+priv fn aw_branch_name(ref: str) -> str {
+    if ref.starts_with("refs/heads/") { ref[11u64..ref.len()].clone() } else { ref.clone() }
+}
+
+/// Where a push of `ref` goes: what git is configured to, else the remote `origin` or the only one, and there the same
+/// name. `.None` without a remote.
+priv fn aw_read_push(root: str, ref: str, head: str, timeout_ms: u64) -> Option<AwPush> needs { std.sys.Process } {
+    if ref.is_empty() || head.is_empty() { return .None }
+    let .Ok(said) = aw_git(root, aw_git_args(["for-each-ref", "--format=%(upstream:remotename)%0a%(push:remotename)%0a%(push:remoteref)", ref.clone()]), timeout_ms) else { return .None }
+    let parts = said.split("\n")
+    if parts.len() < 3u64 { return .None }
+    let remotes = aw_git_line(root, ["remote"], timeout_ms).split("\n")
+    let remote: str = if !parts[1].is_empty() { parts[1].clone() } else { parts[0].clone() }
+    // A branch that follows a local one has the remote ".".
+    let follows: bool = !parts[0].is_empty() && parts[0] != "."
+    if remote.is_empty() || remote == "." {
+        remote = if remotes.len() == 1u64 { remotes[0].clone() } else if remotes.contains("origin") { "origin" } else { "" }
+    }
+    if remote.is_empty() || !remotes.contains(remote) { return .None }
+    let branch: str = if parts[2].is_empty() || parts[0] == "." { ref.clone() } else { parts[2].clone() }
+    let there: str = "refs/remotes/${remote}/${aw_branch_name(branch)}"
+    let known: bool = !aw_git_line(root, ["rev-parse", "--verify", "-q", there.clone()], timeout_ms).is_empty()
+    let range: Vec<str> = if known { [head.clone(), "^${there}"] } else { [head.clone(), "--not", "--remotes=${remote}"] }
+    let count: Vec<str> = ["rev-list", "--count"]
+    for i in 0..range.len() { count.push(range[i].clone()) }
+    let ahead: u64 = std.text.parse_u64(aw_git_line(root, count, timeout_ms)) ?? 0u64
+    let commits: Vec<str> = []
+    if ahead > 0u64 {
+        let list: Vec<str> = ["rev-list", "--no-commit-header", "--format=%h %s", "-n", "${AW_GIT_NAMED}"]
+        for i in 0..range.len() { list.push(range[i].clone()) }
+        let lines = aw_git_line(root, list, timeout_ms).split("\n")
+        for i in 0..lines.len() { if !lines[i].is_empty() { commits.push(lines[i].clone()) } }
+    }
+    .Some(AwPush { remote, branch, known, follows, ahead, commits })
+}
+
+priv fn aw_push_name(p: AwPush) -> str { aw_line("${p.remote}/${aw_branch_name(p.branch)}") }
+
+/// A digest for each file of a patch, in its order. The patch names both contents in full, so an equal digest is an
+/// equal file, also for one whose lines git does not print.
+priv fn aw_patch_digests(patch: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let parts = aw_strip_newline(patch).split("\ndiff --git ")
+    for i in 0..parts.len() {
+        if i == 0u64 && parts[i].starts_with("diff --git ") {
+            out.push(std.hash.fnv1a(parts[i][11u64..parts[i].len()]))
+        } else if i > 0u64 {
+            out.push(std.hash.fnv1a(parts[i]))
+        }
+    }
+    out
+}
+
+priv fn aw_put_digests(mut files: Vec<AwChgFile>, patch: str) {
+    let digests: Vec<u64> = aw_patch_digests(patch)
+    for i in 0..files.len() { if i < digests.len() && files[i].can_commit { files[i].digest = digests[i] } }
+}
+
+priv fn awd_authority_body(root: std.json.DocNode) -> Vec<AwCommitWord> fails { AwShape } {
+    let ctx: str = "pipeline status"
+    let .Some(list) = root.get("pipelines") else { fail awd_missing(ctx, "pipelines", "an array") }
+    if !list.is_array() { fail awd_bad(ctx, "pipelines", "an array", list) }
+    let out: Vec<AwCommitWord> = []
+    let it = list.elems()
+    while it.next(list) is .Some(p) {
+        let at: str = "pipelines[${out.len()}]"
+        let word = awd_object(p, at, "commit_authority")?
+        let in_word: str = "${at}.commit_authority"
+        out.push(AwCommitWord {
+            task_id: awd_req_str(p, at, "task_id")?, status: awd_req_str(word, in_word, "status")?,
+            code: awd_req_str(word, in_word, "reason_code")?, reason: awd_req_str(word, in_word, "reason")?,
+        })
+    }
+    out
+}
+
+priv fn aw_decode_authority(stdout: str) -> Result<Vec<AwCommitWord>, AwFailure> {
+    let doc: std.json.Doc = match awd_parse(AW_SRC_AUTHORITY, stdout) {
+        .Ok(d) => d,
+        .Err(f) => return .Err(f),
+    }
+    let root = doc.root()
+    let version: str = match root.get("schema_version") {
+        .Some(n) => n.as_str() ?? "",
+        .None => "",
+    }
+    if version != "1.0" { return .Err(aw_failure(.UnsupportedSchema, "${AW_SRC_AUTHORITY} has schema version \"${version}\"; this app reads 1.0.")) }
+    try { .Ok(awd_authority_body(root)?) } catch {
+        AwShape { message } => .Err(aw_failure(.UnexpectedShape, "${AW_SRC_AUTHORITY} has an unexpected shape: ${message}.")),
+    }
+}
+
+priv fn aw_fetch_authority(project_root: str, executable: str, timeout_ms: u64) -> AwSource<Vec<AwCommitWord>> needs { std.sys.Process } {
+    match aw_run_read(executable, project_root, ["pipeline", "status", "--all", "--format=json"], timeout_ms) {
+        .Ok(obs) => aw_said_on_stderr<Vec<AwCommitWord>>(obs, aw_decode_authority(obs.stdout)),
+        .Err(f) => aw_failed_source<Vec<AwCommitWord>>(f),
+    }
+}
+
+/// What agent-loop says that a person should know before a commit to the repository `shared`, one line each. A task
+/// without a restriction is not named; a status the app does not know is.
+priv fn aw_commit_warnings(snap: Option<AwSnapshot>, shared: str) -> str {
+    let .Some(s) = snap else { return "" }
+    let .Some(read) = s.authority else { return "agent-loop has not said yet whether a task forbids a commit." }
+    // The shell of the pane may be in a repository that agent-loop does not look after here.
+    if !s.shared.is_empty() && s.shared != shared { return "" }
+    match read.result {
+        .Ok(words) => {
+            let out: Vec<str> = []
+            for i in 0..words.len() {
+                let w = words[i]
+                if w.status == "unknown" && (w.code == "no_pipeline_restriction" || w.code == "no_active_pipeline") { continue }
+                let head: str = if w.status == "denied" { "agent-loop forbids a commit" } else { "agent-loop says ${w.status}" }
+                out.push("${w.task_id}: ${head}. ${w.reason}")
+            }
+            std.text.join(out, "\n")
+        },
+        .Err(f) => "agent-loop did not say whether a task forbids a commit: ${f.message}",
+    }
+}
+
+// --- choosing files ----------------------------------------------------------------------------------------------
+
+/// A person's own choice for one file.
+priv struct AwPick { path: str, on: bool }
+
+/// Whether a file goes into the next commit. Changed files do and new ones do not, until the person says otherwise.
+priv fn aw_is_picked(picks: Vec<AwPick>, f: AwChgFile) -> bool {
+    if !f.can_commit { return false }
+    for i in 0..picks.len() { if picks[i].path == f.path { return picks[i].on } }
+    !f.fresh
+}
+
+priv fn aw_set_pick(mut picks: Vec<AwPick>, path: str, on: bool) {
+    for i in 0..picks.len() {
+        if picks[i].path == path {
+            picks[i].on = on
+            return
+        }
+    }
+    picks.push(AwPick { path: path.clone(), on })
+}
+
+/// How many files are chosen, and how many can be.
+priv fn aw_pick_counts(picks: Vec<AwPick>, files: Vec<AwChgFile>) -> (u64, u64) {
+    let on: u64 = 0u64
+    let all: u64 = 0u64
+    for i in 0..files.len() {
+        if files[i].can_commit { all += 1u64 }
+        if aw_is_picked(picks, files[i]) { on += 1u64 }
+    }
+    (on, all)
+}
+
+priv fn aw_picked_files(picks: Vec<AwPick>, files: Vec<AwChgFile>) -> Vec<AwPicked> {
+    let out: Vec<AwPicked> = []
+    for i in 0..files.len() {
+        let f = files[i]
+        if aw_is_picked(picks, f) { out.push(AwPicked { path: f.path.clone(), was: f.was.clone(), fresh: f.fresh, digest: f.digest }) }
+    }
+    out
+}
+
+// --- running -----------------------------------------------------------------------------------------------------
+
+/// Commits these files as they are in the working tree, and nothing else that is staged. The message is one argument, and
+/// a path is only ever a path.
+priv fn aw_commit_args(message: str, files: Vec<AwPicked>) -> Vec<str> {
+    let out: Vec<str> = ["--literal-pathspecs", "commit", "--only", "--message=${message}", "--"]
+    for i in 0..files.len() {
+        out.push(files[i].path.clone())
+        if !files[i].was.is_empty() { out.push(files[i].was.clone()) }
+    }
+    out
+}
+
+/// `git commit` takes a new file only when git knows its name. `undo` takes the names back after a refused commit.
+priv fn aw_name_args(files: Vec<AwPicked>, undo: bool) -> Vec<str> {
+    let out: Vec<str> = if undo { ["--literal-pathspecs", "reset", "--quiet", "--"] } else { ["--literal-pathspecs", "add", "--intent-to-add", "--"] }
+    let none: u64 = out.len()
+    for i in 0..files.len() { if files[i].fresh { out.push(files[i].path.clone()) } }
+    if out.len() == none { [] } else { out }
+}
+
+/// One branch to one branch. There is no way here to overwrite commits, to delete a branch or to send tags.
+priv fn aw_push_args(ref: str, p: AwPush) -> Vec<str> {
+    let out: Vec<str> = ["push", "--no-follow-tags"]
+    if !p.follows { out.push("--set-upstream") }
+    out.push("--")
+    out.push(p.remote.clone())
+    out.push("${ref}:${p.branch}")
+    out
+}
+
+/// Runs git to its end, also while the app is closing. It gets no terminal to ask a question in: a password or a new
+/// host key has to be settled in a terminal once.
+priv fn aw_git_write(root: str, args: Vec<str>, timeout_ms: u64) -> (bool, str) needs { std.sys.Process } {
+    let words: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=force", "NO_COLOR=1", "git"]
+    for i in 0..args.len() { words.push(args[i].clone()) }
+    match aw_run_to_end("env", root, words, timeout_ms) {
+        .Ok(end) => {
+            let said: str = std.text.concat(end.stderr, end.stdout).trim().clone()
+            (end.ok, if said.is_empty() && !end.ok { "git ended with ${end.text} and said nothing." } else { said })
+        },
+        .Err(why) => (false, if why.is_empty() { "git did not finish in time and was stopped. Look at the checkout before you try again." } else { why }),
+    }
+}
+
+/// Why the job no longer fits what is there, or empty.
+priv fn aw_job_stale(job: AwGitJob, now: AwChanges) -> str {
+    if !now.error.is_empty() { return now.error.clone() }
+    if now.root != job.root || now.ref != job.ref || now.head != job.head {
+        return "Another commit or branch is checked out now than when this was shown. Close this and look again."
+    }
+    let changed: Vec<str> = []
+    for i in 0..job.files.len() {
+        let same: bool = false
+        for k in 0..now.files.len() {
+            let f = now.files[k]
+            if f.path == job.files[i].path && f.can_commit && f.digest == job.files[i].digest && f.was == job.files[i].was && f.fresh == job.files[i].fresh { same = true }
+        }
+        if !same { changed.push(job.files[i].path.clone()) }
+    }
+    if !changed.is_empty() { return "Changed since this was shown: ${aw_named(changed)}. Close this and look again; the message is kept." }
+    if job.push_after || job.files.is_empty() {
+        let same: bool = match job.push {
+            .Some(p) => match now.push {
+                .Some(n) => n.remote == p.remote && n.branch == p.branch,
+                .None => false,
+            },
+            .None => false,
+        }
+        if !same { return "A push goes to another place now than when this was shown. Close this and look again." }
+    }
+    ""
+}
+
+/// Commits and pushes as the sheet said. A push that fails after the commit is reported as its own job.
+priv fn aw_run_git(req: AwAnswerReq, move job: AwGitJob, timeout_ms: u64) -> AwAnswerDone needs { std.sys.Process, std.sys.Fs } {
+    let done: AwAnswerDone = AwAnswerDone { win_id: req.win_id, task_id: "", accepted: false, message: "" }
+    let now: AwChanges = aw_read_changes(AwChgReq { win_id: req.win_id, dir: job.root.clone(), scope: .Uncommitted, known: 0u64, hosts: [] }, AW_CHG_TIMEOUT_MS)
+    done.message = aw_job_stale(job, now)
+    if !done.message.is_empty() { return done }
+    if !job.files.is_empty() {
+        let names: Vec<str> = aw_name_args(job.files, false)
+        let (ready, why): (bool, str) = if names.is_empty() { (true, "") } else { aw_git_write(job.root, names, timeout_ms) }
+        let (ok, said): (bool, str) = if ready { aw_git_write(job.root, aw_commit_args(job.message, job.files), timeout_ms) } else { (false, why) }
+        if !ok {
+            let undo: Vec<str> = aw_name_args(job.files, true)
+            if !undo.is_empty() { let _ = aw_git_write(job.root, undo, timeout_ms) }
+            done.message = said
+            return done
+        }
+        let made: str = aw_git_line(job.root, ["rev-parse", "HEAD"], AW_CHG_TIMEOUT_MS)
+        let short: str = if made.len() > 8u64 { made[0u64..8u64].clone() } else { made.clone() }
+        done.accepted = true
+        done.message = "Committed ${short}: ${aw_count_files(job.files.len())}"
+        if !job.push_after { return done }
+        job.files = []
+        job.head = made
+    }
+    let .Some(to) = job.push else { return done }
+    let (ok, said): (bool, str) = aw_git_write(job.root, aw_push_args(job.ref, to), timeout_ms)
+    if ok {
+        done.message = if done.accepted { "${done.message}, pushed to ${aw_push_name(to)}" } else { "Pushed to ${aw_push_name(to)}" }
+        done.accepted = true
+    } else if done.accepted {
+        job.push_after = false
+        if aw_read_push(job.root, job.ref, job.head, AW_CHG_TIMEOUT_MS) is .Some(now_to) { job.push = .Some(now_to) }
+        done.message = "${done.message}. The push failed:\n${said}"
+        done.left = .Some(job)
+    } else {
+        done.message = said
+    }
+    done
+}
+
+// --- the sheets --------------------------------------------------------------------------------------------------
+
+priv fn aw_count_files(n: u64) -> str { if n == 1u64 { "1 file" } else { "${n} files" } }
+priv fn aw_count_commits(n: u64) -> str { if n == 1u64 { "1 commit" } else { "${n} commits" } }
+
+/// The first names of a list, and how many follow.
+priv fn aw_named(names: Vec<str>) -> str {
+    let out: Vec<str> = []
+    for i in 0..names.len() { if i < AW_GIT_NAMED { out.push(aw_line(names[i])) } }
+    let text: str = std.text.join(out, ", ")
+    if names.len() > AW_GIT_NAMED { "${text} and ${names.len() - AW_GIT_NAMED} more" } else { text }
+}
+
+priv fn aw_git_form(answer: AwAnswer, label: str, move job: AwGitJob) -> AwAnswerForm {
+    AwAnswerForm {
+        task_id: "", answer, label: label.clone(), effect: "", question: "", bound: aw_no_status(), card: .None, fields: [], at: 0u64,
+        sending: false, error: "", git: .Some(move job),
+    }
+}
+
+/// The sheet of a commit. `.None` when no file is chosen.
+priv fn aw_commit_form(d: AwChanges, picks: Vec<AwPick>, draft: str) -> Option<AwAnswerForm> {
+    let files: Vec<AwPicked> = aw_picked_files(picks, d.files)
+    if files.is_empty() || !d.error.is_empty() { return .None }
+    let names: Vec<str> = []
+    for i in 0..files.len() { names.push(files[i].path.clone()) }
+    let left: Vec<str> = []
+    for i in 0..d.files.len() { if d.files[i].fresh && !aw_is_picked(picks, d.files[i]) { left.push(d.files[i].path.clone()) } }
+    let where_: str = if d.ref.is_empty() { "on no branch" } else { "on ${aw_line(d.branch)}" }
+    let form: AwAnswerForm = aw_git_form(.Commit, "Commit", AwGitJob { root: d.root.clone(), ref: d.ref.clone(), head: d.head.clone(), files, push: d.push.clone() })
+    form.question = "${aw_count_files(names.len())} ${where_}: ${aw_named(names)}"
+    form.effect = "Git commits these files as they are now, in the name it is configured with, and runs the hooks of the repository."
+    if !left.is_empty() { form.effect.push("\nNew and not part of it: ${aw_named(left)}") }
+    let message: AwField = aw_needed_field("Message", draft, false)
+    message.many_lines = true
+    form.fields = [message]
+    .Some(form)
+}
+
+/// The sheet of a push. `.None` when there is nothing to push or no place for it.
+priv fn aw_push_form(d: AwChanges) -> Option<AwAnswerForm> {
+    let .Some(to) = d.push else { return .None }
+    if to.ahead == 0u64 || !d.error.is_empty() { return .None }
+    .Some(aw_push_sheet(AwGitJob { root: d.root.clone(), ref: d.ref.clone(), head: d.head.clone(), files: [], push: .Some(to.clone()) }))
+}
+
+priv fn aw_push_sheet(job: AwGitJob) -> AwAnswerForm {
+    let form: AwAnswerForm = aw_git_form(.Push, "Push", job.clone())
+    if form.git is .Some(g) {
+        if g.push is .Some(to) {
+            form.question = "${aw_branch_name(g.ref)} to ${aw_push_name(to)}"
+            let text: str = std.text.join(to.commits, "\n")
+            if to.ahead > to.commits.len() { text.push("\nand ${to.ahead - to.commits.len()} more") }
+            form.effect = "${text}\n\n${if to.known { "The remote refuses the push when it has commits that are not here. Nothing is overwritten." } else { "This checkout knows no such branch there yet; the push creates it." }}"
+        }
+    }
+    form
+}
+
+priv fn aw_can_push(form: AwAnswerForm) -> bool {
+    match form.git {
+        .Some(job) => job.push is .Some(_),
+        .None => false,
+    }
+}
+
+// --- the window --------------------------------------------------------------------------------------------------
+
+priv fn aw_any_changes_open(app: BtApp) -> bool {
+    for wi in 0..app.wins.len() { if app.wins[wi].model.chg.open { return true } }
+    false
+}
+
+/// Opens the sheet of a commit or of a push on what the panel shows, or says why there is none.
+priv fn aw_open_git_sheet(mut app: BtApp, wi: u64, push: bool, now_ns: u64) needs { ui.WindowHost } {
+    app.wins[wi].model.chg.sheet = .None
+    let win_id: u64 = app.wins[wi].model.win_id
+    if !(app.wins[wi].model.overlay is BtOverlay.None) { return }
+    let .Some(d) = app.wins[wi].model.chg.data.clone() else { return }
+    let made: Option<AwAnswerForm> = if push { aw_push_form(d) } else { aw_commit_form(d, app.wins[wi].model.chg.picks, app.wins[wi].model.chg.draft) }
+    match move made {
+        .Some(form) => aw_show_sheet(mut app.wins[wi], form),
+        .None => {
+            let why: str = if !d.error.is_empty() {
+                aw_line(d.error)
+            } else if !push {
+                if d.files.is_empty() { "Nothing changed since the last commit." } else { "Choose the files for the commit in the Changes panel first." }
+            } else if d.push is .Some(p) {
+                "${aw_push_name(p)} has every commit of this branch."
+            } else {
+                "This checkout has no remote branch to push to."
+            }
+            bt_set_toast(mut app, win_id, why, now_ns)
+        },
+    }
+}
+
+/// The action behind the buttons and the keys. The panel is opened first when it is closed, because a person has to see
+/// what is committed; the sheet follows once the checkout was read.
+priv fn aw_start_commit(
+    mut app: BtApp,
+    win_id: u64,
+    push: bool,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Process, std.Log } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if app.wins[wi].model.is_quick { return }
+    if !app.wins[wi].model.chg.open {
+        // What the panel showed before it was closed may be old.
+        aw_toggle_changes(mut app, win_id, mux, now_ns)
+        app.wins[wi].model.chg.sheet = .Some(push)
+    }
+    if !(app.wins[wi].model.chg.scope is .Uncommitted) {
+        app.wins[wi].model.chg.scope = .Uncommitted
+        app.wins[wi].model.chg.data = .None
+        app.wins[wi].model.chg.dir = aw_chg_directory(app, win_id)
+        app.wins[wi].model.dirty = true
+        aw_ask_changes(mut app, wi, true, now_ns)
+    }
+    if (app.wins[wi].model.chg.data is .Some(_)) && (app.wins[wi].model.chg.sheet is .None) {
+        aw_open_git_sheet(mut app, wi, push, now_ns)
+    } else {
+        app.wins[wi].model.chg.sheet = .Some(push)
+    }
+}
+
+/// Reads the checkouts again after a commit or a push. The choices and the message belonged to that commit.
+priv fn aw_after_commit(mut app: BtApp, done: AwAnswerDone, now_ns: u64) {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), done.win_id) else { return }
+    let .Some(form) = app.wins[wi].model.loop_answer else { return }
+    let answer: AwAnswer = form.answer
+    if answer != .Commit && answer != .Push { return }
+    if answer == .Commit {
+        app.wins[wi].model.chg.picks = []
+        app.wins[wi].model.chg.draft = ""
+    }
+    for i in 0..app.wins.len() { if app.wins[i].model.chg.open { aw_ask_changes(mut app, i, true, now_ns) } }
+}

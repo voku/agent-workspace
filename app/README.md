@@ -53,7 +53,9 @@ may be the work of an agent: open Learning records, and at **±** the problems t
 numbers leaves them out. An agent that waits in a terminal has its own hint in the bar (below).
 
 - **Board:** one column per lane, in the owner's lane order, with the owner's counts. A card shows its id,
-  title, priority, claim owner and the workflow group Agent Loop put it in. Click a card for the detail
+  title, priority, claim owner and the workflow group Agent Loop put it in, and **Board ≠ workflow** when Agent
+  Loop reports that the two disagree; the detail panel says about what. A lane without cards is narrower than the
+  others. A card that waits for you has a warm ground, here, in the Workflow and in the overview. Click a card for the detail
   panel: workflow status, the next action Agent Loop projects (shown, never run), the decision text when a
   human decision is needed, claim, sessions and the card fields. Lanes that do not fit are listed by name
   with their counts. **New card** creates a card. The panel has **Start agent**, **Edit card**, one **Move to** button
@@ -157,6 +159,11 @@ review findings with their line, changed files, what a scope reaches, a card, a 
 the terminal, Ctrl+click on a path (Cmd+click on macOS) does the same. A name that is not a file of the project stays plain text, and so does a
 bare word in lower case, such as `test`, inside a sentence.
 
+In a terminal a path is a link in whatever a program prints: `src/a.go:12:5: undefined`, a line of `grep -n`, `git status` or a
+patch, `a.php on line 12`, `Edit(src/a.go)` of an agent. It is looked up from the directory of the pane, then from the project,
+and is a link only when the file exists. A file name without its directory, as in a stack trace, counts when only one file of
+the project has it. A program that reads the mouse itself, such as `vim`, does not get a Ctrl+click on such a path.
+
 **Ctrl+Shift+F** searches all files of the checkout, those Git tracks or would track, while you type. The text is taken as it
 is, in any case, from two characters on. The lines are listed by file, Agent Loop's own records last; a click or `Enter` goes
 to one, marks the text in that file, and `F3` goes on from there. Pressed again, the list is back where you left it, and typing starts
@@ -176,6 +183,10 @@ reason. Names in these files are not followed.
 In all of them:
 
 - `Alt+Left` and `Alt+Right`, or the arrows at the top, go back and forward through the places you visited.
+
+The strip at the right shows the whole file at once: green for new or changed lines and red where lines were deleted, both since the
+last commit, and beside them the problems, the notes and the matches of a search. The thin line is the current line. A click on
+the strip, or a drag, goes there. The diff in the Changes panel has the same strip.
 
 The left column has the files of the checkout as a tree and below it, under **Structure**, the declarations of the shown
 file with the number of known uses. The tree unfolds to the file you open. It lists files and does not rename or delete them. In a
@@ -792,10 +803,13 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `code_view.blood` | Drawing of the Code view, and the links in the other views |
 | `key_presets.blood` | The shortcuts of other editors: one table, and which key wins where |
 | `code_tree.blood` | The left column of the view, its lists, and moving in the view with the keyboard |
+| `strip.blood` | The strip at the right of a file and of a diff: what is where, going there |
+| `line_changes.blood` | Which lines of the shown file are not committed yet |
 | `line_authors.blood` | Who changed each line: asking Git, the column beside the line numbers, the way into the history |
 | `file_history.blood` | The history of a file: asking Git, the list of commits, the lines of the chosen one |
 | `code_search.blood` | The search in all files: asking Git, its list, drawing |
 | `everywhere.blood` | Search everywhere: the two presses of Shift, asking for names, the list, going there |
+| `term_links.blood` | Which word of a terminal is a file, the line it names, and the click on it |
 | `code_app.blood` | The view's reads in the background, going to a place, its keys |
 | `watching.blood` | Noticing changes on disk with Blood's `watch`, so that a shown checkout is read when something happened |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |

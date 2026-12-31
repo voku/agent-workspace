@@ -205,7 +205,7 @@ priv fn aw_chg_max_left(m: BtWinModel) -> f32 {
     let sides: f32 = if m.cfg.changes_split { 1.0 } else { 2.0 }
     let numbers: f32 = sides * aw_chg_digits(d.files[at].rows).to_f32() * adv
     // Four columns to spare: the real font may be a little wider than this estimate.
-    let room: f32 = if m.cfg.changes_split { aw_chg_width(m) / 2.0 } else { aw_chg_width(m) }
+    let room: f32 = if m.cfg.changes_split { (aw_chg_width(m) - AW_STRIP_W) / 2.0 } else { aw_chg_width(m) - AW_STRIP_W }
     let seen: f32 = (room - numbers - 26.0) / adv - 1.4 - 4.0
     std.f32.max(0.0, d.files[at].wide.to_f32() - std.f32.max(1.0, seen))
 }
@@ -289,6 +289,10 @@ priv fn aw_chg_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
         .ChgScroll(dy, dx) => {
             m.chg.top += dy
             m.chg.left += dx / 7.0
+            aw_chg_clamp(mut m)
+        },
+        .ChgSlide(row) => {
+            m.chg.top = aw_slide_top(row, aw_chg_body_h(m))
             aw_chg_clamp(mut m)
         },
         .ChgFilesScroll(dy) => {
@@ -636,7 +640,11 @@ priv struct AwChgCells {
 }
 
 priv fn aw_draw_chg_rows(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32, mut v: ui.View<BtMsg>) {
-    aw_draw_patch(m, pal, f, width, aw_chg_body_h(m), m.chg.top, m.chg.left, true, mut v)
+    let h: f32 = aw_chg_body_h(m)
+    v.row("rows", ui.Box { w: .Fill, h: .Fixed { pt: h } }) { mut v =>
+        aw_draw_patch(m, pal, f, std.f32.max(0.0, width - AW_STRIP_W), h, m.chg.top, m.chg.left, true, mut v)
+        aw_draw_strip(mut v, pal, aw_chg_strip(m, f, h), h, m.chg.top, 0u64, false)
+    }
     v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| match ev.kind {
         .Wheel { dx, dy, .. } => ui.Reply.Send(BtMsg.ChgScroll(dy, dx)),
         _ => ui.Reply.Pass,
@@ -657,7 +665,7 @@ priv fn aw_draw_patch(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32, h
     let first: u64 = (top / AW_CHG_ROW_H + 0.5).to_u64()
     let fit: u64 = (h / AW_CHG_ROW_H).to_u64() + 1u64
     let end: u64 = if first + fit > all { all } else { first + fit }
-    v.col("patch", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+    v.col("patch", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         v.describe_label("Changes in ${aw_line(f.path)}")
         for i in first..end {
             let (old, new): (u64, u64) = if split { pairs[i] } else { (i, i) }

@@ -4915,11 +4915,11 @@ priv fn bt_handle_msg(
         .AwAgentGo(started) => aw_go_agent(mut app, win_id, started, mux, now_ns),
         .AwAgentNext => aw_go_next_agent(mut app, win_id, mux, now_ns),
         .AwPaneGo(pane) => aw_go_pane(mut app, win_id, pane, mux, now_ns),
-        .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgSplit | .ChgEdge(_) | .ChgOpen(_) | .ChgEdit | .ChgTask(_) | .ChgPick(_) | .ChgPickAll(_) | .ChgCommit | .ChgPush => {
+        .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgSplit | .ChgEdge(_) | .ChgOpen(_) | .ChgEdit | .ChgTask(_) | .ChgPick(_) | .ChgPickAll(_) | .ChgSlide(_) | .ChgCommit | .ChgPush => {
             aw_handle_changes_msg(mut app, win_id, msg, mux, now_ns)
         }
         .NoteOnRow(_) | .NoteOnLine(_) | .NoteDrop(_) | .NoteGo(_) | .NoteList | .NoteCheck | .NoteSend => aw_handle_note_msg(mut app, win_id, msg, mux, now_ns),
-        .CodeOpen(_) | .CodePick(_) | .CodeLink(_) | .CodeUses(_) | .CodeTo(_) | .CodeGo(_) | .CodeLine(_) | .CodeTurn(_) | .CodeScroll(_, _) | .CodeFind(_) | .CodeHit(_) | .CodeSeek(_) | .CodeStep(_)
+        .CodeOpen(_) | .CodePick(_) | .CodeLink(_) | .CodeUses(_) | .CodeTo(_) | .CodeGo(_) | .CodeLine(_) | .CodeTurn(_) | .CodeScroll(_, _) | .CodeSlide(_) | .CodeFind(_) | .CodeHit(_) | .CodeSeek(_) | .CodeStep(_)
         | .CodeClose | .CodeTree(_) | .CodeOnly | .CodeRail(_, _) | .CodePane(_) | .CodeKeys | .CodeCopy | .CodeEdit
         | .CodeWrite | .CodeWriteAt(_, _) | .CodePress(_, _, _, _, _) | .CodeLoose | .CodeSettle(_) | .CodeSave | .CodeKept
         | .CodeLoaders | .PastShow | .PastPick(_, _) | .PastScroll(_, _) | .PastSeek(_) | .PastCopy | .AuthorShow | .AuthorOpen(_) => {
@@ -5435,7 +5435,7 @@ priv fn bt_forward_ev_to_pane(
     ime_text: str,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Fs, std.Log } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane_id) else { return }
     let ev_mono: ui.engine.HostEvent = ui.engine.HostEvent { t_ns: now_ns, ..ev }
@@ -5450,7 +5450,10 @@ priv fn bt_forward_ev_to_pane(
     )
     if inp_opt is .Some(inp) {
         let actions: Vec<ui.terminal.PaneAction> = Vec.new<ui.terminal.PaneAction>()
+        let is_move: bool = inp is .PointerMove
+        if !is_move && aw_term_pointer(mut app, wi, pi, inp) { return }
         app.wins[wi].model.panes[pi].state.handle_input(inp, now_ns, mut actions)
+        if is_move { let _ = aw_term_pointer(mut app, wi, pi, inp) }
         if actions.len() > 0u64 {
             bt_dispatch_pane_actions(mut app, win_id, pane_id, mut actions, mux, now_ns, true, true)
         }

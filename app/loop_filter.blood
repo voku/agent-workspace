@@ -416,8 +416,12 @@ priv fn aw_draw_no_match(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, v
     }
 }
 
-/// The lanes the board draws, by index, and the width of each.
-priv struct AwLanes { drawn: Vec<u64>, col_w: f32 }
+/// The lanes the board draws, by index, the width of a lane with cards and that of an empty one.
+priv struct AwLanes { drawn: Vec<u64>, col_w: f32, slim_w: f32 }
+
+/// A lane without a card needs only its name. The room goes to the lanes that have some, whatever the filter hides, so
+/// that no lane changes its width while somebody types.
+priv fn aw_lane_is_slim(col: AwColumn) -> bool { col.cards.is_empty() && col.in_summary && (col.owner_count ?? 0u64) == 0u64 }
 
 /// All lanes while there is room. When there is not, a filter leaves out the lanes without a match, so that no
 /// match is in a lane out of sight as long as a lane of matches still fits.
@@ -440,7 +444,13 @@ priv fn aw_board_lanes(m: BtWinModel, snap: AwSnapshot, main_w: f32) -> AwLanes 
     let win: AwColWindow = aw_col_window(lanes.len(), room, at)
     let drawn: Vec<u64> = []
     for i in win.first..(win.first + win.count) { drawn.push(lanes[i]) }
-    AwLanes { drawn, col_w: win.col_w }
+    let slim: u64 = 0u64
+    for i in 0..drawn.len() { if aw_lane_is_slim(m.loop_cols[drawn[i]]) { slim += 1u64 } }
+    let wide: u64 = drawn.len() - slim
+    if slim == 0u64 || wide == 0u64 { return AwLanes { drawn, col_w: win.col_w, slim_w: win.col_w } }
+    let free: f32 = room - AW_GAP * (drawn.len() - 1u64).to_f32()
+    let col_w: f32 = ch_clamp_f32((free - AW_COL_SLIM_W * slim.to_f32()) / wide.to_f32(), win.col_w, AW_COL_MAX_W)
+    AwLanes { drawn, col_w, slim_w: ch_clamp_f32((free - col_w * wide.to_f32()) / slim.to_f32(), AW_COL_SLIM_W, win.col_w) }
 }
 
 /// Names the lanes that are not drawn, with the count of each, so nothing is hidden without a word.

@@ -1,0 +1,61 @@
+namespace agent_workspace
+
+// Which lines of the shown file are not committed yet, for the marks beside them and in the strip. It is what `git diff`
+// says about this one file, so it is there without the Changes panel.
+
+/// What Git says about a text, with the digest of that text. `state` tells one answer from another.
+priv struct AwLineChanges { digest: u64, state: u64, lines: Vec<(u64, AwChgKind)> }
+
+/// The new lines of a patch, and the lines before which some were deleted.
+priv fn aw_changed_lines(rows: Vec<AwChgRow>) -> Vec<(u64, AwChgKind)> {
+    let out: Vec<(u64, AwChgKind)> = []
+    // The line that follows deleted ones is the next one of the new text.
+    let last: u64 = 0u64
+    let gone: bool = false
+    for i in 0..rows.len() {
+        match rows[i].kind {
+            .Del => { gone = true },
+            .Add => {
+                // Deleted and new at the same place: these lines were changed.
+                out.push((rows[i].new_line, .Add))
+                gone = false
+                last = rows[i].new_line
+            },
+            .Same => {
+                if gone { out.push((rows[i].new_line, .Del)) }
+                gone = false
+                last = rows[i].new_line
+            },
+            .Hunk => {
+                if gone && last > 0u64 { out.push((last, .Del)) }
+                gone = false
+            },
+            _ => {},
+        }
+    }
+    // Deleted at the end of the file.
+    if gone && last > 0u64 { out.push((last, .Del)) }
+    out
+}
+
+/// A file that Git does not have yet has no marks: every line of it would have one.
+priv fn aw_read_line_changes(root: str, path: str, digest: u64, timeout_ms: u64) -> AwLineChanges needs { std.sys.Process } {
+    let none: AwLineChanges = AwLineChanges { digest, state: digest, lines: [] }
+    let filters: Vec<str> = match aw_git_filters(root, timeout_ms) {
+        .Ok(names) => names,
+        .Err(_) => return none,
+    }
+    let all: Vec<str> = ["--literal-pathspecs"]
+    let args: Vec<str> = aw_unfiltered(filters, aw_patch_args(["HEAD", "--", path.clone()]))
+    for i in 0..args.len() { all.push(args[i].clone()) }
+    match aw_git(root, all, timeout_ms) {
+        .Ok(text) => {
+            let files: Vec<AwChgFile> = aw_patch_files(text)
+            for i in 0..files.len() {
+                if files[i].path == path { return AwLineChanges { digest, state: digest ^ std.hash.fnv1a(text), lines: aw_changed_lines(files[i].rows) } }
+            }
+            none
+        },
+        .Err(_) => none,
+    }
+}

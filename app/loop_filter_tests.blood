@@ -119,6 +119,23 @@ test "aw filter: in a narrow window the lanes without a match give way to those 
     assert aw_board_lanes(m, awv_demo(), 400.0).drawn == [0u64, 1u64]
 }
 
+test "aw view: an empty lane is slim while others have cards, and a filter does not change that" {
+    let m = awv_demo_model()
+    let even: AwLanes = aw_board_lanes(m, awv_demo(), 1200.0)
+    assert even.slim_w == even.col_w
+    m.loop_cols[1u64].cards = []
+    // The owner counts a card there that was not listed: that lane has something to say.
+    assert !aw_lane_is_slim(m.loop_cols[1u64])
+    m.loop_cols[1u64].owner_count = .Some(0u64)
+    assert aw_lane_is_slim(m.loop_cols[1u64])
+    let lanes: AwLanes = aw_board_lanes(m, awv_demo(), 1200.0)
+    assert lanes.drawn.len() == 5u64 && lanes.col_w > even.col_w && lanes.slim_w >= AW_COL_SLIM_W && lanes.slim_w < even.col_w
+    assert lanes.col_w * 4.0 + lanes.slim_w + AW_GAP * 4.0 <= 1200.0 - AW_PAD * 2.0 + 0.5
+    awfl_type(mut m, "blocked work")
+    let typed: AwLanes = aw_board_lanes(m, awv_demo(), 1200.0)
+    assert typed.col_w == lanes.col_w && typed.slim_w == lanes.slim_w
+}
+
 test "aw filter: without the workflow status no quick filter hides a card or is offered" {
     let m = awv_demo_model()
     aw_apply_msg(mut m, .AwFilterShow(.NeedsYou))

@@ -1408,8 +1408,6 @@ priv fn aw_detail_decision(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette,
     }
     if answer_to is .Some(_) {
         v.text("answer_note", AW_ANSWER_NOTE, aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
-    } else {
-        draw_small_button(mut v, pal, "Answer in Evidence", "Open this task in the Evidence view", .SetView(.Evidence))
     }
 }
 
@@ -1501,10 +1499,12 @@ priv fn aw_draw_detail(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, id: str,
                 w: .Fill, h: .Fixed { pt: 44.0 }, gap: 8.0, align: .Center,
                 pad: ui.Insets { left: AW_DETAIL_PAD, top: 0.0, right: 10.0, bottom: 0.0 },
             }) { mut v =>
-                v.text("id", aw_fit_id(mut v, id, 12.5, detail_w - 190.0), ch_text_style(mut v, ch_ink(pal), 12.5, ui.FACE_MONO))
+                // A decision is answered where its reasons are. This button stays in sight however long the decision is.
+                let waits: bool = aw_selection_has_decision(m, snap)
+                v.text("id", aw_fit_id(mut v, id, 12.5, detail_w - (if waits { 260.0 } else { 190.0 })), ch_text_style(mut v, ch_ink(pal), 12.5, ui.FACE_MONO))
                 v.describe_heading()
                 v.space()
-                if task_at is .Some(_) { draw_small_button(mut v, pal, "Evidence", "Open the evidence of this task", .SetView(.Evidence)) }
+                if task_at is .Some(_) { draw_small_button(mut v, pal, if waits { "Answer in Evidence" } else { "Evidence" }, if waits { "Open this task in the Evidence view" } else { "Open the evidence of this task" }, .SetView(.Evidence)) }
                 draw_small_button(mut v, pal, "Close", "Close details", .AwCloseDetail)
             }
             aw_rule(mut v, "head_line", pal)

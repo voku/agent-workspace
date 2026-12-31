@@ -127,6 +127,8 @@ priv struct AwCodeReq {
     turn: u64 = 0u64,
     /// A name to look for in the map of `root`. Such a request asks for nothing else.
     names: str = "",
+    /// The history of `path`. Such a request asks for nothing else.
+    past: Option<AwPastReq> = .None,
     hosts: Vec<u64>,
 }
 
@@ -139,6 +141,9 @@ priv struct AwCodeDone {
     links: Option<(u64, AwSource<AwCodeLinks>)>,
     book: Option<AwBook>,
     search: Option<AwSearch> = .None,
+    past: Option<AwPastList> = .None,
+    /// What a commit changed, with its id.
+    patch: Option<(str, AwChgFile)> = .None,
     names: Option<AwNames> = .None,
     /// No more of this read follows.
     last: bool,

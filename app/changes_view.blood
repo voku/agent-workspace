@@ -629,20 +629,32 @@ priv struct AwChgCells {
     text_x: f32,
     width: f32,
     split: bool,
+    /// Columns scrolled out on the left.
+    left: u64,
+    /// The rows lead to the file as it is now. Those of an old commit do not.
+    live: bool,
 }
 
 priv fn aw_draw_chg_rows(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32, mut v: ui.View<BtMsg>) {
-    let h: f32 = aw_chg_body_h(m)
+    aw_draw_patch(m, pal, f, width, aw_chg_body_h(m), m.chg.top, m.chg.left, true, mut v)
+    v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| match ev.kind {
+        .Wheel { dx, dy, .. } => ui.Reply.Send(BtMsg.ChgScroll(dy, dx)),
+        _ => ui.Reply.Pass,
+    })
+}
+
+/// The rows of a patch from `top` on.
+priv fn aw_draw_patch(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32, h: f32, top: f32, left: f32, live: bool, mut v: ui.View<BtMsg>) {
     let mono: ui.Font = ui.Font.sized(AW_CHG_FONT_PT, ui.FACE_MONO)
     let measured: f32 = v.measure_text("MMMMMMMMMM", mono) / 10.0
     let adv: f32 = if std.f32.is_finite(measured) && measured > 2.0 { measured } else { AW_CHG_FONT_PT * 0.6 }
     let split: bool = m.cfg.changes_split
     let num_w: f32 = aw_chg_digits(f.rows).to_f32() * adv
     let gutter: f32 = if split { num_w + 10.0 } else { 2.0 * num_w + 18.0 }
-    let c: AwChgCells = AwChgCells { mono, adv, num_w, gutter, text_x: gutter + 8.0 + adv * 1.4, width, split }
+    let c: AwChgCells = AwChgCells { mono, adv, num_w, gutter, text_x: gutter + 8.0 + adv * 1.4, width, split, left: left.to_u64(), live }
     let pairs: Vec<(u64, u64)> = if split { aw_chg_pairs(f.rows) } else { [] }
     let all: u64 = if split { pairs.len() } else { f.rows.len() }
-    let first: u64 = (m.chg.top / AW_CHG_ROW_H + 0.5).to_u64()
+    let first: u64 = (top / AW_CHG_ROW_H + 0.5).to_u64()
     let fit: u64 = (h / AW_CHG_ROW_H).to_u64() + 1u64
     let end: u64 = if first + fit > all { all } else { first + fit }
     v.col("patch", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
@@ -661,10 +673,6 @@ priv fn aw_draw_chg_rows(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32
             }
         }
     }
-    v.on_input_masked(ui.InputMask.of(.Wheel), |move ev| match ev.kind {
-        .Wheel { dx, dy, .. } => ui.Reply.Send(BtMsg.ChgScroll(dy, dx)),
-        _ => ui.Reply.Pass,
-    })
 }
 
 /// A row over the whole width.
@@ -680,7 +688,7 @@ priv fn aw_draw_chg_row(m: BtWinModel, pal: ChPalette, f: AwChgFile, i: u64, c: 
         style: v.style(ui.Style { bg: .Some(base), hover_bg: .Some(ui.Color.over_srgb(ch_bg(pal, 1.0), ch_ink(pal), 0.10)), clip_children: true }),
     }) { mut v =>
         if !(row.kind is .Note) {
-            v.on_click(.ChgOpen(i))
+            if c.live { v.on_click(.ChgOpen(i)) }
             v.describe_label("${aw_chg_row_word(row.kind)} line ${row.new_line}: ${row.text}")
         }
         let y: f32 = 0.5
@@ -714,7 +722,7 @@ priv fn aw_draw_chg_side(m: BtWinModel, pal: ChPalette, f: AwChgFile, i: u64, ne
         w: .Fixed { pt: c.width }, h: .Fill,
         style: v.style(ui.Style { bg: .Some(aw_chg_wash(pal, row.kind, false)), hover_bg: .Some(ui.Color.over_srgb(ch_bg(pal, 1.0), ch_ink(pal), 0.10)), clip_children: true }),
     }) { mut v =>
-        v.on_click(.ChgOpen(i))
+        if c.live { v.on_click(.ChgOpen(i)) }
         v.describe_label("${aw_chg_row_word(row.kind)} line ${row.new_line}: ${row.text}")
         aw_paint_chg_line(m, pal, row, i, new, c, mut v)
     }
@@ -724,7 +732,7 @@ priv fn aw_draw_chg_side(m: BtWinModel, pal: ChPalette, f: AwChgFile, i: u64, ne
 priv fn aw_paint_chg_line(m: BtWinModel, pal: ChPalette, row: AwChgRow, i: u64, new: bool, c: AwChgCells, mut v: ui.View<BtMsg>) {
     let y: f32 = 0.5
     let right: ui.Font = ui.Font.aligned(AW_CHG_FONT_PT - 1.0, ui.FACE_MONO, .Right)
-    let shift: f32 = m.chg.left.to_u64().to_f32() * c.adv
+    let shift: f32 = c.left.to_f32() * c.adv
     if row.hot_to > row.hot_from {
         let from: f32 = c.text_x + aw_cells(row.text, 0u64, row.hot_from) * c.adv - shift
         let wide: f32 = aw_cells(row.text, row.hot_from, row.hot_to) * c.adv
@@ -741,8 +749,8 @@ priv fn aw_paint_chg_line(m: BtWinModel, pal: ChPalette, row: AwChgRow, i: u64, 
     }
     if row.kind is .Add { let _ = v.paint_text("+", ui.PaintText { at: ui.Rect.new(c.gutter + 6.0, y, c.adv + 2.0, AW_CHG_ROW_H), color: aw_chg_added_ink(pal), font: c.mono }) }
     if row.kind is .Del { let _ = v.paint_text("−", ui.PaintText { at: ui.Rect.new(c.gutter + 6.0, y, c.adv + 2.0, AW_CHG_ROW_H), color: aw_chg_removed_ink(pal), font: c.mono }) }
-    aw_paint_code(mut v, pal, row, c.mono, c.adv, c.text_x, y, c.width, m.chg.left.to_u64())
-    if aw_remark_bar_on(m) { aw_draw_note_gutter(mut v, pal, c.gutter, "Write a note on this line", .NoteOnRow(i)) }
+    aw_paint_code(mut v, pal, row, c.mono, c.adv, c.text_x, y, c.width, c.left)
+    if c.live && aw_remark_bar_on(m) { aw_draw_note_gutter(mut v, pal, c.gutter, "Write a note on this line", .NoteOnRow(i)) }
 }
 
 priv fn aw_chg_row_word(kind: AwChgKind) -> str {

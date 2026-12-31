@@ -1311,7 +1311,7 @@ priv fn aw_handle_view_event(
     if app.wins[wi].model.view is AwView.Code {
         if app.wins[wi].model.code.typing {
             if !typed.is_empty() { aw_code_type(mut app.wins[wi].model, typed) }
-        } else if aw_editing(app.wins[wi].model) && !app.wins[wi].model.code.help && aw_code_pane(app.wins[wi].model) == .Code {
+        } else if aw_editing(app.wins[wi].model) && !app.wins[wi].model.code.help && !aw_past_on(app.wins[wi].model) && aw_code_pane(app.wins[wi].model) == .Code {
             if !typed.is_empty() { aw_edit_text(mut app.wins[wi].model, typed, now_ns) }
         } else if typed == "?" {
             aw_handle_code_msg(mut app, win_id, .CodeKeys, mux, now_ns)

@@ -353,6 +353,13 @@ priv enum BtMsg {
     /// Show or hide the shortcuts of the view.
     CodeKeys,
     CodeCopy,
+    /// Show the history of the file, or its code again.
+    PastShow,
+    /// Choose this commit of the list with this number.
+    PastPick(u64, u64),
+    PastScroll(f32, f32),
+    PastSeek(f32),
+    PastCopy,
     CodeEdit,
     CodeWrite,
     CodeWriteAt(u64, f32),

@@ -25,6 +25,19 @@ priv fn aw_read_code(req: AwCodeReq, timeout_ms: u64, post: |AwCodeDone| -> ()) 
         post(done)
         return
     }
+    if req.past is .Some(asked) {
+        if asked.commit is .Some(c) {
+            let done: AwCodeDone = empty.clone()
+            done.patch = .Some((c.id.clone(), aw_read_past_patch(req.root, c, timeout_ms)))
+            post(done)
+        }
+        if aw_read_past(req.root, req.path, asked.head, timeout_ms) is .Some(list) {
+            let done: AwCodeDone = empty.clone()
+            done.past = .Some(list)
+            post(done)
+        }
+        return
+    }
     let lines: Vec<str> = []
     let digest: u64 = 0u64
     let sum: str = ""
@@ -102,13 +115,14 @@ priv fn aw_serve_code(shared: view std.sync.Shared<std.sync.Mutex<Vec<AwShared>>
 
 // --- app state ---------------------------------------------------------------------------------------------------
 
-/// What is asked for: a text in all files, names, or a file.
-priv fn aw_code_lane(req: AwCodeReq) -> u64 { if !req.find.is_empty() { 0u64 } else if !req.names.is_empty() { 1u64 } else { 2u64 } }
+/// What is asked for: a text in all files, names, a file, or its history.
+priv fn aw_code_lane(req: AwCodeReq) -> u64 { if !req.find.is_empty() { 0u64 } else if !req.names.is_empty() { 1u64 } else if req.past is .Some(_) { 3u64 } else { 2u64 } }
 
-/// Who comes first: a file whose text is not on screen yet, then a search, then names, then a file that is only read again.
+/// Who comes first: a file whose text is not on screen yet, then a search, then names, then a history, then a file that is
+/// only read again.
 priv fn aw_code_turn_of(req: AwCodeReq) -> u64 {
     let lane: u64 = aw_code_lane(req)
-    if lane < 2u64 { lane + 1u64 } else if req.known == 0u64 && !req.path.is_empty() { 0u64 } else { 3u64 }
+    if lane == 3u64 { 3u64 } else if lane < 2u64 { lane + 1u64 } else if req.known == 0u64 && !req.path.is_empty() { 0u64 } else { 4u64 }
 }
 
 /// At most one request of each lane waits per window: the newest, a read with the links when any wanted those.
@@ -146,6 +160,8 @@ priv fn aw_ask_code(mut app: BtApp, wi: u64, links: bool, now_ns: u64) {
     if !at.path.is_empty() { app.wins[wi].model.code.loading = true }
     app.wins[wi].model.code.asked_ns = now_ns
     app.wins[wi].model.code.stale = false
+    // A commit may have been made since.
+    if aw_past_on(app.wins[wi].model) { app.wins[wi].model.code.past.ask = true }
     if links { app.wins[wi].model.code.linked_ns = now_ns }
 }
 
@@ -193,6 +209,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
     for wi in 0..app.wins.len() {
         if app.wins[wi].model.code.finder.ask { aw_ask_search(mut app, wi) }
         if app.wins[wi].model.any.ask { aw_ask_names(mut app, wi) }
+        if app.wins[wi].model.code.past.ask { aw_ask_past(mut app, wi) }
         if !aw_code_watched(app.wins[wi].model) { continue }
         aw_tree_age(mut app.wins[wi].model, now_ns)
         let since: u64 = dm_elapsed_ns(app.wins[wi].model.code.asked_ns, now_ns)
@@ -392,7 +409,13 @@ priv fn aw_handle_code_msg(
             bt_set_toast(mut app, win_id, if app.wins[wi].sh.clipboard_write(text) { "Copied ${aw_line(text)}" } else { "The clipboard cannot be written here" }, now_ns)
             return
         },
+        .PastCopy => {
+            let c: AwPastCommit = aw_past_chosen(app.wins[wi].model) ?? return
+            bt_set_toast(mut app, win_id, if app.wins[wi].sh.clipboard_write(c.id) { "Copied ${c.id}" } else { "The clipboard cannot be written here" }, now_ns)
+            return
+        },
         .CodeWrite => {
+            app.wins[wi].model.code.past.shown = false
             if aw_editing(app.wins[wi].model) { aw_edit_end(mut app.wins[wi].model) } else {
                 let why: str = aw_edit_begin(mut app.wins[wi].model)
                 if !why.is_empty() { bt_set_toast(mut app, win_id, why, now_ns) }
@@ -484,13 +507,15 @@ priv fn aw_code_key(
         return true
     }
     let pane: AwCodePane = aw_code_pane(app.wins[wi].model)
-    if pane == .Code && !app.wins[wi].model.code.help && aw_editing(app.wins[wi].model) && key != ui.engine.HOST_KEY_ESCAPE {
+    if pane == .Code && !app.wins[wi].model.code.help && !aw_past_on(app.wins[wi].model) && aw_editing(app.wins[wi].model) && key != ui.engine.HOST_KEY_ESCAPE {
         if aw_edit_key(mut app.wins[wi], key, bits, now_ns) { return true }
     }
     if key == ui.engine.HOST_KEY_ESCAPE {
         if app.wins[wi].model.code.help {
             app.wins[wi].model.code.help = false
             app.wins[wi].model.dirty = true
+        } else if pane == .Code && aw_past_on(app.wins[wi].model) {
+            aw_past_toggle(mut app.wins[wi].model)
         } else if app.wins[wi].model.code.places is .Some(_) {
             let _ = aw_code_apply(mut app.wins[wi].model, .CodeClose)
         } else if pane != .Code && !app.wins[wi].model.code.at.path.is_empty() {
@@ -540,6 +565,7 @@ priv fn aw_code_key(
             true
         },
         .Code => {
+            if aw_past_on(app.wins[wi].model) { return aw_past_key(mut app.wins[wi].model, key) }
             if aw_editing(app.wins[wi].model) { return true }
             if key == ui.engine.HOST_KEY_ENTER && !app.wins[wi].model.code.at.path.is_empty() {
                 aw_go(mut app, win_id, .Declaration, mux, now_ns)
@@ -601,6 +627,7 @@ priv fn aw_go(
             aw_tree_reveal(mut app.wins[wi].model)
         },
         .Edit => aw_handle_code_msg(mut app, win_id, .CodeWrite, mux, now_ns),
+        .History => aw_past_toggle(mut app.wins[wi].model),
         .Editor => aw_handle_code_msg(mut app, win_id, .CodeEdit, mux, now_ns),
         .Save => aw_edit_save(mut app, win_id, now_ns),
         .Undo => aw_edit_back(mut app.wins[wi].model, false),
@@ -623,6 +650,17 @@ priv fn aw_headless_code(mut app: BtApp, win_id: u64, place: Option<str>, now_ns
     let got: Vec<AwCodeDone> = aw_code_answers(AwCodeReq { win_id, root: root.clone(), path, executable: exe, known: 0u64, links: true, books: [(root.clone(), 0u64)], hosts: [] })
     for i in 0..got.len() { aw_code_take(mut app.wins[wi].model, got[i].clone()) }
     aw_headless_remarks(mut app)
+}
+
+/// `--headless-mode history`: the commits that changed the file `--task` names, and the lines of the newest one.
+priv fn aw_headless_past(mut app: BtApp, win_id: u64, place: Option<str>, now_ns: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    aw_headless_code(mut app, win_id, place, now_ns)
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let at: AwPlace = app.wins[wi].model.code.at.clone()
+    if at.path.is_empty() { return }
+    aw_past_toggle(mut app.wins[wi].model)
+    if aw_read_past(at.root, at.path, "", AW_FETCH_TIMEOUT_MS) is .Some(list) { aw_past_take(mut app.wins[wi].model, list) }
+    if aw_past_chosen(app.wins[wi].model) is .Some(c) { aw_past_take_patch(mut app.wins[wi].model, c.id, aw_read_past_patch(at.root, c, AW_FETCH_TIMEOUT_MS)) }
 }
 
 /// `--headless-mode search`: the lines that have the text of `--task`.

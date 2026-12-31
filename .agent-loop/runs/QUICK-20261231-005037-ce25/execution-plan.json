@@ -1,0 +1,17 @@
+{
+    "base_commit": "45078e510aa1d19bae2d8797c8dd87217b19b1db",
+    "contract_revision": 1,
+    "contract_source": {
+        "path": ".agent-loop/contracts/QUICK-20261231-005037-ce25/contract.json",
+        "sha256": "sha256:dfe82788897afac4bf1ea4942284828f7dccfa8ec8bcdcfdad6d8912cd493a2d"
+    },
+    "digest": "sha256:ef9508b8de0b543963c414b5a6a528c9802c5323f826e58c7b0e5148a9ab08ed",
+    "kind": "governed_execution_plan",
+    "prepared_at": "2026-12-31T00:50:37+00:00",
+    "profile": "manual",
+    "roles": [],
+    "run_id": "run:QUICK-20261231-005037-ce25:a6826770386798cf",
+    "schema_version": "1.0",
+    "stages": [],
+    "task_id": "QUICK-20261231-005037-ce25"
+}

@@ -40,7 +40,7 @@ To try a version that is not tagged yet, set `"version"` for that package in `re
 
 ## Native app
 
-`app/` is a terminal workspace written in Blood, adapted from Blood's `apps/bterm`. It also shows a project's Agent Loop board, workflow status, the evidence of a task with its pending decision, the Learning records, the code with links between files, a left overview of tasks and sessions that need attention, and a right panel with the diff of the checkout. `pkg/` holds Blood's own packages, copied by `bin/blood-setup` and ignored here. `workspace.blood` joins the two. Read `app/README.md` before you change the app.
+`app/` is a terminal workspace written in Blood, adapted from Blood's `apps/bterm`. `pkg/` holds Blood's own packages, copied by `bin/blood-setup` and ignored here. `workspace.blood` joins the two. Read `app/README.md` before you change the app.
 
 ### Commands
 
@@ -84,7 +84,7 @@ Change a pin in a commit of its own:
 
 ### CI
 
-`.github/workflows/native.yml` runs setup, check, test, build and headless rendering on ubuntu-24.04, then `tests/acceptance/run.sh` against the published `voku/agent-loop`. Each run uploads one artifact, `native-linux-x86_64-<commit>`: screenshots, logs and `build-metadata.json` with the pins, checksums and tool versions. The binary is not uploaded. The PHP tooling has no workflow.
+CI is `.github/workflows/native.yml`, which also runs `tests/acceptance/run.sh` against the published `voku/agent-loop`. The PHP tooling has no workflow.
 
 ### Limits
 

@@ -1,0 +1,22 @@
+{
+    "contract_revision": 1,
+    "contract_sha256": "sha256:dfe82788897afac4bf1ea4942284828f7dccfa8ec8bcdcfdad6d8912cd493a2d",
+    "implementation_snapshot": "sha256:7cbe72474c8a192c28527d4fca047ce4a82b9dc4564f6951fe6eaa982621bfe9",
+    "kind": "run_verification_receipt",
+    "obligations": [
+        {
+            "command": "grep -qF tests/acceptance/run.sh .github/workflows/native.yml",
+            "duration_ms": 3,
+            "executed_at": "2026-12-31T00:50:37+00:00",
+            "exit_code": 0,
+            "recorded_by": "agent-loop.finish",
+            "status": "passed"
+        }
+    ],
+    "run_id": "run:QUICK-20261231-005037-ce25:a6826770386798cf",
+    "schema_version": "1.1",
+    "source_session_id": "2026-12-31-quick-20261231-005037-ce25-r1-8a66b4ac",
+    "task_id": "QUICK-20261231-005037-ce25",
+    "verdict": "satisfied",
+    "verified_at": "2026-12-31T00:50:38+00:00"
+}

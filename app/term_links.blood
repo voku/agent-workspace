@@ -147,6 +147,161 @@ priv fn aw_term_link(m: BtWinModel, pi: u64, dirs: Vec<str>, project: str, row: 
     .Some(ui.terminal.HoverLink { row, start_col: from ?? return .None, end_col: to, target: .File { path, line: if word.line > 0u64 { .Some(word.line) } else { .None }, col: .None } })
 }
 
+// --- the places of the last output -------------------------------------------------------------------------------
+
+/// Only this much of an output is looked through, from its end.
+priv const AW_OUTPUT_ROWS: u64 = 5_000u64
+
+priv const AW_OUTPUT_PLACES: u64 = 500u64
+
+/// A line of a file that an output names, with the text it stands in.
+@derive(Eq, Show)
+priv struct AwOutPlace { path: str, line: u64, text: str }
+
+/// Where a person is in the places of an output. Another command starts again.
+priv struct AwTrail { pane: u64 = 0u64, output: u64 = 0u64, path: str = "", line: u64 = 0u64 }
+
+/// The output of the last command, line by line, and what tells it from another one. A command that printed nothing has
+/// none: the errors of the one before are not its own. A shell that does not mark its commands gives everything, and a
+/// program that has the whole screen what it shows.
+priv fn aw_last_output(term: vt.Terminal) -> (u64, Vec<str>) {
+    if term.is_alt_screen() { return (0u64, aw_lines_of(term.format_plain(0u64))) }
+    let total: u64 = term.total_rows()
+    let marks = term.prompt_marks()
+    if marks.len() == 0u64 { return (0u64, aw_rows_between(term, 0u64, total)) }
+    // The marks stand in the order of their rows. After `clear` that is not the order in which they were made.
+    let began: Option<(u64, vt.PromptMark)> = .None
+    let finished: Option<(u64, vt.PromptMark)> = .None
+    for i in 0..marks.len() {
+        let m = marks.get(i) ?? break
+        let seq: u64 = marks.sequence_at(i) ?? break
+        match m.phase {
+            .Output { exit_code: .None } => if began is .None || seq > (began ?? (0u64, m)).0 { began = .Some((seq, m)) },
+            .Output { .. } => if finished is .None || seq > (finished ?? (0u64, m)).0 { finished = .Some((seq, m)) },
+            _ => {},
+        }
+    }
+    // Where nothing was printed, the end of a command takes the place of its beginning.
+    if finished is .Some((end, m)) {
+        let before: u64 = (began ?? (0u64, m)).0
+        for i in 0..marks.len() {
+            let p = marks.get(i) ?? break
+            let seq: u64 = marks.sequence_at(i) ?? break
+            if (p.phase is .Prompt) && seq > before && seq < end { return (m.row_id.raw(), []) }
+        }
+    }
+    let .Some((start, mark)) = began else { return (0u64, []) }
+    // The end of the output, and the row its command was typed in.
+    let ended: Option<(u64, u64)> = .None
+    let typed: Option<(u64, vt.PromptMark)> = .None
+    let above: Option<(u64, vt.PromptMark)> = .None
+    for i in 0..marks.len() {
+        let m = marks.get(i) ?? break
+        let seq: u64 = marks.sequence_at(i) ?? break
+        if seq > start && !(m.phase is .Input) { if ended is .None || seq < (ended ?? (0u64, 0u64)).0 { ended = .Some((seq, m.abs_row)) } }
+        if seq < start && (m.phase is .Prompt) {
+            if typed is .None || seq > (typed ?? (0u64, m)).0 { typed = .Some((seq, m)) }
+            if aw_prompt_there(term, m) && (above is .None || seq > (above ?? (0u64, m)).0) { above = .Some((seq, m)) }
+        }
+    }
+    let from: u64 = mark.abs_row
+    if typed is .Some((_, p)) {
+        // The command cleared the screen, so its output stands above its own mark.
+        if !aw_prompt_there(term, p) { from = match above { .Some((_, q)) => q.abs_row + 1u64, .None => 0u64 } }
+    }
+    let to: u64 = match ended { .Some((_, row)) => if row >= from { row } else { total }, .None => total }
+    (mark.row_id.raw(), aw_rows_between(term, from, to))
+}
+
+/// Whether a prompt still stands where it was drawn. Behind the last row that a scrolled terminal shows it is taken as there.
+priv fn aw_prompt_there(term: vt.Terminal, mark: vt.PromptMark) -> bool {
+    let history: u64 = term.scrollback_len()
+    if mark.abs_row < history { return term.scrollback_cell(mark.abs_row, mark.col).semantic() == .Prompt }
+    let row: u64 = mark.abs_row - history + term.viewport_offset()
+    row >= term.rows() || term.cell(row, mark.col).semantic() == .Prompt
+}
+
+/// The text of some rows, joined where a line was only wrapped.
+priv fn aw_rows_between(term: vt.Terminal, from: u64, to: u64) -> Vec<str> {
+    if from >= to { return [] }
+    let start: u64 = if to - from > AW_OUTPUT_ROWS { to - AW_OUTPUT_ROWS } else { from }
+    // The terminal gives its text from a row of the history or from the first row of the screen.
+    let history: u64 = term.scrollback_len()
+    let first: u64 = if start < history { start } else { history }
+    let skip: u64 = 0u64
+    for r in first..start { if !term.primary.row_meta(r).is_wrapped() { skip += 1u64 } }
+    let count: u64 = 0u64
+    for r in start..to { if !term.primary.row_meta(r).is_wrapped() || r + 1u64 == to { count += 1u64 } }
+    let lines: Vec<str> = aw_lines_of(term.format_plain(history - first))
+    let out: Vec<str> = []
+    for i in skip..lines.len() { if out.len() < count { out.push(lines[i].clone()) } }
+    out
+}
+
+priv fn aw_lines_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0u64
+    while from <= text.len() {
+        let to: u64 = std.text.find_byte_in(text, from, text.len(), '\n')
+        out.push(text[from..to].clone())
+        from = to + 1u64
+    }
+    out
+}
+
+/// The lines of files that an output names, each once, in its order.
+priv fn aw_named_in(lines: Vec<str>, dirs: Vec<str>, book: Option<AwBook>) -> Vec<AwOutPlace> needs { std.sys.Fs } {
+    let out: Vec<AwOutPlace> = []
+    let known: Vec<(str, str)> = []
+    for l in 0..lines.len() {
+        let text: str = lines[l].clone()
+        let at: u64 = 0u64
+        while at < text.len() {
+            if aw_word_break(text.byte(at)) {
+                at += 1u64
+                continue
+            }
+            let word: Option<AwTermWord> = aw_term_word(text, at)
+            while at < text.len() && !aw_word_break(text.byte(at)) { at += 1u64 }
+            let .Some(w) = word else { continue }
+            if w.line == 0u64 { continue }
+            let file: Option<str> = .None
+            for i in 0..known.len() { if known[i].0 == w.path { file = .Some(known[i].1.clone()) } }
+            let full: str = match file {
+                .Some(f) => f,
+                .None => {
+                    let found: str = match aw_term_file(w.path, dirs) {
+                        .Some(f) => f,
+                        .None => match book {
+                            .Some(b) => aw_only_named(b, w.path) ?? "",
+                            .None => "",
+                        },
+                    }
+                    known.push((w.path.clone(), found.clone()))
+                    found
+                },
+            }
+            if full.is_empty() { continue }
+            let seen: bool = false
+            for i in 0..out.len() { seen = seen || (out[i].line == w.line && out[i].path == full) }
+            if !seen { out.push(AwOutPlace { path: full, line: w.line, text: text.trim().clone() }) }
+            if out.len() >= AW_OUTPUT_PLACES { return out }
+        }
+    }
+    out
+}
+
+/// The next or previous one after the place that was shown last, round and round; the first or the last of a new output.
+priv fn aw_trail_step(list: Vec<AwOutPlace>, trail: AwTrail, pane: u64, output: u64, forward: bool) -> Option<u64> {
+    if list.is_empty() { return .None }
+    if trail.pane == pane && trail.output == output {
+        for i in 0..list.len() {
+            if list[i].line == trail.line && list[i].path == trail.path { return .Some(if forward { (i + 1u64) % list.len() } else { (i + list.len() - 1u64) % list.len() }) }
+        }
+    }
+    .Some(if forward { 0u64 } else { list.len() - 1u64 })
+}
+
 // --- app ---------------------------------------------------------------------------------------------------------
 
 /// Underlines the file under the pointer, and opens it on Ctrl+click (Cmd+click). True when the click was for the file, so
@@ -171,4 +326,34 @@ priv fn aw_term_pointer(mut app: BtApp, wi: u64, pi: u64, inp: ui.terminal.PaneI
     app.wins[wi].model.panes[pi].state.hover = .Some(move link)
     app.wins[wi].model.panes[pi].state.dirty = true
     false
+}
+
+/// Shows the next line of a file that the last command of the terminal named, such as the next failed test or the next error
+/// of a compiler. The text of the terminal is read for this when the person asks, and nothing else is taken from it.
+priv fn aw_next_named(
+    mut app: BtApp,
+    win_id: u64,
+    forward: bool,
+    mux: view BtMux,
+    now_ns: u64,
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log, std.sys.Fs, std.sys.Process } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    if app.wins[wi].model.is_quick { return }
+    let .Some(pane) = ly_active_pane(app.wins[wi].model.ws) else { return }
+    let .Some(pi) = bt_find_pane_idx(app.wins[wi].model.panes.view_of(), pane) else { return }
+    if app.wins[wi].model.panes[pi].is_remote {
+        bt_set_toast(mut app, win_id, "The terminal runs on another machine, so its files are not here.", now_ns)
+        return
+    }
+    let project: str = match app.aw.project { .Some(root) => root.clone(), .None => "" }
+    let dirs: Vec<str> = [awp_focused_cwd(app, win_id), project.clone()]
+    let (output, lines) = aw_last_output(app.wins[wi].model.panes[pi].state.term)
+    let list: Vec<AwOutPlace> = aw_named_in(lines, dirs, match aw_book_at(app.wins[wi].model, project) { .Some(b) => .Some(app.wins[wi].model.code.books[b].clone()), .None => .None })
+    let .Some(at) = aw_trail_step(list, app.wins[wi].model.trail, ly_pane_raw(pane), output, forward) else {
+        bt_set_toast(mut app, win_id, "The last output names no line of a file.", now_ns)
+        return
+    }
+    app.wins[wi].model.trail = AwTrail { pane: ly_pane_raw(pane), output, path: list[at].path.clone(), line: list[at].line }
+    if !aw_open_path(mut app, win_id, list[at].path, list[at].line, mux, now_ns) { return }
+    if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(now) { app.wins[now].model.code.trail = "${at + 1u64} of ${list.len()} in the last output: ${aw_line(list[at].text)}" }
 }

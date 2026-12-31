@@ -44,3 +44,76 @@ test "terminal links: a file name without its directory counts when only one fil
     let book = cdt_book()
     assert aw_only_named(book, "FooTest.php") == .Some("/work/shop/tests/FooTest.php") && aw_only_named(book, "Foo.php") is .None && aw_only_named(book, "oo.php") is .None
 }
+
+/// A command as a shell with marks prints it.
+priv fn tlt_run(mut t: vt.Terminal, command: str, output: str) {
+    t.feed_str("\x1b]133;A\x07$ \x1b]133;B\x07${command}\r\n\x1b]133;C\x07${output}\x1b]133;D;1\x07")
+}
+
+test "last output: the last command, wherever it stands and however it was wrapped" {
+    let t: vt.Terminal = vt.Terminal.new(6u64, 20u64)
+    tlt_run(mut t, "make", "old.c:1: error\r\n")
+    tlt_run(mut t, "test a.c:9", "src/a.c:12: this line is longer than the screen\r\n\r\nsrc/b.c:3\r\n")
+    t.feed_str("\x1b]133;A\x07$ \x1b]133;B\x07")
+    let (id, lines) = aw_last_output(t)
+    assert lines.len() >= 3u64 && lines[0] == "src/a.c:12: this line is longer than the screen" && lines[1] == "" && lines[2] == "src/b.c:3"
+    for i in 3u64..lines.len() { assert lines[i].is_empty() }
+    // Enter on an empty line, and looking back in the history, change nothing.
+    t.feed_str("\r\n\x1b]133;A\x07$ \x1b]133;B\x07")
+    t.scroll(.Top)
+    let (again, same) = aw_last_output(t)
+    assert again == id && same[0] == lines[0] && same[2] == lines[2]
+    // A long output keeps all of its lines, on the screen and above it.
+    let long: str = ""
+    for i in 0..40u64 { long = "${long}x.c:${i + 1u64}\r\n" }
+    tlt_run(mut t, "lint", long)
+    let (next, all) = aw_last_output(t)
+    assert next != id && all[0] == "x.c:1" && all[39] == "x.c:40"
+    // A command that said nothing found nothing.
+    tlt_run(mut t, "make", "")
+    let (_, silent) = aw_last_output(t)
+    assert silent.is_empty()
+    // One that cleared the screen first, with the rows of older marks below and among its output.
+    for n in [1u64, 5u64, 30u64] {
+        let c: vt.Terminal = vt.Terminal.new(12u64, 20u64)
+        tlt_run(mut c, "make", "old.c:1\r\nold.c:2\r\nold.c:3\r\nold.c:4\r\n")
+        let printed: str = ""
+        for i in 0..n { printed = "${printed}x.c:${i + 1u64}\r\n" }
+        tlt_run(mut c, "clear; lint", "\x1b[H\x1b[2J\x1b[3J${printed}")
+        for running in [true, false] {
+            if !running { c.feed_str("\x1b]133;A\x07$ \x1b]133;B\x07") }
+            let (_, own) = aw_last_output(c)
+            assert own[0] == "x.c:1" && own[n - 1u64] == "x.c:${n}"
+        }
+    }
+    // Without marks, everything.
+    let plain: vt.Terminal = vt.Terminal.new(6u64, 20u64)
+    plain.feed_str("$ make\r\na.c:1\r\n$ ")
+    let (none, text) = aw_last_output(plain)
+    assert none == 0u64 && text[1] == "a.c:1"
+    // Marks, but nothing printed yet.
+    let fresh: vt.Terminal = vt.Terminal.new(6u64, 20u64)
+    fresh.feed_str("a.c:1\r\n\x1b]133;A\x07$ \x1b]133;B\x07")
+    let (_, nothing) = aw_last_output(fresh)
+    assert nothing.is_empty()
+}
+
+test "last output: its places are the lines of files that are there, each once, and the steps go round" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = aw_absolute(ciot_temp_dir("places")?)
+            defer { let _ = ciot_remove_tree(dir) }
+            for name in ["a.c", "b.c"] { std.sys.write_text(std.path.join(dir, name), "x")? }
+            let a: str = std.path.join(dir, "a.c")
+            let list: Vec<AwOutPlace> = aw_named_in(["a.c:3: error: no", "in b.c, see a.c:3 and (b.c:7)", "a.c gone.c:4 12:30:01", "${a}:3"], [dir.clone()], .None)
+            assert list.len() == 2u64 && list[0] == AwOutPlace { path: a.clone(), line: 3u64, text: "a.c:3: error: no" }
+            assert list[1].path == std.path.join(dir, "b.c") && list[1].line == 7u64
+            let at: AwTrail = AwTrail { pane: 1u64, output: 5u64, path: a.clone(), line: 3u64 }
+            assert aw_trail_step(list, AwTrail {}, 1u64, 5u64, true) == .Some(0u64) && aw_trail_step(list, AwTrail {}, 1u64, 5u64, false) == .Some(1u64)
+            assert aw_trail_step(list, at, 1u64, 5u64, true) == .Some(1u64) && aw_trail_step(list, at, 1u64, 5u64, false) == .Some(1u64)
+            assert aw_trail_step(list, AwTrail { path: list[1].path.clone(), line: 7u64, ..at }, 1u64, 5u64, true) == .Some(0u64)
+            // Another command starts at its first place again.
+            assert aw_trail_step(list, at, 1u64, 6u64, true) == .Some(0u64) && aw_trail_step([], at, 1u64, 5u64, true) is .None
+        } catch { _ => assert false }
+    }
+}

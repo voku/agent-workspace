@@ -250,6 +250,8 @@ priv fn bt_action_name(action: BtAction) -> Option<str> {
         .RefreshLoopData => BtAction.RefreshLoopData,
         .ToggleOverview => BtAction.ToggleOverview,
         .NextAgent => BtAction.NextAgent,
+        .NextNamed => BtAction.NextNamed,
+        .PrevNamed => BtAction.PrevNamed,
         .ToggleChanges => BtAction.ToggleChanges,
         .ToggleFocus => BtAction.ToggleFocus,
         .ToggleSplitChanges => BtAction.ToggleSplitChanges,

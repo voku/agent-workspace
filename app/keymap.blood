@@ -56,6 +56,8 @@ priv enum BtAction {
     RefreshLoopData,
     ToggleOverview,
     NextAgent,
+    NextNamed,
+    PrevNamed,
     ToggleChanges,
     /// Hide everything but the text and the terminal, and show it again.
     ToggleFocus,
@@ -135,7 +137,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 94] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 96] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.CloseTab, "close_tab"),
@@ -193,6 +195,8 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 94] = [
     (BtAction.RefreshLoopData, "refresh_agent_loop"),
     (BtAction.ToggleOverview, "toggle_overview"),
     (BtAction.NextAgent, "next_agent"),
+    (BtAction.NextNamed, "next_place"),
+    (BtAction.PrevNamed, "previous_place"),
     (BtAction.ToggleChanges, "toggle_changes"),
     (BtAction.ToggleFocus, "toggle_focus_mode"),
     (BtAction.ToggleSplitChanges, "toggle_split_changes"),
@@ -517,6 +521,8 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Cmd+Shift+R", platform, .RefreshLoopData)
             km_set_default(mut bindings, "Cmd+Shift+L", platform, .ToggleOverview)
             km_set_default(mut bindings, "Cmd+Shift+I", platform, .NextAgent)
+            km_set_default(mut bindings, "Cmd+Shift+F8", platform, .NextNamed)
+            km_set_default(mut bindings, "Cmd+Shift+F7", platform, .PrevNamed)
             km_set_default(mut bindings, "Cmd+Shift+U", platform, .ToggleChanges)
             km_set_default(mut bindings, "Cmd+Shift+F12", platform, .ToggleFocus)
         },
@@ -570,6 +576,8 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Ctrl+Shift+R", platform, .RefreshLoopData)
             km_set_default(mut bindings, "Ctrl+Shift+L", platform, .ToggleOverview)
             km_set_default(mut bindings, "Ctrl+Shift+I", platform, .NextAgent)
+            km_set_default(mut bindings, "Ctrl+Shift+F8", platform, .NextNamed)
+            km_set_default(mut bindings, "Ctrl+Shift+F7", platform, .PrevNamed)
             km_set_default(mut bindings, "Ctrl+Shift+D", platform, .ToggleChanges)
             km_set_default(mut bindings, "Ctrl+Shift+F12", platform, .ToggleFocus)
         },
@@ -735,6 +743,8 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .RefreshLoopData
         | .ToggleOverview
         | .NextAgent
+        | .NextNamed
+        | .PrevNamed
         | .ToggleChanges
         | .ToggleFocus
         | .ToggleSplitChanges
@@ -1104,6 +1114,8 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, bindings, platform, "Refresh Agent Loop Data", "View", .RefreshLoopData)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Overview", "View", .ToggleOverview)
     km_push_palette_cmd(mut out, bindings, platform, "Go to Agent That Needs You", "View", .NextAgent)
+    km_push_palette_cmd(mut out, bindings, platform, "Next Place in the Last Output", "Navigation", .NextNamed)
+    km_push_palette_cmd(mut out, bindings, platform, "Previous Place in the Last Output", "Navigation", .PrevNamed)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Changes", "View", .ToggleChanges)
     km_push_palette_cmd(mut out, bindings, platform, "Focus Mode", "View", .ToggleFocus)
     km_push_palette_cmd(mut out, bindings, platform, "Changes Side by Side", "View", .ToggleSplitChanges)

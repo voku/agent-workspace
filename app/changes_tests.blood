@@ -191,7 +191,7 @@ test "changes: a click on a line asks for that row, a click on a file selects it
     let shell = ui.Window.headless(.Dark)
     let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
     let content = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("aw_changes").child("content")
-    let .Some(line) = scene.rect_of(content.child("patch").index(4u64)) else { assert false; return }
+    let .Some(line) = scene.rect_of(content.child("rows").child("patch").index(4u64)) else { assert false; return }
     let .Some(file) = scene.rect_of(content.child("files").index(3u64)) else { assert false; return }
     scene.input_with(mut m, .Down { x: line.x + 90.0, y: line.y + 8.0 }, bt_draw_window, bt_on_msg)
     scene.input_with(mut m, .Up { x: line.x + 90.0, y: line.y + 8.0 }, bt_draw_window, bt_on_msg)

@@ -1,0 +1,131 @@
+namespace agent_workspace
+
+// The strip at the right of a long text: where in it the changes, the problems, the notes and the matches of a search
+// are, and which part is on screen. A press on it goes there. The Code view and the Changes panel use the same one.
+
+priv const AW_STRIP_W: f32 = 14.0
+/// Height of one mark. Lines that fall on the same one share it, and what matters most is shown.
+priv const AW_STRIP_MARK: f32 = 3.0
+
+/// What a mark stands for, the least important first.
+@derive(Copy, Eq, Show)
+priv enum AwMarkOf { Nothing, Add, Del, Found, Note, Check }
+
+priv fn aw_mark_rank(kind: AwMarkOf) -> u64 {
+    match kind { .Nothing => 0u64, .Add => 1u64, .Del => 2u64, .Found => 3u64, .Note => 4u64, .Check => 5u64 }
+}
+
+/// The marks of a strip `h` high for a text of `rows` rows: for each piece of it a change, and what else is there.
+priv struct AwStrip {
+    /// Rows the whole strip stands for. A short text takes only its own part of it.
+    rows: u64,
+    changes: Vec<AwMarkOf>,
+    others: Vec<AwMarkOf>,
+}
+
+priv fn aw_strip_new(rows: u64, h: f32) -> AwStrip {
+    let pieces: u64 = std.f32.max(1.0, h / AW_STRIP_MARK).to_u64()
+    let fit: u64 = std.f32.max(1.0, h / AW_CHG_ROW_H).to_u64()
+    let out: AwStrip = AwStrip { rows: if rows > fit { rows } else { fit }, changes: [], others: [] }
+    for _ in 0..pieces {
+        out.changes.push(.Nothing)
+        out.others.push(.Nothing)
+    }
+    out
+}
+
+/// Marks the row, counted from 0.
+priv fn aw_strip_mark(mut s: AwStrip, row: u64, kind: AwMarkOf) {
+    if row >= s.rows { return }
+    let at: u64 = row * s.changes.len() / s.rows
+    if aw_mark_rank(kind) <= 2u64 {
+        if aw_mark_rank(kind) > aw_mark_rank(s.changes[at]) { s.changes[at] = kind }
+    } else if aw_mark_rank(kind) > aw_mark_rank(s.others[at]) { s.others[at] = kind }
+}
+
+priv fn aw_mark_ink(pal: ChPalette, kind: AwMarkOf) -> ui.Color {
+    match kind {
+        .Add => aw_chg_added_ink(pal),
+        .Del => aw_chg_removed_ink(pal),
+        .Found => ch_tone_ink(pal, .Warning),
+        .Note => aw_tone_ink(pal, aw_remark_tone(false)),
+        .Check => aw_tone_ink(pal, aw_remark_tone(true)),
+        .Nothing => ui.Color.clear(),
+    }
+}
+
+/// Neighbours of the same kind are drawn as one.
+priv fn aw_draw_marks(mut v: ui.View<BtMsg>, pal: ChPalette, marks: Vec<AwMarkOf>, x: f32, w: f32) {
+    let i: u64 = 0u64
+    while i < marks.len() {
+        let from: u64 = i
+        while i < marks.len() && marks[i] == marks[from] { i += 1u64 }
+        if marks[from] is .Nothing { continue }
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, from.to_f32() * AW_STRIP_MARK, w, (i - from).to_f32() * AW_STRIP_MARK - 1.0), fill: aw_mark_ink(pal, marks[from]), radius: 1.0 })
+    }
+}
+
+/// `top` is the scroll position in points, `here` the current line. The strip sends the row that was pressed.
+priv fn aw_draw_strip(mut v: ui.View<BtMsg>, pal: ChPalette, s: AwStrip, h: f32, top: f32, here: u64, code: bool) {
+    v.col("strip", ui.Box { w: .Fixed { pt: AW_STRIP_W }, h: .Fixed { pt: h }, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
+        v.describe_label("Changes, problems and matches in the whole text")
+        let scale: f32 = h / (s.rows.to_f32() * AW_CHG_ROW_H)
+        // A text that is on screen as a whole needs no handle.
+        if scale < 0.999 {
+            let tall: f32 = std.f32.max(18.0, h * scale)
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(1.0, std.f32.min(top * scale, h - tall), AW_STRIP_W - 2.0, tall), fill: ch_ink(pal).with_alpha(if v.hovered() == v.scope_id() { 0.20 } else { 0.11 }), radius: 3.0 })
+        }
+        aw_draw_marks(mut v, pal, s.changes, 2.0, 3.0)
+        aw_draw_marks(mut v, pal, s.others, 6.0, 6.0)
+        if here > 0u64 { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(1.0, (here - 1u64).to_f32() * AW_CHG_ROW_H * scale, AW_STRIP_W - 2.0, 1.0), fill: ch_quiet(pal), radius: 0.0 }) }
+        let rows: f32 = s.rows.to_f32()
+        v.on_drag(|ev: ui.DragEvent| -> Option<BtMsg> {
+            if !(ev.kind is .Start) && !(ev.kind is .Move) { return .None }
+            let row: u64 = (ch_clamp_f32(ev.y / std.f32.max(1.0, h), 0.0, 1.0) * rows).to_u64()
+            .Some(if code { BtMsg.CodeSlide(row) } else { BtMsg.ChgSlide(row) })
+        })
+    }
+}
+
+/// Scroll position that has this row in the middle.
+priv fn aw_slide_top(row: u64, h: f32) -> f32 { std.f32.floor(std.f32.max(0.0, row.to_f32() * AW_CHG_ROW_H - h / 2.0) / AW_CHG_ROW_H) * AW_CHG_ROW_H }
+
+/// The strip of the Code view.
+priv fn aw_code_strip(m: BtWinModel, f: AwCodeFile, h: f32) -> AwStrip {
+    let s: AwStrip = aw_strip_new(f.rows.len(), h)
+    let marks: Vec<AwChgKind> = aw_code_marks(m, 0u64, f.rows.len())
+    for i in 0..marks.len() {
+        if marks[i] is .Add { aw_strip_mark(mut s, i, .Add) }
+        if marks[i] is .Del { aw_strip_mark(mut s, i, .Del) }
+    }
+    for i in 0..m.code.found.len() {
+        let (row, _, _) = m.code.found[i]
+        aw_strip_mark(mut s, row, .Found)
+    }
+    let said: Vec<(str, bool)> = aw_code_remarks(m, std.path.join(f.root, f.path), 0u64, f.rows.len())
+    for i in 0..said.len() {
+        let (text, check) = said[i]
+        if !text.is_empty() { aw_strip_mark(mut s, i, if check { .Check } else { .Note }) }
+    }
+    s
+}
+
+/// The strip of the Changes panel.
+priv fn aw_chg_strip(m: BtWinModel, f: AwChgFile, h: f32) -> AwStrip {
+    let pairs: Vec<(u64, u64)> = if m.cfg.changes_split { aw_chg_pairs(f.rows) } else { [] }
+    let split: bool = m.cfg.changes_split
+    let s: AwStrip = aw_strip_new(if split { pairs.len() } else { f.rows.len() }, h)
+    for i in 0..if split { pairs.len() } else { f.rows.len() } {
+        let (old, new): (u64, u64) = if split { pairs[i] } else { (i, i) }
+        for at in [old, new] {
+            if at >= f.rows.len() { continue }
+            match f.rows[at].kind {
+                .Add => aw_strip_mark(mut s, i, .Add),
+                .Del => aw_strip_mark(mut s, i, .Del),
+                .Remark => aw_strip_mark(mut s, i, if aw_row_is_check(f.rows[at]) { .Check } else { .Note }),
+                _ => {},
+            }
+        }
+    }
+    s
+}

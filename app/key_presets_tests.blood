@@ -87,6 +87,19 @@ test "presets: the terminal keeps every key, and a key without a meaning in a vi
     assert aw_has_filter(m, .Board) && kpt_hit(storm, m, "ctrl+shift+f") == .Matched(.OpenFind)
 }
 
+test "presets: the keys that change a text count only while it has the caret" {
+    let m = kpt_model()
+    let storm: BtKeymap = kpt_map(.PhpStorm)
+    assert kpt_hit(storm, m, "f4") == .Matched(.Go(.Edit)) && kpt_hit(storm, m, "shift+f4") == .Matched(.Go(.Editor))
+    assert !(kpt_hit(storm, m, "ctrl+d") is .Matched(.Go(_))) && !(kpt_hit(storm, m, "ctrl+s") is .Matched(.Go(_)))
+    if m.code.file is .None { assert false }
+    m.code.file = .Some(AwCodeFile { sum: aw_sha256(CDT_PHP), ..aw_code_file("/work/shop", "src/P.php", CDT_PHP) })
+    assert aw_edit_begin(mut m).is_empty()
+    assert kpt_hit(storm, m, "ctrl+d") == .Matched(.Go(.Double)) && kpt_hit(storm, m, "ctrl+s") == .Matched(.Go(.Save)) && kpt_hit(kpt_map(.VsCode), m, "alt+up") == .Matched(.Go(.LineUp))
+    m.code.typing = true
+    assert !(kpt_hit(storm, m, "ctrl+d") is .Matched(.Go(_)))
+}
+
 test "presets: while a field has the caret, only what leads somewhere else works" {
     let m = kpt_model()
     let storm: BtKeymap = kpt_map(.PhpStorm)

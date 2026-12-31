@@ -152,7 +152,7 @@ priv fn ctt_press(mut app: BtApp, win_id: u64, key: i32, mods: vt.KeyMods, mux: 
         bt_exec_action(mut app, win_id, action, mux, now_ns)
         return true
     }
-    aw_code_key(mut app, win_id, key, mods, mux, now_ns)
+    aw_code_key(mut app, win_id, key, kmt_key_ev(held, key).mods, mux, now_ns)
 }
 
 test "code keys: each shortcut does what the sheet says, and Esc leaves step by step" {

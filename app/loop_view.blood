@@ -26,6 +26,7 @@ priv const AW_PAD: f32 = 12.0
 priv const AW_GAP: f32 = 8.0
 priv const AW_HEADER_H: f32 = 40.0
 priv const AW_FOOTER_H: f32 = 26.0
+priv const AW_AGED_NS: u64 = 120_000_000_000u64
 priv const AW_COL_MIN_W: f32 = 148.0
 priv const AW_COL_MAX_W: f32 = 340.0
 priv const AW_CARD_PAD_X: f32 = 10.0
@@ -744,11 +745,10 @@ priv fn aw_draw_header(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, vie
             v.text("note", aw_fit(mut v, note, 11.5, ui.FACE_REGULAR, note_room), ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
         }
         if m.loop_snap is .Some(snap) {
-            if archive { draw_small_button(mut v, pal, "Back to the board", "Show the lanes of the board", .AwShowArchive(false)) }
-            if view == .Board && !archive && aw_has_archive(snap) { draw_small_button(mut v, pal, "Archive", "Show the archived cards of this board", .AwShowArchive(true)) }
+            if archive { draw_quiet_button(mut v, pal, "Back to the board", "Show the lanes of the board", .AwShowArchive(false)) }
+            if view == .Board && !archive && aw_has_archive(snap) { draw_quiet_button(mut v, pal, "Archive", "Show the archived cards of this board", .AwShowArchive(true)) }
             if view == .Board && !archive && (snap.cards.result is .Ok(_)) { draw_small_button(mut v, pal, "New card", "Create a card on this board", .AwCardNew) }
-            if view == .Workflow { draw_small_button(mut v, pal, "Setup", "Show how this project uses Agent Loop", .SetView(.Setup)) }
-            draw_small_button(mut v, pal, "Refresh", "Refresh Agent Loop data", .AwRefresh)
+            if view == .Workflow { draw_quiet_button(mut v, pal, "Setup", "Show how this project uses Agent Loop", .SetView(.Setup)) }
         }
     }
 }
@@ -784,8 +784,13 @@ priv fn aw_draw_footer(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtM
                 v.text("project", ch_sanitize_long_middle(snap.project_root, path_cols), quiet)
                 v.space()
                 let owner_time: str = aw_owner_time(snap, view)
-                if !owner_time.is_empty() { v.text("owner_time", owner_time, quiet) }
-                v.text("age", aw_age_text(snap.fetched_at_ns, m.loop_now_ns), quiet)
+                // The time the owner names says something once this is no longer from just now.
+                if !owner_time.is_empty() && dm_elapsed_ns(snap.fetched_at_ns, m.loop_now_ns) >= AW_AGED_NS { v.text("owner_time", owner_time, quiet) }
+                v.row("again", ui.Box { w: .Hug, h: .Fixed { pt: 20.0 }, align: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(ui.Style { corners: .Squircle, radius: 5.0, ..press_fills(pal, card_fill(pal), .Idle) }) }) { mut v =>
+                    v.on_click(.AwRefresh)
+                    v.describe_label("Read Agent Loop data again${if owner_time.is_empty() { "" } else { ": ${owner_time}" }}")
+                    v.text("age", aw_age_text(snap.fetched_at_ns, m.loop_now_ns), quiet)
+                }
                 if m.loop_refreshing {
                     v.text("refreshing", "refreshing…", ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_MEDIUM))
                     v.describe_live_polite()

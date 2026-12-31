@@ -264,14 +264,14 @@ test "aw view: no project, not fetched, refreshing and an empty board are each s
     assert none.contains("No Agent Loop project here")
     assert none.contains("pass --project <dir>")
     assert none.contains("no Agent Loop project")
-    assert !none.contains("Refresh")
+    assert !none.contains("Read Agent Loop data again")
     assert awv_workflow_spoken(m).contains("No Agent Loop project here")
 
     aw_set_snapshot(mut m, .Some(aw_snapshot_not_run("/work/demo", "agent-loop")))
     let idle = awv_board_spoken(m)
     assert idle.contains("Not fetched yet")
     assert idle.contains("not fetched yet")
-    assert idle.contains("Refresh")
+    assert idle.contains("Read Agent Loop data again")
     assert !idle.contains("No board to show")
     assert awv_workflow_spoken(m).contains("The workflow status has not been read from agent-loop in this window.")
     m.loop_refreshing = true
@@ -488,7 +488,7 @@ test "aw view: clicking a card, a task, Close and Refresh emits the message, and
     assert aw_hidden_lanes_note(m, [0u64, 1u64, 2u64, 3u64, 4u64]) == ""
 
     scene.input_with(mut m, .Activate { id: detail.child("panel").child("head").child("Close") }, awv_draw, bt_on_msg)
-    scene.input_with(mut m, .Activate { id: ui.key("aw_board").child("header").child("Refresh") }, awv_draw, bt_on_msg)
+    scene.input_with(mut m, .Activate { id: ui.key("aw_board").child("footer").child("again") }, awv_draw, bt_on_msg)
     assert m.pending_msgs.len() == 3u64
     assert m.pending_msgs[1u64] == BtMsg.AwCloseDetail
     assert m.pending_msgs[2u64] == BtMsg.AwRefresh

@@ -57,6 +57,8 @@ priv enum BtAction {
     ToggleOverview,
     NextAgent,
     ToggleChanges,
+    /// Hide everything but the text and the terminal, and show it again.
+    ToggleFocus,
     /// Old and new lines of a change next to each other, or one below the other.
     ToggleSplitChanges,
     /// Open the sheet that commits the chosen files, or the one that pushes.
@@ -133,7 +135,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 93] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 94] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.CloseTab, "close_tab"),
@@ -192,6 +194,7 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 93] = [
     (BtAction.ToggleOverview, "toggle_overview"),
     (BtAction.NextAgent, "next_agent"),
     (BtAction.ToggleChanges, "toggle_changes"),
+    (BtAction.ToggleFocus, "toggle_focus_mode"),
     (BtAction.ToggleSplitChanges, "toggle_split_changes"),
     (BtAction.Commit, "commit"),
     (BtAction.Push, "push"),
@@ -515,6 +518,7 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Cmd+Shift+L", platform, .ToggleOverview)
             km_set_default(mut bindings, "Cmd+Shift+I", platform, .NextAgent)
             km_set_default(mut bindings, "Cmd+Shift+U", platform, .ToggleChanges)
+            km_set_default(mut bindings, "Cmd+Shift+F12", platform, .ToggleFocus)
         },
         .Other => {
             km_set_default(mut bindings, "Ctrl+Shift+T", platform, .NewTab)
@@ -567,6 +571,7 @@ priv fn km_default(platform: ui.terminal.HostPlatform) -> BtKeymap {
             km_set_default(mut bindings, "Ctrl+Shift+L", platform, .ToggleOverview)
             km_set_default(mut bindings, "Ctrl+Shift+I", platform, .NextAgent)
             km_set_default(mut bindings, "Ctrl+Shift+D", platform, .ToggleChanges)
+            km_set_default(mut bindings, "Ctrl+Shift+F12", platform, .ToggleFocus)
         },
     }
     BtKeymap { bindings, send_texts }
@@ -731,6 +736,7 @@ priv fn km_action_allows_repeat(action: BtAction) -> bool {
         | .ToggleOverview
         | .NextAgent
         | .ToggleChanges
+        | .ToggleFocus
         | .ToggleSplitChanges
         | .Commit
         | .Push
@@ -1099,6 +1105,7 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Overview", "View", .ToggleOverview)
     km_push_palette_cmd(mut out, bindings, platform, "Go to Agent That Needs You", "View", .NextAgent)
     km_push_palette_cmd(mut out, bindings, platform, "Toggle Changes", "View", .ToggleChanges)
+    km_push_palette_cmd(mut out, bindings, platform, "Focus Mode", "View", .ToggleFocus)
     km_push_palette_cmd(mut out, bindings, platform, "Changes Side by Side", "View", .ToggleSplitChanges)
     km_push_palette_cmd(mut out, bindings, platform, "Push", "Git", .Push)
     let views = km.views.view_of()

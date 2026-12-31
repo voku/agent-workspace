@@ -53,7 +53,9 @@ may be the work of an agent: open Learning records, and at **±** the problems t
 numbers leaves them out. An agent that waits in a terminal has its own hint in the bar (below).
 
 - **Board:** one column per lane, in the owner's lane order, with the owner's counts. A card shows its id,
-  title, priority, claim owner and the workflow group Agent Loop put it in. Click a card for the detail
+  title, priority, claim owner and the workflow group Agent Loop put it in, and **Board ≠ workflow** when Agent
+  Loop reports that the two disagree; the detail panel says about what. A lane without cards is narrower than the
+  others. A card that waits for you has a warm ground, here, in the Workflow and in the overview. Click a card for the detail
   panel: workflow status, the next action Agent Loop projects (shown, never run), the decision text when a
   human decision is needed, claim, sessions and the card fields. Lanes that do not fit are listed by name
   with their counts. **New card** creates a card. The panel has **Start agent**, **Edit card**, one **Move to** button

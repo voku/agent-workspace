@@ -28,6 +28,8 @@ priv const AW_HEADER_H: f32 = 40.0
 priv const AW_FOOTER_H: f32 = 26.0
 priv const AW_COL_MIN_W: f32 = 148.0
 priv const AW_COL_MAX_W: f32 = 340.0
+/// A lane without a card, next to one that has some.
+priv const AW_COL_SLIM_W: f32 = 112.0
 priv const AW_CARD_PAD_X: f32 = 10.0
 priv const AW_COL_PAD: f32 = 6.0
 priv const AW_DETAIL_PAD: f32 = 14.0
@@ -815,13 +817,13 @@ priv fn aw_card_flow(mut v: ui.View<BtMsg>, pal: ChPalette, group_key: str, task
     if task.error is .Some(error) {
         v.text("error", aw_fit(mut v, error, 11.0, ui.FACE_REGULAR, text_w), blocked_ink)
     }
-    if !task.disagreements.is_empty() {
-        let first: str = "Board ≠ workflow · ${aw_finding_text(task.disagreements[0u64])}"
-        v.text("disagree", aw_fit(mut v, first, 11.0, ui.FACE_REGULAR, text_w), blocked_ink)
-        if task.disagreements.len() > 1u64 {
-            v.text("dmore", "+ ${task.disagreements.len() - 1u64} more disagreements", blocked_ink)
-        }
-    }
+}
+
+/// The ground of a card or row that waits for the person: warm on the left, and like every other one on the right.
+/// Nothing else has it, so that it is found at a glance.
+priv fn aw_waiting_ground(pal: ChPalette, base: ui.Color, waits: bool) -> Option<ui.Gradient> {
+    if !waits { return .None }
+    .Some(ui.Gradient { from: ui.Color.over_srgb(base, aw_tone_ink(pal, .Attention), if pal.is_dark { 0.12 } else { 0.14 }), to: base })
 }
 
 priv fn aw_card_tile(
@@ -842,13 +844,7 @@ priv fn aw_card_tile(
     let accent: AwTone = match snap.workflow.result {
         .Ok(wf) => match at {
             .Some(r) => {
-                if wf.groups[r.group].key == "human_decision" {
-                    .Attention
-                } else if !wf.groups[r.group].tasks[r.index].disagreements.is_empty() {
-                    .Blocked
-                } else {
-                    .Neutral
-                }
+                if wf.groups[r.group].key == "human_decision" { .Attention } else { .Neutral }
             },
             .None => .Neutral,
         },
@@ -860,14 +856,15 @@ priv fn aw_card_tile(
     } else if accent == .Neutral {
         rim_color(pal, 0.020, 0.14)
     } else {
-        aw_tone_ink(pal, accent).with_alpha(if pal.is_dark { 0.45 } else { 0.60 })
+        aw_tone_ink(pal, accent).with_alpha(if pal.is_dark { 0.20 } else { 0.45 })
     }
     let st = v.style(ui.Style {
         corners: .Squircle, radius: 8.0, clip_children: true,
         bg: .Some(if selected { filled(pal, base, FILL_ON) } else { base }),
         hover_bg: .Some(filled(pal, base, if selected { FILL_ON_HOVER } else { FILL_HOVER })),
         pressed_bg: .Some(filled(pal, base, FILL_PRESS)),
-        border: .Some(rim), border_w: if selected || accent != .Neutral { 1.0 } else { HAIRLINE_PT },
+        border: .Some(rim), border_w: if selected { 1.0 } else { HAIRLINE_PT },
+        gradient: aw_waiting_ground(pal, base, !selected && accent == .Attention),
     })
     v.col_ix(index, ui.Box { w: .Fill, gap: 7.0, pad: ui.Insets.xy(AW_CARD_PAD_X, 9.0), style: st }) { mut v =>
         if key is .Some(k) { v.on_click(.AwSelectCard(k)) }
@@ -899,12 +896,27 @@ priv fn aw_card_tile(
             .Ok(wf) => match at {
                 .Some(r) => {
                     let key: str = wf.groups[r.group].key.clone()
+                    let task = wf.groups[r.group].tasks[r.index]
                     // "Agent can continue" is true for nearly every card and would hide the ones that need a look.
-                    if key != "runnable_or_repairable" {
-                        let label: str = aw_fit(mut v, aw_group_label(key), 11.0, ui.FACE_MEDIUM, text_w - 16.0)
-                        aw_pill(mut v, "group", pal, label, aw_group_tone(key))
+                    let task = wf.groups[r.group].tasks[r.index]
+                    let grouped: bool = key != "runnable_or_repairable"
+                    let label: str = aw_fit(mut v, aw_group_label(key), 11.0, ui.FACE_MEDIUM, text_w - 16.0)
+                    // What they disagree about is in the detail panel: it is a sentence, and no lane is wide enough for it.
+                    let differs: str = match task.disagreements.len() {
+                        0u64 => "",
+                        1u64 => "Board ≠ workflow",
+                        _ => "Board ≠ workflow ${task.disagreements.len()}",
                     }
-                    aw_card_flow(mut v, pal, key, wf.groups[r.group].tasks[r.index], text_w)
+                    let font = ui.Font.sized(11.0, ui.FACE_MEDIUM)
+                    let beside: bool = !differs.is_empty() && v.measure_text(label, font) + v.measure_text(differs, font) + 34.0 <= text_w
+                    if grouped {
+                        v.row("marks", ui.Box { w: .Fill, gap: 5.0 }) { mut v =>
+                            aw_pill(mut v, "group", pal, label, aw_group_tone(key))
+                            if beside { aw_pill(mut v, "differs", pal, differs, .Blocked) }
+                        }
+                    }
+                    if !differs.is_empty() && !(grouped && beside) { aw_pill(mut v, "differs", pal, aw_fit(mut v, differs, 11.0, ui.FACE_MEDIUM, text_w - 16.0), .Blocked) }
+                    aw_card_flow(mut v, pal, key, task, text_w)
                 },
                 .None => v.text("group", "no workflow projection", ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)),
             },
@@ -936,6 +948,9 @@ priv fn aw_column(
         }) { mut v =>
             let count_w: f32 = v.measure_text(count, ui.Font.sized(11.0, ui.FACE_REGULAR))
             let name_w: f32 = std.f32.max(30.0, col_w - AW_COL_PAD * 2.0 - 18.0 - count_w)
+            // In a narrow lane the name comes before the dot.
+            let dot: bool = v.measure_text(col.lane, ui.Font.sized(11.5, ui.FACE_SEMIBOLD)) + 14.0 <= name_w
+            if dot { ch_dot(mut v, "dot", 6.0, aw_tone_ink(pal, aw_tone(col.lane)).with_alpha(if col.cards.is_empty() { 0.35 } else { 1.0 })) }
             v.text("name", aw_fit(mut v, col.lane, 11.5, ui.FACE_SEMIBOLD, name_w), ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_SEMIBOLD))
             v.describe_heading()
             v.text("count", count, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
@@ -1032,7 +1047,7 @@ priv fn aw_board_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f
             }) { mut v =>
                 for i in 0..lanes.drawn.len() {
                     let c: u64 = lanes.drawn[i]
-                    aw_column(mut v, pal, snap, m.loop_cols[c], aw_column_count(m, m.loop_cols[c]), m.loop_filter, c, selected_card, m.loop_card_keys, lanes.col_w)
+                    aw_column(mut v, pal, snap, m.loop_cols[c], aw_column_count(m, m.loop_cols[c]), m.loop_filter, c, selected_card, m.loop_card_keys, if aw_lane_is_slim(m.loop_cols[c]) { lanes.slim_w } else { lanes.col_w })
                 }
             }
         }
@@ -1052,14 +1067,22 @@ priv fn aw_task_row(
     row_w: f32,
 ) {
     let text_w: f32 = std.f32.max(80.0, row_w - 24.0)
+    let waits: bool = task.human_decision is .Some(_)
     let base: ui.Color = card_fill(pal)
     let st = v.style(ui.Style {
         corners: .Squircle, radius: 8.0, clip_children: true,
         bg: .Some(if selected { filled(pal, base, FILL_ON) } else { base }),
         hover_bg: .Some(filled(pal, base, if selected { FILL_ON_HOVER } else { FILL_HOVER })),
         pressed_bg: .Some(filled(pal, base, FILL_PRESS)),
-        border: .Some(if selected { ch_ink(pal).with_alpha(if pal.is_dark { 0.55 } else { 0.60 }) } else { rim_color(pal, 0.020, 0.14) }),
+        border: .Some(if selected {
+            ch_ink(pal).with_alpha(if pal.is_dark { 0.55 } else { 0.60 })
+        } else if waits {
+            aw_tone_ink(pal, .Attention).with_alpha(if pal.is_dark { 0.20 } else { 0.45 })
+        } else {
+            rim_color(pal, 0.020, 0.14)
+        }),
         border_w: if selected { 1.0 } else { HAIRLINE_PT },
+        gradient: aw_waiting_ground(pal, base, waits && !selected),
     })
     let quiet = ch_text_style(mut v, ch_quiet(pal), 11.0, ui.FACE_REGULAR)
     let muted = ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)
@@ -1079,15 +1102,33 @@ priv fn aw_task_row(
                 }
             }
         }
+        let people: str = ""
+        if task.claim is .Some(claim) { people.push("claim ${aw_claim_text(claim)}") }
+        if !task.sessions.is_empty() {
+            if !people.is_empty() { people.push(" · ") }
+            people.push(if task.sessions.len() == 1u64 { "1 session" } else { "${task.sessions.len()} sessions" })
+        }
         let facts: str = if title.is_empty() { aw_task_facts(task) } else { "${aw_line(task.task_id)} · ${aw_task_facts(task)}" }
-        v.text("facts", aw_fit(mut v, facts, 11.0, ui.FACE_REGULAR, text_w), muted)
         // The owner's next action for a pending decision is the command of one of the choices. Printing it here
         // would present that choice as the answer. The kind "none" is the owner's word for nothing left to do.
-        if task.human_decision is .None && task.next_action_kind != .Some("none") {
-            if task.next_action is .Some(action) {
-                v.text("next", aw_fit(mut v, "Next: ${action}", 11.0, ui.FACE_REGULAR, text_w), quiet)
+        let next: str = if !waits && task.next_action_kind != .Some("none") {
+            match task.next_action {
+                .Some(action) => "Next: ${action}",
+                .None => "",
+            }
+        } else { "" }
+        // On one line where that cuts nothing short, so that more tasks are in sight.
+        let small = ui.Font.sized(11.0, ui.FACE_REGULAR)
+        let one_line: bool = v.measure_text(facts, small) + v.measure_text(people, small) + v.measure_text(next, small) + 48.0 <= text_w
+        v.row("info", ui.Box { w: .Fill, gap: 14.0, align: .Center }) { mut v =>
+            v.text("facts", aw_fit(mut v, facts, 11.0, ui.FACE_REGULAR, text_w), muted)
+            if one_line {
+                if !people.is_empty() { v.text("people", people, muted) }
+                v.space()
+                if !next.is_empty() { v.text("next", next, quiet) }
             }
         }
+        if !one_line && !next.is_empty() { v.text("next", aw_fit(mut v, next, 11.0, ui.FACE_REGULAR, text_w), quiet) }
         let shown: u64 = if task.blockers.len() > 2u64 { 2u64 } else { task.blockers.len() }
         for i in 0..shown {
             v.text("b${i}", aw_fit(mut v, "blocker · ${task.blockers[i].message}", 11.0, ui.FACE_REGULAR, text_w), blocked_ink)
@@ -1098,13 +1139,7 @@ priv fn aw_task_row(
         if task.error is .Some(error) {
             v.text("error", aw_fit(mut v, "error · ${error}", 11.0, ui.FACE_REGULAR, text_w), blocked_ink)
         }
-        let people: str = ""
-        if task.claim is .Some(claim) { people.push("claim ${aw_claim_text(claim)}") }
-        if !task.sessions.is_empty() {
-            if !people.is_empty() { people.push(" · ") }
-            people.push(if task.sessions.len() == 1u64 { "1 session" } else { "${task.sessions.len()} sessions" })
-        }
-        if !people.is_empty() { v.text("people", aw_fit(mut v, people, 11.0, ui.FACE_REGULAR, text_w), muted) }
+        if !one_line && !people.is_empty() { v.text("people", aw_fit(mut v, people, 11.0, ui.FACE_REGULAR, text_w), muted) }
     }
 }
 

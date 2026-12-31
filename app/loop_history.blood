@@ -452,6 +452,18 @@ priv fn aw_draw_flow(mut v: ui.View<BtMsg>, pal: ChPalette, flow: AwFlow, shape:
         if shape.frame is .Some(at) {
             let _ = v.paint_text("one review round", ui.PaintText { at: ui.Rect.new(at.x + 2.0, at.y - 16.0, 110.0, 13.0), font: ui.Font.sized(AW_FLOW_WORD_PT, ui.FACE_REGULAR), color: ch_muted(pal) })
         }
+        // A glow around the step the Run is at.
+        for i in 0..shape.boxes.len() {
+            let b = shape.boxes[i]
+            if b.stage == flow.stages.len() || flow.stages[b.stage].status != "current" { continue }
+            for ring in 1u64..6u64 {
+                let out: f32 = ring.to_f32() * 2.0
+                let _ = v.paint_rect(ui.PaintRect {
+                    at: ui.Rect.new(b.at.x - out, b.at.y - out, b.at.w + out * 2.0, b.at.h + out * 2.0),
+                    fill: aw_tone_ink(pal, .Attention).with_alpha(if pal.is_dark { 0.010 } else { 0.035 }), radius: 8.0 + out,
+                })
+            }
+        }
         for i in 0..shape.boxes.len() {
             let b = shape.boxes[i]
             let end: bool = b.stage == flow.stages.len()

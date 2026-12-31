@@ -43,6 +43,28 @@ test "ribbons: each side has its own lines, and a band holds what belongs togeth
     assert !aw_sides_fit(only) && aw_sides_fit(aw_patch_files(CHGT_PATCH)[0])
 }
 
+test "ribbons: a new or deleted file takes the whole width, and its rows stand where they did" {
+    assert !aw_sides_fit(aw_patch_files(CHGT_PATCH)[3])
+    let long: str = "a longer line of text ".repeat(20u64)
+    let files: Vec<AwChgFile> = aw_patch_files("diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,2 @@\n+one\n+${long}\n")
+    assert files.len() == 1u64 && !aw_sides_fit(files[0])
+    for kinds in ["@+++", "@+n+", "@--n-"] {
+        let pairs: Vec<(u64, u64)> = aw_chg_pairs(rbt_rows(kinds))
+        assert pairs.len() == kinds.len()
+        for i in 0..pairs.len() {
+            let (a, b) = pairs[i]
+            assert (if a == AW_CHG_NONE { b } else { a }) == i
+        }
+    }
+    let m = chgt_model()
+    m.chg.data = .Some(AwChanges { root: "/work/shop", branch: "feature", base: "last commit", files, error: "", digest: 8u64 })
+    // The panel has one width in both, so that only the columns can differ.
+    m.chg.width = 640.0
+    let one: f32 = aw_chg_max_left(m)
+    m.cfg.changes_split = true
+    assert one > 0.0 && aw_chg_max_left(m) == one
+}
+
 test "ribbons: both sides scroll to their end, never back, and meet where a change is jumped to" {
     for kinds in ["@   ++++++++++++   ----------   -+   ", "++++++++++++++++++++", "--------------------  ", "@  ", "", "+", "@ ----------------n+n @ ++++++++++ "] {
         let s: AwSides = rbt_sides(kinds)

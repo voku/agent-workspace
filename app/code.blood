@@ -65,10 +65,10 @@ priv struct AwCodeLink {
 }
 
 @derive(Copy, Eq, Show)
-priv enum AwSpotKind { Link(u64), Decl(u64) }
+priv enum AwSpotKind { Link(u64), Decl(u64), Word }
 
-/// Bytes `from..to` of a row that can be clicked.
-@derive(Copy)
+/// Bytes `from..to` of a row that can be clicked. A `Word` is a name only its language server can follow.
+@derive(Copy, Eq, Show)
 priv struct AwCodeSpot { row: u64, from: u64, to: u64, what: AwSpotKind }
 
 priv struct AwCodeLinks {

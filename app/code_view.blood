@@ -64,6 +64,8 @@ priv struct AwCodeView {
     priv authors: AwAuthors = AwAuthors {},
     /// The lines that are not committed yet (`line_changes.blood`).
     priv changes: Option<AwLineChanges> = .None,
+    /// The language server of the file (`lang_app.blood`).
+    priv lang: AwLangView = AwLangView {},
     priv places: Option<AwCodePlaces> = .None,
     /// Files opened before, newest first.
     priv seen: Vec<AwPlace> = [],
@@ -147,13 +149,7 @@ priv fn aw_code_digest(m: BtWinModel) -> Option<u64> {
 
 /// The links of the shown text, once they were read.
 priv fn aw_code_links(m: BtWinModel) -> Option<AwCodeLinks> {
-    let .Some(f) = m.code.file else { return .None }
-    let .Some((digest, source)) = m.code.links else { return .None }
-    if digest != f.digest { return .None }
-    match source.result {
-        .Ok(l) => .Some(l.clone()),
-        .Err(_) => .None,
-    }
+    aw_with_links<Option<AwCodeLinks>>(m, .None, |l: AwCodeLinks| -> Option<AwCodeLinks> { .Some(l.clone()) })
 }
 
 /// Puts a line a third of the way down.
@@ -977,15 +973,10 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
     let on: bool = aw_editing(m)
     let caret: bool = on && m.is_focused && !m.code.typing && aw_code_pane(m) == .Code
     let said: Vec<(str, bool)> = aw_code_remarks(m, std.path.join(f.root, f.path), first, end)
-    let spots: Vec<AwCodeSpot> = match m.code.links {
-        .Some((digest, source)) => if digest == f.digest {
-            match source.result {
-                .Ok(l) => l.spots.clone(),
-                .Err(_) => [],
-            }
-        } else { [] },
-        .None => [],
-    }
+    let spots: Vec<AwCodeSpot> = aw_with_links<Vec<AwCodeSpot>>(m, [], |l: AwCodeLinks| -> Vec<AwCodeSpot> {
+        l.spots[aw_spots_from(l.spots, first)..aw_spots_from(l.spots, end)].to_vec()
+    })
+    let faults: Vec<AwProblem> = aw_lang_faults(m, first, end)
     let ground: ui.Color = ch_bg(pal, 1.0)
     let skip: u64 = m.code.left.to_u64()
     let y: f32 = 0.5
@@ -1011,6 +1002,7 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
                 aw_draw_found(m, mut v, pal, row, i, text_x, adv, skip)
                 if on { if m.code.edit is .Some(e) { aw_draw_selected(e, mut v, pal, i, text_x, adv, skip, caret) } }
                 aw_paint_code(mut v, pal, row, mono, adv, text_x, y, width, skip)
+                aw_draw_faults(mut v, pal, faults, row, i, text_x, adv, skip)
                 aw_draw_code_remark(mut v, pal, said[i - first], std.f32.max(text_x, text_x + (aw_cells(row.text, 0u64, row.text.len()) - skip.to_f32()) * adv) + 3.0 * adv, width)
                 if known { aw_draw_author(m, pal, i, i == first, mut v) } else if who_w > 0.0 { v.spacer("who", .Fixed { pt: who_w }, .Fixed { pt: 1.0 }) }
                 if notes { aw_draw_note_gutter(mut v, pal, num_w - who_w + 8.0, "Write a note on line ${i + 1u64}", .NoteOnLine(i + 1u64)) }
@@ -1077,8 +1069,9 @@ priv fn aw_draw_spots(mut v: ui.View<BtMsg>, pal: ChPalette, f: AwCodeFile, spot
         let (msg, said): (BtMsg, str) = match s.what {
             .Link(ix) => (BtMsg.CodeLink(ix), "Go to ${f.rows[at].text[s.from..s.to]}"),
             .Decl(ix) => (BtMsg.CodeUses(ix), "Show where ${f.rows[at].text[s.from..s.to]} is used"),
+            .Word => (BtMsg.CodeWord(s.row, s.from), "Go to ${f.rows[at].text[s.from..s.to]}"),
         }
-        let ink: ui.Color = if s.what is .Link(_) { aw_link_ink(pal) } else { ch_quiet(pal) }
+        let ink: ui.Color = if s.what is .Decl(_) { ch_quiet(pal) } else { aw_link_ink(pal) }
         let chosen: bool = m.code.name == .Some((s.row, s.from))
         v.row("k${s.from}", ui.Box {
             w: .Fixed { pt: to - from }, h: .Fixed { pt: AW_CHG_ROW_H },
@@ -1138,10 +1131,13 @@ priv fn aw_code_said(m: BtWinModel) -> (str, AwTone) {
     let .Some(f) = m.code.file else { return ("", .Neutral) }
     if !f.problem.is_empty() { return ("", .Neutral) }
     if !m.code.said.is_empty() { return (aw_line(m.code.said), .Attention) }
+    if m.code.lang.said.len() > 0u64 { return (aw_line(m.code.lang.said), .Neutral) }
+    if aw_fault_here(m) is .Some(p) { return (aw_line(aw_first_line(p.text)), aw_remark_tone(p.wrong)) }
+    if aw_code_dirty(m) && (m.code.lang.state is .Ready) { return ("Unsaved. ${aw_lang_name(match m.code.lang.row { .Some(r) => r.command.clone(), .None => [] })} checks what you type.", .Neutral) }
     if aw_code_dirty(m) { return ("Unsaved. Notes, problems and names come back after saving.", .Neutral) }
     if aw_authors_said(m) is .Some(said) { return said }
     if aw_editing(m) { return ("Esc reads again. Ctrl+click follows a name.", .Neutral) }
-    if !aw_has_links(f.path) { return ("agent-map does not follow names in this file.", .Neutral) }
+    if aw_lang_said(m) is .Some(said) { return said }
     let .Some((digest, source)) = m.code.links else { return (if m.code.loading { "Asking agent-map where the names lead…" } else { "" }, .Neutral) }
     if digest != f.digest { return ("Asking agent-map where the names lead…", .Neutral) }
     match source.result {
@@ -1171,7 +1167,15 @@ priv fn aw_draw_code_status(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui
         if loaders > 0u64 {
             draw_small_button(mut v, pal, if loaders == 1u64 { "Loaded by 1 file" } else { "Loaded by ${loaders} files" }, aw_with_key(m, "List the files that load this one", .Go(.Uses)), .CodeLoaders)
         }
+        let faults: u64 = aw_lang_faults(m, 0u64, std.u64.MAX).len()
+        if faults > 0u64 { draw_small_button(mut v, pal, aw_count_word(faults, "problem"), "List what is wrong in this file", .LangProblems) }
+        if (m.code.lang.state is .Off) || (m.code.lang.state is .Failed) {
+            if m.code.lang.row is .Some(r) {
+                let name: str = aw_line(aw_lang_name(r.command))
+                draw_small_button(mut v, pal, if m.code.lang.state is .Failed { "Start ${name} again" } else { "Follow names with ${name}" }, "Start ${name} for this project. It can run code of the project, as in other editors", .LangStart)
+            }
+        }
         let (said, tone): (str, AwTone) = aw_code_said(m)
-        if !said.is_empty() { v.text("said", aw_fit(mut v, said, 11.0, ui.FACE_REGULAR, width - (if loaders > 0u64 { 270.0 } else { 150.0 })), ch_text_style(mut v, if tone == .Neutral { ch_muted(pal) } else { aw_tone_ink(pal, tone) }, 11.0, ui.FACE_REGULAR)) }
+        if !said.is_empty() { v.text("said", aw_fit(mut v, said, 11.0, ui.FACE_REGULAR, width - (if loaders > 0u64 { 270.0 } else { 150.0 }) - (if faults > 0u64 { 110.0 } else { 0.0 })), ch_text_style(mut v, if tone == .Neutral { ch_muted(pal) } else { aw_tone_ink(pal, tone) }, 11.0, ui.FACE_REGULAR)) }
     }
 }

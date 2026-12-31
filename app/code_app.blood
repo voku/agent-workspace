@@ -392,6 +392,26 @@ priv fn aw_handle_code_msg(
             .Some(AwPlace { root: aw_code_root(app.wins[wi].model), path: app.wins[wi].model.code.hits[i].clone(), line })
         } else { .None },
         .CodeLink(i) => aw_code_follow(mut app.wins[wi].model, i),
+        .CodeWord(row, from) => {
+            app.wins[wi].model.code.at.line = row + 1u64
+            app.wins[wi].model.code.name = .Some((row, from))
+            app.wins[wi].model.code.pane = .Code
+            app.wins[wi].model.code.typing = false
+            aw_lang_follow(mut app, wi, .Declared, now_ns)
+            return
+        },
+        .CodeUses(ix) => {
+            if aw_lang_choose(mut app.wins[wi].model, ix) { aw_lang_follow(mut app, wi, .Used, now_ns) } else { let _ = aw_code_apply(mut app.wins[wi].model, msg) }
+            return
+        },
+        .LangStart => {
+            aw_lang_allow(mut app, wi)
+            return
+        },
+        .LangProblems => {
+            aw_lang_list(mut app.wins[wi].model)
+            return
+        },
         .CodeTo(i) => match app.wins[wi].model.code.places {
             .Some(p) => if i < p.list.len() { .Some(AwPlace { root: app.wins[wi].model.code.at.root.clone(), path: p.list[i].path.clone(), line: p.list[i].line }) } else { .None },
             .None => .None,
@@ -632,9 +652,13 @@ priv fn aw_go(
         .Outline => aw_code_show_pane(mut app.wins[wi].model, .Outline),
         .Declaration => {
             if aw_editing(app.wins[wi].model) { aw_edit_name(mut app.wins[wi].model) }
+            if aw_lang_asked(app.wins[wi].model) is .Some(ask) {
+                aw_lang_follow(mut app, wi, ask, now_ns)
+                return
+            }
             if aw_name_press(mut app.wins[wi].model) is .Some(place) { aw_open_place(mut app, win_id, place, mux, now_ns) }
         },
-        .Uses => if aw_decl_here(app.wins[wi].model) is .Some(ix) { aw_code_show_uses(mut app.wins[wi].model, ix) } else { aw_code_show_loaders(mut app.wins[wi].model) },
+        .Uses => if aw_decl_here(app.wins[wi].model) is .Some(ix) { if aw_lang_choose(mut app.wins[wi].model, ix) { aw_lang_follow(mut app, wi, .Used, now_ns) } else { aw_code_show_uses(mut app.wins[wi].model, ix) } } else { aw_code_show_loaders(mut app.wins[wi].model) },
         .NextDeclaration => aw_decl_step(mut app.wins[wi].model, true),
         .PrevDeclaration => aw_decl_step(mut app.wins[wi].model, false),
         .Back => aw_handle_code_msg(mut app, win_id, .CodeTurn(false), mux, now_ns),

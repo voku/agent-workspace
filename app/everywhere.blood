@@ -56,6 +56,9 @@ priv struct AwAnyHit { group: str, title: str, note: str, side: str, sign: str, 
 priv struct AwAny {
     priv field: AwField = AwField { label: "Search everywhere", value: "", required: false, is_name: false, many_lines: false, caret: 0u64, option: "", was: "" },
     priv tab: AwAnyTab = .All,
+    /// Names of a language server (`lang_app.blood`), and the text it was asked for and has not answered.
+    priv served: Option<AwNames> = .None,
+    priv served_asked: str = "",
     priv hits: Vec<AwAnyHit> = [],
     /// The line Enter goes to, and whether a person chose it.
     priv at: u64 = 0u64,
@@ -216,6 +219,9 @@ priv fn aw_fetch_names(root: str, executable: str, query: str, timeout_ms: u64) 
 priv fn aw_names_now(m: BtWinModel) -> Vec<AwNamed> {
     let wanted: str = aw_names_query(m.any.field.value)
     let out: Vec<AwNamed> = []
+    if m.any.served is .Some(s) {
+        if s.query == wanted && s.root == aw_any_root(m) { for i in 0..s.list.len() { out.push(s.list[i].clone()) } }
+    }
     let .Some(names) = m.any.names else { return out }
     if wanted.is_empty() || names.root != aw_any_root(m) { return out }
     let same: bool = names.query == wanted
@@ -472,13 +478,15 @@ priv fn aw_any_next_tab(tab: AwAnyTab, back: bool) -> AwAnyTab {
 priv fn aw_any_waits(m: BtWinModel) -> bool {
     let query: str = aw_names_query(m.any.field.value)
     if query.is_empty() || m.loop_refresh_off || aw_any_root(m).is_empty() || !(m.any.tab == .All || m.any.tab == .Names) { return false }
-    match m.any.names { .Some(n) => n.query != query, .None => true }
+    !m.any.served_asked.is_empty() || match m.any.names { .Some(n) => n.query != query, .None => true }
 }
 
 priv fn aw_any_said(m: BtWinModel) -> str {
     let names: bool = m.any.tab == .All || m.any.tab == .Names
     let query: str = aw_names_query(m.any.field.value)
-    if m.any.names is .Some(n) && names && !n.note.is_empty() && n.query == query { return n.note.clone() }
+    // Why the owner has no names matters only where nobody else has them.
+    let served: bool = match m.any.served { .Some(s) => s.query == query && !s.list.is_empty(), .None => false }
+    if m.any.names is .Some(n) && names && !served && !n.note.is_empty() && n.query == query { return n.note.clone() }
     if names && aw_any_waits(m) { return if m.any.go { "Looking for names, then going to the first line…" } else { "Looking for names…" } }
     let n: u64 = m.any.hits.len()
     if n == 1u64 { "1 result" } else { "${n} results" }
@@ -503,6 +511,7 @@ priv fn aw_ask_names(mut app: BtApp, wi: u64) {
     if !(app.wins[wi].model.overlay is BtOverlay.Everywhere) || root.is_empty() || names.is_empty() { return }
     app.wins[wi].model.any.asked_root = root.clone()
     app.wins[wi].model.any.asked = names.clone()
+    aw_lang_search(mut app, wi, root, names)
     app.aw.code = aw_code_join(app.aw.code, AwCodeReq { win_id: app.wins[wi].model.win_id, root, path: "", executable: "", known: 0u64, links: false, books: [], names, hosts: [] })
 }
 

@@ -55,6 +55,8 @@ priv struct BtConfig {
     priv editor: str = "",
     /// Command of the coding agent that "Start agent" opens; empty means the first known one on PATH.
     priv agent: str = "",
+    /// Language servers as `endings: command`, started without a click.
+    priv language_servers: Vec<str> = [],
     /// Seconds between background reads while a Board or Workflow view is visible; 0 turns them off.
     priv loop_refresh_secs: u64 = 5,
     /// Run every local pane inside its own tmux session so that work survives closing the app. Read at start.
@@ -297,6 +299,18 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         "agent_loop_bin" => match val {
             .Str(v) => cfg.agent_loop_bin = v.clone(),
             _ => warnings.push("invalid value for agent_loop_bin: expected string"),
+        },
+        "language_servers" => match val {
+            .Array(items) => {
+                cfg.language_servers = []
+                for item in items {
+                    match item {
+                        .Str(s) => if aw_lang_row(s, true) is .Some(_) { cfg.language_servers.push(s.clone()) } else { warnings.push("invalid entry in language_servers: expected \"ending: command\"") },
+                        _ => warnings.push("invalid entry in language_servers: expected string"),
+                    }
+                }
+            },
+            _ => warnings.push("invalid value for language_servers: expected array of strings"),
         },
         "editor" => match val {
             .Str(v) => cfg.editor = v.clone(),
@@ -850,19 +864,14 @@ priv fn cfg_push_kv_u64(mut out: std.bytes.Bytes, key: str, val: u64) {
 }
 
 priv fn cfg_push_font_features(mut out: std.bytes.Bytes, features: [str]) {
-    out.push_str("font_features = [")
-    let feat_limit: u64 = if features.len() > CFG_MAX_FONT_FEATURES {
-        CFG_MAX_FONT_FEATURES
-    } else {
-        features.len()
-    }
-    let fi: u64 = 0u64
-    while fi < feat_limit {
-        if fi > 0u64 {
-            out.push_str(", ")
-        }
-        out.push_str(toml.format_toml_string(features[fi]))
-        fi += 1u64
+    cfg_push_list(mut out, "font_features", features[0u64..if features.len() > CFG_MAX_FONT_FEATURES { CFG_MAX_FONT_FEATURES } else { features.len() }])
+}
+
+priv fn cfg_push_list(mut out: std.bytes.Bytes, key: str, items: [str]) {
+    out.push_str("${key} = [")
+    for i in 0..items.len() {
+        if i > 0u64 { out.push_str(", ") }
+        out.push_str(toml.format_toml_string(items[i]))
     }
     out.push_str("]\n")
 }
@@ -929,6 +938,7 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         agent_loop_bin,
         editor,
         agent,
+        language_servers,
         loop_refresh_secs,
         persist_sessions,
         keys,
@@ -960,6 +970,7 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         agent_loop_bin: d_agent_loop_bin,
         editor: d_editor,
         agent: d_agent,
+        language_servers: d_language_servers,
         loop_refresh_secs: d_loop_refresh_secs,
         persist_sessions: d_persist_sessions,
         keys: d_keys,
@@ -1047,6 +1058,9 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
     }
     if include_defaults || agent != d_agent {
         cfg_push_kv_str(mut out, "agent", agent)
+    }
+    if include_defaults || language_servers != d_language_servers {
+        cfg_push_list(mut out, "language_servers", language_servers.view_of())
     }
     if include_defaults || loop_refresh_secs != d_loop_refresh_secs {
         let secs: u64 = if loop_refresh_secs > CFG_MAX_LOOP_REFRESH_SECS {

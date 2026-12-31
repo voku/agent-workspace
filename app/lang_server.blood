@@ -1,0 +1,558 @@
+namespace agent_workspace
+
+// Names, structure and problems for the languages agent-map does not read, from the language server of the language: the
+// same program other editors use. This file is the talk with one server, without the process: what is said to it, what its
+// answers mean, and the names in a text that can be asked for. `lang_app.blood` runs the servers and shows the answers.
+
+/// The servers known here: the endings of their files and the command. A server of the configuration comes first.
+priv const AW_LANG_ROWS: [(str, str); 14] = [
+    ("blood", "blood lsp --stdio"), ("go", "gopls"), ("rs", "rust-analyzer"), ("py pyi", "basedpyright-langserver --stdio"), ("py pyi", "pyright-langserver --stdio"),
+    ("py pyi", "pylsp"), ("ts tsx mts cts js jsx mjs cjs", "typescript-language-server --stdio"), ("java", "jdtls"), ("kt kts", "kotlin-language-server"),
+    ("c h cc cpp cxx hpp hh", "clangd"), ("zig", "zls"), ("rb", "ruby-lsp"), ("lua", "lua-language-server"), ("css scss less", "vscode-css-language-server --stdio"),
+]
+/// A longer message is not one of a server that works.
+priv const AW_LANG_MESSAGE: u64 = 64_000_000u64
+/// Places and names kept of one answer.
+priv const AW_LANG_PLACES: u64 = 300u64
+
+/// A server for some files. `own` means the person's configuration names it.
+@derive(Eq, Show)
+priv struct AwLangRow { endings: Vec<str>, command: Vec<str>, own: bool }
+
+/// Something the server says about a stretch of a line. Columns are bytes of the shown row.
+@derive(Eq, Show)
+priv struct AwProblem { line: u64, from: u64, to: u64, wrong: bool, text: str }
+
+/// A stretch of a line as the protocol counts: lines from 0, columns in the units of the server.
+@derive(Copy, Eq, Show)
+priv struct AwLangSpan { line: u64, from: u64, to: u64 }
+
+@derive(Eq, Show)
+priv struct AwLangSymbol { kind: str, name: str, owner: str, at: AwLangSpan }
+
+@derive(Eq, Show)
+priv struct AwLangPlace { file: str, line: u64, kind: str, name: str, owner: str }
+
+@derive(Eq, Show)
+priv struct AwLangFault { at: AwLangSpan, wrong: bool, text: str }
+
+@derive(Copy, Eq, Show)
+priv enum AwLangAsk { Start, Symbols, Declared, Used, Names }
+
+/// A question the server has not answered yet. `text` is the name it is about.
+@derive(Eq, Show)
+priv struct AwLangWait { id: i64, ask: AwLangAsk, win_id: u64, path: str, digest: u64, text: str, line: u64 }
+
+/// A file the server was given. It answers for the text of `version`, which the window shows under `digest`.
+@derive(Eq, Show)
+priv struct AwLangDoc { path: str, digest: u64, version: u64 }
+
+/// What came of a message.
+priv enum AwLangNews {
+    Ready,
+    /// The declarations of this text.
+    Symbols { path: str, digest: u64, list: Vec<AwLangSymbol> },
+    Places { asked: AwLangWait, list: Vec<AwLangPlace> },
+    /// The problems of a file, and the text they are for.
+    Problems { path: str, digest: u64, list: Vec<AwLangFault> },
+    /// The server refused to answer.
+    Refused { asked: AwLangWait, why: str },
+}
+
+/// One side of the talk.
+priv struct AwLangTalk {
+    root: str,
+    /// What was not sent and what was not read to the end yet.
+    out: std.bytes.Bytes,
+    got: std.bytes.Bytes,
+    next: i64 = 1i64,
+    waits: Vec<AwLangWait> = [],
+    docs: Vec<AwLangDoc> = [],
+    ready: bool = false,
+    /// It can say where a name is used, and it counts columns in bytes.
+    uses: bool = false,
+    bytes: bool = false,
+}
+
+// --- which server ------------------------------------------------------------------------------------------------
+
+/// `go mod: gopls -remote=auto` of the configuration. `.None` when it does not have this form.
+priv fn aw_lang_row(text: str, own: bool) -> Option<AwLangRow> {
+    let at: u64 = std.text.find_byte_in(text, 0u64, text.len(), ':')
+    if at >= text.len() { return .None }
+    let endings: Vec<str> = aw_words_of(aw_fold(text[0u64..at].clone()))
+    let command: Vec<str> = aw_words_of(text[at + 1u64..text.len()].clone())
+    if endings.is_empty() || command.is_empty() { return .None }
+    .Some(AwLangRow { endings, command, own })
+}
+
+priv fn aw_words_of(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let parts = text.split(" ")
+    for i in 0..parts.len() { if !parts[i].trim().is_empty() { out.push(parts[i].trim().clone()) } }
+    out
+}
+
+/// The servers for a file, those of the person first.
+priv fn aw_lang_rows(path: str, own: Vec<str>) -> Vec<AwLangRow> {
+    let out: Vec<AwLangRow> = []
+    let ending: str = aw_fold(aw_ending(path))
+    if ending.is_empty() { return out }
+    for i in 0..own.len() {
+        if aw_lang_row(own[i], true) is .Some(row) { if row.endings.contains(ending) { out.push(row) } }
+    }
+    for i in 0..AW_LANG_ROWS.len() {
+        let (endings, command) = AW_LANG_ROWS[i]
+        if aw_lang_row("${endings}: ${command}", false) is .Some(row) { if row.endings.contains(ending) { out.push(row) } }
+    }
+    out
+}
+
+priv fn aw_ending(path: str) -> str {
+    let name: str = aw_base_name(path)
+    let parts = name.split(".")
+    if parts.len() < 2u64 { return "" }
+    parts[parts.len() - 1u64].clone()
+}
+
+/// How the protocol names the language of a file.
+priv fn aw_lang_id(path: str) -> str {
+    let ending: str = aw_fold(aw_ending(path))
+    match ending {
+        "go" | "blood" | "java" | "lua" | "zig" | "css" | "scss" | "less" | "c" => ending,
+        "rs" => "rust",
+        "py" | "pyi" => "python",
+        "ts" | "mts" | "cts" => "typescript",
+        "tsx" => "typescriptreact",
+        "js" | "mjs" | "cjs" => "javascript",
+        "jsx" => "javascriptreact",
+        "kt" | "kts" => "kotlin",
+        "h" => "c",
+        "cc" | "cpp" | "cxx" | "hpp" | "hh" => "cpp",
+        "rb" => "ruby",
+        _ => ending,
+    }
+}
+
+// --- what is said ------------------------------------------------------------------------------------------------
+
+priv fn aw_quoted(text: str) -> str { std.json.encode<str>(text) }
+
+priv fn aw_file_uri(path: str) -> str {
+    let out: str = "file://"
+    let hex: str = "0123456789ABCDEF"
+    for i in 0..path.len() {
+        let b: u8 = path.byte(i)
+        let plain: bool = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '/' || b == '-' || b == '_' || b == '.' || b == '~'
+        if plain { out.push(path[i..i + 1u64]) } else {
+            let (high, low): (u64, u64) = (b.to_u64() / 16u64, b.to_u64() % 16u64)
+            out.push("%${hex[high..high + 1u64]}${hex[low..low + 1u64]}")
+        }
+    }
+    out
+}
+
+/// The path of a `file:` address, or "" for another one, as for a file inside an archive.
+priv fn aw_uri_file(uri: str) -> str {
+    if !uri.starts_with("file:///") { return "" }
+    let data: std.bytes.Bytes = std.bytes.Bytes.new()
+    let i: u64 = 7u64
+    while i < uri.len() {
+        let b: u8 = uri.byte(i)
+        if b == '%' && i + 2u64 < uri.len() {
+            let high: u64 = aw_hex_digit(uri.byte(i + 1u64)) ?? 16u64
+            let low: u64 = aw_hex_digit(uri.byte(i + 2u64)) ?? 16u64
+            if high < 16u64 && low < 16u64 {
+                data.push_byte((high * 16u64 + low).to_u8())
+                i += 3u64
+                continue
+            }
+        }
+        data.push_byte(b)
+        i += 1u64
+    }
+    std.text.from_utf8_lossy(data.view_of())
+}
+
+priv fn aw_hex_digit(b: u8) -> Option<u64> {
+    if b >= '0' && b <= '9' { return .Some((b - '0').to_u64()) }
+    if b >= 'a' && b <= 'f' { return .Some((b - 'a').to_u64() + 10u64) }
+    if b >= 'A' && b <= 'F' { return .Some((b - 'A').to_u64() + 10u64) }
+    .None
+}
+
+priv fn aw_lang_send(mut t: AwLangTalk, body: str) {
+    t.out.push_str("Content-Length: ${body.len()}\r\n\r\n")
+    t.out.push_str(body)
+}
+
+priv fn aw_lang_tell(mut t: AwLangTalk, method: str, params: str) { aw_lang_send(mut t, "{\"jsonrpc\":\"2.0\",\"method\":\"${method}\",\"params\":${params}}") }
+
+priv fn aw_lang_question(mut t: AwLangTalk, method: str, params: str, wait: AwLangWait) {
+    let id: i64 = t.next
+    t.next += 1i64
+    aw_lang_send(mut t, "{\"jsonrpc\":\"2.0\",\"id\":${id},\"method\":\"${method}\",\"params\":${params}}")
+    t.waits.push(AwLangWait { id, ..wait.clone() })
+}
+
+priv fn aw_lang_new(root: str) -> AwLangTalk {
+    let t: AwLangTalk = AwLangTalk { root: root.clone(), out: std.bytes.Bytes.new(), got: std.bytes.Bytes.new() }
+    let uri: str = aw_quoted(aw_file_uri(root))
+    // Symbols with children, links with their name, and no wish for anything the server would do on its own.
+    let can: str = "{\"general\":{\"positionEncodings\":[\"utf-8\",\"utf-16\"]},\"textDocument\":{\"synchronization\":{},\"definition\":{\"linkSupport\":true},\"references\":{},\"documentSymbol\":{\"hierarchicalDocumentSymbolSupport\":true},\"publishDiagnostics\":{\"versionSupport\":true}},\"workspace\":{\"symbol\":{},\"workspaceFolders\":true}}"
+    aw_lang_question(mut t, "initialize", "{\"processId\":null,\"rootUri\":${uri},\"workspaceFolders\":[{\"uri\":${uri},\"name\":${aw_quoted(aw_base_name(root))}}],\"capabilities\":${can}}", aw_lang_wait(.Start))
+    t
+}
+
+priv fn aw_lang_wait(ask: AwLangAsk) -> AwLangWait { AwLangWait { id: 0i64, ask, win_id: 0u64, path: "", digest: 0u64, text: "", line: 0u64 } }
+
+/// Gives the server this text of a file and asks for its declarations. Nothing when it has it.
+priv fn aw_lang_sync(mut t: AwLangTalk, path: str, digest: u64, text: str) {
+    if !t.ready { return }
+    let uri: str = aw_quoted(aw_file_uri(std.path.join(t.root, path)))
+    let known: Option<u64> = .None
+    for i in 0..t.docs.len() { if t.docs[i].path == path { known = .Some(i) } }
+    match known {
+        .Some(i) => {
+            if t.docs[i].digest == digest { return }
+            t.docs[i] = AwLangDoc { path: path.clone(), digest, version: t.docs[i].version + 1u64 }
+            let version: u64 = t.docs[i].version
+            aw_lang_tell(mut t, "textDocument/didChange", "{\"textDocument\":{\"uri\":${uri},\"version\":${version}},\"contentChanges\":[{\"text\":${aw_quoted(text)}}]}")
+        },
+        .None => {
+            t.docs.push(AwLangDoc { path: path.clone(), digest, version: 1u64 })
+            aw_lang_tell(mut t, "textDocument/didOpen", "{\"textDocument\":{\"uri\":${uri},\"languageId\":${aw_quoted(aw_lang_id(path))},\"version\":1,\"text\":${aw_quoted(text)}}}")
+        },
+    }
+    aw_lang_question(mut t, "textDocument/documentSymbol", "{\"textDocument\":{\"uri\":${uri}}}", AwLangWait { path: path.clone(), digest, ..aw_lang_wait(.Symbols) })
+}
+
+/// Takes back the files that no window shows any more, so that the server reads them from disk again.
+priv fn aw_lang_keep(mut t: AwLangTalk, paths: Vec<str>) {
+    let kept: Vec<AwLangDoc> = []
+    let gone: Vec<str> = []
+    for i in 0..t.docs.len() { if paths.contains(t.docs[i].path) { kept.push(t.docs[i].clone()) } else { gone.push(t.docs[i].path.clone()) } }
+    if gone.is_empty() { return }
+    t.docs = move kept
+    for i in 0..gone.len() { aw_lang_tell(mut t, "textDocument/didClose", "{\"textDocument\":{\"uri\":${aw_quoted(aw_file_uri(std.path.join(t.root, gone[i])))}}}") }
+}
+
+/// Asks where a name is declared or used. `line` counts from 0, `column` in the units of the server.
+priv fn aw_lang_ask_place(mut t: AwLangTalk, wait: AwLangWait, line: u64, column: u64) {
+    let uri: str = aw_quoted(aw_file_uri(std.path.join(t.root, wait.path)))
+    let at: str = "\"textDocument\":{\"uri\":${uri}},\"position\":{\"line\":${line},\"character\":${column}}"
+    if wait.ask is .Used {
+        aw_lang_question(mut t, "textDocument/references", "{${at},\"context\":{\"includeDeclaration\":false}}", wait)
+    } else {
+        aw_lang_question(mut t, "textDocument/definition", "{${at}}", wait)
+    }
+}
+
+priv fn aw_lang_ask_names(mut t: AwLangTalk, win_id: u64, query: str) {
+    aw_lang_question(mut t, "workspace/symbol", "{\"query\":${aw_quoted(aw_last_name(query))}}", AwLangWait { win_id, text: query.clone(), ..aw_lang_wait(.Names) })
+}
+
+// --- what is heard -----------------------------------------------------------------------------------------------
+
+/// The next whole message of what was read. `Err` when this is no talk of a language server.
+priv fn aw_lang_next(mut got: std.bytes.Bytes) -> Result<Option<str>, str> {
+    let data: view [u8] = got.view_of()
+    let at: u64 = 0u64
+    let size: Option<u64> = .None
+    loop {
+        let end: u64 = at
+        while end < data.len && data[end] != '\n' { end += 1u64 }
+        if end >= data.len {
+            // A header is short.
+            return if data.len - at > 1_000u64 { .Err("It does not speak the language server protocol.") } else { .Ok(.None) }
+        }
+        let line: str = std.text.from_utf8_lossy(data[at..end]).trim().clone()
+        at = end + 1u64
+        if line.is_empty() {
+            if size is .Some(_) { break }
+            continue
+        }
+        if aw_fold(line).starts_with("content-length:") {
+            let digits: str = line[15u64..line.len()].trim().clone()
+            let (n, past) = aw_digits_at(digits, 0u64)
+            if digits.is_empty() || past < digits.len() || n > AW_LANG_MESSAGE { return .Err("It sent a message this app cannot read.") }
+            size = .Some(n)
+        }
+    }
+    let n: u64 = size ?? 0u64
+    if data.len - at < n { return .Ok(.None) }
+    let body: str = std.text.from_utf8_lossy(data[at..at + n])
+    got.consume(at + n)
+    .Ok(.Some(body))
+}
+
+/// Works through one message: takes the answer to a question, and answers what the server asks with "nothing".
+priv fn aw_lang_hear(mut t: AwLangTalk, body: str) -> Option<AwLangNews> {
+    let doc: std.json.Doc = match awd_parse("The language server", body) { .Ok(d) => d, .Err(_) => return .None }
+    let root = doc.root()
+    let method: str = match root.get("method") { .Some(v) => v.as_str() ?? "", .None => "" }
+    if !method.is_empty() {
+        if root.get("id") is .Some(id) {
+            // A list of settings is asked for one by one; `null` means the default.
+            let none: str = "null"
+            if method == "workspace/configuration" {
+                let n: u64 = match root.get("params") { .Some(p) => match p.get("items") { .Some(items) => items.len(), .None => 0u64 }, .None => 0u64 }
+                none = "["
+                for i in 0..n { none.push(if i == 0u64 { "null" } else { ",null" }) }
+                none.push("]")
+            }
+            aw_lang_send(mut t, "{\"jsonrpc\":\"2.0\",\"id\":${awd_raw(id)},\"result\":${none}}")
+            return .None
+        }
+        if method == "textDocument/publishDiagnostics" {
+            if root.get("params") is .Some(p) { return aw_lang_problems(t, p) }
+        }
+        return .None
+    }
+    let id: i64 = match root.get("id") { .Some(v) => v.as_i64() ?? 0i64, .None => 0i64 }
+    let at: Option<u64> = .None
+    for i in 0..t.waits.len() { if t.waits[i].id == id { at = .Some(i) } }
+    let asked: AwLangWait = t.waits[at ?? return .None].clone()
+    let rest: Vec<AwLangWait> = []
+    for i in 0..t.waits.len() { if t.waits[i].id != id { rest.push(t.waits[i].clone()) } }
+    t.waits = move rest
+    if root.get("error") is .Some(e) {
+        return .Some(.Refused { asked, why: match e.get("message") { .Some(v) => v.as_str() ?? "", .None => "" } })
+    }
+    let result = root.get("result") ?? return .Some(.Refused { asked, why: "" })
+    match asked.ask {
+        .Start => {
+            if result.get("capabilities") is .Some(c) {
+                t.uses = match c.get("referencesProvider") { .Some(v) => !v.is_null() && !(v.as_bool() == .Some(false)), .None => false }
+                t.bytes = match c.get("positionEncoding") { .Some(v) => v.as_str() == .Some("utf-8"), .None => false }
+            }
+            t.ready = true
+            aw_lang_tell(mut t, "initialized", "{}")
+            .Some(.Ready)
+        },
+        .Symbols => {
+            let list: Vec<AwLangSymbol> = []
+            aw_lang_symbols(result, "", mut list)
+            list.sort_by { (a: AwLangSymbol, b: AwLangSymbol) -> Ordering => if a.at.line == b.at.line { a.at.from.cmp(b.at.from) } else { a.at.line.cmp(b.at.line) } }
+            .Some(.Symbols { path: asked.path.clone(), digest: asked.digest, list })
+        },
+        .Declared | .Used | .Names => .Some(.Places { asked, list: aw_lang_places(result) }),
+    }
+}
+
+/// The number at `outer.inner`.
+priv fn aw_number_at(node: std.json.DocNode, outer: str, inner: str) -> Option<u64> { ((node.get(outer) ?? return .None).get(inner) ?? return .None).as_u64() }
+
+priv fn aw_text_at(node: std.json.DocNode, key: str) -> str {
+    match node.get(key) { .Some(v) => v.as_str() ?? "", .None => "" }
+}
+
+/// A range on one line. One over several lines ends with its first.
+priv fn aw_lang_span(range: std.json.DocNode) -> Option<AwLangSpan> {
+    let line: u64 = aw_number_at(range, "start", "line") ?? return .None
+    let from: u64 = aw_number_at(range, "start", "character") ?? return .None
+    let last: u64 = aw_number_at(range, "end", "line") ?? return .None
+    let to: u64 = aw_number_at(range, "end", "character") ?? return .None
+    .Some(AwLangSpan { line, from, to: if last > line { std.u64.MAX } else { to } })
+}
+
+priv fn aw_lang_problems(t: AwLangTalk, params: std.json.DocNode) -> Option<AwLangNews> {
+    let file: str = aw_uri_file(aw_text_at(params, "uri"))
+    let version: Option<u64> = match params.get("version") { .Some(v) => v.as_u64(), .None => .None }
+    for i in 0..t.docs.len() {
+        if std.path.join(t.root, t.docs[i].path) != file { continue }
+        // Said about a text that was changed since.
+        if version is .Some(n) { if n != t.docs[i].version { return .None } }
+        let list: Vec<AwLangFault> = []
+        if params.get("diagnostics") is .Some(all) {
+            let it = all.elems()
+            while it.next(all) is .Some(d) {
+                let at: AwLangSpan = match d.get("range") { .Some(r) => aw_lang_span(r) ?? continue, .None => continue }
+                let severity: u64 = match d.get("severity") { .Some(v) => v.as_u64() ?? 1u64, .None => 1u64 }
+                // 3 and 4 are advice, which an editor hides in the text.
+                if severity <= 2u64 { list.push(AwLangFault { at, wrong: severity == 1u64, text: aw_text_at(d, "message") }) }
+            }
+        }
+        return .Some(.Problems { path: t.docs[i].path.clone(), digest: t.docs[i].digest, list })
+    }
+    .None
+}
+
+/// Both forms a server can use: a tree with ranges, or a flat list with addresses.
+priv fn aw_lang_symbols(list: std.json.DocNode, owner: str, mut out: Vec<AwLangSymbol>) {
+    let it = list.elems()
+    while it.next(list) is .Some(s) {
+        let name: str = aw_text_at(s, "name")
+        let kind: str = aw_lang_kind(match s.get("kind") { .Some(v) => v.as_u64() ?? 0u64, .None => 0u64 })
+        let range: Option<std.json.DocNode> = match s.get("selectionRange") { .Some(r) => .Some(r), .None => match s.get("location") { .Some(l) => l.get("range"), .None => .None } }
+        if range is .Some(r) {
+            // What is inside a function is no part of the structure.
+            if aw_lang_span(r) is .Some(at) { if !name.is_empty() && !kind.is_empty() { out.push(AwLangSymbol { kind: kind.clone(), name: name.clone(), owner: if owner.is_empty() { aw_text_at(s, "containerName") } else { owner.clone() }, at }) } }
+        }
+        if !(kind == "function" || kind == "method") {
+            if s.get("children") is .Some(more) { aw_lang_symbols(more, name, mut out) }
+        }
+    }
+}
+
+/// The word the views use for a kind of the protocol. Empty for one that is not shown, such as a local variable.
+priv fn aw_lang_kind(n: u64) -> str {
+    match n {
+        5u64 | 23u64 => "class",
+        6u64 | 9u64 => "method",
+        7u64 | 8u64 => "property",
+        10u64 => "enum",
+        11u64 => "interface",
+        12u64 => "function",
+        13u64 | 14u64 => "constant",
+        22u64 => "enum_case",
+        2u64 | 3u64 | 4u64 | 26u64 => "module",
+        _ => "",
+    }
+}
+
+/// Locations, links and symbols, which all name a file and a line.
+priv fn aw_lang_places(result: std.json.DocNode) -> Vec<AwLangPlace> {
+    let out: Vec<AwLangPlace> = []
+    if result.is_object() {
+        aw_lang_place(result, mut out)
+        return out
+    }
+    let it = result.elems()
+    while it.next(result) is .Some(p) { if out.len() < AW_LANG_PLACES { aw_lang_place(p, mut out) } }
+    out
+}
+
+priv fn aw_lang_place(p: std.json.DocNode, mut out: Vec<AwLangPlace>) {
+    let at: std.json.DocNode = p.get("location") ?? p
+    let link: bool = at.get("targetUri") is .Some(_)
+    let file: str = aw_uri_file(aw_text_at(at, if link { "targetUri" } else { "uri" }))
+    if file.is_empty() { return }
+    let line: u64 = match at.get(if link { "targetSelectionRange" } else { "range" }) {
+        .Some(r) => match aw_lang_span(r) { .Some(s) => s.line + 1u64, .None => 0u64 },
+        .None => 0u64,
+    }
+    let owner: str = aw_text_at(p, "containerName")
+    let name: str = aw_text_at(p, "name")
+    // Some servers put the namespace before the name as well.
+    if !owner.is_empty() && name.starts_with("${owner}.") { name = name[owner.len() + 1u64..name.len()].clone() }
+    let kind: str = match p.get("kind") { .Some(v) => aw_lang_kind(v.as_u64() ?? 0u64), .None => "" }
+    let new: AwLangPlace = AwLangPlace { file, line, kind, name, owner }
+    if !out.contains(new) { out.push(new) }
+}
+
+// --- text --------------------------------------------------------------------------------------------------------
+
+/// The byte a column of the server means in a line on disk, and back.
+priv fn aw_lang_byte(raw: str, column: u64, bytes: bool) -> u64 {
+    let i: u64 = 0u64
+    let n: u64 = 0u64
+    while i < raw.len() && n < column {
+        let d = std.text.decode_char(raw, i)
+        if d.len == 0u64 { break }
+        i += d.len
+        n += if bytes { d.len } else if d.c > 0xFFFFu32 { 2u64 } else { 1u64 }
+    }
+    i
+}
+
+priv fn aw_lang_column(raw: str, at: u64, bytes: bool) -> u64 {
+    if bytes { return at }
+    let i: u64 = 0u64
+    let n: u64 = 0u64
+    while i < raw.len() && i < at {
+        let d = std.text.decode_char(raw, i)
+        if d.len == 0u64 { break }
+        i += d.len
+        n += if d.c > 0xFFFFu32 { 2u64 } else { 1u64 }
+    }
+    n
+}
+
+/// Where a byte of a line on disk stands in the shown row, whose tabs are blanks, and back.
+priv fn aw_shown_byte(raw: str, at: u64) -> u64 { aw_code_line(raw[0u64..if at < raw.len() { at } else { raw.len() }].clone()).len() }
+
+priv fn aw_disk_byte(raw: str, shown: u64) -> u64 {
+    let i: u64 = 0u64
+    while i < raw.len() && aw_shown_byte(raw, i) < shown {
+        let d = std.text.decode_char(raw, i)
+        if d.len == 0u64 { break }
+        i += d.len
+    }
+    i
+}
+
+/// A stretch the server named, in bytes of the shown row.
+priv fn aw_lang_shown(raw: str, at: AwLangSpan, bytes: bool) -> (u64, u64) {
+    let from: u64 = aw_shown_byte(raw, aw_lang_byte(raw, at.from, bytes))
+    let to: u64 = aw_shown_byte(raw, aw_lang_byte(raw, at.to, bytes))
+    (from, to)
+}
+
+/// The words of a row that can be a name: no keyword, number, text or comment.
+priv fn aw_row_words(row: AwChgRow) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let i: u64 = 0u64
+    let span: u64 = 0u64
+    while i < row.text.len() {
+        if !aw_is_name_byte(row.text.byte(i)) {
+            i += 1u64
+            continue
+        }
+        let from: u64 = i
+        while i < row.text.len() && aw_is_name_byte(row.text.byte(i)) { i += 1u64 }
+        while span < row.spans.len() && row.spans[span].end <= from { span += 1u64 }
+        let tone: syntax.Tone = if span < row.spans.len() && row.spans[span].start <= from { row.spans[span].tone } else { .Plain }
+        if (tone is .Keyword) || (tone is .StringLit) || (tone is .Comment) || (tone is .Number) || row.text.byte(from) <= '9' { continue }
+        out.push((from, i))
+    }
+    out
+}
+
+priv fn aw_is_name_byte(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b >= 0x80u8 }
+
+/// What can be clicked in a text the server follows: its declarations, the files agent-map found, and every other name.
+priv fn aw_lang_links(rows: Vec<AwChgRow>, lines: Vec<str>, symbols: Vec<AwLangSymbol>, bytes: bool, owner: Option<AwCodeLinks>) -> AwCodeLinks {
+    let spots: Vec<AwCodeSpot> = []
+    let decls: Vec<AwCodeDecl> = []
+    for i in 0..symbols.len() {
+        let s = symbols[i]
+        if s.at.line >= lines.len() || s.at.line >= rows.len() { continue }
+        let (from, to) = aw_lang_shown(lines[s.at.line], s.at, bytes)
+        // A flat list names the whole declaration, not its name.
+        if to > from && to <= rows[s.at.line].text.len() && s.name.contains(rows[s.at.line].text[from..to]) { spots.push(AwCodeSpot { row: s.at.line, from, to, what: .Decl(decls.len()) }) }
+        decls.push(AwCodeDecl { kind: s.kind.clone(), name: s.name.clone(), owner: s.owner.clone(), line: s.at.line + 1u64, uses: [], uses_omitted: 0u64 })
+    }
+    let out: AwCodeLinks = AwCodeLinks { sha256: "", status: "complete", reason: "", decls, links: [], loaders: .None, open: [], spots: [] }
+    if owner is .Some(o) {
+        for i in 0..o.spots.len() { if o.spots[i].what is .Link(_) { spots.push(o.spots[i]) } }
+        out.links = o.links.clone()
+        out.loaders = o.loaders.clone()
+        out.open = o.open.clone()
+    }
+    spots = aw_order_spots(spots)
+    // Every row keeps the order: what is there already, and the words between.
+    let at: u64 = 0u64
+    for i in 0..rows.len() {
+        let words = aw_row_words(rows[i])
+        let w: u64 = 0u64
+        while w < words.len() || at < spots.len() && spots[at].row == i {
+            let there: bool = at < spots.len() && spots[at].row == i
+            if w < words.len() {
+                let (from, to) = words[w]
+                if !there || to <= spots[at].from {
+                    out.spots.push(AwCodeSpot { row: i, from, to, what: .Word })
+                    w += 1u64
+                    continue
+                }
+                if from < spots[at].to {
+                    w += 1u64
+                    continue
+                }
+            }
+            out.spots.push(spots[at])
+            at += 1u64
+        }
+    }
+    out
+}

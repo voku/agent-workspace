@@ -1,0 +1,166 @@
+namespace agent_workspace
+
+// Tests of the talk with a language server: which one, what is said, what its answers mean, and the names of a text.
+
+priv fn lst_talk() -> AwLangTalk {
+    let t: AwLangTalk = aw_lang_new("/p")
+    let _ = aw_lang_hear(mut t, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"capabilities\":{\"positionEncoding\":\"utf-16\",\"referencesProvider\":true}}}")
+    t.out.clear()
+    t
+}
+
+priv fn lst_said(t: AwLangTalk) -> str { std.text.from_utf8_lossy(t.out.view_of()) }
+
+test "language server: one of the configuration comes before the known ones, and a bad line counts for nothing" {
+    let rows = aw_lang_rows("src/a.PY", ["py: my-server --fast", "nonsense", "go:"])
+    assert rows.len() == 4u64 && rows[0].own && rows[0].command == ["my-server", "--fast"] && rows[1].command[0] == "basedpyright-langserver" && !rows[1].own
+    assert aw_lang_rows("Makefile", []).is_empty() && aw_lang_rows("a.unknown", []).is_empty()
+    assert aw_lang_row("go:", true) is .None && aw_lang_row(": gopls", true) is .None
+    assert aw_lang_name(["/opt/bin/blood", "lsp", "--stdio"]) == "blood lsp" && aw_lang_name(["pylsp"]) == "pylsp" && aw_lang_name(["x", "--stdio"]) == "x"
+}
+
+test "language server: a path survives the way into an address and back" {
+    for path in ["/a b/ü/%41#?.go", "/p/x.blood"] { assert aw_uri_file(aw_file_uri(path)) == path }
+    assert aw_file_uri("/a b") == "file:///a%20b" && aw_uri_file("jdt://contents/x") == "" && aw_uri_file("file:///a%2") == "/a%2"
+}
+
+test "language server: messages come in pieces and are taken one by one" {
+    let got: std.bytes.Bytes = std.bytes.Bytes.new()
+    got.push_str("Content-Length: 2\r\nContent-Type: x\r\n\r\n{}Content-Le")
+    assert aw_lang_next(mut got) == Result.Ok(Option.Some("{}")) && aw_lang_next(mut got) == Result.Ok(Option<str>.None)
+    got.push_str("ngth: 4\r\n\r\nab")
+    assert aw_lang_next(mut got) == Result.Ok(Option<str>.None)
+    got.push_str("cd")
+    assert aw_lang_next(mut got) == Result.Ok(Option.Some("abcd")) && got.len() == 0u64
+    got.push_str("Content-Length: 99999999999\r\n\r\n")
+    assert aw_lang_next(mut got) is .Err(_)
+}
+
+test "language server: a text is sent once, and what is said about an older one is not taken" {
+    let t: AwLangTalk = lst_talk()
+    assert t.ready && t.uses && !t.bytes
+    aw_lang_sync(mut t, "a.go", 7u64, "x \"y\"\n")
+    assert lst_said(t).contains("didOpen") && lst_said(t).contains("x \\\"y\\\"\\n") && t.waits.len() == 1u64
+    t.out.clear()
+    aw_lang_sync(mut t, "a.go", 7u64, "x \"y\"\n")
+    assert t.out.len() == 0u64
+    aw_lang_sync(mut t, "a.go", 8u64, "z")
+    assert lst_said(t).contains("didChange") && lst_said(t).contains("\"version\":2")
+    let fault: str = "\"diagnostics\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}},\"severity\":1,\"message\":\"no z\"},{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":1}},\"severity\":4,\"message\":\"advice\"}]"
+    assert aw_lang_hear(mut t, "{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///p/a.go\",\"version\":1,${fault}}}") is .None
+    match aw_lang_hear(mut t, "{\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":\"file:///p/a.go\",\"version\":2,${fault}}}") {
+        .Some(.Problems { path, digest, list }) => assert path == "a.go" && digest == 8u64 && list.len() == 1u64 && list[0].wrong && list[0].text == "no z",
+        _ => assert false,
+    }
+    t.out.clear()
+    aw_lang_keep(mut t, [])
+    assert lst_said(t).contains("didClose") && t.docs.is_empty()
+}
+
+test "language server: what it asks is answered with nothing, and an answer nobody waits for is left" {
+    let t: AwLangTalk = lst_talk()
+    let _ = aw_lang_hear(mut t, "{\"id\":\"a1\",\"method\":\"workspace/configuration\",\"params\":{\"items\":[{},{}]}}")
+    assert lst_said(t).contains("\"id\":\"a1\",\"result\":[null,null]")
+    t.out.clear()
+    let _ = aw_lang_hear(mut t, "{\"id\":4,\"method\":\"client/registerCapability\",\"params\":{}}")
+    assert lst_said(t).contains("\"id\":4,\"result\":null")
+    assert aw_lang_hear(mut t, "{\"id\":99,\"result\":[]}") is .None && aw_lang_hear(mut t, "no json") is .None
+}
+
+test "language server: places come as one, a list, links or symbols" {
+    let t: AwLangTalk = lst_talk()
+    let range: str = "{\"start\":{\"line\":4,\"character\":2},\"end\":{\"line\":4,\"character\":5}}"
+    for (body, n) in [("{\"uri\":\"file:///p/b.go\",\"range\":${range}}", 1u64), ("[{\"uri\":\"file:///p/b.go\",\"range\":${range}},{\"uri\":\"file:///p/b.go\",\"range\":${range}}]", 1u64), ("[{\"targetUri\":\"file:///p/b.go\",\"targetRange\":${range},\"targetSelectionRange\":${range}}]", 1u64), ("null", 0u64)] {
+        aw_lang_ask_place(mut t, AwLangWait { path: "a.go", text: "b", ..aw_lang_wait(.Declared) }, 0u64, 1u64)
+        match aw_lang_hear(mut t, "{\"id\":${t.next - 1i64},\"result\":${body}}") {
+            .Some(.Places { list, .. }) => {
+                assert list.len() == n
+                if n > 0u64 { assert list[0].file == "/p/b.go" && list[0].line == 5u64 }
+            },
+            _ => assert false,
+        }
+    }
+    aw_lang_ask_names(mut t, 3u64, "App::find")
+    assert lst_said(t).contains("\"query\":\"find\"")
+    match aw_lang_hear(mut t, "{\"id\":${t.next - 1i64},\"result\":[{\"name\":\"app.find\",\"kind\":12,\"containerName\":\"app\",\"location\":{\"uri\":\"file:///p/b.go\",\"range\":${range}}}]}") {
+        .Some(.Places { asked, list }) => assert asked.win_id == 3u64 && asked.text == "App::find" && list[0].name == "find" && list[0].owner == "app" && list[0].kind == "function",
+        _ => assert false,
+    }
+    aw_lang_ask_names(mut t, 3u64, "x")
+    assert aw_lang_hear(mut t, "{\"id\":${t.next - 1i64},\"error\":{\"code\":1,\"message\":\"busy\"}}") is .Some(.Refused { .. })
+    assert t.waits.is_empty()
+}
+
+test "language server: columns count as the server does, over tabs and wide letters" {
+    let raw: str = "\tä𝄞x"
+    assert aw_lang_byte(raw, 4u64, false) == 7u64 && aw_lang_column(raw, 7u64, false) == 4u64
+    assert aw_lang_byte(raw, 7u64, true) == 7u64 && aw_lang_column(raw, 7u64, true) == 7u64
+    let shown: u64 = aw_shown_byte(raw, 7u64)
+    assert aw_code_line(raw)[shown..shown + 1u64] == "x" && aw_disk_byte(raw, shown) == 7u64
+}
+
+test "language server: declarations, links of agent-map and every other name can be clicked, in the order of the text" {
+    let text: str = "fn run() {\n    // run it\n    walk(\"run\", 12)\n}\n"
+    let f: AwCodeFile = aw_code_file("/p", "a.blood", text)
+    let t: AwLangTalk = lst_talk()
+    aw_lang_sync(mut t, "a.blood", 1u64, text)
+    let at: str = "{\"start\":{\"line\":0,\"character\":3},\"end\":{\"line\":0,\"character\":6}}"
+    let inner: str = "{\"name\":\"x\",\"kind\":13,\"range\":${at},\"selectionRange\":${at}}"
+    match aw_lang_hear(mut t, "{\"id\":${t.next - 1i64},\"result\":[{\"name\":\"run\",\"kind\":12,\"range\":${at},\"selectionRange\":${at},\"children\":[${inner}]}]}") {
+        .Some(.Symbols { path, digest, list }) => {
+            assert path == "a.blood" && digest == 1u64 && list.len() == 1u64
+            let links: AwCodeLinks = aw_lang_links(f.rows, aw_raw_lines(text), list, false, .None)
+            assert links.decls.len() == 1u64 && links.decls[0].line == 1u64 && links.decls[0].kind == "function"
+            assert links.spots == [AwCodeSpot { row: 0u64, from: 3u64, to: 6u64, what: .Decl(0u64) }, AwCodeSpot { row: 2u64, from: 4u64, to: 8u64, what: .Word }]
+        },
+        _ => assert false,
+    }
+}
+
+test "language server: a program answers over its pipes, and one that ends is said to" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live } {
+        try {
+            let dir: str = ciot_temp_dir("lang")?
+            // It says it is ready when it was greeted, and ends after that.
+            let script: str = "${dir}/server"
+            std.sys.write_text(script, "read -r x\nb='{\"id\":1,\"result\":{\"capabilities\":{}}}'\nprintf 'Content-Length: %d\\r\\n\\r\\n%s' $${#b} \"$$b\"\n")?
+            let started: Result<AwLang, str> = aw_lang_start(dir, ["/bin/sh", script.clone()], 0u64)
+            match move started {
+                .Ok(one) => {
+                    let l: AwLang = move one
+                    let news: Vec<AwLangNews> = []
+                    let ended: bool = false
+                    let turns: u64 = 0u64
+                    while !ended && turns < 500u64 {
+                        ended = aw_lang_pipe(mut l, mut news) is .Err(_)
+                        if !ended { std.sys.Clock.sleep(std.time.millis(10i64)) }
+                        turns += 1u64
+                    }
+                    let AwLang { child, .. } = move l
+                    std.sys.IoChild.abort(move child)
+                    assert ended && news.len() == 1u64
+                },
+                .Err(_) => assert false,
+            }
+            match move aw_lang_start(dir, ["${dir}/missing"], 0u64) {
+                .Ok(l) => {
+                    let AwLang { child, .. } = move l
+                    std.sys.IoChild.abort(move child)
+                    assert false
+                },
+                .Err(why) => assert why.starts_with("could not be started"),
+            }
+            let look: AwLangView = aw_lang_look(dir, "a.go", ["go: ${script}"], "")
+            assert (look.row is .None) && look.missing == script
+            assert aw_lang_look(dir, "a.go", ["go: /bin/sh"], "").row is .Some(_)
+            let _ = ciot_remove_tree(dir)
+        } catch { _ => assert false }
+    }
+}
+
+test "language server: the setting is a list of strings and is written back" {
+    let .Ok(load) = cfg_parse_toml("language_servers = [\"go: gopls\", \"bad\"]\n") else { assert false; return }
+    assert load.config.language_servers == ["go: gopls"] && load.warnings.len() == 1u64
+    let .Ok(again) = cfg_parse_toml(cfg_render_toml_filtered(load.config, false, cfg_default())) else { assert false; return }
+    assert again.config.language_servers == ["go: gopls"]
+}

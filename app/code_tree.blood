@@ -291,14 +291,14 @@ priv fn aw_side_h(m: BtWinModel) -> f32 {
 
 priv fn aw_tree_on(m: BtWinModel) -> bool { m.code.tree.shown && (m.code.tree.only || !m.code.tree.rows.is_empty()) && aw_code_width(m) >= AW_CODE_OUTLINE_MIN }
 
-priv fn aw_outline_on(m: BtWinModel) -> bool { aw_code_decls_len(m) > 0u64 && aw_code_width(m) >= AW_CODE_OUTLINE_MIN }
+priv fn aw_outline_on(m: BtWinModel) -> bool { (aw_code_decls_len(m) > 0u64 || aw_structure_due(m)) && aw_code_width(m) >= AW_CODE_OUTLINE_MIN }
 
 priv fn aw_code_side_w(m: BtWinModel) -> f32 { if aw_tree_on(m) || aw_outline_on(m) { AW_SIDE_W } else { 0.0 } }
 
 /// Height of the tree's rows. The declarations get the rest, or their own height when they need less.
 priv fn aw_tree_h(m: BtWinModel) -> f32 {
     let h: f32 = aw_side_h(m)
-    let below: f32 = if aw_outline_on(m) { std.f32.min(h * 0.45, AW_SIDE_HEAD_H + aw_code_decls_len(m).to_f32() * AW_SIDE_ROW_H + 8.0) } else { 0.0 }
+    let below: f32 = if aw_outline_on(m) { std.f32.min(h * 0.45, if aw_structure_due(m) { h } else { AW_SIDE_HEAD_H + aw_code_decls_len(m).to_f32() * AW_SIDE_ROW_H + 8.0 }) } else { 0.0 }
     std.f32.max(0.0, h - below - AW_SIDE_HEAD_H)
 }
 
@@ -351,21 +351,12 @@ priv fn aw_code_show_pane(mut m: BtWinModel, pane: AwCodePane) {
 }
 
 priv fn aw_code_decls_len(m: BtWinModel) -> u64 {
-    let .Some((digest, source)) = m.code.links else { return 0u64 }
-    if aw_code_digest(m) != .Some(digest) { return 0u64 }
-    match source.result {
-        .Ok(l) => l.decls.len(),
-        .Err(_) => 0u64,
-    }
+    aw_with_decls<u64>(m, 0u64, |list: Vec<AwCodeDecl>| -> u64 { list.len() })
 }
 
 /// The line of a declaration.
 priv fn aw_decl_line(m: BtWinModel, ix: u64) -> u64 {
-    let .Some((_, source)) = m.code.links else { return 0u64 }
-    match source.result {
-        .Ok(l) => if ix < l.decls.len() { l.decls[ix].line } else { 0u64 },
-        .Err(_) => 0u64,
-    }
+    aw_with_decls<u64>(m, 0u64, |list: Vec<AwCodeDecl>| -> u64 { if ix < list.len() { list[ix].line } else { 0u64 } })
 }
 
 /// The declaration the current line is in or below.
@@ -486,6 +477,8 @@ priv fn aw_name_press(mut m: BtWinModel) -> Option<AwPlace> {
             aw_code_show_uses(mut m, ix)
             .None
         },
+        // The server is asked before it comes to this.
+        .Word => .None,
     }
 }
 
@@ -640,17 +633,17 @@ priv fn aw_kind_ink(pal: ChPalette, kind: str) -> ui.Color {
 
 /// The declarations of the file, as the owner lists them. The one the current line is in is marked.
 priv fn aw_draw_outline(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let .Some((_, source)) = m.code.links else { return }
-    let .Ok(links) = source.result else { return }
+    let decls: Vec<AwCodeDecl> = aw_with_decls<Vec<AwCodeDecl>>(m, [], |list: Vec<AwCodeDecl>| -> Vec<AwCodeDecl> { list.clone() })
+    if decls.is_empty() && !aw_structure_due(m) { return }
     let keys: bool = !m.code.typing && aw_code_pane(m) == .Outline
     let at: Option<u64> = aw_decl_here(m)
     let h: f32 = aw_outline_h(m)
     aw_side_head(mut v, pal, "outline_head", "Structure", keys)
     v.col("outline", ui.Box { w: .Fill, h: .Fixed { pt: h }, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
         v.describe_label("Declarations")
-        let (first, end): (u64, u64) = aw_rail_range(m.code.outline, links.decls.len(), AW_SIDE_ROW_H, h)
+        let (first, end): (u64, u64) = aw_rail_range(m.code.outline, decls.len(), AW_SIDE_ROW_H, h)
         for i in first..end {
-            let d = links.decls[i]
+            let d = decls[i]
             let on: bool = at == .Some(i)
             let inset: f32 = if d.owner.is_empty() { 4.0 } else { 4.0 + AW_TREE_INDENT }
             v.row_ix(i, ui.Box {

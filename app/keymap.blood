@@ -135,8 +135,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
     true
 }
 
-/// Single source of truth for canonical Ghostty-compatible action names, shared across
-/// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
+/// Single source of truth for canonical Ghostty-compatible action names, read by `km_parse_action`.
 priv const BT_CLI_ACTIONS: [(BtAction, str); 96] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
@@ -236,8 +235,7 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 96] = [
     (BtAction.SendText(0u64), "text:..."),
 ]
 
-/// Single source of truth for canonical named and punctuation key tokens, shared between
-/// `km_parse_key_name` and `km_push_key_name`.
+/// Single source of truth for canonical named and punctuation key tokens, read by `km_parse_key_name`.
 priv const KM_CANONICAL_KEYS: [(i32, str); 36] = [
     (45i32, "minus"),
     (61i32, "equal"),
@@ -276,26 +274,6 @@ priv const KM_CANONICAL_KEYS: [(i32, str); 36] = [
     (ui.engine.HOST_KEY_F11, "f11"),
     (ui.engine.HOST_KEY_F12, "f12"),
 ]
-
-/// Appends the canonical Ghostty-compatible key token for `key` to `out`, returning `false`
-/// when `key` is outside ASCII alphanumerics and `KM_CANONICAL_KEYS`.
-priv fn km_push_key_name(mut out: std.bytes.Bytes, key: i32) -> bool {
-    for i in 0u64..KM_CANONICAL_KEYS.len() {
-        if KM_CANONICAL_KEYS[i].0 == key {
-            out.push_str(KM_CANONICAL_KEYS[i].1)
-            return true
-        }
-    }
-    if key >= 65i32 && key <= 90i32 {
-        out.push_byte((key + 32i32).to_u8())
-        true
-    } else if (key >= 97i32 && key <= 122i32) || (key >= 48i32 && key <= 57i32) {
-        out.push_byte(key.to_u8())
-        true
-    } else {
-        false
-    }
-}
 
 /// Parses an already ASCII-lowercased key name token into its normalized `BtChord.key` code.
 priv fn km_parse_key_name(lower: str) -> Option<i32> {
@@ -800,19 +778,6 @@ priv fn km_match_among(bindings: [BtBinding], ev: ui.engine.HostEvent, platform:
         i += 1u64
     }
     BtKeyMatch.Unmatched
-}
-
-/// Matches a host event against `km` for `platform`, returning `.Some(action)` only on an
-/// active match (dropping both unmatched events and suppressed/consumed ones).
-priv fn km_match_event(
-    km: BtKeymap,
-    ev: ui.engine.HostEvent,
-    platform: ui.terminal.HostPlatform,
-) -> Option<BtAction> {
-    match km_match_event_full(km, ev, platform) {
-        .Matched(action) => .Some(action),
-        .Unmatched | .Consumed => .None,
-    }
 }
 
 priv fn km_key_to_macos_vk(key: i32) -> Option<u32> {

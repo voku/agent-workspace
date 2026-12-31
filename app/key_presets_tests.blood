@@ -125,7 +125,7 @@ test "presets: a person's own key wins, and can name what a preset does" {
     // Every name the table has can be written in the configuration.
     let texts: Vec<str> = []
     for r in 0..AW_PRESET_ROWS.len() {
-        let .Some(name) = bt_action_name(AW_PRESET_ROWS[r].action) else { assert false; return }
+        let .Some(name) = kmt_action_name(AW_PRESET_ROWS[r].action) else { assert false; return }
         assert km_parse_action(name, mut texts) == .Some(AW_PRESET_ROWS[r].action)
     }
 }

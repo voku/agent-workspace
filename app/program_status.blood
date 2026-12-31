@@ -69,6 +69,7 @@ priv fn aw_take_program(mut m: BtWinModel, pi: u64, state: vt.ProgramState, fiel
         next.push(said)
     }
     if next == old { return }
+    if aw_begins_turn(old, id, state) { m.panes[pi].turn_began = true }
     // What it called for before is answered by what it says now.
     m.panes[pi].notice = .None
     m.panes[pi].programs = next

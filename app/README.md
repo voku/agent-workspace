@@ -87,7 +87,11 @@ numbers leaves them out. An agent that waits in a terminal has its own hint in t
 
 - **Changes:** the diff of the checkout the focused pane is in, beside the terminal or any other view.
   *Uncommitted* compares with the last commit and includes files Git does not know yet; *Branch* compares with
-  where the branch left `main` or `master` (the default branch of `origin` when it is known). Code has syntax
+  where the branch left `main` or `master` (the default branch of `origin` when it is known). *Last turn* is there once an
+  agent worked in the checkout: it compares with the files as they were when the agent last began to work, so it shows what
+  that turn changed, also when it was committed meanwhile. A turn that changed nothing does not hide the one before it. Git
+  cannot tell who changed a file, so what you change in between is in it too. This needs an agent that reports what it does
+  (below), and a turn begins with its first report. Code has syntax
   colours, and the words that differ in a changed line are marked. **◫** shows old and new lines side by side; the app remembers it. The arrows go to the previous and next
   change, also across files. A block of three lines or more that only moved, also to another file or with another
   indentation, is blue instead of red and green, and its first line says where it went or came from. A click on that
@@ -406,7 +410,11 @@ every 30 seconds for the numbers in the bar, as are the board, the workflow and 
     agent-loop analyzers run --format=json [--workspace=<checkout>]   # only after a click on "Run checks"
 
 The Changes panel needs no project. To read, it runs `git rev-parse`, `symbolic-ref`, `merge-base`, `config`, `diff`,
-`ls-files`, `check-attr`, `for-each-ref`, `remote` and `rev-list` in the checkout. External diff programs, text conversion, filters, hooks, the file
+`ls-files`, `check-attr`, `for-each-ref`, `remote` and `rev-list` in the checkout. When an agent begins to work, also `diff-files`,
+`update-index` and `write-tree`, with a copy of the index and a directory for new objects in the app's state directory
+(`$XDG_STATE_HOME/agent-workspace/turns`), so the project's own index, branches and objects stay as they are. That directory
+holds the text of changed files and of files Git does not know yet, unless they are ignored or larger than 1 MB, and only you can
+read it. Two states are kept for each checkout, and one that was not used for two weeks is removed. External diff programs, text conversion, filters, hooks, the file
 system monitor and fetching are off, so a repository's own configuration starts nothing. For that reason a file
 with a filter, such as one in Git LFS, is named without its lines, and a submodule is listed only when its commit
 changed. A confirmed sheet runs these, and they do start the programs of the repository:
@@ -899,6 +907,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `watching.blood` | Noticing changes on disk with Blood's `watch`, so that a shown checkout is read when something happened |
 | `changes.blood` | Reading a checkout with Git, parsing its patch, syntax colours |
 | `changes_view.blood` | Drawing of the Changes panel |
+| `turns.blood` | What an agent changed since it was last sent off: remembering the files of a checkout and comparing with them |
 | `moved_code.blood` | Finding blocks that only moved, their label and the way to the other place |
 | `line_notes.blood` | Notes and problems on lines: decoding, reading and checking in the background, their rows, list and sheets |
 | `commit.blood` | Committing and pushing: what is chosen, the check against what was shown, the Git commands, their sheets |

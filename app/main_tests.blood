@@ -2035,6 +2035,15 @@ test "fatal startup stderr attaches parent console before writing and surfaces t
             }
         }
 
+        // An encrypted address is refused with the reason, whatever the flags allow, and without its credentials.
+        for url in ["wss://user:s3cr3t@127.0.0.1:9/api/pty?token=tokval", " WSS://example.com/pty"] {
+            let wss = DmMode.Remote { url: url.clone(), auth_env: .None, allow_insecure: true, allow_private_ips: true }
+            match dm_open_transport(wss, .Some("Bearer s3cr3t"), vt.GridSize { rows: 4u64, cols: 20u64 }, mut pane, 0u64, mut actions) {
+                .Ok(t) => { dm_close_transport(move t); assert false }
+                .Err(wss_msg) => assert wss_msg == DM_NO_TLS && !wss_msg.contains("s3cr3t")
+            }
+        }
+
         // Missing explicit --dir returns the PTY spawn failure instead of swallowing it into std.Log.
         let pty_res = dm_open_transport_in(
             DmMode.Local { command: "" }, .None, vt.GridSize { rows: 4u64, cols: 20u64 },

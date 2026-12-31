@@ -756,6 +756,12 @@ priv fn dm_feed_demo(mut pane: ui.terminal.PaneState, now_ns: u64, mut actions: 
     pane.feed("\x1b]2;${dm_DEMO_TITLE}\x07", now_ns, mut actions)
 }
 
+/// The app runs with `tls.Disabled`, so an encrypted connection can never be made. Saying so here comes before any
+/// lookup or connection; an address this does not recognize still fails in `tls.Disabled`.
+priv const DM_NO_TLS: str = "encrypted wss:// connections are turned off in this app; reach the remote PTY through an SSH tunnel and use ws:// with --allow-insecure --allow-private-ips"
+
+priv fn dm_is_wss(url: str) -> bool { url.trim().lower().starts_with("wss:") }
+
 /// Opens a pane transport, returning a formatted (and for WebSocket, URL-redacted) error message
 /// so fatal startup callers can attach the Windows parent console before printing it.
 priv fn dm_open_transport_in(
@@ -851,6 +857,10 @@ priv fn dm_open_transport_in(
             }
         }
         .Remote { url, allow_insecure, allow_private_ips, .. } => {
+            if dm_is_wss(url) {
+                dm_zeroize_auth(move auth_header)
+                return .Err(DM_NO_TLS)
+            }
             let dial_config: http.WsDialConfig = http.WsDialConfig { allow_insecure, allow_private_ips }
             let ws_res: Result<ui.terminal.WsSession, str> = try {
                 .Ok(ui.terminal.WsSession.connect(url, dial_config, auth_header)?)

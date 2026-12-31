@@ -1,0 +1,258 @@
+namespace agent_workspace
+
+// Who changed a line last, beside the line numbers of the Code view. git finds it in the background, for the text as it is
+// on disk. It only reads. A click on a commit opens it in the history of the file.
+
+/// Room for the date and the name, and the least the code keeps beside them.
+priv const AW_WHO_W: f32 = 168.0
+priv const AW_WHO_LEAST: f32 = 560.0
+
+/// The commit a line comes from. An empty id: the line is not committed.
+@derive(Eq)
+priv struct AwAuthor { id: str, who: str, when: str, subject: str }
+
+/// What a window has: the authors of the text with this digest, read while this commit was checked out.
+priv struct AwAuthorsReq { head: str, known: u64 }
+
+/// `lines` has the number of its commit for each line, counted from one; zero is a line git said nothing about.
+priv struct AwAuthorList { root: str, path: str, head: str, digest: u64, commits: Vec<AwAuthor>, lines: Vec<u64>, error: str }
+
+priv struct AwAuthors {
+    /// Shown, from file to file.
+    priv on: bool = false,
+    priv ask: bool = false,
+    priv got: Option<AwAuthorList> = .None,
+}
+
+// --- reading -----------------------------------------------------------------------------------------------------
+
+/// The path is taken as it is, whatever characters it has. git follows the lines of a renamed file by itself.
+priv fn aw_authors_args(path: str) -> Vec<str> {
+    aw_git_args(["--literal-pathspecs", "blame", "--incremental", "--no-textconv", "--", path.clone()])
+}
+
+/// A day of the calendar for seconds since 1970, where the author was: `zone` is as git prints it, like "+0130".
+priv fn aw_day_of(seconds: str, zone: str) -> str {
+    let at: i64 = (std.text.parse_u64(seconds) ?? return "").to_i64()
+    if zone.len() == 5u64 {
+        let away: u64 = std.text.parse_u64(zone[1u64..5u64]) ?? 0u64
+        let by: i64 = ((away / 100u64) * 3600u64 + (away % 100u64) * 60u64).to_i64()
+        at = if zone.starts_with("-") { at - by } else { at + by }
+    }
+    if at < 0i64 { return "" }
+    // Counted in eras of 400 years that begin on the first of March, so that a leap day is the last of its year.
+    let days: u64 = at.to_u64() / 86_400u64 + 719_468u64
+    let era: u64 = days / 146_097u64
+    let d: u64 = days % 146_097u64
+    let y: u64 = (d - d / 1_460u64 + d / 36_524u64 - d / 146_096u64) / 365u64
+    let of_year: u64 = d - (365u64 * y + y / 4u64 - y / 100u64)
+    let m: u64 = (5u64 * of_year + 2u64) / 153u64
+    let day: u64 = of_year - (153u64 * m + 2u64) / 5u64 + 1u64
+    let month: u64 = if m < 10u64 { m + 3u64 } else { m - 9u64 }
+    let year: u64 = era * 400u64 + y + (if month <= 2u64 { 1u64 } else { 0u64 })
+    "${year}-${if month < 10u64 { "0" } else { "" }}${month}-${if day < 10u64 { "0" } else { "" }}${day}"
+}
+
+/// Reads the groups of lines git prints: the commit, the lines, and what is known about a commit where it comes first. Each
+/// group ends with the name of the file.
+priv fn aw_author_lines(printed: str) -> (Vec<AwAuthor>, Vec<u64>) {
+    let commits: Vec<AwAuthor> = []
+    let ids: Vec<str> = []
+    let lines: Vec<u64> = []
+    let rows = printed.split("\n")
+    let now: u64 = 0u64
+    let seconds: str = ""
+    for i in 0..rows.len() {
+        let row = rows[i]
+        if now == 0u64 {
+            let words = row.split(" ")
+            if words.len() != 4u64 || words[0].len() < 40u64 { continue }
+            // Lines next to each other often come from commits that were named just before.
+            let k: u64 = ids.len()
+            while k > 0u64 && ids[k - 1u64] != words[0] { k -= 1u64 }
+            if k == 0u64 {
+                ids.push(words[0].clone())
+                commits.push(AwAuthor { id: if words[0].replace("0", "").is_empty() { "" } else { words[0].clone() }, who: "", when: "", subject: "" })
+                k = ids.len()
+            }
+            now = k
+            let from: u64 = std.text.parse_u64(words[2]) ?? 0u64
+            let count: u64 = std.text.parse_u64(words[3]) ?? 0u64
+            if from == 0u64 { continue }
+            while lines.len() < from - 1u64 + count { lines.push(0u64) }
+            for l in from - 1u64..from - 1u64 + count { lines[l] = now }
+        } else if row.starts_with("filename ") {
+            now = 0u64
+        } else if row.starts_with("author ") {
+            commits[now - 1u64].who = aw_line(row[7u64..row.len()])
+        } else if row.starts_with("author-time ") {
+            seconds = row[12u64..row.len()].clone()
+        } else if row.starts_with("author-tz ") {
+            commits[now - 1u64].when = aw_day_of(seconds, row[10u64..row.len()])
+        } else if row.starts_with("summary ") {
+            commits[now - 1u64].subject = aw_line(row[8u64..row.len()])
+        }
+    }
+    (commits, lines)
+}
+
+/// Whether git puts this file through one of its filters. Those are programs, and without them every line would differ.
+priv fn aw_filter_of(root: str, path: str, filters: Vec<str>, timeout_ms: u64) -> Option<str> needs { std.sys.Process } {
+    if filters.is_empty() { return .None }
+    let said: str = match aw_git(root, aw_git_args(["check-attr", "-z", "filter", "--", path.clone()]), timeout_ms) {
+        .Ok(text) => text,
+        .Err(_) => return .None,
+    }
+    let words = said.split("\0")
+    if words.len() > 2u64 && filters.contains(words[2u64]) { .Some(words[2u64].clone()) } else { .None }
+}
+
+/// `None`: as the window knows it, or the text changed while git was reading, which leads to another read.
+priv fn aw_read_authors(root: str, path: str, asked: AwAuthorsReq, timeout_ms: u64) -> Option<AwAuthorList> needs { std.sys.Fs, std.sys.Process } {
+    let digest: u64 = match aw_read_text(root, path) { .Ok((text, _)) => aw_text_digest(text), .Err(_) => return .None }
+    let head: str = aw_git_line(root, ["rev-parse", "--verify", "-q", "HEAD"], timeout_ms)
+    if digest == asked.known && head == asked.head { return .None }
+    let out: AwAuthorList = AwAuthorList { root: root.clone(), path: path.clone(), head: head.clone(), digest, commits: [], lines: [], error: "" }
+    let filters: Vec<str> = match aw_git_filters(root, timeout_ms) {
+        .Ok(f) => f,
+        .Err(why) => {
+            out.error = why
+            return .Some(out)
+        },
+    }
+    if aw_filter_of(root, path, filters, timeout_ms) is .Some(name) {
+        out.error = "git runs the filter ${aw_line(name)} on this file, and the app does not."
+        return .Some(out)
+    }
+    // A file git does not know has only lines that are not committed, and git calls that an error.
+    if !head.is_empty() && aw_git_line(root, ["--literal-pathspecs", "ls-files", "--", path.clone()], timeout_ms).is_empty() { return .Some(out) }
+    match aw_git(root, aw_unfiltered(filters, aw_authors_args(path)), timeout_ms) {
+        .Ok(printed) => {
+            let (commits, lines) = aw_author_lines(printed)
+            out.commits = commits
+            out.lines = lines
+        },
+        .Err(why) => if !head.is_empty() || aw_git_line(root, ["rev-parse", "--git-dir"], timeout_ms).is_empty() { out.error = why },
+    }
+    match aw_read_text(root, path) {
+        .Ok((text, _)) => if aw_text_digest(text) == digest { .Some(out) } else { .None },
+        .Err(_) => .None,
+    }
+}
+
+// --- state -------------------------------------------------------------------------------------------------------
+
+/// The room the authors take beside the line numbers. A narrow view keeps it for the code.
+priv fn aw_who_w(m: BtWinModel) -> f32 {
+    if m.code.authors.on && aw_code_width(m) - aw_code_side_w(m) >= AW_WHO_LEAST { AW_WHO_W } else { 0.0 }
+}
+
+/// Whether what was read is about the text on screen.
+priv fn aw_authors_fit(m: BtWinModel) -> bool {
+    if !m.code.authors.on || aw_code_dirty(m) { return false }
+    match m.code.authors.got {
+        .Some(l) => l.root == m.code.at.root && l.path == m.code.at.path && aw_code_digest(m) == .Some(l.digest),
+        .None => false,
+    }
+}
+
+/// The commit of this row, by its number in the list, counted from one. Zero: nothing is known.
+priv fn aw_author_no(m: BtWinModel, row: u64) -> u64 {
+    match m.code.authors.got {
+        .Some(l) => if row < l.lines.len() { l.lines[row] } else { 0u64 },
+        .None => 0u64,
+    }
+}
+
+priv fn aw_author_of(m: BtWinModel, row: u64) -> Option<AwAuthor> {
+    let no: u64 = aw_author_no(m, row)
+    if no == 0u64 { return .None }
+    match m.code.authors.got {
+        .Some(l) => .Some(l.commits[no - 1u64].clone()),
+        .None => .None,
+    }
+}
+
+priv fn aw_authors_toggle(mut m: BtWinModel) {
+    if m.code.at.path.is_empty() { return }
+    // From the history it leads to the code with its authors.
+    m.code.authors.on = !m.code.authors.on || aw_past_on(m)
+    m.code.past.shown = false
+    m.code.help = false
+    m.code.authors.ask = m.code.authors.on
+    aw_code_clamp(mut m)
+    m.dirty = true
+}
+
+/// Opens the history of the file at the commit a line comes from.
+priv fn aw_authors_open(mut m: BtWinModel, line: u64) {
+    if line == 0u64 || !aw_authors_fit(m) { return }
+    let .Some(a) = aw_author_of(m, line - 1u64) else { return }
+    m.code.at.line = line
+    if !a.id.is_empty() { aw_past_open(mut m, a.id) }
+}
+
+priv fn aw_authors_take(mut m: BtWinModel, move list: AwAuthorList) {
+    if list.root != m.code.at.root || list.path != m.code.at.path { return }
+    m.code.authors.got = .Some(move list)
+    m.dirty = true
+}
+
+priv fn aw_ask_authors(mut app: BtApp, wi: u64) {
+    app.wins[wi].model.code.authors.ask = false
+    let at: AwPlace = app.wins[wi].model.code.at.clone()
+    if !app.wins[wi].model.code.authors.on || at.path.is_empty() { return }
+    let has: AwAuthorsReq = match app.wins[wi].model.code.authors.got {
+        .Some(l) => if l.root == at.root && l.path == at.path { AwAuthorsReq { head: l.head.clone(), known: l.digest } } else { AwAuthorsReq { head: "", known: 0u64 } },
+        .None => AwAuthorsReq { head: "", known: 0u64 },
+    }
+    app.aw.code = aw_code_join(app.aw.code, AwCodeReq {
+        win_id: app.wins[wi].model.win_id, root: at.root, path: at.path, executable: "", known: 0u64, links: false, books: [], hosts: [], authors: .Some(has),
+    })
+}
+
+/// What the line at the bottom says about the current line.
+priv fn aw_authors_said(m: BtWinModel) -> Option<(str, AwTone)> {
+    if !m.code.authors.on { return .None }
+    if !aw_authors_fit(m) { return .Some((if m.loop_refresh_off { "The authors cannot be read in this run." } else { "Reading who changed each line…" }, .Neutral)) }
+    let .Some(l) = m.code.authors.got else { return .None }
+    if !l.error.is_empty() { return .Some(("The authors cannot be read: ${aw_line(l.error)}", .Attention)) }
+    if l.commits.is_empty() { return .Some(("No commit has this file yet.", .Neutral)) }
+    if m.code.at.line == 0u64 { return .None }
+    let .Some(a) = aw_author_of(m, m.code.at.line - 1u64) else { return .None }
+    .Some((if a.id.is_empty() { "This line is not committed." } else { "${a.who}, ${a.when}: ${a.subject}" }, .Neutral))
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+/// The date and the name, where the lines of a commit begin and in the first row on screen. All its lines lead to it.
+priv fn aw_draw_author(m: BtWinModel, pal: ChPalette, row: u64, top: bool, mut v: ui.View<BtMsg>) {
+    let no: u64 = aw_author_no(m, row)
+    let found: Option<AwAuthor> = if no > 0u64 { aw_author_of(m, row) } else { .None }
+    let .Some(a) = found else {
+        v.spacer("who", .Fixed { pt: AW_WHO_W }, .Fixed { pt: 1.0 })
+        return
+    }
+    let first: bool = top || aw_author_no(m, row - 1u64) != no
+    let here: bool = m.code.at.line > 0u64 && aw_author_no(m, m.code.at.line - 1u64) == no
+    let ink: ui.Color = ch_ink(pal)
+    v.row("who", ui.Box {
+        w: .Fixed { pt: AW_WHO_W }, h: .Fixed { pt: AW_CHG_ROW_H }, gap: 6.0, align: .Center, pad: ui.Insets.xy(6.0, 0.0),
+        style: v.style(ui.Style { bg: .Some(if here { ui.Color.over_srgb(ch_bg(pal, 1.0), ink, if pal.is_dark { 0.05 } else { 0.035 }) } else { ui.Color.clear() }), hover_bg: .Some(ink.with_alpha(0.12)), pressed_bg: .Some(ink.with_alpha(0.18)), clip_children: true }),
+    }) { mut v =>
+        if a.id.is_empty() {
+            v.on_click(.CodeLine(row + 1u64))
+            v.describe_label("Line ${row + 1u64} is not committed")
+            if first { v.text("t", "not committed", ch_text_style(mut v, aw_chg_added_ink(pal), 11.0, ui.FACE_REGULAR)) }
+            return
+        }
+        v.on_click(.AuthorOpen(row + 1u64))
+        v.describe_label("${a.who}, ${a.when}: ${a.subject}. Open this commit")
+        if first {
+            let quiet: ui.Color = if here { ink } else { ch_muted(pal) }
+            v.text("when", a.when, v.style(ui.Style { font: ui.Font.sized(10.5, ui.FACE_MONO), color: .Some(quiet) }))
+            let used: f32 = v.measure_text(a.when, ui.Font.sized(10.5, ui.FACE_MONO)) + 18.0
+            v.text("name", aw_fit(mut v, a.who, 11.0, ui.FACE_REGULAR, AW_WHO_W - used), ch_text_style(mut v, quiet, 11.0, ui.FACE_REGULAR))
+        }
+    }
+}

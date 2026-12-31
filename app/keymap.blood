@@ -133,7 +133,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 92] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 93] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.CloseTab, "close_tab"),
@@ -214,6 +214,7 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 92] = [
     (BtAction.Go(.Forward), "go_forward"),
     (BtAction.Go(.Reveal), "show_in_tree"),
     (BtAction.Go(.History), "file_history"),
+    (BtAction.Go(.Authors), "line_authors"),
     (BtAction.Go(.Edit), "edit_here"),
     (BtAction.Go(.Editor), "open_in_editor"),
     (BtAction.Go(.Save), "save_file"),
@@ -1117,6 +1118,7 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, views, platform, "Forward", "Code", .Go(.Forward))
     km_push_palette_cmd(mut out, views, platform, "Show in Tree", "Code", .Go(.Reveal))
     km_push_palette_cmd(mut out, views, platform, "History of This File", "Code", .Go(.History))
+    km_push_palette_cmd(mut out, views, platform, "Who Changed Each Line", "Code", .Go(.Authors))
     km_push_palette_cmd(mut out, views, platform, "Edit File", "Code", .Go(.Edit))
     km_push_palette_cmd(mut out, views, platform, "Save File", "Code", .Go(.Save))
     km_push_palette_cmd(mut out, views, platform, "Open in Editor", "Code", .Go(.Editor))

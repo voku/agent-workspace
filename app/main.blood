@@ -4922,7 +4922,7 @@ priv fn bt_handle_msg(
         .CodeOpen(_) | .CodePick(_) | .CodeLink(_) | .CodeUses(_) | .CodeTo(_) | .CodeGo(_) | .CodeLine(_) | .CodeTurn(_) | .CodeScroll(_, _) | .CodeFind(_) | .CodeHit(_) | .CodeSeek(_) | .CodeStep(_)
         | .CodeClose | .CodeTree(_) | .CodeOnly | .CodeRail(_, _) | .CodePane(_) | .CodeKeys | .CodeCopy | .CodeEdit
         | .CodeWrite | .CodeWriteAt(_, _) | .CodePress(_, _, _, _, _) | .CodeLoose | .CodeSettle(_) | .CodeSave | .CodeKept
-        | .PastShow | .PastPick(_, _) | .PastScroll(_, _) | .PastSeek(_) | .PastCopy => {
+        | .PastShow | .PastPick(_, _) | .PastScroll(_, _) | .PastSeek(_) | .PastCopy | .AuthorShow | .AuthorOpen(_) => {
             aw_handle_code_msg(mut app, win_id, msg, mux, now_ns)
         }
         .SetupPick(_) | .SetupEdit(_) | .SetupAdvice(_) | .SetupUndo(_) | .SetupSave | .SetupDiscard | .SetupAgent(_) | .SetupRules(_) | .SetupHere => aw_handle_setup_msg(mut app, win_id, msg),
@@ -6683,6 +6683,7 @@ priv fn bt_run_headless_demo(
             if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) { app.wins[wi].model.code.said = aw_edit_begin(mut app.wins[wi].model) }
         },
         .History => aw_headless_past(mut app, win_id, parsed.task, now0),
+        .Authors => aw_headless_authors(mut app, win_id, parsed.task, now0),
         .Search => aw_headless_search(mut app, win_id, parsed.task ?? "", now0),
         .Everywhere => aw_headless_everywhere(mut app, win_id, parsed.task ?? "", now0),
         .Overview => {

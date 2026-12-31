@@ -206,6 +206,11 @@ back. **Copy id** copies the full id of the commit. The lines stand side by side
 holds at most 300 commits and leaves merges out, and a new commit appears while you look. For what is not committed yet, use
 the Changes panel.
 
+**Authors** shows beside the line numbers who changed each line last and when, or that it is not committed. The line at the
+bottom has the message of the commit the current line comes from, and the other lines of that commit are marked. A click on an
+author opens the history at that commit. The authors stay on from file to file until **Hide authors**. While the text has
+unsaved changes, and in a view with too little room for them, they are hidden.
+
 Everything here also works without the mouse, with the shortcuts of the editor you know: choose PhpStorm, VS Code, Eclipse,
 NetBeans or Sublime in Settings, Shortcuts, or at the top of the list that **Keys** opens in this view (`key_preset` in the
 configuration, PhpStorm unless you choose).
@@ -233,6 +238,7 @@ configuration, PhpStorm unless you choose).
 | Forward | `Alt+Right`, `Ctrl+Alt+Right` | `Alt+Right`, `Ctrl+Shift+-` | `Alt+Right` | `Alt+Right` | `Alt+Right`, `Alt+Shift+-` | `go_forward` |
 | Show this file in the tree | `Alt+F1` | `Alt+F1` | `Alt+Shift+W` | `Ctrl+Shift+1` | `Alt+F1` | `show_in_tree` |
 | History of this file, again for its code | `Alt+9` | `Alt+9` | `Alt+9` | `Alt+9` | `Alt+9` | `file_history` |
+| Who changed each line, again to hide it | `Alt+8` | `Alt+8` | `Alt+8` | `Alt+8` | `Alt+8` | `line_authors` |
 | Edit this file here, again to stop | `F4` | `F4` | `F4` | `F4` | `F4` | `edit_here` |
 | Open in your own editor at the current line | `Shift+F4` | `Shift+F4` | `Shift+F4` | `Shift+F4` | `Shift+F4` | `open_in_editor` |
 | Save the file that is edited | `Ctrl+S` | `Ctrl+S` | `Ctrl+S` | `Ctrl+S` | `Ctrl+S` | `save_file` |
@@ -320,6 +326,7 @@ The Code view reads the file itself, and adds:
     git ls-files -z --cached --others --exclude-standard
     git status --porcelain=v1 -z --no-renames --untracked-files=all --ignore-submodules=dirty
     git log --follow --name-status -z -- <file>                  # only while the history of a file is open
+    git blame --incremental -- <file>                            # only while the authors of the lines are shown
     git diff <commit before> <commit> -- <file>                  # only for the commit that is chosen there
     git grep --untracked -I -i -F -n -z -e <text>                 # only for a search in all files
     agent-loop map file-links <file> --format=json                # only for a PHP file, when its text changed
@@ -576,9 +583,9 @@ agents](#which-agent-needs-you) is read as often as before.
 |---|---|
 | `--project <path>` | The Agent Loop project for the views, and the shell's start directory unless `--dir` is given. Default: the nearest directory with `.agent-loop` at or above the working directory, or at or above `--dir` when that flag is given. |
 | `--snapshot-json <path>` | Read the project once, write the decoded snapshot as JSON to `<path>` (`-` for stdout) and exit. Exit 0 even when a source failed, because the failure is in the document. Exit 1 when there is no project or the file cannot be written. |
-| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `setup`, `code`, `edit`, `history`, `search`, `everywhere`, `overview` or `changes`. The last thirteen read the project or its checkout once before drawing. |
+| `--headless-mode <m>` | View for `--demo --screenshot`: `terminal`, `settings`, `palette`, `splits`, `board`, `archive`, `workflow`, `evidence`, `learning`, `setup`, `code`, `edit`, `history`, `authors`, `search`, `everywhere`, `overview` or `changes`. The last thirteen read the project or its checkout once before drawing. |
 | `--board <id>` | The board to show first in a project with several. Default: the one shown last when sessions persist, else the project's default board. |
-| `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. For `code`, `edit` and `history` it is a file, such as `src/Foo.php:12`, for `search` and `everywhere` the text. |
+| `--task <id>` | The task, card or Learning record selected in the view of `--headless-mode`. For `code`, `edit`, `history` and `authors` it is a file, such as `src/Foo.php:12`, for `search` and `everywhere` the text. |
 | `--screenshot <path>` | Render one 2x PNG without a window and exit. |
 | `--demo` | A static terminal showcase instead of a shell. |
 | `--dir <path>` | Start the shell in this directory. Without `--project`, the views also look for a project at or above this directory. |
@@ -779,6 +786,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `code_view.blood` | Drawing of the Code view, and the links in the other views |
 | `key_presets.blood` | The shortcuts of other editors: one table, and which key wins where |
 | `code_tree.blood` | The left column of the view, its lists, and moving in the view with the keyboard |
+| `line_authors.blood` | Who changed each line: asking Git, the column beside the line numbers, the way into the history |
 | `file_history.blood` | The history of a file: asking Git, the list of commits, the lines of the chosen one |
 | `code_search.blood` | The search in all files: asking Git, its list, drawing |
 | `everywhere.blood` | Search everywhere: the two presses of Shift, asking for names, the list, going there |

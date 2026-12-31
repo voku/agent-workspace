@@ -290,6 +290,11 @@ rm -f ran-*
             // And the history of one of them.
             let .Some(past) = aw_read_past(top, "a.txt", "", 20_000u64) else { assert false; return }
             assert past.error.is_empty() && past.commits.len() == 1u64 && aw_read_past_patch(top, past.commits[0], 20_000u64).added == 1u64
+            // And who changed its lines: with a filter that is not said, without one it is.
+            let .Some(filtered) = aw_read_authors(top, "a.txt", AwAuthorsReq { head: "", known: 0u64 }, 20_000u64) else { assert false; return }
+            assert filtered.error.contains("the filter probe") && filtered.commits.is_empty()
+            let .Some(plain) = aw_read_authors(top, "c.md", AwAuthorsReq { head: "", known: 0u64 }, 20_000u64) else { assert false; return }
+            assert plain.error.is_empty() && plain.lines == [1u64] && plain.commits[0].id.is_empty()
             assert awt_run("cksum", [".git/index"], top)?.stdout == before
             std.test.assert_msg(c.error.is_empty(), c.error)
             let ran = awt_run("/bin/sh", ["-c", "ls | grep ran- || true"], dir)?.stdout.clone()
@@ -313,6 +318,7 @@ git config core.sshCommand "touch '$PWD/../ran-ssh'; false"
             assert !gone.error.is_empty() && !aw_is_file(std.path.join(dir, "ran-ssh"))
             let .Some(old) = aw_read_past(top, "c.md", "", 20_000u64) else { assert false; return }
             assert old.commits.is_empty() || aw_read_past_patch(top, old.commits[0], 20_000u64).added == 0u64
+            let _ = aw_read_authors(top, "c.md", AwAuthorsReq { head: "", known: 0u64 }, 20_000u64)
             assert !aw_is_file(std.path.join(dir, "ran-ssh"))
 
             // `-c` cannot name this filter, so nothing is read.

@@ -60,6 +60,8 @@ priv struct AwCodeView {
     priv finder: AwFinder = AwFinder {},
     /// The history of the shown file (`file_history.blood`).
     priv past: AwPast = AwPast {},
+    /// Who changed each line (`line_authors.blood`).
+    priv authors: AwAuthors = AwAuthors {},
     priv places: Option<AwCodePlaces> = .None,
     /// Files opened before, newest first.
     priv seen: Vec<AwPlace> = [],
@@ -129,7 +131,7 @@ priv fn aw_code_clamp(mut m: BtWinModel) {
 
 /// How many columns of text fit beside the line numbers.
 priv fn aw_code_cols(m: BtWinModel) -> f32 {
-    std.f32.max(1.0, (aw_code_width(m) - aw_code_side_w(m) - 30.0) / (AW_CHG_FONT_PT * 0.6) - aw_code_digits(aw_code_rows_len(m)) - 4.0)
+    std.f32.max(1.0, (aw_code_width(m) - aw_code_side_w(m) - aw_who_w(m) - 30.0) / (AW_CHG_FONT_PT * 0.6) - aw_code_digits(aw_code_rows_len(m)) - 4.0)
 }
 
 // --- state -------------------------------------------------------------------------------------------------------
@@ -238,6 +240,7 @@ priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone, now_ns: u64 = 0u6
         aw_past_take_patch(mut m, id, file.clone())
     }
     if move done.past is .Some(list) { aw_past_take(mut m, move list) }
+    if move done.authors is .Some(list) { aw_authors_take(mut m, move list) }
     if done.path.is_empty() || done.root != m.code.at.root || done.path != m.code.at.path { return }
     if done.last {
         m.code.loading = false
@@ -245,6 +248,8 @@ priv fn aw_code_take(mut m: BtWinModel, move done: AwCodeDone, now_ns: u64 = 0u6
         if m.code.links is .None { m.dirty = true }
     }
     if (done.file is .None) && (done.links is .None) { return }
+    // Another text has other lines.
+    if done.file is .Some(_) { m.code.authors.ask = m.code.authors.on }
     if (done.file is .Some(_)) && (m.code.edit is .Some(_)) {
         if move done.file is .Some(file) { aw_edit_take(mut m, move file, now_ns) }
     } else if move done.file is .Some(file) {
@@ -562,9 +567,11 @@ priv fn aw_code_apply(mut m: BtWinModel, msg: BtMsg) -> bool {
         .PastPick(gen, ix) => if gen == m.code.past.gen { aw_past_choose(mut m, ix) },
         .PastScroll(dy, dx) => aw_past_scroll(mut m, dy, dx),
         .PastSeek(dy) => aw_past_seek(mut m, dy),
+        .AuthorShow => aw_authors_toggle(mut m),
+        .AuthorOpen(line) => aw_authors_open(mut m, line),
         _ => {},
     }
-    if (msg is .PastShow) || (msg is .PastPick(_, _)) || (msg is .PastScroll(_, _)) || (msg is .PastSeek(_)) { return true }
+    if (msg is .PastShow) || (msg is .PastPick(_, _)) || (msg is .PastScroll(_, _)) || (msg is .PastSeek(_)) || (msg is .AuthorShow) || (msg is .AuthorOpen(_)) { return true }
     // To look around in the tree does not end what is typed.
     m.code.typing = (msg is .CodeFind(_)) || (m.code.typing && (msg is .CodeRail(_, _)))
     match msg {
@@ -763,7 +770,10 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
             return
         }
         let path: str = aw_line(m.code.at.path)
-        let name: str = aw_fit(mut v, if aw_code_dirty(m) { "${aw_base_name(path)} •" } else { aw_base_name(path) }, 15.0, ui.FACE_SEMIBOLD, std.f32.max(60.0, width - 470.0))
+        // The buttons on the right. A narrow view leaves the one for the authors to its shortcut.
+        let authors: bool = width >= 700.0
+        let room: f32 = if authors { 566.0 } else { 470.0 }
+        let name: str = aw_fit(mut v, if aw_code_dirty(m) { "${aw_base_name(path)} •" } else { aw_base_name(path) }, 15.0, ui.FACE_SEMIBOLD, std.f32.max(60.0, width - room))
         v.text("title", name, ch_text_style(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
         v.describe_heading()
         let here: str = aw_dir_name(path)
@@ -773,12 +783,16 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
             .None => false,
         }
         if other { here = if here.is_empty() { aw_base_name(m.code.at.root) } else { "${aw_base_name(m.code.at.root)}/${here}" } }
-        let left: f32 = width - 470.0 - v.measure_text(name, ui.Font.sized(15.0, ui.FACE_SEMIBOLD))
+        let left: f32 = width - room - v.measure_text(name, ui.Font.sized(15.0, ui.FACE_SEMIBOLD))
         if !here.is_empty() && left > 50.0 { v.text("dir", aw_fit(mut v, here, 12.0, ui.FACE_REGULAR, left), ch_text_style(mut v, ch_muted(pal), 12.0, ui.FACE_REGULAR)) }
         v.space()
         if aw_code_dirty(m) { draw_small_button(mut v, pal, "Save", "Save ${path}", .CodeSave) }
         draw_small_button(mut v, pal, if aw_editing(m) { "Done" } else { "Edit" }, if aw_editing(m) { "Stop editing and read" } else { "Edit ${path} here" }, .CodeWrite)
         draw_small_button(mut v, pal, if aw_past_on(m) { "Code" } else { "History" }, if aw_past_on(m) { "Back to the code" } else { aw_with_key(m, "The commits that changed ${path}", .Go(.History)) }, .PastShow)
+        if authors {
+            let on: bool = m.code.authors.on && !aw_past_on(m)
+            draw_small_button(mut v, pal, if on { "Hide authors" } else { "Authors" }, aw_with_key(m, if on { "Show the code without its authors" } else { "Who changed each line of ${path}" }, .Go(.Authors)), .AuthorShow)
+        }
         draw_small_button(mut v, pal, "Keys", "Show the shortcuts of this view", .CodeKeys)
         draw_small_button(mut v, pal, "Copy path", "Copy the path with the line", .CodeCopy)
         draw_small_button(mut v, pal, "Open in editor", "Open ${path} in the editor at this line", .CodeEdit)
@@ -890,7 +904,11 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
     let mono: ui.Font = ui.Font.sized(AW_CHG_FONT_PT, ui.FACE_MONO)
     let measured: f32 = v.measure_text("MMMMMMMMMM", mono) / 10.0
     let adv: f32 = if std.f32.is_finite(measured) && measured > 2.0 { measured } else { AW_CHG_FONT_PT * 0.6 }
-    let num_w: f32 = aw_code_digits(f.rows.len()) * adv
+    let who_w: f32 = aw_who_w(m)
+    let known: bool = who_w > 0.0 && aw_authors_fit(m)
+    // Where the line numbers begin and end.
+    let num_x: f32 = who_w + 4.0
+    let num_w: f32 = aw_code_digits(f.rows.len()) * adv + who_w
     let text_x: f32 = num_w + 26.0
     let first: u64 = (m.code.top / AW_CHG_ROW_H + 0.5).to_u64()
     let fit: u64 = (h / AW_CHG_ROW_H).to_u64() + 1u64
@@ -929,17 +947,18 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
                     _ => {},
                 }
                 let _ = v.paint_text("${i + 1u64}", ui.PaintText {
-                    at: ui.Rect.new(4.0, y + 0.5, num_w, AW_CHG_ROW_H), color: if here { ch_ink(pal) } else { ch_muted(pal) }, font: ui.Font.aligned(AW_CHG_FONT_PT - 1.0, ui.FACE_MONO, .Right),
+                    at: ui.Rect.new(num_x, y + 0.5, num_w - who_w, AW_CHG_ROW_H), color: if here { ch_ink(pal) } else { ch_muted(pal) }, font: ui.Font.aligned(AW_CHG_FONT_PT - 1.0, ui.FACE_MONO, .Right),
                 })
                 aw_draw_found(m, mut v, pal, row, i, text_x, adv, skip)
                 if on { if m.code.edit is .Some(e) { aw_draw_selected(e, mut v, pal, i, text_x, adv, skip, caret) } }
                 aw_paint_code(mut v, pal, row, mono, adv, text_x, y, width, skip)
                 aw_draw_code_remark(mut v, pal, said[i - first], std.f32.max(text_x, text_x + (aw_cells(row.text, 0u64, row.text.len()) - skip.to_f32()) * adv) + 3.0 * adv, width)
-                if notes { aw_draw_note_gutter(mut v, pal, num_w + 8.0, "Write a note on line ${i + 1u64}", .NoteOnLine(i + 1u64)) }
+                if known { aw_draw_author(m, pal, i, i == first, mut v) } else if who_w > 0.0 { v.spacer("who", .Fixed { pt: who_w }, .Fixed { pt: 1.0 }) }
+                if notes { aw_draw_note_gutter(mut v, pal, num_w - who_w + 8.0, "Write a note on line ${i + 1u64}", .NoteOnLine(i + 1u64)) }
                 if on {
                     if m.code.edit is .Some(e) { aw_draw_caret(e, mut v, pal, i, text_x, adv, skip, caret) }
                 } else {
-                    aw_draw_spots(mut v, pal, f, spots, i, text_x, adv, skip, m, if notes { num_w + 8.0 } else { 0.0 })
+                    aw_draw_spots(mut v, pal, f, spots, i, text_x, adv, skip, m, if notes { num_w + 8.0 } else { who_w })
                 }
             }
         }
@@ -1061,6 +1080,7 @@ priv fn aw_code_said(m: BtWinModel) -> (str, AwTone) {
     if !f.problem.is_empty() { return ("", .Neutral) }
     if !m.code.said.is_empty() { return (aw_line(m.code.said), .Attention) }
     if aw_code_dirty(m) { return ("Unsaved. Notes, problems and names come back after saving.", .Neutral) }
+    if aw_authors_said(m) is .Some(said) { return said }
     if aw_editing(m) { return ("Esc reads again. Ctrl+click follows a name.", .Neutral) }
     if !aw_has_links(f.path) { return ("Names are followed in PHP files only.", .Neutral) }
     let .Some((digest, source)) = m.code.links else { return (if m.code.loading { "Asking agent-map where the names lead…" } else { "" }, .Neutral) }

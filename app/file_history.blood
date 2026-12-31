@@ -44,6 +44,8 @@ priv struct AwPast {
     priv gen: u64 = 0u64,
     /// The chosen commit is `rail.at`.
     priv rail: AwRail = AwRail {},
+    /// A commit to choose once the list has it.
+    priv want: str = "",
     /// What a commit changed, with the id of that commit.
     priv patch: Option<(str, AwChgFile)> = .None,
     priv top: f32 = 0.0,
@@ -198,10 +200,27 @@ priv fn aw_past_clamp(mut m: BtWinModel) {
     m.code.past.left = ch_clamp_f32(m.code.past.left, 0.0, std.f32.max(0.0, wide.to_f32() - 20.0))
 }
 
+/// Opens the history at a commit. The list on screen is taken first, and read again for one that is newer.
+priv fn aw_past_open(mut m: BtWinModel, id: str) {
+    if !aw_past_on(m) { aw_past_toggle(mut m) }
+    m.code.past.want = id.clone()
+    aw_past_find(mut m)
+    m.dirty = true
+}
+
+/// Chooses the commit that is waited for.
+priv fn aw_past_find(mut m: BtWinModel) {
+    if m.code.past.want.is_empty() { return }
+    let at: u64 = aw_past_len(m)
+    if m.code.past.got is .Some(l) { for i in 0..aw_past_len(m) { if l.commits[i].id == m.code.past.want { at = i } } }
+    aw_past_choose(mut m, at)
+}
+
 /// Shows the history of the shown file, or its code again.
 priv fn aw_past_toggle(mut m: BtWinModel) {
     if m.code.at.path.is_empty() { return }
     m.code.past.shown = !m.code.past.shown
+    m.code.past.want = ""
     m.code.typing = false
     m.code.help = false
     m.code.pane = .Code
@@ -218,6 +237,7 @@ priv fn aw_past_toggle(mut m: BtWinModel) {
 
 priv fn aw_past_choose(mut m: BtWinModel, ix: u64) {
     if ix >= aw_past_len(m) { return }
+    m.code.past.want = ""
     m.code.past.rail = aw_rail_to(m.code.past.rail, ix, aw_past_len(m), AW_SIDE_ROW_H, aw_past_list_h(m))
     m.code.pane = .Code
     m.code.typing = false
@@ -233,6 +253,7 @@ priv fn aw_past_take(mut m: BtWinModel, move list: AwPastList) {
     m.code.past.got = .Some(move list)
     m.code.past.gen += 1u64
     m.code.past.rail = aw_rail_to(m.code.past.rail, at, aw_past_len(m), AW_SIDE_ROW_H, aw_past_list_h(m))
+    aw_past_find(mut m)
     if m.code.past.shown && !aw_past_read(m) { m.code.past.ask = true }
     m.dirty = true
 }
@@ -298,6 +319,7 @@ priv fn aw_past_said(m: BtWinModel) -> (str, AwTone) {
     if !l.error.is_empty() { return ("The history cannot be read: ${l.error}", .Attention) }
     let n: u64 = l.commits.len()
     if n == 0u64 { return ("No commit has this file yet.", .Neutral) }
+    if !m.code.past.want.is_empty() { return ("Commit ${m.code.past.want[0u64..8u64]} is not in this list: it is a merge or an older one.", .Attention) }
     if l.more { return ("The last ${n} commits that changed this file", .Neutral) }
     (if n == 1u64 { "1 commit changed this file" } else { "${n} commits changed this file" }, .Neutral)
 }

@@ -251,6 +251,7 @@ priv fn bt_action_name(action: BtAction) -> Option<str> {
         .ToggleOverview => BtAction.ToggleOverview,
         .NextAgent => BtAction.NextAgent,
         .ToggleChanges => BtAction.ToggleChanges,
+        .ToggleSplitChanges => BtAction.ToggleSplitChanges,
         .Commit => BtAction.Commit,
         .Push => BtAction.Push,
         .NextChange => BtAction.NextChange,

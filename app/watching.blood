@@ -112,7 +112,7 @@ priv fn aw_watch_shown(app: BtApp) -> Vec<str> {
             if app.wins[wi].model.chg.data is .Some(d) { if !d.root.is_empty() && !out.contains(d.root) { out.push(d.root.clone()) } }
         }
         if aw_code_watched(app.wins[wi].model) {
-            let root: str = app.wins[wi].model.code.at.root.clone()
+            let root: str = aw_code_root(app.wins[wi].model)
             if !root.is_empty() && !out.contains(root) { out.push(root) }
         }
     }
@@ -145,7 +145,7 @@ priv fn aw_watch_take(mut app: BtApp, touched: Vec<str>) {
             .None => "",
         }
         if touched.contains(root) { app.wins[wi].model.chg.stale = true }
-        if touched.contains(app.wins[wi].model.code.at.root) { app.wins[wi].model.code.stale = true }
+        if touched.contains(aw_code_root(app.wins[wi].model)) { app.wins[wi].model.code.stale = true }
     }
 }
 
@@ -165,5 +165,5 @@ priv fn aw_chg_after_ns(app: BtApp, wi: u64) -> u64 {
 }
 
 priv fn aw_code_after_ns(app: BtApp, wi: u64) -> u64 {
-    aw_read_after_ns(app, app.wins[wi].model.code.at.root, app.wins[wi].model.code.loading, app.wins[wi].model.code.stale)
+    aw_read_after_ns(app, aw_code_root(app.wins[wi].model), app.wins[wi].model.code.loading, app.wins[wi].model.code.stale)
 }

@@ -165,9 +165,12 @@ In a PHP file, move the pointer over a name:
 - `Alt+Left` and `Alt+Right`, or the arrows at the top, go back and forward through the places you visited.
 
 The left column has the files of the checkout as a tree and below it, under **Structure**, the declarations of the shown
-file with the number of known uses. The tree unfolds to the file you open, and while the Changes panel is open it shows changed
-files in the colours of the panel. It lists files and does not rename or delete them. In a window too narrow for
-it, use **Go to file**.
+file with the number of known uses. The tree unfolds to the file you open. It lists files and does not rename or delete them. In a
+window too narrow for it, use **Go to file**.
+
+The tree shows where an agent works. A file that differs from the last commit has a colour and a letter: `A` new, `M` changed, `D`
+deleted, `U` in conflict. The directories above it have the colour too, and a folded one the number of changed files in it. A dot
+marks what changed within the last minute while you watch. **5 changed** above the tree shows only those files, and all of them again.
 
 ### Edit a file
 
@@ -300,7 +303,8 @@ While a Changes panel is open, this is read with the board:
 
 The Code view reads the file itself, and adds:
 
-    git ls-files -z --cached --others --exclude-standard
+    git ls-files -z -t --cached --others --exclude-standard
+    git diff --no-renames --name-status -z HEAD --
     git grep --untracked -I -i -F -n -z -e <text>                 # only for a search in all files
     agent-loop map file-links <file> --format=json                # only for a PHP file, when its text changed
     agent-loop map symbols <name> --limit=60 --format=json        # only while a name is typed in Search everywhere

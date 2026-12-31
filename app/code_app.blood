@@ -194,6 +194,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
         if app.wins[wi].model.code.finder.ask { aw_ask_search(mut app, wi) }
         if app.wins[wi].model.any.ask { aw_ask_names(mut app, wi) }
         if !aw_code_watched(app.wins[wi].model) { continue }
+        aw_tree_age(mut app.wins[wi].model, now_ns)
         let since: u64 = dm_elapsed_ns(app.wins[wi].model.code.asked_ns, now_ns)
         if since >= aw_code_after_ns(app, wi) { aw_ask_code(mut app, wi, false, now_ns) }
     }
@@ -225,8 +226,8 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
     }
 }
 
-/// Whether the window shows a file that is read again from time to time.
-priv fn aw_code_watched(m: BtWinModel) -> bool { (m.view is AwView.Code) && !m.code.at.path.is_empty() && !m.loop_refresh_off }
+/// Whether the window shows a file or the tree, which are read again from time to time.
+priv fn aw_code_watched(m: BtWinModel) -> bool { (m.view is AwView.Code) && (!m.code.at.path.is_empty() || m.code.tree.shown) && !m.loop_refresh_off }
 
 /// When the window thread has to wake for the next read of a shown file.
 priv fn aw_code_deadline_ns(app: BtApp) -> Option<u64> {
@@ -369,6 +370,10 @@ priv fn aw_handle_code_msg(
                 return
             }
             .Some(AwPlace { root: app.wins[wi].model.code.tree.root.clone(), path: app.wins[wi].model.code.tree.rows[at.row].path.clone(), line: 0u64 })
+        },
+        .CodeOnly => {
+            aw_tree_only(mut app.wins[wi].model)
+            return
         },
         .CodeHit(at) => {
             let place: AwPlace = aw_search_place(app.wins[wi].model, at) ?? return

@@ -201,3 +201,90 @@ test "code keys: the tree takes the keys, hides when asked again, and needs room
     aw_code_show_pane(mut m, .Tree)
     assert m.code.typing
 }
+
+priv fn ctt_marks(m: BtWinModel) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..m.code.tree.rows.len() {
+        let r = m.code.tree.rows[i]
+        if !r.mark.is_empty() { out.push("${r.path} ${r.mark}${r.below}${if r.fresh { "!" } else { "" }}") }
+    }
+    out
+}
+
+priv fn ctt_marked(stamp: u64) -> AwBook {
+    let book = cdt_book()
+    book.marks = [AwMark { path: "src/P.php", status: "M", stamp }, AwMark { path: "src/deep/Foo.php", status: "A", stamp: 1u64 }, AwMark { path: "tests/FooTest.php", status: "A", stamp: 1u64 }]
+    book
+}
+
+test "tree: changed files and the directories above them are marked, and what changes while it is shown stands out for a while" {
+    let sec: u64 = 1_000_000_000u64
+    let m = cdt_model()
+    assert ctt_marks(m).is_empty() && aw_tree_changed(m) == 0u64
+    // The first list comes without a time, so nothing in it is said to have changed just now.
+    m.code.books = []
+    aw_code_take_book(mut m, ctt_marked(1u64), 100u64 * sec)
+    assert ctt_marks(m) == ["src M2", "src/deep A1", "src/P.php M1", "tests A1"] && aw_tree_changed(m) == 3u64
+    let gen: u64 = m.code.tree.gen
+    aw_code_take_book(mut m, ctt_marked(2u64), 200u64 * sec)
+    assert ctt_marks(m) == ["src M2!", "src/deep A1", "src/P.php M1!", "tests A1"]
+    // The rows are the same, so a click made before still counts.
+    assert m.code.tree.gen == gen
+    aw_code_take_book(mut m, ctt_marked(2u64), 230u64 * sec)
+    assert ctt_marks(m)[0] == "src M2!"
+    aw_tree_age(mut m, 259u64 * sec)
+    assert ctt_marks(m)[0] == "src M2!"
+    aw_tree_age(mut m, 261u64 * sec)
+    assert ctt_marks(m) == ["src M2", "src/deep A1", "src/P.php M1", "tests A1"]
+    aw_code_take_book(mut m, cdt_book(), 300u64 * sec)
+    assert ctt_marks(m).is_empty()
+}
+
+test "tree: only the changed files can be shown, folded and unfolded, and the way back stays when none is left" {
+    let m = cdt_model()
+    aw_code_take_book(mut m, ctt_marked(1u64), 1u64)
+    let whole: Vec<str> = ctt_rows(m)
+    aw_tree_only(mut m)
+    assert ctt_rows(m) == ["0-src", "1-src/deep", "2 src/deep/Foo.php", "1 src/P.php", "0-tests", "1 tests/FooTest.php"]
+    aw_tree_toggle(mut m, 1u64)
+    assert ctt_rows(m) == ["0-src", "1+src/deep", "1 src/P.php", "0-tests", "1 tests/FooTest.php"]
+    aw_code_take_book(mut m, cdt_book(), 2u64)
+    assert ctt_rows(m).is_empty() && aw_tree_on(m)
+    aw_tree_only(mut m)
+    assert ctt_rows(m) == whole
+}
+
+priv fn ctt_said(b: AwBook) -> str {
+    let out: Vec<str> = []
+    for i in 0..b.marks.len() { out.push("${b.marks[i].status} ${b.marks[i].path}") }
+    std.text.join(out, ", ")
+}
+
+test "tree: git says which files changed, are new, are gone or are in conflict" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("tree-marks")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let run = awt_run("/bin/sh", ["-c", r#"set -e
+git init -qb main . && git config user.name T && git config user.email t@example.org && git config commit.gpgsign false
+printf 'x\n' > "ä b.txt""#], dir)?
+            std.test.assert_msg(awt_ok(run), run.stderr)
+            // Before the first commit everything is new.
+            assert ctt_said(aw_read_book(dir, 20_000u64)) == "A ä b.txt"
+            let more = awt_run("/bin/sh", ["-c", r#"set -e
+printf '1\n' > a.txt; printf '1\n' > gone.txt; printf '1\n' > kept.txt; printf '1\n' > out.txt; printf '1\n' > same.txt; printf 'no.txt\n' > .gitignore
+git add -A && git commit -qm one
+git checkout -qb other && printf '2\n' > a.txt && git commit -qam two && git checkout -q main && printf '3\n' > a.txt && git commit -qam three
+git merge -q other >/dev/null 2>&1 || true
+rm gone.txt; printf '2\n' > kept.txt; git rm -q --cached out.txt; printf 'n\n' > new.txt; printf 'n\n' > no.txt; mkdir d; printf 'n\n' > d/new.txt; git add d; touch same.txt"#], dir)?
+            std.test.assert_msg(awt_ok(more), more.stderr)
+            let book = aw_read_book(dir, 20_000u64)
+            std.test.assert_msg(ctt_said(book) == "U a.txt, A d/new.txt, D gone.txt, M kept.txt, A new.txt, M out.txt", ctt_said(book))
+            assert book.paths == [".gitignore", "a.txt", "d/new.txt", "gone.txt", "kept.txt", "new.txt", "out.txt", "same.txt", "ä b.txt"]
+            assert aw_read_book(dir, 20_000u64).digest == book.digest
+            assert awt_ok(awt_run("/bin/sh", ["-c", "printf 'longer\n' > kept.txt"], dir)?)
+            assert aw_read_book(dir, 20_000u64).digest != book.digest
+        } catch { _ => assert false }
+    }
+}

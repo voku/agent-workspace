@@ -83,7 +83,27 @@ priv struct AwCodeLinks {
 
 /// The files of one checkout, sorted. `gen` is new with every list, so a click on an older one is not taken for a file
 /// of this one.
-priv struct AwBook { root: str, paths: Vec<str>, error: str, digest: u64, gen: u64 = 0u64 }
+priv struct AwBook {
+    root: str,
+    paths: Vec<str>,
+    error: str,
+    digest: u64,
+    gen: u64 = 0u64,
+    /// The files that differ from the last commit, sorted like `paths`.
+    marks: Vec<AwMark> = [],
+}
+
+/// A file that differs from the last commit.
+@derive(Eq)
+priv struct AwMark {
+    path: str,
+    /// "A" for a file git does not have yet, "M", "D", or "U" for a conflict, as git names them.
+    status: str,
+    /// Tells one state of the file on disk from another.
+    stamp: u64,
+    /// When the app saw it change. 0 for a file that was like this when it was first listed.
+    seen_ns: u64 = 0u64,
+}
 
 /// Names a file of a book in a click message, which cannot carry the path.
 @derive(Copy, Eq, Show)
@@ -126,12 +146,61 @@ priv struct AwCodeDone {
 
 // --- files -------------------------------------------------------------------------------------------------------
 
-priv fn aw_book_args() -> Vec<str> { aw_git_args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"]) }
+/// Of more changed files than this, no one is said to have changed just now.
+priv const AW_MARK_STAMPS: u64 = 500u64
 
-priv fn aw_read_book(root: str, timeout_ms: u64) -> AwBook needs { std.sys.Process } {
-    let found: Vec<str> = match aw_git(root, aw_book_args(), timeout_ms) {
+/// Every path with a letter before it: "?" is a file git does not have yet, "M" one in conflict.
+priv fn aw_book_args() -> Vec<str> { aw_git_args(["ls-files", "-z", "-t", "--cached", "--others", "--exclude-standard"]) }
+
+/// Which files differ from `from`, without their lines.
+priv fn aw_mark_args(from: str) -> Vec<str> {
+    aw_git_args(["diff", "--no-ext-diff", "--no-textconv", "--no-relative", "--ignore-submodules=dirty", "--no-renames", "--name-status", "-z", from.clone(), "--"])
+}
+
+/// The files that differ from the last commit. `named` has the ones the list of files tells apart. Nothing is marked when
+/// git does not say.
+priv fn aw_read_marks(root: str, named: Vec<(str, str)>, timeout_ms: u64) -> Vec<AwMark> needs { std.sys.Process, std.sys.Fs } {
+    let filters: Vec<str> = match aw_git_filters(root, timeout_ms) {
+        .Ok(names) => names,
+        .Err(_) => return [],
+    }
+    let said: Vec<str> = match aw_git(root, aw_unfiltered(filters, aw_mark_args("HEAD")), timeout_ms) {
+        .Ok(text) => aw_nul_list(text),
+        // Before the first commit there is no HEAD.
+        .Err(_) => match aw_git(root, aw_unfiltered(filters, aw_mark_args(AW_GIT_EMPTY_TREE)), timeout_ms) {
+            .Ok(text) => aw_nul_list(text),
+            .Err(_) => return [],
+        },
+    }
+    let all: Vec<(str, str)> = []
+    for i in 0..said.len() / 2u64 { all.push((said[i * 2u64 + 1u64].clone(), said[i * 2u64].clone())) }
+    for i in 0..named.len() { all.push(named[i].clone()) }
+    // A file in conflict is there as changed as well, and "U" comes last.
+    all.sort()
+    let out: Vec<AwMark> = []
+    for i in 0..all.len() {
+        let (path, said_of) = all[i]
+        if i + 1u64 < all.len() && all[i + 1u64].0 == path { continue }
+        // Taken out of git and still there: the file itself is what counts.
+        let status: str = if said_of == "D" && i > 0u64 && all[i - 1u64].0 == path { "M" } else { said_of.clone() }
+        out.push(AwMark { path: path.clone(), status, stamp: if all.len() > AW_MARK_STAMPS { 0u64 } else { aw_file_stamp(std.path.join(root, path)) } })
+    }
+    out
+}
+
+priv fn aw_read_book(root: str, timeout_ms: u64) -> AwBook needs { std.sys.Process, std.sys.Fs } {
+    let said: Vec<str> = match aw_git(root, aw_book_args(), timeout_ms) {
         .Ok(text) => aw_nul_list(text),
         .Err(why) => return AwBook { root: root.clone(), paths: [], error: why.clone(), digest: std.hash.fnv1a(why) | 1u64 },
+    }
+    let found: Vec<str> = []
+    let named: Vec<(str, str)> = []
+    for i in 0..said.len() {
+        if said[i].len() < 3u64 { continue }
+        let path: str = said[i][2u64..said[i].len()].clone()
+        if said[i].starts_with("? ") && !path.ends_with("/") { named.push((path.clone(), "A")) }
+        if said[i].starts_with("M ") { named.push((path.clone(), "U")) }
+        found.push(path)
     }
     found.sort()
     let paths: Vec<str> = []
@@ -140,7 +209,30 @@ priv fn aw_read_book(root: str, timeout_ms: u64) -> AwBook needs { std.sys.Proce
         if found[i].ends_with("/") || paths.len() >= AW_BOOK_MAX || (paths.len() > 0u64 && paths[paths.len() - 1u64] == found[i]) { continue }
         paths.push(found[i].clone())
     }
-    AwBook { root: root.clone(), digest: std.hash.fnv1a(std.text.join(paths, "\n")) | 1u64, paths, error: "" }
+    let marks: Vec<AwMark> = aw_read_marks(root, named, timeout_ms)
+    let state: str = std.text.join(paths, "\n")
+    for i in 0..marks.len() { state.push("\n${marks[i].status} ${marks[i].stamp} ${marks[i].path}") }
+    AwBook { root: root.clone(), digest: std.hash.fnv1a(state) | 1u64, paths, error: "", marks }
+}
+
+/// The first mark at or after `path`.
+priv fn aw_marks_from(marks: Vec<AwMark>, path: str) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = marks.len()
+    while lo < hi {
+        let mid: u64 = (lo + hi) / 2u64
+        if marks[mid].path < path { lo = mid + 1u64 } else { hi = mid }
+    }
+    lo
+}
+
+/// Notes which files changed since the list before. The first list says nothing about when.
+priv fn aw_marks_seen(mut marks: Vec<AwMark>, before: Vec<AwMark>, now_ns: u64) {
+    for i in 0..marks.len() {
+        let at: u64 = aw_marks_from(before, marks[i].path)
+        let known: bool = at < before.len() && before[at].path == marks[i].path && before[at].stamp == marks[i].stamp && before[at].status == marks[i].status
+        marks[i].seen_ns = if known { before[at].seen_ns } else if marks[i].stamp == 0u64 { 0u64 } else { now_ns }
+    }
 }
 
 priv fn aw_book_find(book: AwBook, path: str) -> Option<u64> {

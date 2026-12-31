@@ -344,6 +344,8 @@ priv enum BtMsg {
     CodeClose,
     /// Unfold or fold this directory of the tree, or show this file.
     CodeTree(AwTreeAt),
+    /// Show only the changed files in the tree, or all again.
+    CodeOnly,
     /// Scroll one of the lists of the view.
     CodeRail(AwCodePane, f32),
     /// Give the tree or the declarations the keys.

@@ -1,0 +1,796 @@
+namespace agent_workspace
+
+// Editing a file in the Code view: the text with its caret, the rows that show it, and what a key does to both. Blood's
+// `ui.doc` keeps the text and its history; this file maps it to rows, colours only what changed and follows the file on
+// disk. Nothing here writes a file, that is `aw_edit_save` in `edit_app.blood`.
+
+/// Undo steps kept of one file, and their bytes.
+priv const AW_EDIT_STEPS: u64 = 20_000u64
+priv const AW_EDIT_BYTES: u64 = 16_000_000u64
+/// More places than this are taken over from disk as one.
+priv const AW_EDIT_HUNKS: u64 = 100u64
+/// Typing goes on in the same undo step until a pause of this length.
+priv const AW_EDIT_PAUSE_NS: u64 = 1_000_000_000u64
+
+/// What the last change was, so that a run of the same kind is undone at once.
+@derive(Copy, Eq, Show)
+priv enum AwEditRun { None, Type, Erase }
+
+/// The file on disk is another one than the one the text here started from, and the person has to choose. `why` is empty
+/// when both changed the same lines, and otherwise says what is wrong with the one on disk.
+priv struct AwEditClash { raw: str, sum: str, why: str, digest: u64 }
+
+priv struct AwEdit {
+    root: str,
+    path: str,
+    doc: ui.doc.Document,
+    sel: ui.doc.Selection = ui.doc.Selection {},
+    /// The column Up and Down keep to, in cells.
+    goal: Option<u64> = .None,
+    /// First byte of every line.
+    starts: Vec<u64>,
+    /// The lexer after every line.
+    lexers: Vec<syntax.Lexer>,
+    /// The file as it was read or saved last, and its SHA-256. An empty digest: there is no file yet.
+    disk: str,
+    sum: str,
+    clash: Option<AwEditClash> = .None,
+    dirty: bool = false,
+    /// How many changes each undo step has, and each step that can be redone.
+    undo: Vec<u64> = [],
+    redo: Vec<u64> = [],
+    run: AwEditRun = .None,
+    run_ns: u64 = 0u64,
+    /// Where the drag began, as the run of a double click or the line of a triple click.
+    grip: Option<(u64, u64, u32)> = .None,
+    /// The closing brackets that were put in with their opening one and not reached yet, the last one next.
+    closers: str = "",
+    /// One step of indentation.
+    unit: str,
+    crlf: bool,
+}
+
+// --- lines -------------------------------------------------------------------------------------------------------
+
+priv fn aw_line_starts(text: str) -> Vec<u64> {
+    let out: Vec<u64> = [0u64]
+    let at: u64 = 0u64
+    loop {
+        let next: u64 = std.text.find_byte_in(text, at, text.len(), '\n')
+        if next >= text.len() { break }
+        at = next + 1u64
+        out.push(at)
+    }
+    out
+}
+
+/// The line a byte is in.
+priv fn aw_row_of(starts: Vec<u64>, at: u64) -> u64 {
+    let lo: u64 = 0u64
+    let hi: u64 = starts.len()
+    while hi - lo > 1u64 {
+        let mid: u64 = lo + (hi - lo) / 2u64
+        if starts[mid] <= at { lo = mid } else { hi = mid }
+    }
+    lo
+}
+
+/// First byte of a line and the byte after its last one, without the line break.
+priv fn aw_row_span(e: AwEdit, row: u64) -> (u64, u64) {
+    let text: view str = e.doc.text()
+    let from: u64 = e.starts[row]
+    let to: u64 = if row + 1u64 < e.starts.len() { e.starts[row + 1u64] - 1u64 } else { text.len() }
+    if to > from && row + 1u64 < e.starts.len() && text.byte(to - 1u64) == 13u8 { to -= 1u64 }
+    (from, to)
+}
+
+priv fn aw_line_raw(e: AwEdit, row: u64) -> str {
+    let (from, to) = aw_row_span(e, row)
+    e.doc.text()[from..to].clone()
+}
+
+priv fn aw_caret_row(e: AwEdit) -> u64 { aw_row_of(e.starts, e.sel.caret) }
+
+/// The cell of the shown line a byte of the text stands at. Tabs and marks are wider than their one character.
+priv fn aw_cell_of(e: AwEdit, at: u64) -> u64 {
+    let row: u64 = aw_row_of(e.starts, at)
+    let (from, to) = aw_row_span(e, row)
+    let end: u64 = if at < to { at } else { to }
+    let shown: str = aw_code_line(e.doc.text()[from..end].clone())
+    aw_cells(shown, 0u64, shown.len()).to_u64()
+}
+
+/// The byte nearest to a cell of a line.
+priv fn aw_byte_at(e: AwEdit, row: u64, cell: f32) -> u64 {
+    let (from, to) = aw_row_span(e, row)
+    let line: str = e.doc.text()[from..to].clone()
+    // The cells grow with the bytes, so the last edge at or before the cell is found by halving.
+    let lo: u64 = 0u64
+    let hi: u64 = line.len()
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo + 1u64) / 2u64
+        let edge: u64 = ui.doc.boundary(line, mid, .After)
+        if aw_line_cells(line, edge) <= cell { lo = edge } else { hi = ui.doc.boundary(line, mid - 1u64, .Before) }
+        if hi < lo { hi = lo }
+    }
+    if lo < line.len() {
+        let next: u64 = std.text.next_grapheme(line, lo)
+        let left: f32 = aw_line_cells(line, lo)
+        if cell - left > (aw_line_cells(line, next) - left) / 2.0 { return from + next }
+    }
+    from + lo
+}
+
+priv fn aw_line_cells(line: str, to: u64) -> f32 {
+    let shown: str = aw_code_line(line[0u64..to].clone())
+    aw_cells(shown, 0u64, shown.len())
+}
+
+// --- rows --------------------------------------------------------------------------------------------------------
+
+/// Why a file is not edited here, or nothing.
+priv fn aw_edit_refuses(f: AwCodeFile) -> str {
+    if !f.problem.is_empty() { return f.problem.clone() }
+    if f.sum.is_empty() { return "This file cannot be edited here." }
+    // `from_utf8_lossy` replaced what was no text, and saving would write the replacement.
+    if aw_sha256(f.raw) != f.sum { return "This file is not UTF-8 text. Open it in your editor." }
+    let starts: Vec<u64> = aw_line_starts(f.raw)
+    for i in 0..starts.len() {
+        let end: u64 = if i + 1u64 < starts.len() { starts[i + 1u64] } else { f.raw.len() }
+        // A tab is shown as up to four characters, so most lines are answered without drawing them.
+        if end - starts[i] <= AW_CHG_MAX_LINE / 4u64 { continue }
+        if end - starts[i] > AW_CHG_MAX_LINE || aw_code_line(f.raw[starts[i]..end].clone()).len() >= AW_CHG_MAX_LINE { return "Line ${i + 1u64} is too long to be edited here. Open the file in your editor." }
+    }
+    ""
+}
+
+priv fn aw_edit_new(f: AwCodeFile) -> AwEdit {
+    AwEdit {
+        root: f.root.clone(), path: f.path.clone(),
+        doc: ui.doc.Document.new(f.raw.clone(), ui.doc.HistoryLimit { edits: AW_EDIT_STEPS, bytes: AW_EDIT_BYTES }),
+        starts: aw_line_starts(f.raw), lexers: [], disk: f.raw.clone(), sum: f.sum.clone(),
+        unit: aw_indent_unit(f.raw, f.path), crlf: aw_breaks_crlf(f.raw),
+    }
+}
+
+/// Which line break a text has: its first one says it.
+priv fn aw_breaks_crlf(text: str) -> bool {
+    let at: u64 = std.text.find_byte_in(text, 0u64, text.len(), '\n')
+    at > 0u64 && at < text.len() && text.byte(at - 1u64) == 13u8
+}
+
+/// One step of indentation as the file has it: a tab, or the smallest step between two lines. A file without any has the
+/// one its language usually has.
+priv fn aw_indent_unit(text: str, path: str) -> str {
+    let tabs: u64 = 0u64
+    let steps: Vec<u64> = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64]
+    let last: u64 = 0u64
+    let starts: Vec<u64> = aw_line_starts(text)
+    let most: u64 = if starts.len() < 2000u64 { starts.len() } else { 2000u64 }
+    for i in 0..most {
+        let from: u64 = starts[i]
+        let at: u64 = from
+        while at < text.len() && text.byte(at) == 32u8 { at += 1u64 }
+        if at >= text.len() || text.byte(at) == 10u8 || text.byte(at) == 13u8 { continue }
+        if at == from && text.byte(at) == 9u8 {
+            tabs += 1u64
+            continue
+        }
+        // ` * ` of a comment is no step.
+        if text.byte(at) == 42u8 { continue }
+        let wide: u64 = at - from
+        if wide > last && wide - last <= 8u64 { steps[wide - last] += 1u64 }
+        last = wide
+    }
+    let best: u64 = 0u64
+    for i in 1u64..9u64 { if steps[i] > steps[best] { best = i } }
+    if tabs > steps[best] { return "\t" }
+    if best == 0u64 {
+        let name: str = aw_base_name(path)
+        if name == "Makefile" || name.ends_with(".go") || name.ends_with(".mk") { return "\t" }
+        best = 4u64
+    }
+    aw_blanks(best)
+}
+
+priv fn aw_blanks(n: u64) -> str {
+    let out: str = ""
+    for _ in 0..n { out.push(" ") }
+    out
+}
+
+/// Draws the whole text anew into the rows that are shown.
+priv fn aw_edit_rows(mut e: AwEdit, mut f: AwCodeFile) {
+    e.starts = aw_line_starts(e.doc.text())
+    e.lexers = []
+    f.rows = []
+    f.wide = 0u64
+    aw_edit_paint(mut e, mut f, 0u64, e.starts.len())
+    aw_edit_mark(mut e, mut f)
+}
+
+/// Lexes from row `from` on: up to `to`, and further while the colours of the next line depend on it.
+priv fn aw_edit_paint(mut e: AwEdit, mut f: AwCodeFile, from: u64, to: u64) {
+    let language: str = aw_code_language(e.path)
+    let lexer: syntax.Lexer = if from == 0u64 { syntax.start(aw_lexer_name(language)) } else { e.lexers[from - 1u64] }
+    let i: u64 = from
+    while i < e.starts.len() {
+        let known: bool = i < e.lexers.len()
+        let line: str = aw_code_line(aw_line_raw(e, i))
+        let spans = aw_lex_row(mut lexer, language, line)
+        let cells: u64 = aw_cells(line, 0u64, line.len()).to_u64()
+        if cells > f.wide { f.wide = cells }
+        let row = AwChgRow { kind: .Same, old_line: 0u64, new_line: i + 1u64, text: line, spans, hot_from: 0u64, hot_to: 0u64 }
+        let settled: bool = known && i + 1u64 >= to && e.lexers[i] == lexer
+        if known {
+            f.rows[i] = move row
+            e.lexers[i] = lexer
+        } else {
+            f.rows.push(move row)
+            e.lexers.push(lexer)
+        }
+        i += 1u64
+        if settled { break }
+    }
+}
+
+/// Whether the text differs from the file, and the digest that says which text the rows show.
+priv fn aw_edit_mark(mut e: AwEdit, mut f: AwCodeFile) {
+    e.dirty = e.sum.is_empty() || e.doc.text() != e.disk
+    // The links and notes of the file on disk fit only that text. The digest of any other text is odd or not does not
+    // matter, it only has to be another one.
+    f.digest = if e.dirty { std.hash.fnv1a("${e.doc.rev()} ${e.path}") | 1u64 } else { aw_text_digest(e.disk) }
+}
+
+/// Brings the rows up to date after a change.
+priv fn aw_edit_follow(mut e: AwEdit, mut f: AwCodeFile, delta: ui.doc.EditDelta) {
+    let first: u64 = aw_row_of(e.starts, delta.at)
+    let old_last: u64 = aw_row_of(e.starts, delta.at + delta.deleted_len)
+    e.starts = aw_line_starts(e.doc.text())
+    let new_last: u64 = aw_row_of(e.starts, delta.at + delta.inserted_len)
+    if old_last != new_last {
+        // Rows after the change move up or down.
+        let old_rows: Vec<AwChgRow> = std.mem.replace(mut f.rows, Vec.with_capacity<AwChgRow>(e.starts.len()))
+        let old_lexers: Vec<syntax.Lexer> = std.mem.replace(mut e.lexers, Vec.with_capacity<syntax.Lexer>(e.starts.len()))
+        let i: u64 = 0u64
+        for row in move old_rows {
+            if i == old_last {
+                // Placeholders, painted below.
+                for _ in first..new_last {
+                    f.rows.push(AwChgRow { kind: .Same, old_line: 0u64, new_line: 0u64, text: "", spans: [], hot_from: 0u64, hot_to: 0u64 })
+                    e.lexers.push(old_lexers[i])
+                }
+            }
+            if i < first || i >= old_last {
+                e.lexers.push(old_lexers[i])
+                row.new_line = f.rows.len() + 1u64
+                f.rows.push(move row)
+            }
+            i += 1u64
+        }
+    }
+    aw_edit_paint(mut e, mut f, first, new_last + 1u64)
+    aw_edit_mark(mut e, mut f)
+}
+
+// --- changing ----------------------------------------------------------------------------------------------------
+
+/// Replaces bytes `from..to`. The caret ends behind the new text.
+priv fn aw_edit_put(mut e: AwEdit, mut f: AwCodeFile, from: u64, to: u64, text: str, run: AwEditRun, now_ns: u64) -> bool {
+    let .Some(delta) = e.doc.apply(e.doc.rev(), ui.doc.Edit.Replace { selection: ui.doc.Selection { anchor: from, caret: to }, text: text.clone() }) else { return false }
+    let joins: bool = run != .None && run == e.run && !e.undo.is_empty() && dm_elapsed_ns(e.run_ns, now_ns) < AW_EDIT_PAUSE_NS
+    if joins { e.undo[e.undo.len() - 1u64] += 1u64 } else { e.undo.push(1u64) }
+    e.redo = []
+    e.run = run
+    e.run_ns = now_ns
+    aw_edit_follow(mut e, mut f, delta)
+    let at: u64 = e.doc.last_caret() ?? delta.at + delta.inserted_len
+    e.sel = ui.doc.Selection { anchor: at, caret: at }
+    e.goal = .None
+    // A drag began at a place of the text before.
+    e.grip = .None
+    true
+}
+
+/// Joins the last change to the undo step before it.
+priv fn aw_edit_join(mut e: AwEdit) {
+    let n: u64 = e.undo.len()
+    if n < 2u64 { return }
+    e.undo[n - 2u64] += e.undo[n - 1u64]
+    let _ = e.undo.pop() catch { _ => 0u64 }
+}
+
+priv fn aw_edit_undo(mut e: AwEdit, mut f: AwCodeFile, again: bool) -> bool {
+    let steps: u64 = try { if again { e.redo.pop()? } else { e.undo.pop()? } } catch { _ => return false }
+    let done: u64 = 0u64
+    for _ in 0..steps {
+        let .Some(delta) = e.doc.apply(e.doc.rev(), if again { ui.doc.Edit.Redo } else { ui.doc.Edit.Undo }) else { break }
+        aw_edit_follow(mut e, mut f, delta)
+        done += 1u64
+    }
+    if done == 0u64 { return false }
+    e.closers = ""
+    if again { e.undo.push(done) } else { e.redo.push(done) }
+    let at: u64 = e.doc.last_caret() ?? e.sel.caret
+    e.sel = ui.doc.Selection { anchor: at, caret: at }
+    e.goal = .None
+    e.grip = .None
+    e.run = .None
+    true
+}
+
+/// Line breaks as the file has them.
+priv fn aw_edit_breaks(e: AwEdit, text: str) -> str {
+    let plain: str = text.replace("\r\n", "\n").replace("\r", "\n")
+    if e.crlf { plain.replace("\n", "\r\n") } else { plain }
+}
+
+priv fn aw_edit_type(mut e: AwEdit, mut f: AwCodeFile, text: str, now_ns: u64) -> bool {
+    // A word is one step: the first blank after it starts the next.
+    if text == " " && e.run == .Type { e.run = .None }
+    let from: u64 = e.sel.start()
+    let to: u64 = e.sel.end()
+    if from != to { e.run = .None }
+    aw_edit_put(mut e, mut f, from, to, aw_edit_breaks(e, text), if text.contains("\n") { .None } else { .Type }, now_ns)
+}
+
+/// What was typed. An opening bracket brings its closing one where nothing follows it, and typing that one steps over it.
+priv fn aw_edit_char(mut e: AwEdit, mut f: AwCodeFile, typed: str, now_ns: u64) -> bool {
+    let at: u64 = e.sel.caret
+    let text: view str = e.doc.text()
+    let next: str = if e.sel.is_empty() && at < text.len() { text[at..std.text.next_grapheme(text, at)].clone() } else { "" }
+    let waiting: u64 = e.closers.len()
+    if waiting > 0u64 && next == typed && e.closers[waiting - 1u64..waiting] == typed {
+        e.closers = e.closers[0u64..waiting - 1u64].clone()
+        e.sel = ui.doc.Selection { anchor: at + typed.len(), caret: at + typed.len() }
+        e.goal = .None
+        return true
+    }
+    let close: str = match typed {
+        "(" => ")",
+        "[" => "]",
+        "{" => "}",
+        _ => "",
+    }
+    if close.is_empty() || !e.sel.is_empty() || !(next.trim().is_empty() || next == ")" || next == "]" || next == "}" || next == "," || next == ";") {
+        return aw_edit_type(mut e, mut f, typed, now_ns)
+    }
+    if !aw_edit_type(mut e, mut f, "${typed}${close}", now_ns) { return false }
+    e.sel = ui.doc.Selection { anchor: at + typed.len(), caret: at + typed.len() }
+    e.closers.push(close)
+    true
+}
+
+/// The blanks a line starts with.
+priv fn aw_lead(line: str) -> str {
+    let at: u64 = 0u64
+    while at < line.len() && (line.byte(at) == 32u8 || line.byte(at) == 9u8) { at += 1u64 }
+    line[0u64..at].clone()
+}
+
+/// A new line, as deep as the one before and one step deeper after an opening bracket.
+priv fn aw_edit_enter(mut e: AwEdit, mut f: AwCodeFile, now_ns: u64) -> bool {
+    e.closers = ""
+    let from: u64 = e.sel.start()
+    let to: u64 = e.sel.end()
+    let (start, _) = aw_row_span(e, aw_row_of(e.starts, from))
+    let before: str = e.doc.text()[start..from].clone()
+    let (_, end) = aw_row_span(e, aw_row_of(e.starts, to))
+    let after: str = e.doc.text()[to..end].clone()
+    let lead: str = aw_lead(before)
+    let said: str = before.trim()
+    let opens: bool = said.ends_with("{") || said.ends_with("(") || said.ends_with("[") || (said.ends_with(":") && aw_code_language(e.path) == "python")
+    let rest: str = after.trim()
+    let closes: bool = opens && (rest.starts_with("}") || rest.starts_with(")") || rest.starts_with("]"))
+    let deeper: str = if opens { "${lead}${e.unit}" } else { lead.clone() }
+    let nl: str = if e.crlf { "\r\n" } else { "\n" }
+    let done: bool = aw_edit_put(mut e, mut f, from, to, if closes { "${nl}${deeper}${nl}${lead}" } else { "${nl}${deeper}" }, .None, now_ns)
+    if closes {
+        let at: u64 = e.sel.caret - nl.len() - lead.len()
+        e.sel = ui.doc.Selection { anchor: at, caret: at }
+    }
+    done
+}
+
+/// Rows the selection touches. One that ends at the start of a line does not touch that line.
+priv fn aw_sel_rows(e: AwEdit) -> (u64, u64) {
+    let first: u64 = aw_row_of(e.starts, e.sel.start())
+    let last: u64 = aw_row_of(e.starts, e.sel.end())
+    if last > first && e.starts[last] == e.sel.end() { last -= 1u64 }
+    (first, last)
+}
+
+/// Replaces whole rows and keeps the selection on the same places in them.
+priv fn aw_edit_lines(mut e: AwEdit, mut f: AwCodeFile, first: u64, last: u64, lines: Vec<str>, now_ns: u64) -> bool {
+    let (from, _) = aw_row_span(e, first)
+    let (_, to) = aw_row_span(e, last)
+    let ar: u64 = aw_row_of(e.starts, e.sel.anchor)
+    let cr: u64 = aw_row_of(e.starts, e.sel.caret)
+    let (af, at) = aw_row_span(e, ar)
+    let (cf, ct) = aw_row_span(e, cr)
+    // Counted from the end of the line, where nothing changes.
+    let a_left: u64 = at.saturating_sub(e.sel.anchor)
+    let c_left: u64 = ct.saturating_sub(e.sel.caret)
+    let a_first: bool = e.sel.anchor == af && ar != cr
+    let c_first: bool = e.sel.caret == cf && ar != cr
+    if !aw_edit_put(mut e, mut f, from, to, std.text.join(lines, if e.crlf { "\r\n" } else { "\n" }), .None, now_ns) { return false }
+    let (naf, nat) = aw_row_span(e, ar)
+    let (ncf, nct) = aw_row_span(e, cr)
+    let anchor: u64 = if a_first || nat - naf < a_left { naf } else { nat - a_left }
+    let caret: u64 = if c_first || nct - ncf < c_left { ncf } else { nct - c_left }
+    e.sel = ui.doc.Selection { anchor: ui.doc.boundary(e.doc.text(), anchor, .Before), caret: ui.doc.boundary(e.doc.text(), caret, .Before) }
+    true
+}
+
+/// Tab: one step in. Over several lines, or with Shift, it moves whole lines.
+priv fn aw_edit_tab(mut e: AwEdit, mut f: AwCodeFile, back: bool, now_ns: u64) -> bool {
+    let (first, last) = aw_sel_rows(e)
+    if !back && first == last {
+        let text: str = e.unit.clone()
+        if text != "\t" {
+            // Up to the next step, not a whole one.
+            let cell: u64 = aw_cell_of(e, e.sel.start())
+            text = aw_blanks(text.len() - cell % text.len())
+        }
+        return aw_edit_put(mut e, mut f, e.sel.start(), e.sel.end(), text, .None, now_ns)
+    }
+    let lines: Vec<str> = []
+    for i in first..last + 1u64 {
+        let line: str = aw_line_raw(e, i)
+        if !back {
+            lines.push(if line.is_empty() { "" } else { "${e.unit}${line}" })
+            continue
+        }
+        let cut: u64 = 0u64
+        if line.starts_with("\t") { cut = 1u64 } else {
+            let step: u64 = if e.unit == "\t" { 4u64 } else { e.unit.len() }
+            while cut < step && cut < line.len() && line.byte(cut) == 32u8 { cut += 1u64 }
+        }
+        lines.push(line[cut..line.len()].clone())
+    }
+    aw_edit_lines(mut e, mut f, first, last, lines, now_ns)
+}
+
+/// What a language puts before and after a comment. Nothing where a file has none, as JSON.
+priv fn aw_comment_marks(path: str) -> (str, str) {
+    let name: str = std.text.ascii_lower_str(aw_base_name(path))
+    let parts = name.split(".")
+    match if parts.len() > 1u64 { parts[parts.len() - 1u64].clone() } else { name.clone() } {
+        "py" | "sh" | "bash" | "zsh" | "yml" | "yaml" | "neon" | "toml" | "env" | "rb" | "makefile" | "dockerfile" | "mk" | "gitignore" | "dockerignore" | "conf" | "editorconfig" => ("#", ""),
+        "sql" | "lua" => ("--", ""),
+        "ini" => (";", ""),
+        "css" => ("/*", "*/"),
+        "html" | "htm" | "xml" | "svg" | "vue" | "md" | "twig" => ("<!--", "-->"),
+        "json" | "jsonl" | "lock" | "txt" | "log" | "csv" | "diff" | "patch" => ("", ""),
+        _ => ("//", ""),
+    }
+}
+
+/// Makes comments of the lines the selection touches, or takes the marks away when all of them have some.
+priv fn aw_edit_comment(mut e: AwEdit, mut f: AwCodeFile, now_ns: u64) -> bool {
+    let (open, close) = aw_comment_marks(e.path)
+    if open.is_empty() { return false }
+    let (first, last) = aw_sel_rows(e)
+    let all: bool = true
+    let some: bool = false
+    let depth: u64 = std.u64.MAX
+    for i in first..last + 1u64 {
+        let line: str = aw_line_raw(e, i)
+        let body: str = line.trim()
+        if body.is_empty() { continue }
+        some = true
+        // `/*/` has both marks only when one character counts twice.
+        if body.len() < open.len() + close.len() || !body.starts_with(open) || !body.ends_with(close) { all = false }
+        let lead: u64 = aw_lead(line).len()
+        if lead < depth { depth = lead }
+    }
+    if !some { return false }
+    let lines: Vec<str> = []
+    for i in first..last + 1u64 {
+        let line: str = aw_line_raw(e, i)
+        if line.trim().is_empty() {
+            lines.push(line)
+            continue
+        }
+        if !all {
+            let end: str = if close.is_empty() { "" } else { " ${close}" }
+            lines.push("${line[0u64..depth]}${open} ${line[depth..line.len()]}${end}")
+            continue
+        }
+        let lead: str = aw_lead(line)
+        let rest: str = line[lead.len() + open.len()..line.len()].clone()
+        if rest.starts_with(" ") { rest = rest[1u64..rest.len()].clone() }
+        if !close.is_empty() {
+            let end: u64 = rest.trim_end().len() - close.len()
+            rest = rest[0u64..end].trim_end().clone()
+        }
+        lines.push("${lead}${rest}")
+    }
+    aw_edit_lines(mut e, mut f, first, last, lines, now_ns)
+}
+
+/// Doubles the selection, or the line without one.
+priv fn aw_edit_double(mut e: AwEdit, mut f: AwCodeFile, now_ns: u64) -> bool {
+    if !e.sel.is_empty() {
+        let from: u64 = e.sel.end()
+        let text: str = aw_edit_selected(e)
+        if !aw_edit_put(mut e, mut f, from, from, text, .None, now_ns) { return false }
+        e.sel = ui.doc.Selection { anchor: from, caret: from + text.len() }
+        return true
+    }
+    let at: u64 = e.sel.caret
+    let (from, to) = aw_row_span(e, aw_caret_row(e))
+    let text: str = "${if e.crlf { "\r\n" } else { "\n" }}${e.doc.text()[from..to]}"
+    if !aw_edit_put(mut e, mut f, to, to, text, .None, now_ns) { return false }
+    e.sel = ui.doc.Selection { anchor: at + text.len(), caret: at + text.len() }
+    true
+}
+
+/// Bytes of whole rows with one line break: the one after them, or for the last line the one before.
+priv fn aw_rows_bytes(e: AwEdit, first: u64, last: u64) -> (u64, u64) {
+    if last + 1u64 < e.starts.len() { return (e.starts[first], e.starts[last + 1u64]) }
+    if first == 0u64 { return (0u64, e.doc.len()) }
+    let (_, before) = aw_row_span(e, first - 1u64)
+    (before, e.doc.len())
+}
+
+priv fn aw_edit_drop_lines(mut e: AwEdit, mut f: AwCodeFile, now_ns: u64) -> bool {
+    let (first, last) = aw_sel_rows(e)
+    let cell: u64 = aw_cell_of(e, e.sel.caret)
+    let (from, to) = aw_rows_bytes(e, first, last)
+    if !aw_edit_put(mut e, mut f, from, to, "", .None, now_ns) { return false }
+    let row: u64 = if first < e.starts.len() { first } else { e.starts.len() - 1u64 }
+    let at: u64 = aw_byte_at(e, row, cell.to_f32())
+    e.sel = ui.doc.Selection { anchor: at, caret: at }
+    true
+}
+
+/// The row of a byte and how far into it the byte is.
+priv fn aw_edit_spot(e: AwEdit, at: u64) -> (u64, u64) {
+    let row: u64 = aw_row_of(e.starts, at)
+    (row, at - e.starts[row])
+}
+
+/// The byte at that place, or the nearest one the text has.
+priv fn aw_edit_at_spot(e: AwEdit, row: u64, off: u64) -> u64 {
+    if row >= e.starts.len() { return e.doc.len() }
+    let (from, to) = aw_row_span(e, row)
+    ui.doc.boundary(e.doc.text(), if from + off < to { from + off } else { to }, .Before)
+}
+
+/// Moves the lines the selection touches one line up or down.
+priv fn aw_edit_shift(mut e: AwEdit, mut f: AwCodeFile, down: bool, now_ns: u64) -> bool {
+    let (first, last) = aw_sel_rows(e)
+    if down && last + 1u64 >= e.starts.len() || !down && first == 0u64 { return false }
+    let lines: Vec<str> = []
+    for i in first..last + 1u64 { lines.push(aw_line_raw(e, i)) }
+    let other: str = aw_line_raw(e, if down { last + 1u64 } else { first - 1u64 })
+    let (anchor_row, anchor_off) = aw_edit_spot(e, e.sel.anchor)
+    let (caret_row, caret_off) = aw_edit_spot(e, e.sel.caret)
+    let (from, _) = aw_row_span(e, if down { first } else { first - 1u64 })
+    let (_, to) = aw_row_span(e, if down { last + 1u64 } else { last })
+    let all: Vec<str> = if down { [other.clone()] } else { [] }
+    for i in 0..lines.len() { all.push(lines[i].clone()) }
+    if !down { all.push(other.clone()) }
+    if !aw_edit_put(mut e, mut f, from, to, std.text.join(all, if e.crlf { "\r\n" } else { "\n" }), .None, now_ns) { return false }
+    // A row counts, not a number of bytes: the line breaks of one file can differ.
+    e.sel = if down {
+        ui.doc.Selection { anchor: aw_edit_at_spot(e, anchor_row + 1u64, anchor_off), caret: aw_edit_at_spot(e, caret_row + 1u64, caret_off) }
+    } else {
+        ui.doc.Selection { anchor: aw_edit_at_spot(e, anchor_row - 1u64, anchor_off), caret: aw_edit_at_spot(e, caret_row - 1u64, caret_off) }
+    }
+    true
+}
+
+/// Deletes the selection, or from the caret to where a step leads.
+priv fn aw_edit_erase(mut e: AwEdit, mut f: AwCodeFile, right: bool, unit: ui.CaretUnit, now_ns: u64) -> bool {
+    if !e.sel.is_empty() { return aw_edit_put(mut e, mut f, e.sel.start(), e.sel.end(), "", .None, now_ns) }
+    let to: u64 = aw_step_from(e, e.sel.caret, right, unit)
+    let waiting: u64 = e.closers.len()
+    e.closers = ""
+    if !right && unit == .Grapheme && waiting > 0u64 && e.sel.caret > 0u64 {
+        // A bracket that brought its closing one takes it along.
+        let pair: str = if e.sel.caret < e.doc.len() { e.doc.text()[to..ui.doc.boundary(e.doc.text(), e.sel.caret + 1u64, .After)].clone() } else { "" }
+        if pair == "()" || pair == "[]" || pair == "{}" { return aw_edit_put(mut e, mut f, to, to + 2u64, "", .Erase, now_ns) }
+    }
+    if !right && unit == .Grapheme && e.unit != "\t" {
+        // In the blanks before a line one step of indentation goes at once.
+        let (from, _) = aw_row_span(e, aw_caret_row(e))
+        let before: str = e.doc.text()[from..e.sel.caret].clone()
+        if before.len() >= e.unit.len() && before == aw_blanks(before.len()) {
+            let over: u64 = before.len() % e.unit.len()
+            to = e.sel.caret - (if over == 0u64 { e.unit.len() } else { over })
+        }
+    }
+    if to == e.sel.caret { return false }
+    if to < e.sel.caret { aw_edit_put(mut e, mut f, to, e.sel.caret, "", .Erase, now_ns) } else { aw_edit_put(mut e, mut f, e.sel.caret, to, "", .Erase, now_ns) }
+}
+
+// --- moving ------------------------------------------------------------------------------------------------------
+
+/// Where one step from a byte leads. Words stop at the ends of a line first, as in other editors.
+priv fn aw_step_from(e: AwEdit, at: u64, right: bool, unit: ui.CaretUnit) -> u64 {
+    let row: u64 = aw_row_of(e.starts, at)
+    let (from, to) = aw_row_span(e, row)
+    if unit == .Line {
+        if right { return to }
+        // The first press goes to the first character, the next one to the margin.
+        let first: u64 = from + aw_lead(aw_line_raw(e, row)).len()
+        return if at == first { from } else { first }
+    }
+    if right && at >= to { return if row + 1u64 < e.starts.len() { e.starts[row + 1u64] } else { to } }
+    if !right && at <= from {
+        if row == 0u64 { return 0u64 }
+        let (_, end) = aw_row_span(e, row - 1u64)
+        return end
+    }
+    let bytes: [u8] = e.doc.text()
+    from + ui.edit_step(bytes, from, to - from, at - from, right, unit)
+}
+
+priv fn aw_edit_to(mut e: AwEdit, at: u64, extend: bool) {
+    e.sel = ui.doc.Selection { anchor: if extend { e.sel.anchor } else { at }, caret: at }
+    e.closers = ""
+    e.run = .None
+    e.goal = .None
+}
+
+priv fn aw_edit_move(mut e: AwEdit, right: bool, unit: ui.CaretUnit, extend: bool) {
+    // Without Shift an arrow leaves the selection at its end.
+    let to: u64 = if !extend && !e.sel.is_empty() && unit == .Grapheme { if right { e.sel.end() } else { e.sel.start() } } else { aw_step_from(e, e.sel.caret, right, unit) }
+    aw_edit_to(mut e, to, extend)
+}
+
+priv fn aw_edit_rows_by(mut e: AwEdit, by: i64, extend: bool) {
+    let row: u64 = aw_caret_row(e)
+    let goal: u64 = e.goal ?? aw_cell_of(e, e.sel.caret)
+    let to: u64 = if by < 0i64 {
+        let up: u64 = (0i64 - by).to_u64()
+        if up > row { return aw_edit_to(mut e, 0u64, extend) }
+        row - up
+    } else { row + by.to_u64() }
+    if to >= e.starts.len() { return aw_edit_to(mut e, e.doc.len(), extend) }
+    aw_edit_to(mut e, aw_byte_at(e, to, goal.to_f32()), extend)
+    e.goal = .Some(goal)
+}
+
+/// The bytes a double click (2) or triple click (3) at a byte means.
+priv fn aw_edit_around(e: AwEdit, at: u64, clicks: u32) -> (u64, u64) {
+    let row: u64 = aw_row_of(e.starts, at)
+    let (from, to) = aw_row_span(e, row)
+    if clicks >= 3u32 { return (from, if row + 1u64 < e.starts.len() { e.starts[row + 1u64] } else { to }) }
+    if clicks < 2u32 || from == to { return (at, at) }
+    let bytes: [u8] = e.doc.text()
+    let (a, b) = ui.edit_run(bytes, from, to - from, at - from)
+    (from + a, from + b)
+}
+
+/// A press at a place of the text. `clicks` counts presses in a row.
+priv fn aw_edit_press(mut e: AwEdit, at: u64, clicks: u32, extend: bool) {
+    e.closers = ""
+    e.run = .None
+    e.goal = .None
+    if extend {
+        e.sel.caret = at
+        e.grip = .Some((e.sel.anchor, e.sel.anchor, 1u32))
+        return
+    }
+    let (from, to) = aw_edit_around(e, at, clicks)
+    e.sel = ui.doc.Selection { anchor: from, caret: to }
+    e.grip = .Some((from, to, clicks))
+}
+
+/// The pointer moved with the button held: whole words after a double click, whole lines after a triple click.
+priv fn aw_edit_pull(mut e: AwEdit, at: u64) {
+    let .Some((from, to, clicks)) = e.grip else { return }
+    let (a, b) = aw_edit_around(e, at, clicks)
+    e.sel = if a < from { ui.doc.Selection { anchor: to, caret: a } } else { ui.doc.Selection { anchor: from, caret: if b > to { b } else { to } } }
+}
+
+priv fn aw_edit_selected(e: AwEdit) -> str { e.doc.text()[e.sel.start()..e.sel.end()].clone() }
+
+/// What Copy and Cut mean: the selection, or without one the whole line.
+priv fn aw_edit_taken(e: AwEdit) -> (u64, u64) {
+    if !e.sel.is_empty() { return (e.sel.start(), e.sel.end()) }
+    let row: u64 = aw_caret_row(e)
+    aw_rows_bytes(e, row, row)
+}
+
+// --- the file on disk --------------------------------------------------------------------------------------------
+
+/// The file was read again. An unchanged text here follows it. One with changes takes over the lines that only changed
+/// there, as one step that can be undone, and otherwise waits for the person. Returns what to say, if anything.
+priv fn aw_edit_disk(mut e: AwEdit, mut f: AwCodeFile, raw: str, sum: str, now_ns: u64) -> str {
+    if sum == e.sum {
+        e.clash = .None
+        return ""
+    }
+    let mine: str = e.doc.to_str()
+    // A new file nothing was typed into yet counts as unchanged.
+    if mine == raw || !e.dirty || (e.sum.is_empty() && mine.is_empty()) {
+        aw_edit_become(mut e, mut f, raw, now_ns)
+        aw_edit_based(mut e, mut f, raw, sum)
+        return ""
+    }
+    let merged = diff.merge_lines_3way(e.disk, mine, raw, diff.Merge3Options {})
+    if merged.conflicts == 0u64 {
+        let text: str = merged.bytes.to_str() catch { _ => "" }
+        if !text.is_empty() {
+            aw_edit_become(mut e, mut f, text, now_ns)
+            aw_edit_based(mut e, mut f, raw, sum)
+            return "Took over what changed on disk. Your changes are still here, unsaved."
+        }
+    }
+    e.clash = .Some(AwEditClash { raw: raw.clone(), sum: sum.clone(), why: "", digest: aw_text_digest(raw) })
+    ""
+}
+
+/// Changes the text to another one, touching only the lines that differ, so that the caret stays where it was. A text
+/// that differs in many places is replaced from the first to the last of them at once.
+priv fn aw_edit_become(mut e: AwEdit, mut f: AwCodeFile, text: str, now_ns: u64) {
+    let mine: str = e.doc.to_str()
+    let edits = diff.diff_lines(mine, text)
+    let mine_at: Vec<u64> = aw_line_starts(mine)
+    let next_at: Vec<u64> = aw_line_starts(text)
+    // Bytes here and bytes there. What is deleted and what comes in its place are one change.
+    let hunks: Vec<(u64, u64, u64, u64)> = []
+    let open: bool = false
+    for i in 0..edits.len() {
+        let d = edits[i]
+        if d.op == .Equal {
+            open = false
+            continue
+        }
+        let from: u64 = aw_byte_of(mine_at, d.a_start, mine.len())
+        let to: u64 = aw_byte_of(mine_at, d.a_start + d.a_len, mine.len())
+        let a: u64 = aw_byte_of(next_at, d.b_start, text.len())
+        let b: u64 = aw_byte_of(next_at, d.b_start + d.b_len, text.len())
+        if open {
+            let (from0, _, a0, _) = hunks[hunks.len() - 1u64]
+            hunks[hunks.len() - 1u64] = (from0, to, a0, b)
+        } else { hunks.push((from, to, a, b)) }
+        open = true
+    }
+    if hunks.is_empty() { return }
+    let many: bool = hunks.len() > AW_EDIT_HUNKS
+    if many {
+        let (from, _, a, _) = hunks[0]
+        let (_, to, _, b) = hunks[hunks.len() - 1u64]
+        hunks = [(from, to, a, b)]
+    }
+    let (anchor_row, anchor_off) = aw_edit_spot(e, e.sel.anchor)
+    let (caret_row, caret_off) = aw_edit_spot(e, e.sel.caret)
+    let steps: u64 = 0u64
+    let sel: ui.doc.Selection = e.sel
+    // From the end, so that the places before stay valid.
+    let i: u64 = hunks.len()
+    while i > 0u64 {
+        i -= 1u64
+        let (from, to, a, b) = hunks[i]
+        let before: u64 = e.doc.len()
+        if !aw_edit_put(mut e, mut f, from, to, text[a..b].clone(), .None, now_ns) { continue }
+        let delta: ui.doc.EditDelta = ui.doc.EditDelta { at: from, deleted_len: to - from, inserted_len: e.doc.len() + to - from - before, rev: e.doc.rev() }
+        sel = ui.doc.remap_selection(sel, delta)
+        steps += 1u64
+        if steps > 1u64 { aw_edit_join(mut e) }
+    }
+    if many { sel = ui.doc.Selection { anchor: aw_edit_at_spot(e, anchor_row, anchor_off), caret: aw_edit_at_spot(e, caret_row, caret_off) } }
+    e.sel = aw_edit_fit(e, sel)
+}
+
+/// First byte of a line, or the end of the text after the last one.
+priv fn aw_byte_of(starts: Vec<u64>, line: u64, len: u64) -> u64 { if line < starts.len() { starts[line] } else { len } }
+
+/// A selection on whole characters of the text as it is now.
+priv fn aw_edit_fit(e: AwEdit, sel: ui.doc.Selection) -> ui.doc.Selection {
+    ui.doc.Selection { anchor: ui.doc.boundary(e.doc.text(), sel.anchor, .Before), caret: ui.doc.boundary(e.doc.text(), sel.caret, .Before) }
+}
+
+/// The file now has this text: what is compared with from here on.
+priv fn aw_edit_based(mut e: AwEdit, mut f: AwCodeFile, raw: str, sum: str) {
+    e.disk = raw.clone()
+    e.sum = sum.clone()
+    e.clash = .None
+    if e.starts.len() > 1u64 { e.crlf = aw_breaks_crlf(e.doc.text()) }
+    aw_edit_mark(mut e, mut f)
+}

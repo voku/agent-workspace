@@ -5,6 +5,7 @@ namespace agent_workspace
 // puts the answer on the text it shows. Everything that reads runs on a worker.
 
 priv const AW_CODE_MAX_BYTES: u64 = 2_000_000u64
+priv const AW_FILE_GONE: str = "This file does not exist any more, or not in this checkout."
 /// Files kept of a checkout.
 priv const AW_BOOK_MAX: u64 = 60_000u64
 priv const AW_CODE_SCHEMA: str = "1.0"
@@ -29,6 +30,9 @@ priv struct AwCodeFile {
     /// Why there are no rows. Empty means it was read.
     problem: str,
     digest: u64,
+    /// The text as it is on disk, and its SHA-256. Both are empty when the file cannot be edited here.
+    raw: str = "",
+    sum: str = "",
 }
 
 /// A place the owner names: where a name is declared, or where a declaration is used.
@@ -292,6 +296,8 @@ priv fn aw_find_text(rows: Vec<AwChgRow>, query: str, most: u64) -> Vec<(u64, u6
 
 // --- the text ----------------------------------------------------------------------------------------------------
 
+priv fn aw_text_digest(text: str) -> u64 { std.hash.fnv1a(text) | 1u64 }
+
 priv fn aw_no_code(root: str, path: str, problem: str) -> AwCodeFile {
     AwCodeFile { root: root.clone(), path: path.clone(), rows: [], wide: 0u64, problem: problem.clone(), digest: std.hash.fnv1a(problem) | 1u64 }
 }
@@ -319,7 +325,7 @@ priv fn aw_code_file(root: str, path: str, text: str) -> AwCodeFile {
         if cells > wide { wide = cells }
         rows.push(AwChgRow { kind: .Same, old_line: 0u64, new_line: i + 1u64, text: line, spans, hot_from: 0u64, hot_to: 0u64 })
     }
-    AwCodeFile { root: root.clone(), path: path.clone(), rows, wide, problem: "", digest: std.hash.fnv1a(text) | 1u64 }
+    AwCodeFile { root: root.clone(), path: path.clone(), rows, wide, problem: "", digest: aw_text_digest(text), raw: text.clone() }
 }
 
 /// `sha256:` and the digest in hexadecimal digits.
@@ -342,7 +348,7 @@ priv fn aw_read_text(root: str, path: str) -> Result<(str, str), str> needs { st
     let full: str = std.path.join(root, path)
     let data: std.bytes.Bytes = try { std.sys.Fs.read_regular_bounded(full, AW_CODE_MAX_BYTES)? } catch {
         e => return .Err(if e.kind is .NotFound {
-            "This file does not exist any more, or not in this checkout."
+            AW_FILE_GONE
         } else if aw_is_dir(full) {
             "This is a directory."
         } else if !aw_is_file(full) {

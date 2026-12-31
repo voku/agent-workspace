@@ -26,6 +26,15 @@ priv enum AwGo {
     Forward,
     Reveal,
     Edit,
+    Editor,
+    Save,
+    Undo,
+    Redo,
+    Comment,
+    Double,
+    DropLine,
+    LineUp,
+    LineDown,
     Keys,
 }
 
@@ -42,9 +51,9 @@ priv const AW_KEY_PRESETS: [(AwKeyPreset, str, str); 5] = [
 /// and `|` before those of macOS where they are others. `Primary` is Cmd on macOS and Ctrl elsewhere.
 priv struct AwPresetRow { action: BtAction, what: str, keys: [str; 5] }
 
-priv const AW_PRESET_ROWS: [AwPresetRow; 22] = [
+priv const AW_PRESET_ROWS: [AwPresetRow; 31] = [
     AwPresetRow { action: .Go(.File), what: "Go to file", keys: ["Primary+N Primary+Shift+N | Cmd+O Cmd+Shift+O", "Primary+P", "Primary+Shift+R", "Alt+Shift+O", "Primary+P"] },
-    AwPresetRow { action: .Go(.Recent), what: "Files opened before", keys: ["Primary+E", "Primary+E", "Primary+E", "Primary+E", "Primary+E"] },
+    AwPresetRow { action: .Go(.Recent), what: "Files opened before", keys: ["Primary+E", "Primary+E", "Primary+E", "Primary+Shift+E", "Primary+E"] },
     AwPresetRow { action: .SearchEverywhere, what: "Search everywhere: classes, methods, files, tasks and actions", keys: ["Primary+Alt+Shift+N | Cmd+Alt+O", "Primary+T", "Primary+Shift+T", "Primary+O", "Primary+Shift+R"] },
     AwPresetRow { action: .Go(.AllFiles), what: "Search all files, first for the chosen name", keys: ["Primary+Shift+F", "Primary+Shift+F", "Primary+H", "Primary+Shift+F", "Primary+Shift+F"] },
     AwPresetRow { action: .OpenPalette, what: "Every action by its name", keys: ["Primary+Shift+A", "Primary+Shift+P F1", "Primary+3", "Primary+I", "Primary+Shift+P"] },
@@ -58,12 +67,21 @@ priv const AW_PRESET_ROWS: [AwPresetRow; 22] = [
     AwPresetRow { action: .Go(.PrevMatch), what: "Previous match", keys: ["Shift+F3", "Shift+F3", "Primary+Shift+K", "Shift+F3", "Shift+F3"] },
     AwPresetRow { action: .Go(.Declaration), what: "Go to the declaration of the name; on a declaration, list its uses", keys: ["Primary+B", "F12", "F3", "Primary+B", "F12"] },
     AwPresetRow { action: .Go(.Uses), what: "List the uses of the declaration the current line is in", keys: ["Alt+F7", "Shift+F12", "Primary+Shift+G", "Alt+F7", "Shift+F12"] },
-    AwPresetRow { action: .Go(.PrevDeclaration), what: "Previous declaration", keys: ["Alt+Up", "Alt+Up", "Primary+Shift+Up", "Alt+Up", "Alt+Up"] },
-    AwPresetRow { action: .Go(.NextDeclaration), what: "Next declaration", keys: ["Alt+Down", "Alt+Down", "Primary+Shift+Down", "Alt+Down", "Alt+Down"] },
+    AwPresetRow { action: .Go(.PrevDeclaration), what: "Previous declaration", keys: ["Alt+Up", "Primary+Alt+Up", "Primary+Shift+Up", "Alt+Up", "Alt+Up"] },
+    AwPresetRow { action: .Go(.NextDeclaration), what: "Next declaration", keys: ["Alt+Down", "Primary+Alt+Down", "Primary+Shift+Down", "Alt+Down", "Alt+Down"] },
     AwPresetRow { action: .Go(.Back), what: "Back", keys: ["Alt+Left Primary+Alt+Left", "Alt+Left Ctrl+Alt+-", "Alt+Left", "Alt+Left", "Alt+Left Alt+-"] },
     AwPresetRow { action: .Go(.Forward), what: "Forward", keys: ["Alt+Right Primary+Alt+Right", "Alt+Right Ctrl+Shift+-", "Alt+Right", "Alt+Right", "Alt+Right Alt+Shift+-"] },
     AwPresetRow { action: .Go(.Reveal), what: "Show this file in the tree", keys: ["Alt+F1", "Alt+F1", "Alt+Shift+W", "Primary+Shift+1", "Alt+F1"] },
-    AwPresetRow { action: .Go(.Edit), what: "Open in the editor at the current line", keys: ["F4", "F4", "F4", "F4", "F4"] },
+    AwPresetRow { action: .Go(.Edit), what: "Edit this file here, again to stop", keys: ["F4", "F4", "F4", "F4", "F4"] },
+    AwPresetRow { action: .Go(.Editor), what: "Open in your own editor at the current line", keys: ["Shift+F4", "Shift+F4", "Shift+F4", "Shift+F4", "Shift+F4"] },
+    AwPresetRow { action: .Go(.Save), what: "Save the file that is edited", keys: ["Primary+S", "Primary+S", "Primary+S", "Primary+S", "Primary+S"] },
+    AwPresetRow { action: .Go(.Undo), what: "Undo", keys: ["Primary+Z", "Primary+Z", "Primary+Z", "Primary+Z", "Primary+Z"] },
+    AwPresetRow { action: .Go(.Redo), what: "Redo", keys: ["Primary+Shift+Z", "Primary+Y Primary+Shift+Z", "Primary+Y Primary+Shift+Z", "Primary+Y Primary+Shift+Z", "Primary+Y Primary+Shift+Z"] },
+    AwPresetRow { action: .Go(.Comment), what: "Make a comment of the lines, or the other way round", keys: ["Primary+/", "Primary+/", "Primary+/", "Primary+/", "Primary+/"] },
+    AwPresetRow { action: .Go(.Double), what: "Double the line or the selection", keys: ["Primary+D", "Alt+Shift+Down", "Primary+Alt+Down", "Primary+Shift+Down", "Primary+Shift+D"] },
+    AwPresetRow { action: .Go(.DropLine), what: "Delete the line", keys: ["Primary+Y | Cmd+Backspace", "Primary+Shift+K", "Primary+D", "Primary+E", "Primary+Shift+K"] },
+    AwPresetRow { action: .Go(.LineUp), what: "Move the line up", keys: ["Alt+Shift+Up", "Alt+Up", "Alt+Up", "Alt+Shift+Up", "Primary+Shift+Up"] },
+    AwPresetRow { action: .Go(.LineDown), what: "Move the line down", keys: ["Alt+Shift+Down", "Alt+Down", "Alt+Down", "Alt+Shift+Down", "Primary+Shift+Down"] },
     AwPresetRow { action: .Go(.Keys), what: "Show these shortcuts", keys: ["F1", "Shift+F1", "Primary+Shift+L F1", "F1", "F1"] },
 ]
 
@@ -124,11 +142,14 @@ priv fn aw_go_fits(m: BtWinModel, action: BtAction) -> bool {
         }
     }
     let file: bool = !m.code.at.path.is_empty()
+    let caret: bool = aw_editing(m) && !m.code.typing && !m.code.help && aw_code_pane(m) == .Code
     match go {
         .File | .Recent | .AllFiles | .NextMatch | .PrevMatch | .Tree | .Outline | .Keys => true,
         .Line | .Text => file,
         .Back | .Forward => !m.code.typing,
-        .Declaration | .Uses | .NextDeclaration | .PrevDeclaration | .Reveal | .Edit => file && !m.code.typing,
+        .Declaration | .Uses | .NextDeclaration | .PrevDeclaration | .Reveal | .Edit | .Editor => file && !m.code.typing,
+        .Save => m.code.edit is .Some(_),
+        .Undo | .Redo | .Comment | .Double | .DropLine | .LineUp | .LineDown => caret,
     }
 }
 

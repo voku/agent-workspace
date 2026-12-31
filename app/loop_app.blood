@@ -1191,13 +1191,17 @@ priv fn aw_handle_view_msg(
 }
 
 /// What a pane action means over a view: Find goes to the search field, and Paste into it while it has the caret.
-priv fn aw_view_action(mut win: BtWin, action: BtAction) needs { ui.WindowHost } {
+priv fn aw_view_action(mut win: BtWin, action: BtAction, now_ns: u64) needs { ui.WindowHost } {
     if win.model.view is AwView.Code {
         if action is .OpenFind {
             // On macOS this is Cmd+F, elsewhere Ctrl+Shift+F.
             aw_code_focus(mut win.model, if win.model.platform is .MacOs { .Text } else { .Project })
         } else if (action is .Paste) && win.model.code.typing {
             if win.sh.clipboard_read() is .Some(clip) { aw_code_type(mut win.model, clip) }
+        } else if (action is .Paste) && aw_editing(win.model) {
+            aw_edit_paste(mut win, now_ns)
+        } else if (action is .Copy) && aw_editing(win.model) {
+            aw_edit_clip(mut win, false, now_ns)
         }
         return
     }
@@ -1264,7 +1268,7 @@ priv fn aw_handle_view_event(
     }
     if ev.kind == ui.engine.EV_KEY && (app.wins[wi].model.view is AwView.Code) {
         if ev.a == ui.engine.HOST_KEY_ESCAPE && (ev.mods & ui.engine.MOD_REPEAT) != 0u32 { return true }
-        if aw_code_key(mut app, win_id, ev.a, ui.terminal.mods_from_host_for(ev.mods, app.platform), mux, now_ns) { return true }
+        if aw_code_key(mut app, win_id, ev.a, ev.mods, mux, now_ns) { return true }
     }
     if ev.kind == ui.engine.EV_KEY {
         if ev.a == ui.engine.HOST_KEY_ESCAPE {
@@ -1294,6 +1298,8 @@ priv fn aw_handle_view_event(
     if app.wins[wi].model.view is AwView.Code {
         if app.wins[wi].model.code.typing {
             if !typed.is_empty() { aw_code_type(mut app.wins[wi].model, typed) }
+        } else if aw_editing(app.wins[wi].model) && !app.wins[wi].model.code.help && aw_code_pane(app.wins[wi].model) == .Code {
+            if !typed.is_empty() { aw_edit_text(mut app.wins[wi].model, typed, now_ns) }
         } else if typed == "?" {
             aw_handle_code_msg(mut app, win_id, .CodeKeys, mux, now_ns)
         } else if typed == "/" && !app.wins[wi].model.code.at.path.is_empty() {

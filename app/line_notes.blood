@@ -874,6 +874,7 @@ priv fn aw_draw_remark_list(m: BtWinModel, pal: ChPalette, h: f32, mut v: ui.Vie
 priv fn aw_code_remarks(m: BtWinModel, file: str, first: u64, end: u64) -> Vec<(str, bool)> {
     let out: Vec<(str, bool)> = []
     for _ in first..end { out.push(("", true)) }
+    if aw_code_dirty(m) { return out }
     if m.remarks.data is .Some(r) {
         for i in 0..r.list.len() {
             let n = r.list[i]

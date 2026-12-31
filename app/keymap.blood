@@ -131,7 +131,7 @@ priv fn km_has_ascii_prefix_ci(s: str, prefix: str) -> bool {
 
 /// Single source of truth for canonical Ghostty-compatible action names, shared across
 /// `km_parse_action`, `bt_action_name`, and `bt_fmt_cli_actions`.
-priv const BT_CLI_ACTIONS: [(BtAction, str); 81] = [
+priv const BT_CLI_ACTIONS: [(BtAction, str); 90] = [
     (BtAction.Unbound, "unbind"),
     (BtAction.NewTab, "new_tab"),
     (BtAction.CloseTab, "close_tab"),
@@ -210,7 +210,16 @@ priv const BT_CLI_ACTIONS: [(BtAction, str); 81] = [
     (BtAction.Go(.Back), "go_back"),
     (BtAction.Go(.Forward), "go_forward"),
     (BtAction.Go(.Reveal), "show_in_tree"),
-    (BtAction.Go(.Edit), "open_in_editor"),
+    (BtAction.Go(.Edit), "edit_here"),
+    (BtAction.Go(.Editor), "open_in_editor"),
+    (BtAction.Go(.Save), "save_file"),
+    (BtAction.Go(.Undo), "undo"),
+    (BtAction.Go(.Redo), "redo"),
+    (BtAction.Go(.Comment), "toggle_comment"),
+    (BtAction.Go(.Double), "duplicate_line"),
+    (BtAction.Go(.DropLine), "delete_line"),
+    (BtAction.Go(.LineUp), "move_line_up"),
+    (BtAction.Go(.LineDown), "move_line_down"),
     (BtAction.Go(.Keys), "show_shortcuts"),
     (BtAction.SendText(0u64), "text:..."),
 ]
@@ -1101,7 +1110,9 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, views, platform, "Back", "Code", .Go(.Back))
     km_push_palette_cmd(mut out, views, platform, "Forward", "Code", .Go(.Forward))
     km_push_palette_cmd(mut out, views, platform, "Show in Tree", "Code", .Go(.Reveal))
-    km_push_palette_cmd(mut out, views, platform, "Open in Editor", "Code", .Go(.Edit))
+    km_push_palette_cmd(mut out, views, platform, "Edit File", "Code", .Go(.Edit))
+    km_push_palette_cmd(mut out, views, platform, "Save File", "Code", .Go(.Save))
+    km_push_palette_cmd(mut out, views, platform, "Open in Editor", "Code", .Go(.Editor))
     km_push_palette_cmd(mut out, views, platform, "Keyboard Shortcuts", "Code", .Go(.Keys))
 
     km_push_palette_cmd(mut out, bindings, platform, "Next Change", "Navigation", .NextChange)

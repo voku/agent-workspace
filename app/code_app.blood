@@ -33,10 +33,16 @@ priv fn aw_read_code(req: AwCodeReq, timeout_ms: u64, post: |AwCodeDone| -> ()) 
         let file: AwCodeFile = match aw_read_text(req.root, req.path) {
             .Ok((text, digits)) => {
                 sum = digits.clone()
-                digest = std.hash.fnv1a(text) | 1u64
+                digest = aw_text_digest(text)
                 read = true
                 lines = aw_raw_lines(text)
-                if digest == req.known { aw_no_code(req.root, req.path, "") } else { aw_code_file(req.root, req.path, text) }
+                if digest == req.known {
+                    aw_no_code(req.root, req.path, "")
+                } else {
+                    let f: AwCodeFile = aw_code_file(req.root, req.path, text)
+                    f.sum = digits.clone()
+                    f
+                }
             },
             .Err(why) => aw_no_code(req.root, req.path, why),
         }
@@ -135,10 +141,7 @@ priv fn aw_ask_code(mut app: BtApp, wi: u64, links: bool, now_ns: u64) {
         books.push((roots[i].clone(), known))
     }
     if books.is_empty() && at.path.is_empty() { return }
-    let known: u64 = match app.wins[wi].model.code.file {
-        .Some(f) => f.digest,
-        .None => 0u64,
-    }
+    let known: u64 = aw_code_known(app.wins[wi].model)
     app.aw.code = aw_code_join(app.aw.code, AwCodeReq { win_id: app.wins[wi].model.win_id, root: at.root.clone(), path: at.path.clone(), executable: "", known, links, books, hosts: [] })
     if !at.path.is_empty() { app.wins[wi].model.code.loading = true }
     app.wins[wi].model.code.asked_ns = now_ns
@@ -167,7 +170,7 @@ priv fn aw_refresh_code(mut app: BtApp, now_ns: u64) {
                 },
                 .None => false,
             }
-            links = !whole && dm_elapsed_ns(app.wins[wi].model.code.linked_ns, now_ns) >= AW_CODE_LINKS_NS
+            links = !whole && !aw_code_dirty(app.wins[wi].model) && dm_elapsed_ns(app.wins[wi].model.code.linked_ns, now_ns) >= AW_CODE_LINKS_NS
         }
         aw_ask_code(mut app, wi, links, now_ns)
     }
@@ -183,7 +186,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
         .None => [],
     }
     for i in 0..done.len() {
-        if bt_find_win_idx(app.wins.view_of(), done[i].win_id) is .Some(wi) { aw_code_take(mut app.wins[wi].model, done[i].clone()) }
+        if bt_find_win_idx(app.wins.view_of(), done[i].win_id) is .Some(wi) { aw_code_take(mut app.wins[wi].model, done[i].clone(), now_ns) }
     }
     for wi in 0..app.wins.len() { aw_any_arrive(mut app.wins[wi].model) }
     for wi in 0..app.wins.len() {
@@ -383,6 +386,45 @@ priv fn aw_handle_code_msg(
             bt_set_toast(mut app, win_id, if app.wins[wi].sh.clipboard_write(text) { "Copied ${aw_line(text)}" } else { "The clipboard cannot be written here" }, now_ns)
             return
         },
+        .CodeWrite => {
+            if aw_editing(app.wins[wi].model) { aw_edit_end(mut app.wins[wi].model) } else {
+                let why: str = aw_edit_begin(mut app.wins[wi].model)
+                if !why.is_empty() { bt_set_toast(mut app, win_id, why, now_ns) }
+            }
+            return
+        },
+        .CodeWriteAt(row, cell) => {
+            let why: str = aw_edit_begin(mut app.wins[wi].model)
+            if why.is_empty() { aw_edit_point(mut app.wins[wi].model, row, cell, 1u32, false) } else { bt_set_toast(mut app, win_id, why, now_ns) }
+            return
+        },
+        .CodePress(row, cell, clicks, extend, follow) => {
+            app.wins[wi].model.code.held = clicks > 0u32 || app.wins[wi].model.code.held
+            aw_edit_point(mut app.wins[wi].model, row, cell, clicks, extend)
+            if follow {
+                app.wins[wi].model.code.held = false
+                aw_edit_name(mut app.wins[wi].model)
+                if app.wins[wi].model.code.name is .Some(_) { aw_go(mut app, win_id, .Declaration, mux, now_ns) }
+            }
+            return
+        },
+        .CodeLoose => {
+            app.wins[wi].model.code.held = false
+            return
+        },
+        .CodeSettle(theirs) => {
+            aw_edit_settle(mut app.wins[wi].model, theirs, now_ns)
+            aw_ask_code(mut app, wi, false, now_ns)
+            return
+        },
+        .CodeSave => {
+            aw_edit_save(mut app, win_id, now_ns)
+            return
+        },
+        .CodeKept => {
+            if app.wins[wi].model.code.kept.is_empty() { return }
+            .Some(AwPlace { root: app.wins[wi].model.code.kept[0].root.clone(), path: app.wins[wi].model.code.kept[0].path.clone(), line: 0u64 })
+        },
         .CodeEdit => {
             let at: AwPlace = app.wins[wi].model.code.at.clone()
             aw_edit_file(mut app, win_id, at.root, at.path, at.line, mux, now_ns)
@@ -414,23 +456,31 @@ priv fn aw_code_key(
     mut app: BtApp,
     win_id: u64,
     key: i32,
-    mods: vt.KeyMods,
+    bits: u32,
     mux: view BtMux,
     now_ns: u64,
 ) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
+    let mods: vt.KeyMods = ui.terminal.mods_from_host_for(bits, app.platform)
     if app.wins[wi].model.code.typing {
         if key == ui.engine.HOST_KEY_ENTER && aw_searching(app.wins[wi].model) {
             if aw_search_chosen(app.wins[wi].model) is .Some(at) { aw_handle_code_msg(mut app, win_id, .CodeHit(at), mux, now_ns) }
             return true
         }
         let root: str = aw_code_root(app.wins[wi].model)
+        let new: str = aw_new_path(app.wins[wi].model)
         if aw_code_field_key(mut app.wins[wi].model, key, mods.ctrl || mods.alt, mods.shift) is .Some((path, line)) {
+            let fresh: bool = path == new
             aw_open_place(mut app, win_id, AwPlace { root, path, line }, mux, now_ns)
+            // Named before, it is open already with what was typed.
+            if fresh && (app.wins[wi].model.code.edit is .None) { aw_edit_fresh(mut app.wins[wi].model) }
         }
         return true
     }
     let pane: AwCodePane = aw_code_pane(app.wins[wi].model)
+    if pane == .Code && !app.wins[wi].model.code.help && aw_editing(app.wins[wi].model) && key != ui.engine.HOST_KEY_ESCAPE {
+        if aw_edit_key(mut app.wins[wi], key, bits, now_ns) { return true }
+    }
     if key == ui.engine.HOST_KEY_ESCAPE {
         if app.wins[wi].model.code.help {
             app.wins[wi].model.code.help = false
@@ -444,6 +494,8 @@ priv fn aw_code_key(
             app.wins[wi].model.code.text.value = ""
             app.wins[wi].model.code.found = []
             app.wins[wi].model.dirty = true
+        } else if aw_editing(app.wins[wi].model) {
+            aw_edit_end(mut app.wins[wi].model)
         } else {
             let from: AwView = app.wins[wi].model.code.from
             aw_show_view(mut app, win_id, from, mux, now_ns)
@@ -482,6 +534,7 @@ priv fn aw_code_key(
             true
         },
         .Code => {
+            if aw_editing(app.wins[wi].model) { return true }
             if key == ui.engine.HOST_KEY_ENTER && !app.wins[wi].model.code.at.path.is_empty() {
                 aw_go(mut app, win_id, .Declaration, mux, now_ns)
                 return true
@@ -527,7 +580,10 @@ priv fn aw_go(
         .PrevMatch => aw_handle_code_msg(mut app, win_id, .CodeStep(false), mux, now_ns),
         .Tree => aw_code_show_pane(mut app.wins[wi].model, .Tree),
         .Outline => aw_code_show_pane(mut app.wins[wi].model, .Outline),
-        .Declaration => if aw_name_press(mut app.wins[wi].model) is .Some(place) { aw_open_place(mut app, win_id, place, mux, now_ns) },
+        .Declaration => {
+            if aw_editing(app.wins[wi].model) { aw_edit_name(mut app.wins[wi].model) }
+            if aw_name_press(mut app.wins[wi].model) is .Some(place) { aw_open_place(mut app, win_id, place, mux, now_ns) }
+        },
         .Uses => if aw_decl_here(app.wins[wi].model) is .Some(ix) { aw_code_show_uses(mut app.wins[wi].model, ix) },
         .NextDeclaration => aw_decl_step(mut app.wins[wi].model, true),
         .PrevDeclaration => aw_decl_step(mut app.wins[wi].model, false),
@@ -538,7 +594,12 @@ priv fn aw_go(
             app.wins[wi].model.code.pane = .Tree
             aw_tree_reveal(mut app.wins[wi].model)
         },
-        .Edit => aw_handle_code_msg(mut app, win_id, .CodeEdit, mux, now_ns),
+        .Edit => aw_handle_code_msg(mut app, win_id, .CodeWrite, mux, now_ns),
+        .Editor => aw_handle_code_msg(mut app, win_id, .CodeEdit, mux, now_ns),
+        .Save => aw_edit_save(mut app, win_id, now_ns),
+        .Undo => aw_edit_back(mut app.wins[wi].model, false),
+        .Redo => aw_edit_back(mut app.wins[wi].model, true),
+        .Comment | .Double | .DropLine | .LineUp | .LineDown => aw_edit_go(mut app.wins[wi].model, go, now_ns),
         .Keys => aw_handle_code_msg(mut app, win_id, .CodeKeys, mux, now_ns),
     }
 }

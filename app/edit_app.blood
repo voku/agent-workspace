@@ -1,0 +1,555 @@
+namespace agent_workspace
+
+// Editing in the Code view, running side: starting and leaving it, the files with unsaved changes, keys and pointer,
+// drawing the caret, and saving. A file is written only by `aw_edit_save`, on the person's own command, and only when it
+// is on disk what the text here started from.
+
+/// Height of the strip above the text when the file changed on disk in the same lines.
+priv const AW_CLASH_H: f32 = 38.0
+
+// --- the files that are edited -----------------------------------------------------------------------------------
+
+/// Keys and pointer change the text of the shown file.
+priv fn aw_editing(m: BtWinModel) -> bool { m.code.editing && (m.code.edit is .Some(_)) }
+
+/// The shown text differs from the file on disk, so nothing that is known about that file fits its lines.
+priv fn aw_code_dirty(m: BtWinModel) -> bool {
+    match m.code.edit {
+        .Some(e) => e.dirty,
+        .None => false,
+    }
+}
+
+priv fn aw_code_clash(m: BtWinModel) -> bool {
+    match m.code.edit {
+        .Some(e) => e.clash is .Some(_),
+        .None => false,
+    }
+}
+
+/// Files with changes that are not saved, in this window.
+priv fn aw_unsaved(m: BtWinModel) -> u64 { m.code.kept.len() + (if aw_code_dirty(m) { 1u64 } else { 0u64 }) }
+
+/// `a.php, b.php and 2 more`: the files of a window with unsaved changes.
+priv fn aw_unsaved_names(m: BtWinModel) -> str {
+    let out: Vec<str> = []
+    if m.code.edit is .Some(e) { if e.dirty { out.push(aw_line(e.path)) } }
+    for i in 0..m.code.kept.len() { out.push(aw_line(m.code.kept[i].path)) }
+    aw_named_few(out)
+}
+
+priv fn aw_unsaved_all(wins: [BtWin]) -> str {
+    let out: Vec<str> = []
+    for i in 0..wins.len() {
+        if wins[i].model.code.edit is .Some(e) { if e.dirty { out.push(aw_line(e.path)) } }
+        for k in 0..wins[i].model.code.kept.len() { out.push(aw_line(wins[i].model.code.kept[k].path)) }
+    }
+    aw_named_few(out)
+}
+
+/// The unsaved files that closing this would lose: the last pane or tab of a window closes the window.
+priv fn aw_unsaved_by(app: BtApp, wi: u64, kind: BtConfirmKind) -> str {
+    let all: bool = match kind {
+        .QuitApp => return aw_unsaved_all(app.wins.view_of()),
+        .ClosePane(raw) => app.wins[wi].model.panes.len() == 1u64 && (bt_find_pane_by_raw(app.wins[wi].model.panes.view_of(), raw) is .Some(_)),
+        .CloseTab(raw) => app.wins[wi].model.ws.tabs.len() == 1u64 && (bt_find_tab_by_raw(app.wins[wi].model.ws.tabs.view_of(), raw) is .Some(_)),
+        .CloseWindow => true,
+        _ => false,
+    }
+    if all { aw_unsaved_names(app.wins[wi].model) } else { "" }
+}
+
+priv fn aw_named_few(names: Vec<str>) -> str {
+    if names.len() <= 4u64 { return std.text.join(names, ", ") }
+    let few: Vec<str> = names[0u64..3u64].to_vec()
+    "${std.text.join(few, ", ")} and ${names.len() - 3u64} more"
+}
+
+/// The digest of the text on disk this window knows, so that the same text is not sent again.
+priv fn aw_code_known(m: BtWinModel) -> u64 {
+    match m.code.edit {
+        .Some(e) => match e.clash {
+            .Some(c) => c.digest,
+            .None => if e.sum.is_empty() { 0u64 } else { aw_text_digest(e.disk) },
+        },
+        .None => aw_code_digest(m) ?? 0u64,
+    }
+}
+
+/// Starts editing the shown file, or the next one that is read. Returns why it cannot be.
+priv fn aw_edit_begin(mut m: BtWinModel) -> str {
+    m.code.typing = false
+    m.code.help = false
+    m.code.pane = .Code
+    m.code.name = .None
+    m.dirty = true
+    if m.code.edit is .Some(_) {
+        m.code.editing = true
+        return ""
+    }
+    let file = std.mem.replace(mut m.code.file, .None)
+    let .Some(f) = move file else {
+        m.code.editing = true
+        return ""
+    }
+    let why: str = aw_edit_refuses(f)
+    if !why.is_empty() {
+        m.code.file = .Some(move f)
+        m.code.editing = false
+        return why
+    }
+    let e: AwEdit = aw_edit_new(f)
+    aw_edit_rows(mut e, mut f)
+    let row: u64 = m.code.at.line.saturating_sub(1u64)
+    if m.code.at.line == 0u64 { row = (m.code.top / AW_CHG_ROW_H + 0.5).to_u64() }
+    if row >= e.starts.len() { row = e.starts.len() - 1u64 }
+    let at: u64 = e.starts[row] + aw_lead(aw_line_raw(e, row)).len()
+    e.sel = ui.doc.Selection { anchor: at, caret: at }
+    m.code.file = .Some(move f)
+    m.code.edit = .Some(move e)
+    m.code.editing = true
+    m.code.at.line = row + 1u64
+    aw_code_clamp(mut m)
+    ""
+}
+
+/// Back to reading. Unsaved changes stay, and stay on screen.
+priv fn aw_edit_end(mut m: BtWinModel) {
+    m.code.editing = false
+    m.dirty = true
+    if aw_code_dirty(m) { return }
+    let held = std.mem.replace(mut m.code.edit, .None)
+    if move held is .Some(e) {
+        let f: AwCodeFile = aw_code_file(e.root, e.path, e.disk)
+        f.sum = e.sum.clone()
+        m.code.file = .Some(move f)
+        if m.code.at.line > aw_code_rows_len(m) { m.code.at.line = aw_code_rows_len(m) }
+        aw_code_clamp(mut m)
+    }
+}
+
+/// Another file is shown next: this one waits with its changes, or is let go without any.
+priv fn aw_edit_stow(mut m: BtWinModel) {
+    let held = std.mem.replace(mut m.code.edit, .None)
+    if move held is .Some(e) { if e.dirty { m.code.kept.push(move e) } }
+}
+
+/// The shown file has unsaved changes from before: they are shown at once.
+priv fn aw_edit_unstow(mut m: BtWinModel) {
+    for i in 0..m.code.kept.len() {
+        if m.code.kept[i].root != m.code.at.root || m.code.kept[i].path != m.code.at.path { continue }
+        if m.code.kept.try_remove(i) is .Some(e) {
+            let f: AwCodeFile = aw_no_code(e.root, e.path, "")
+            aw_edit_rows(mut e, mut f)
+            m.code.file = .Some(move f)
+            m.code.edit = .Some(move e)
+        }
+        return
+    }
+}
+
+/// The path in the file field when no file has it and it can become one. Nothing is written before the first Save.
+priv fn aw_new_path(m: BtWinModel) -> str {
+    let path: str = m.code.files.value.trim().clone()
+    let known: bool = match aw_book_at(m, aw_code_root(m)) {
+        .Some(b) => m.code.books[b].error.is_empty(),
+        .None => false,
+    }
+    if !known || !m.code.hits.is_empty() || !(m.code.mode is .Files) || !aw_path_inside(path) || path.ends_with("/") || path.contains(":") { return "" }
+    path
+}
+
+/// A file of the shown checkout that is not there yet. It is written with the first Save.
+priv fn aw_edit_fresh(mut m: BtWinModel) {
+    let f: AwCodeFile = aw_no_code(m.code.at.root, m.code.at.path, "")
+    let e: AwEdit = aw_edit_new(f)
+    aw_edit_rows(mut e, mut f)
+    m.code.file = .Some(move f)
+    m.code.edit = .Some(move e)
+    m.code.editing = true
+    m.code.at.line = 1u64
+    m.dirty = true
+}
+
+/// A jump to a line takes the caret along.
+priv fn aw_edit_land(mut m: BtWinModel) {
+    let line: u64 = m.code.at.line
+    if line == 0u64 { return }
+    let held = std.mem.replace(mut m.code.edit, .None)
+    let .Some(e) = move held else { return }
+    let row: u64 = if line <= e.starts.len() { line - 1u64 } else { e.starts.len() - 1u64 }
+    if aw_caret_row(e) != row { aw_edit_to(mut e, e.starts[row] + aw_lead(aw_line_raw(e, row)).len(), false) }
+    m.code.edit = .Some(move e)
+}
+
+/// `, column 5` while there is a caret.
+priv fn aw_edit_column(m: BtWinModel) -> str {
+    if !aw_editing(m) { return "" }
+    let .Some(e) = m.code.edit else { return "" }
+    let marked: u64 = e.sel.end() - e.sel.start()
+    let column: u64 = aw_cell_of(e, e.sel.caret) + 1u64
+    if marked == 0u64 { ", column ${column}" } else { ", column ${column}, ${marked} bytes marked" }
+}
+
+/// Changes the text of the shown file and brings the view up to date. `change` gets the text and its rows.
+priv fn aw_edit_with(mut m: BtWinModel, change: |mut AwEdit, mut AwCodeFile| -> bool) -> bool {
+    let held = std.mem.replace(mut m.code.edit, .None)
+    let .Some(e) = move held else { return false }
+    let file = std.mem.replace(mut m.code.file, .None)
+    let .Some(f) = move file else {
+        m.code.edit = .Some(move e)
+        return false
+    }
+    let done: bool = change(mut e, mut f)
+    m.code.edit = .Some(move e)
+    m.code.file = .Some(move f)
+    if done {
+        m.code.places = .None
+        m.code.name = .None
+        m.code.found = []
+        if !m.code.text.value.is_empty() { aw_code_search(mut m) }
+    }
+    aw_edit_show(mut m)
+    done
+}
+
+/// Scrolls the caret into view and makes its line the current one.
+priv fn aw_edit_show(mut m: BtWinModel) {
+    m.dirty = true
+    let .Some(e) = m.code.edit else { return }
+    let row: u64 = aw_caret_row(e)
+    let cell: f32 = aw_cell_of(e, e.sel.caret).to_f32()
+    m.code.at.line = row + 1u64
+    let y: f32 = row.to_f32() * AW_CHG_ROW_H
+    let h: f32 = aw_code_body_h(m)
+    if y < m.code.top { m.code.top = y }
+    if y + 2.0 * AW_CHG_ROW_H > m.code.top + h { m.code.top = std.f32.ceil((y + 2.0 * AW_CHG_ROW_H - h) / AW_CHG_ROW_H) * AW_CHG_ROW_H }
+    let cols: f32 = aw_code_cols(m)
+    if cell < m.code.left { m.code.left = std.f32.max(0.0, cell - 8.0) }
+    if cell + 2.0 > m.code.left + cols { m.code.left = cell + 2.0 - cols }
+    aw_code_clamp(mut m)
+    aw_outline_follow(mut m)
+}
+
+// --- disk --------------------------------------------------------------------------------------------------------
+
+/// The file that is edited was read again.
+priv fn aw_edit_take(mut m: BtWinModel, move file: AwCodeFile, now_ns: u64) {
+    let .Some(held) = m.code.edit else { return }
+    let why: str = if file.problem.is_empty() && file.sum == held.sum { "" } else { aw_edit_refuses(file) }
+    if !why.is_empty() {
+        let fresh: bool = held.sum.is_empty()
+        if fresh && file.sum.is_empty() { return }
+        let idle: bool = !held.dirty || fresh && held.doc.len() == 0u64
+        // A file can be away for a moment while another program writes it anew, so its text and history stay.
+        if idle && (file.problem != AW_FILE_GONE || !m.code.editing) {
+            m.code.edit = .None
+            m.code.file = .Some(move file)
+            m.dirty = true
+            return
+        }
+        let _ = aw_edit_with(mut m, |mut e: AwEdit, mut _f: AwCodeFile| -> bool {
+            e.clash = .Some(AwEditClash { raw: file.raw.clone(), sum: file.sum.clone(), why: why.clone(), digest: file.digest })
+            false
+        })
+        return
+    }
+    let said: str = ""
+    let _ = aw_edit_with(mut m, |mut e: AwEdit, mut f: AwCodeFile| -> bool {
+        said = aw_edit_disk(mut e, mut f, file.raw, file.sum, now_ns)
+        true
+    })
+    m.code.said = said
+}
+
+/// Ends a clash. `theirs` takes the text of the disk, which Undo takes back; otherwise the text here is what the next
+/// Save writes.
+priv fn aw_edit_settle(mut m: BtWinModel, theirs: bool, now_ns: u64) {
+    let drop: bool = false
+    let _ = aw_edit_with(mut m, |mut e: AwEdit, mut f: AwCodeFile| -> bool {
+        let clash = std.mem.replace(mut e.clash, .None)
+        let .Some(c) = move clash else { return false }
+        // What cannot be edited is only shown.
+        drop = theirs && !c.why.is_empty()
+        if drop { return true }
+        if theirs { aw_edit_become(mut e, mut f, c.raw, now_ns) }
+        aw_edit_based(mut e, mut f, c.raw, c.sum)
+        true
+    })
+    if drop {
+        m.code.edit = .None
+        m.code.file = .None
+        m.code.loading = true
+    }
+    m.code.said = ""
+}
+
+/// The text and the digest of a file as it is now; an empty digest when there is none.
+priv fn aw_edit_on_disk(full: str) -> Result<(str, str), str> needs { std.sys.Fs } {
+    let data: std.bytes.Bytes = try { std.sys.Fs.read_regular_bounded(full, AW_CODE_MAX_BYTES)? } catch {
+        e => return if e.kind is .NotFound { .Ok(("", "")) } else { .Err("It cannot be read: ${std.text.show(e.kind)}.") },
+    }
+    let bytes = data.view_of()
+    .Ok((std.text.from_utf8_lossy(bytes), aw_sha256(bytes)))
+}
+
+/// Writes the shown text. Refuses when the file is not what the text started from. Returns what to say, and whether it
+/// was written.
+priv fn aw_edit_write(mut m: BtWinModel, now_ns: u64) -> (str, bool) needs { std.sys.Fs } {
+    let .Some(e) = m.code.edit else { return ("Nothing to save.", false) }
+    let name: str = aw_line(aw_base_name(e.path))
+    if !e.dirty { return ("${name} has no unsaved changes.", false) }
+    if e.clash is .Some(_) { return ("Not saved: ${name} changed on disk. Choose above which text stays.", false) }
+    if !aw_path_inside(e.path) { return ("Not saved: this path is outside the project.", false) }
+    // It could not be opened again.
+    if e.doc.len() > AW_CODE_MAX_BYTES { return ("Not saved: ${name} would be larger than ${AW_CODE_MAX_BYTES / 1_000_000u64} MB, more than can be edited here.", false) }
+    let full: str = std.path.join(e.root, e.path)
+    // A link stays a link: the file it leads to is written.
+    let target: str = try { std.sys.Fs.resolve(full)? } catch { _ => full.clone() }
+    let (raw, sum): (str, str) = match aw_edit_on_disk(target) {
+        .Ok(found) => found,
+        .Err(why) => return ("Not saved: ${name}. ${why}", false),
+    }
+    let text: str = e.doc.to_str()
+    if sum != e.sum {
+        if sum.is_empty() {
+            aw_edit_take(mut m, aw_no_code(m.code.at.root, m.code.at.path, AW_FILE_GONE), now_ns)
+            return ("Not saved: ${name} is not on disk any more.", false)
+        }
+        if e.sum.is_empty() { return ("Not saved: there is a file ${name} by now. Copy your text and open that file.", false) }
+        let there: AwCodeFile = aw_no_code(m.code.at.root, m.code.at.path, "")
+        there.raw = raw
+        there.sum = sum
+        aw_edit_take(mut m, there, now_ns)
+        let why: str = match m.code.edit {
+            .Some(now) => match now.clash {
+                .Some(c) => c.why.clone(),
+                .None => "",
+            },
+            .None => "",
+        }
+        if !why.is_empty() { return ("Not saved: ${name} changed on disk. ${why}", false) }
+        return (if aw_code_clash(m) { "Not saved: ${name} changed on disk in the same lines." } else { "Not saved yet: ${name} changed on disk. Its changes are in the text now, look at them and save again." }, false)
+    }
+    let fresh: bool = sum.is_empty()
+    try {
+        if fresh {
+            std.sys.Fs.make_dir_all(std.path.parent(target)?)?
+            // `write` keeps the mode of a file that exists and gives a new one to its owner only.
+            std.sys.Fs.close(std.sys.Fs.open(target, .CreateNew)?)?
+        }
+        std.sys.Fs.write(target, std.bytes.of_str(text))?
+    } catch {
+        std.sys.IoError { kind, .. } => return ("Not saved: ${name}. The file cannot be written: ${std.text.show(kind)}.", false),
+        _ => return ("Not saved: ${name}. The file cannot be written.", false),
+    }
+    let _ = aw_edit_with(mut m, |mut held: AwEdit, mut f: AwCodeFile| -> bool {
+        aw_edit_based(mut held, mut f, text, aw_sha256(text))
+        // What was typed before and after a save are two steps.
+        held.run = .None
+        true
+    })
+    m.code.said = ""
+    (if fresh { "Created ${name}" } else { "Saved ${name}" }, true)
+}
+
+priv fn aw_edit_save(mut app: BtApp, win_id: u64, now_ns: u64) needs { ui.WindowHost, std.sys.Fs } {
+    let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
+    let (said, done): (str, bool) = aw_edit_write(mut app.wins[wi].model, now_ns)
+    if done {
+        aw_ask_code(mut app, wi, true, now_ns)
+        if app.wins[wi].model.chg.open { aw_ask_changes(mut app, wi, false, now_ns) }
+    }
+    bt_set_toast(mut app, win_id, said, now_ns)
+}
+
+// --- keys and pointer --------------------------------------------------------------------------------------------
+
+priv fn aw_key_in(key: i32, chord: bool) -> ui.KeyIn {
+    if key == ui.engine.HOST_KEY_LEFT { return .Left }
+    if key == ui.engine.HOST_KEY_RIGHT { return .Right }
+    if key == ui.engine.HOST_KEY_HOME { return .Home }
+    if key == ui.engine.HOST_KEY_END { return .End }
+    if key == ui.engine.HOST_KEY_BACKSPACE { return .Backspace }
+    if key == ui.engine.HOST_KEY_DELETE { return .Delete }
+    if key > 32i32 && key < 127i32 { return .Char { ch: key.to_u32() } }
+    // Ctrl with a letter arrives as the letter or as its control character.
+    if chord && key >= 1i32 && key <= 26i32 { return .Char { ch: (key + 96i32).to_u32() } }
+    .Escape
+}
+
+/// A key while the text has the caret. False when editing has no use for it.
+priv fn aw_edit_key(mut win: BtWin, key: i32, bits: u32, now_ns: u64) -> bool needs { ui.WindowHost } {
+    let mods: ui.Mods = ui.engine.mac_mods(bits)
+    let page: i64 = std.f32.max(1.0, aw_code_body_h(win.model) / AW_CHG_ROW_H - 3.0).to_i64()
+    if key == ui.engine.HOST_KEY_UP || key == ui.engine.HOST_KEY_DOWN || key == ui.engine.HOST_KEY_PAGE_UP || key == ui.engine.HOST_KEY_PAGE_DOWN {
+        if mods.opt || mods.ctrl { return false }
+        let up: bool = key == ui.engine.HOST_KEY_UP || key == ui.engine.HOST_KEY_PAGE_UP
+        let one: bool = key == ui.engine.HOST_KEY_UP || key == ui.engine.HOST_KEY_DOWN
+        if mods.cmd && one {
+            // Ctrl with an arrow scrolls and leaves the caret, as in other editors.
+            win.model.code.top += if up { 0.0 - AW_CHG_ROW_H } else { AW_CHG_ROW_H }
+            aw_code_clamp(mut win.model)
+            win.model.dirty = true
+            return true
+        }
+        let by: i64 = if one { 1i64 } else { page }
+        let _ = aw_edit_with(mut win.model, |mut e: AwEdit, mut _f: AwCodeFile| -> bool {
+            aw_edit_rows_by(mut e, if up { 0i64 - by } else { by }, mods.shift)
+            false
+        })
+        return true
+    }
+    if mods.cmd && (key == ui.engine.HOST_KEY_HOME || key == ui.engine.HOST_KEY_END) {
+        let _ = aw_edit_with(mut win.model, |mut e: AwEdit, mut _f: AwCodeFile| -> bool {
+            aw_edit_to(mut e, if key == ui.engine.HOST_KEY_HOME { 0u64 } else { e.doc.len() }, mods.shift)
+            false
+        })
+        return true
+    }
+    if key == ui.engine.HOST_KEY_ENTER || key == ui.engine.HOST_KEY_TAB || key == ui.engine.HOST_KEY_SPACE {
+        if mods.cmd || mods.opt || mods.ctrl { return false }
+        let _ = aw_edit_with(mut win.model, |mut e: AwEdit, mut f: AwCodeFile| -> bool {
+            if key == ui.engine.HOST_KEY_ENTER {
+                aw_edit_enter(mut e, mut f, now_ns)
+            } else if key == ui.engine.HOST_KEY_TAB {
+                aw_edit_tab(mut e, mut f, mods.shift, now_ns)
+            } else {
+                aw_edit_type(mut e, mut f, " ", now_ns)
+            }
+        })
+        return true
+    }
+    match ui.edit_key(aw_key_in(key, mods.cmd), mods) {
+        .Pass => return false,
+        .Move { unit, right, extend } => {
+            let _ = aw_edit_with(mut win.model, |mut e: AwEdit, mut _f: AwCodeFile| -> bool {
+                aw_edit_move(mut e, right, unit, extend)
+                false
+            })
+        },
+        .Delete { unit, right } => {
+            let _ = aw_edit_with(mut win.model, |mut e: AwEdit, mut f: AwCodeFile| -> bool { aw_edit_erase(mut e, mut f, right, unit, now_ns) })
+        },
+        .SelectAll => {
+            let _ = aw_edit_with(mut win.model, |mut e: AwEdit, mut _f: AwCodeFile| -> bool {
+                e.sel = ui.doc.Selection { anchor: 0u64, caret: e.doc.len() }
+                e.run = .None
+                false
+            })
+        },
+        .Undo => aw_edit_back(mut win.model, false),
+        .Redo => aw_edit_back(mut win.model, true),
+        .Copy => aw_edit_clip(mut win, false, now_ns),
+        .Cut => aw_edit_clip(mut win, true, now_ns),
+        .Paste => aw_edit_paste(mut win, now_ns),
+    }
+    true
+}
+
+priv fn aw_edit_back(mut m: BtWinModel, again: bool) {
+    let _ = aw_edit_with(mut m, |mut e: AwEdit, mut f: AwCodeFile| -> bool { aw_edit_undo(mut e, mut f, again) })
+}
+
+priv fn aw_edit_clip(mut win: BtWin, cut: bool, now_ns: u64) needs { ui.WindowHost } {
+    let .Some(e) = win.model.code.edit else { return }
+    let (from, to) = aw_edit_taken(e)
+    if from == to { return }
+    // Nothing is cut that did not reach the clipboard.
+    if !win.sh.clipboard_write(e.doc.text()[from..to].clone()) || !cut { return }
+    let _ = aw_edit_with(mut win.model, |mut held: AwEdit, mut f: AwCodeFile| -> bool { aw_edit_put(mut held, mut f, from, to, "", .None, now_ns) })
+}
+
+priv fn aw_edit_paste(mut win: BtWin, now_ns: u64) needs { ui.WindowHost } {
+    if win.sh.clipboard_read() is .Some(clip) {
+        let _ = aw_edit_with(mut win.model, |mut e: AwEdit, mut f: AwCodeFile| -> bool {
+            e.run = .None
+            let done: bool = aw_edit_type(mut e, mut f, clip, now_ns)
+            e.run = .None
+            done
+        })
+    }
+}
+
+priv fn aw_edit_text(mut m: BtWinModel, typed: str, now_ns: u64) {
+    let _ = aw_edit_with(mut m, |mut e: AwEdit, mut f: AwCodeFile| -> bool { aw_edit_char(mut e, mut f, typed, now_ns) })
+}
+
+/// An action of the editor that has its own shortcut in the presets.
+priv fn aw_edit_go(mut m: BtWinModel, go: AwGo, now_ns: u64) {
+    let _ = aw_edit_with(mut m, |mut e: AwEdit, mut f: AwCodeFile| -> bool {
+        match go {
+            .Comment => aw_edit_comment(mut e, mut f, now_ns),
+            .Double => aw_edit_double(mut e, mut f, now_ns),
+            .DropLine => aw_edit_drop_lines(mut e, mut f, now_ns),
+            .LineUp => aw_edit_shift(mut e, mut f, false, now_ns),
+            .LineDown => aw_edit_shift(mut e, mut f, true, now_ns),
+            _ => false,
+        }
+    })
+}
+
+/// The name that leads somewhere at the caret, chosen as the keys choose one while reading.
+priv fn aw_edit_name(mut m: BtWinModel) {
+    let .Some(e) = m.code.edit else { return }
+    let .Some(links) = aw_code_links(m) else { return }
+    let row: u64 = aw_caret_row(e)
+    let (from, _) = aw_row_span(e, row)
+    let at: u64 = aw_code_line(e.doc.text()[from..e.sel.caret].clone()).len()
+    m.code.name = .None
+    for i in 0..links.spots.len() {
+        let s = links.spots[i]
+        if s.row == row && s.from <= at && at <= s.to { m.code.name = .Some((s.row, s.from)) }
+    }
+}
+
+/// A press or a drag at a row and a cell of the text.
+priv fn aw_edit_point(mut m: BtWinModel, row: u64, cell: f32, clicks: u32, extend: bool) {
+    m.code.typing = false
+    m.code.pane = .Code
+    let _ = aw_edit_with(mut m, |mut e: AwEdit, mut _f: AwCodeFile| -> bool {
+        let to: u64 = if row < e.starts.len() { aw_byte_at(e, row, std.f32.max(0.0, cell)) } else { e.doc.len() }
+        if clicks == 0u32 { aw_edit_pull(mut e, to) } else { aw_edit_press(mut e, to, clicks, extend) }
+        false
+    })
+}
+
+// --- drawing -----------------------------------------------------------------------------------------------------
+
+/// The marked part of one row, below its text.
+priv fn aw_draw_selected(e: AwEdit, mut v: ui.View<BtMsg>, pal: ChPalette, row: u64, text_x: f32, adv: f32, skip: u64, on: bool) {
+    let from: u64 = e.sel.start()
+    let to: u64 = e.sel.end()
+    let (start, end) = aw_row_span(e, row)
+    if from == to || to < start || from > end || (to == start && from < start) { return }
+    let a: f32 = if from <= start { 0.0 } else { aw_cell_of(e, from).to_f32() }
+    // A line whose end is marked shows a bit more than its text.
+    let b: f32 = if to > end { aw_cell_of(e, end).to_f32() + 0.6 } else { aw_cell_of(e, to).to_f32() }
+    let x: f32 = std.f32.max(text_x, text_x + (a - skip.to_f32()) * adv)
+    let right: f32 = text_x + (b - skip.to_f32()) * adv
+    if right <= x { return }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 0.0, right - x, AW_CHG_ROW_H), fill: ch_tone_ink(pal, .Info).with_alpha(if on { 0.30 } else { 0.16 }), radius: 0.0 })
+}
+
+/// The caret, above the text. Paler while the keys go elsewhere.
+priv fn aw_draw_caret(e: AwEdit, mut v: ui.View<BtMsg>, pal: ChPalette, row: u64, text_x: f32, adv: f32, skip: u64, on: bool) {
+    if aw_caret_row(e) != row { return }
+    let x: f32 = text_x + (aw_cell_of(e, e.sel.caret).to_f32() - skip.to_f32()) * adv
+    if x < text_x - 1.0 { return }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x - 1.0, 1.0, 2.0, AW_CHG_ROW_H - 2.0), fill: ch_ink(pal).with_alpha(if on { 1.0 } else { 0.45 }), radius: 1.0 })
+}
+
+/// What happened to the file on disk, with the two ways on.
+priv fn aw_draw_clash(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    let .Some(e) = m.code.edit else { return }
+    let .Some(c) = e.clash else { return }
+    v.row("clash", ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: AW_CLASH_H }, gap: 8.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: v.style(ui.Style { bg: .Some(ch_tone_ink(pal, .Warning).with_alpha(0.14)) }) }) { mut v =>
+        let same: bool = c.why.is_empty()
+        let gone: bool = c.why == AW_FILE_GONE
+        let said: str = if same { "The same lines changed on disk." } else if gone { "This file is not on disk any more." } else { "On disk: ${c.why}" }
+        v.text("said", aw_fit(mut v, said, 12.0, ui.FACE_MEDIUM, std.f32.max(60.0, width - 240.0)), ch_text_style(mut v, ch_ink(pal), 12.0, ui.FACE_MEDIUM))
+        v.space()
+        draw_small_button(mut v, pal, "Keep mine", if gone { "Keep my text, so that Save creates the file again" } else { "Keep my text, so that Save replaces what is on disk" }, .CodeSettle(false))
+        draw_small_button(mut v, pal, if same { "Take theirs" } else { "Discard mine" }, if same { "Take the text from disk. Undo brings mine back" } else { "Discard my text" }, .CodeSettle(true))
+    }
+}

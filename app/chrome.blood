@@ -163,7 +163,8 @@ priv enum BtOverlay {
     None,
     Palette { query: str, selected: u64 },
     Settings { tab: BtSettingsTab, theme_filter: Option<bool> = .None },
-    Confirm { kind: BtConfirmKind, running_count: u64, title: str },
+    /// `unsaved` names the files whose changes are lost with it.
+    Confirm { kind: BtConfirmKind, running_count: u64, title: str, unsaved: str = "" },
     /// The answer sheet; what is written so far is in `BtWinModel.loop_answer`.
     Answer,
     /// Search everywhere (`everywhere.blood`); its text and list are in `BtWinModel.any`.
@@ -350,6 +351,13 @@ priv enum BtMsg {
     CodeKeys,
     CodeCopy,
     CodeEdit,
+    CodeWrite,
+    CodeWriteAt(u64, f32),
+    CodePress(u64, f32, u32, bool, bool),
+    CodeLoose,
+    CodeSettle(bool),
+    CodeSave,
+    CodeKept,
 }
 
 /// Active `OSC 9;4` progress bar state retained per pane.
@@ -3764,6 +3772,7 @@ priv fn bt_draw_confirm(
     kind: BtConfirmKind,
     running_count: u64,
     title: str,
+    unsaved: str,
     mut v: ui.View<BtMsg>,
 ) {
     let heading: str = match kind {
@@ -3780,7 +3789,8 @@ priv fn bt_draw_confirm(
         .ImportGhostty => ("Replace", .Proceed),
         .ClipboardWrite => ("Allow", .Proceed),
     }
-    let detail = ch_confirm_detail(kind, running_count, title)
+    let ends = ch_confirm_detail(kind, running_count, title)
+    let detail = if unsaved.is_empty() { ends } else if running_count == 0u64 { "Changes that are not saved are lost: ${unsaved}." } else { "Changes that are not saved are lost: ${unsaved}. ${ends}" }
     let card_w = ch_clamp_dim(m.win_w, 348.0)
     let actions_height: f32 = 64.0
     // Longer text scrolls and keeps the buttons on screen.
@@ -3899,8 +3909,8 @@ priv fn bt_draw_window(m: BtWinModel, mut v: ui.View<BtMsg>) {
             .Settings { tab, .. } => bt_draw_settings(m, pal, tab, mut v),
             .Answer => aw_draw_answer(m, pal, mut v),
             .Everywhere => aw_draw_everywhere(m, pal, mut v),
-            .Confirm { kind, running_count, title } => {
-                bt_draw_confirm(m, pal, kind, running_count, title, mut v)
+            .Confirm { kind, running_count, title, unsaved } => {
+                bt_draw_confirm(m, pal, kind, running_count, title, unsaved, mut v)
             }
         }
     }

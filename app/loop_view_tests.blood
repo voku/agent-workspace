@@ -130,10 +130,10 @@ test "aw view: the board has one column per lane in owner order, each with its c
     assert node_text_equals(scene, awv_card(2u64, 2u64).child("top").child("prio"), "P1")
     assert node_text_equals(scene, awv_card(2u64, 2u64).child("top").child("who"), "codex")
     assert node_text_equals(scene, awv_card(1u64, 1u64).child("status"), "Selected")
-    assert node_text_equals(scene, awv_card(1u64, 1u64).child("group").child("t"), "Needs you")
-    assert node_text_equals(scene, awv_card(2u64, 2u64).child("group").child("t"), "Blocked")
+    assert node_text_equals(scene, awv_card(1u64, 1u64).child("marks").child("group").child("t"), "Needs you")
+    assert node_text_equals(scene, awv_card(2u64, 2u64).child("marks").child("group").child("t"), "Blocked")
     // "Agent can continue" holds for most cards and is left out here.
-    assert scene.rect_of(awv_card(0u64, 0u64).child("group")) is .None
+    assert scene.rect_of(awv_card(0u64, 0u64).child("marks")) is .None
     assert scene.rect_of(awv_card(0u64, 0u64).child("top").child("prio")) is .None
 
     let spoken = awv_board_spoken(m)
@@ -203,8 +203,8 @@ test "aw view: the workflow lists the owner's groups in Agent Loop's declared or
     assert node_text_equals(scene, awv_group(2u64).index(0u64).child("top").child("state").child("t"), "blocked")
     assert node_text_equals(scene, awv_group(0u64).index(0u64).child("top").child("title"), "Add hello.txt")
     assert node_text_equals(scene, awv_group(0u64).index(0u64).child("top").child("state").child("t"), "contract approval")
-    assert node_text_equals(scene, awv_group(0u64).index(0u64).child("facts"), "DEMO-2 · READY · Contract revision 1")
-    assert node_text_equals(scene, awv_group(0u64).index(1u64).child("facts"), "DEMO-4 · VERIFY · no Contract")
+    assert node_text_equals(scene, awv_group(0u64).index(0u64).child("info").child("facts"), "DEMO-2 · READY · Contract revision 1")
+    assert node_text_equals(scene, awv_group(0u64).index(1u64).child("info").child("facts"), "DEMO-4 · VERIFY · no Contract")
     assert scene.rect_of(awv_group(3u64).index(0u64)) is .None
 
     let spoken = awv_workflow_spoken(m)
@@ -215,6 +215,29 @@ test "aw view: the workflow lists the owner's groups in Agent Loop's declared or
     assert spoken.contains("observed 2026-12-28 23:02:06 UTC")
     // A pending decision shows its type, never the command of one of its choices.
     assert !spoken.contains("workflow approve")
+}
+
+test "aw view: a wide task row has its next action on the line of its facts, a narrow one below" {
+    let widths: [f32; 2] = [1200.0, 640.0]
+    for w in 0u64..2u64 {
+        let m = awv_model(widths[w], 700.0)
+        aw_set_snapshot(mut m, .Some(awt_snapshot(awfx_lanes_summary(), awfx_lanes_cards(), awfx_lanes_workflow())))
+        let scene = ui.Scene.open<BtMsg>(1024u64, m.win_w, m.win_h)
+        defer scene.close()
+        scene.prefer(.Instant)
+        let shell = ui.Window.headless(.Dark)
+        let _ = scene.step_with(m, mut shell, ui.OutlineText {}, awv_draw_workflow)
+        let row = awv_group(1u64).index(0u64)
+        let .Some(info) = scene.rect_of(row.child("info")) else { assert false; return }
+        assert (scene.rect_of(row.child("info").child("next")) is .Some(_)) == (w == 0u64)
+        if w == 1u64 {
+            let .Some(next) = scene.rect_of(row.child("next")) else { assert false; return }
+            assert next.y > info.y
+        }
+        // A pending decision has no next action in either.
+        let asks = awv_group(0u64).index(0u64)
+        assert scene.rect_of(asks.child("next")) is .None && scene.rect_of(asks.child("info").child("next")) is .None
+    }
 }
 
 test "aw view: group keys, states and action kinds this app does not know are shown verbatim" {

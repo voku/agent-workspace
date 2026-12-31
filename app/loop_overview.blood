@@ -193,6 +193,7 @@ priv fn aw_overview_row(
     item: AwOverviewItem,
     index: u64,
     panel_w: f32,
+    waits: bool,
 ) {
     let selected: bool = m.loop_selected == .Some(item.id.clone())
     let text_w: f32 = std.f32.max(40.0, panel_w - 28.0)
@@ -204,6 +205,7 @@ priv fn aw_overview_row(
         pressed_bg: .Some(filled(pal, base, FILL_PRESS)),
         border: .Some(if selected { ch_ink(pal).with_alpha(if pal.is_dark { 0.55 } else { 0.60 }) } else { rim_color(pal, 0.020, 0.14) }),
         border_w: if selected { 1.0 } else { HAIRLINE_PT },
+        gradient: aw_waiting_ground(pal, base, waits && !selected),
     })
     v.col_ix(index, ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets.xy(10.0, 8.0), style: st }) { mut v =>
         if aw_overview_item_msg(m, item) is .Some(msg) { v.on_click(msg) }
@@ -216,6 +218,11 @@ priv fn aw_overview_row(
     }
 }
 
+/// The colours the same groups have in the Workflow view.
+priv fn aw_section_tone(key: str) -> AwTone {
+    if key == "needs" { .Attention } else if key == "blocked" { .Blocked } else { .Neutral }
+}
+
 priv fn aw_overview_section(
     mut v: ui.View<BtMsg>,
     pal: ChPalette,
@@ -225,6 +232,7 @@ priv fn aw_overview_section(
 ) {
     v.col(section.key, ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
         v.row("head", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            ch_dot(mut v, "dot", 6.0, aw_tone_ink(pal, aw_section_tone(section.key)))
             v.text("name", section.label, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_SEMIBOLD))
             v.describe_heading()
             v.space()
@@ -235,7 +243,7 @@ priv fn aw_overview_section(
         }
         let i: u64 = 0u64
         while i < section.items.len() {
-            aw_overview_row(mut v, pal, m, section.items[i], i, panel_w)
+            aw_overview_row(mut v, pal, m, section.items[i], i, panel_w, section.key == "needs")
             i += 1u64
         }
     }

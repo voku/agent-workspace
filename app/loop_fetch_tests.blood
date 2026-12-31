@@ -198,7 +198,10 @@ test "aw fetch: the bundled launcher is the executable file beside the executabl
 test "aw fetch: the read commands are exactly the three owner read commands" {
     assert std.text.join(aw_summary_args(), " ") == "board summary --format=json"
     assert std.text.join(aw_cards_args(), " ") == "board render --format=json"
-    assert std.text.join(aw_workflow_args(), " ") == "workflow status --all --format=json"
+    assert std.text.join(aw_workflow_args(), " ") == "workflow status --all --details --format=json"
+    assert std.text.join(aw_workflow_args_028(), " ") == "workflow status --all --format=json"
+    assert aw_refuses_details("{\"status\":\"error\",\"error\":\"--details shows one task's manifest; it cannot be combined with --all.\"}")
+    assert !aw_refuses_details("{\"status\":\"error\",\"error\":\"no project\"}")
 }
 
 priv fn awt_case_argv(dir: str) needs { std.sys.Fs, std.sys.Process, std.test.Asserts } {
@@ -234,7 +237,7 @@ priv fn awt_case_launch(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.C
         .Some(f) => f.message.clone(),
         .None => "",
     }
-    assert message == "Could not run `/nonexistent/aw/agent-loop workflow status --all --format=json` in ${root}: No such file or directory."
+    assert message == "Could not run `/nonexistent/aw/agent-loop workflow status --all --details --format=json` in ${root}: No such file or directory."
 
     let none = aw_fetch_snapshot(root, "", .None, 5_000u64)
     assert awt_source_kind(none.summary) == .Some(.LaunchFailed)
@@ -276,10 +279,10 @@ priv fn awt_case_fake_owner(dir: str) needs { std.sys.Fs, std.sys.Process, std.s
     awt_write(std.path.join(root, "workflow.json"), awfx_approval_workflow())?
     // Answers from files in its cwd, so it only works when started in the project root. `board render`
     // prints garbage and still exits 0; `workflow status` warns on stderr and exits 2 with a valid document.
-    let fake: str = awt_fake_owner(root, r#"case "$1 $2 $3 $4" in
-  "board summary --format=json ") cat summary.json ;;
-  "board render --format=json ") echo "All good!" ;;
-  "workflow status --all --format=json") cat workflow.json; echo "careful" >&2; exit 2 ;;
+    let fake: str = awt_fake_owner(root, r#"case "$*" in
+  "board summary --format=json") cat summary.json ;;
+  "board render --format=json") echo "All good!" ;;
+  "workflow status --all --details --format=json") cat workflow.json; echo "careful" >&2; exit 2 ;;
   *) echo "unexpected arguments: $*" >&2; exit 64 ;;
 esac
 "#)?

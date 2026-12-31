@@ -97,7 +97,8 @@ owner_json() {
   local dir="$1" prefix="$2" board="${3:-}"
   (cd "$dir" && "$AL" board summary --format=json ${board:+--board="$board"}) > "$prefix-board-summary.json"
   (cd "$dir" && "$AL" board render --format=json ${board:+--board="$board"}) > "$prefix-board-render.json"
-  (cd "$dir" && "$AL" workflow status --all --format=json) > "$prefix-workflow-status.json"
+  # agent-loop up to 0.28 refuses --details here and prints everything without it.
+  (cd "$dir" && { "$AL" workflow status --all --details --format=json > "$prefix-workflow-status.json" || "$AL" workflow status --all --format=json > "$prefix-workflow-status.json"; })
 }
 
 # snapshot + owner documents + comparison, all kept under json/<name>-*.

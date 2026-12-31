@@ -464,7 +464,7 @@ already running finishes.
 | `--config <path>` | Load and save the configuration at this path. |
 | `--dark`, `--light` | Override the configured theme. |
 | `--cols <n>`, `--rows <n>` | Size of the first terminal (default 100x30). |
-| `--ws <url>`, `--auth-env <var>`, `--allow-insecure`, `--allow-private-ips` | Attach to a remote PTY over WebSocket (one pane, no views). |
+| `--ws <url>`, `--auth-env <var>`, `--allow-insecure`, `--allow-private-ips` | Attach to a remote PTY over WebSocket (one pane, no views). Only `ws://`, see [Limits](#limits). |
 | `-V`, `--version`, `-h`, `--help` | Print the version or the usage. |
 
 ## Keys
@@ -674,6 +674,8 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 - Quitting ends an `agent-loop` command that is still running, together with its process group. An
   answer that is being recorded is not interrupted: the app waits for it.
 - `--ws` sessions and `--cmd` with `--screenshot` use bterm's single-pane runner and have no views.
+- TLS is turned off (`tls.Disabled`): Blood calls its own TLS code unaudited. A `wss://` address is refused before anything is
+  sent. Use an SSH tunnel and `--ws ws://127.0.0.1:<port>/… --allow-insecure --allow-private-ips`.
 - Supported owner output: board summary and card list with `schemaVersion` 1, workflow status and
   workflow history and pipeline status with `schema_version` "1.0" and workflow report with `schema_version` "2.0", and file links with `schema_version` "1.0". Anything else is shown as an unsupported-schema error.
 

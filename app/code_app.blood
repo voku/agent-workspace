@@ -343,7 +343,7 @@ priv fn aw_handle_code_msg(
     msg: BtMsg,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let to: Option<AwPlace> = match msg {
         .CodeOpen(at) => aw_file_named(app.wins[wi].model, at),
@@ -417,7 +417,7 @@ priv fn aw_code_key(
     mods: vt.KeyMods,
     mux: view BtMux,
     now_ns: u64,
-) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) -> bool needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return false }
     if app.wins[wi].model.code.typing {
         if key == ui.engine.HOST_KEY_ENTER && aw_searching(app.wins[wi].model) {
@@ -506,7 +506,7 @@ priv fn aw_go(
     go: AwGo,
     mux: view BtMux,
     now_ns: u64,
-) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } {
+) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     let .Some(from) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     if !(app.wins[from].model.view is AwView.Code) { aw_show_view(mut app, win_id, AwView.Code, mux, now_ns) }
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }

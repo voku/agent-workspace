@@ -111,7 +111,7 @@ priv fn pa_wait_exit(mut app: BtApp, mux: view BtMux, pane: PaneId) -> bool
 
 /// Types a line into the window as the host would deliver it: text events, then the Enter key.
 priv fn pa_type_line(mut app: BtApp, mux: view BtMux, line: str)
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
 {
     let i: u64 = 0u64
     while i < line.len() {
@@ -122,7 +122,7 @@ priv fn pa_type_line(mut app: BtApp, mux: view BtMux, line: str)
 }
 
 priv fn pa_focus(mut app: BtApp, mux: view BtMux, action: BtAction, want: PaneId) -> bool
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls }
 {
     bt_exec_action(mut app, 1u64, action, mux, std.sys.Clock.now())
     ly_active_pane(app.wins[0].model.ws) == .Some(want)
@@ -146,7 +146,7 @@ priv fn pa_app() -> Option<BtApp> needs { ui.WindowHost } {
 }
 
 priv fn pa_case(mut app: BtApp, mux: view BtMux)
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts, tls.Tls }
 {
     let ids: Vec<PaneId> = ly_tab_panes(app.wins[0].model.ws.tabs[app.wins[0].model.ws.active])
     assert ids.len() == 2u64

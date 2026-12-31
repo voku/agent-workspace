@@ -2,17 +2,17 @@
   "files": [
     {
       "path": "native/blood/LICENSE",
-      "source": "https://raw.githubusercontent.com/anomalyco/blood/b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3/LICENSE",
+      "source": "https://raw.githubusercontent.com/anomalyco/blood/c3b7430d145ebedb7248e0b92a86780d14c8c211/LICENSE",
       "sha256": "b1fe69afe2f6fe0884efc8936dab69bbdf3a319b3828a965ee1304fbd6a60021"
     },
     {
       "path": "native/blood/THIRD-PARTY-NOTICES.md",
-      "source": "https://raw.githubusercontent.com/anomalyco/blood/b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3/THIRD-PARTY-NOTICES.md",
-      "sha256": "0920dac6e3c806e9d752e8ce3a78fa1b67db77ad0dd921880f85cd349963d9d5"
+      "source": "https://raw.githubusercontent.com/anomalyco/blood/c3b7430d145ebedb7248e0b92a86780d14c8c211/THIRD-PARTY-NOTICES.md",
+      "sha256": "64e61d840d0c7d7ed629eccf392f2845a9e1ab32f03d3ea94bc3eb0575fc179d"
     },
     {
       "path": "native/blood/UNICODE-LICENSE.txt",
-      "source": "https://raw.githubusercontent.com/anomalyco/blood/b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3/UNICODE-LICENSE.txt",
+      "source": "https://raw.githubusercontent.com/anomalyco/blood/c3b7430d145ebedb7248e0b92a86780d14c8c211/UNICODE-LICENSE.txt",
       "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
     },
     {
@@ -1336,6 +1336,6 @@
       "sha256": "d7ef54e0a0e5953ca70abdc36bb115356ccfb970087b78274b65d91f8cea24d6"
     }
   ],
-  "blood_commit": "b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3",
+  "blood_commit": "c3b7430d145ebedb7248e0b92a86780d14c8c211",
   "wgpu_native_tag": "v29.0.1.1"
 }

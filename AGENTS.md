@@ -69,6 +69,7 @@ To try a version that is not tagged yet, set `"version"` for that package in `re
 - An exit code of 0 is not a passed check. A source is good only when its JSON has the expected schema version and shape.
 - Show a value the app does not know as it is. Show invalid JSON and an unsupported schema version as an error.
 - No web server, HTML, WebView, database or second workflow state machine.
+- TLS stays `tls.Disabled` in every provider list: Blood calls its own TLS unaudited and not for production. Turning it on is the maintainer's decision.
 - Never edit `pkg/`. A change there belongs upstream in Blood and arrives here with a new pinned commit.
 
 ### Pins

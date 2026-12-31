@@ -100,7 +100,7 @@ priv fn awpx_empty_app(socket: str, dir: str, mux: view BtMux) -> Option<BtApp> 
 /// First run: two panes side by side, the left one runs a loop that appends to `hb` five times a second.
 /// Returns the two session ids after the app was torn down as on quit.
 priv fn awpx_first_run(dir: str, socket: str, mux: view BtMux) -> (str, str)
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts, tls.Tls }
 {
     let .Some(app) = pa_app() else { assert false; return ("", "") }
     defer bt_consume_app(move app)
@@ -182,7 +182,7 @@ priv fn awpx_first_run(dir: str, socket: str, mux: view BtMux) -> (str, str)
 /// Second run: restore, see the earlier output, split with the directory tmux reports, close the left pane.
 /// Returns the session of the pane added by the split.
 priv fn awpx_second_run(dir: str, socket: str, s_left: str, s_right: str, mux: view BtMux) -> str
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts, tls.Tls }
 {
     let .Some(app) = awpx_empty_app(socket, dir, mux) else { assert false; return "" }
     defer bt_consume_app(move app)
@@ -247,7 +247,7 @@ priv fn awpx_second_run(dir: str, socket: str, s_left: str, s_right: str, mux: v
 /// Third run: one of the two saved sessions is gone. It is started again under its id and the user is told.
 /// Closing the tab then ends both, and with no window left there is no state to come back to.
 priv fn awpx_third_run(dir: str, socket: str, s_right: str, s_added: str, mux: view BtMux)
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts, tls.Tls }
 {
     let .Some(app) = awpx_empty_app(socket, dir, mux) else { assert false; return }
     defer bt_consume_app(move app)
@@ -278,7 +278,7 @@ priv fn awpx_third_run(dir: str, socket: str, s_right: str, s_added: str, mux: v
 }
 
 priv fn awpx_case(dir_in: str, socket: str)
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts, tls.Tls }
     fails { std.sys.IoError }
 {
     // tmux reports resolved paths.
@@ -347,7 +347,7 @@ test "persist (tmux): work survives closing the app, panes re-attach with their 
 }
 
 priv fn awpx_case_rejected(dir: str, socket: str)
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts, tls.Tls }
     fails { std.sys.IoError, std.Malformed }
 {
     let mux: BtMux = BtMux.None
@@ -419,7 +419,7 @@ priv fn awpx_case_rejected(dir: str, socket: str)
 
 /// A tmux that hangs says nothing about the state file or the sessions.
 priv fn awpx_case_no_answer(dir: str)
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts, tls.Tls }
     fails { std.sys.IoError, std.Malformed }
 {
     let mux: BtMux = BtMux.None
@@ -457,7 +457,7 @@ test "persist: a tmux that does not answer at start leaves the saved layout alon
 }
 
 priv fn awpx_case_odd_dir(dir_in: str, socket: str)
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts, tls.Tls }
     fails { std.sys.IoError }
 {
     let dir: str = aw_absolute(dir_in)
@@ -801,7 +801,7 @@ priv fn awpx_saved_view(dir: str, socket: str) -> str needs { std.sys.Fs } {
 
 /// First start: every pane of the default split, then quit with `view` showing. Returns the first session id.
 priv fn awpx_first_view(dir: str, socket: str, mux: view BtMux, view: AwView) -> str
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts, tls.Tls }
 {
     let .Some(app) = pa_app() else { assert false; return "" }
     defer bt_consume_app(move app)
@@ -827,7 +827,7 @@ priv fn awpx_first_view(dir: str, socket: str, mux: view BtMux, view: AwView) ->
 
 /// Restore, require `want`, optionally switch to `then_show`, and quit. The session stays attached.
 priv fn awpx_restore_then(dir: str, socket: str, mux: view BtMux, want: AwView, then_show: Option<AwView>, session: str)
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts, tls.Tls }
 {
     let .Some(app) = awpx_empty_app(socket, dir, mux) else { assert false; return }
     defer bt_consume_app(move app)
@@ -847,7 +847,7 @@ priv fn awpx_restore_then(dir: str, socket: str, mux: view BtMux, want: AwView, 
 }
 
 priv fn awpx_case_view(dir_in: str, socket: str)
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, ui.terminal.KittyTransferSys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.test.Asserts, tls.Tls }
     fails { std.sys.IoError }
 {
     let dir: str = aw_absolute(dir_in)

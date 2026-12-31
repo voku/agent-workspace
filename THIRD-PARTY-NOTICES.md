@@ -47,22 +47,22 @@ What the adapted sources contain, checked against that commit:
 
 ## Blood: `pkg/` and what is compiled into a binary
 
-`pkg/` is not committed. `bin/blood-setup` copies it unchanged from the commit above. A built
-binary statically contains Blood's runtime and standard library (compiler release 0.0.26) and the
-`pkg/` packages the app uses (`ui`, `ui.terminal`, `ui.desktop`, `vt`, `pty`, `http` and what
-they need).
+`pkg/` is not committed. `bin/blood-setup` copies it unchanged from commit
+`c3b7430d145ebedb7248e0b92a86780d14c8c211`, pinned in `blood-pins.env`. A built binary
+statically contains Blood's runtime and standard library (compiler release 0.0.28) and the `pkg/`
+packages the app uses (`ui`, `ui.terminal`, `ui.desktop`, `vt`, `pty`, `http` and what they need).
 
 That code includes third-party work: Unicode data, tables derived from Ghostty, generated
 wayland-protocols and wlr-protocols stubs, number formatting from Żmij and Dragonbox, FDLIBM, and
-more. Blood documents all of it in two files, which are identical in the 0.0.26 release archive
+more. Blood documents all of it in two files, which are identical in the 0.0.28 release archive
 and at the pinned commit:
 
-- [THIRD-PARTY-NOTICES.md](https://github.com/anomalyco/blood/blob/b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3/THIRD-PARTY-NOTICES.md)
-- [UNICODE-LICENSE.txt](https://github.com/anomalyco/blood/blob/b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3/UNICODE-LICENSE.txt)
+- [THIRD-PARTY-NOTICES.md](https://github.com/anomalyco/blood/blob/c3b7430d145ebedb7248e0b92a86780d14c8c211/THIRD-PARTY-NOTICES.md)
+- [UNICODE-LICENSE.txt](https://github.com/anomalyco/blood/blob/c3b7430d145ebedb7248e0b92a86780d14c8c211/UNICODE-LICENSE.txt)
 
 Whoever passes on a copy of `pkg/` or a built binary must pass on Blood's
-[LICENSE](https://github.com/anomalyco/blood/blob/b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3/LICENSE) and these two files with it, unchanged. After `bin/blood-setup` they are in
-`~/.blood/toolchains/v0.0.26/`. The same texts, taken from the pinned commit, are in
+[LICENSE](https://github.com/anomalyco/blood/blob/c3b7430d145ebedb7248e0b92a86780d14c8c211/LICENSE) and these two files with it, unchanged. After `bin/blood-setup` they are in
+`~/.blood/toolchains/v0.0.28/`. The same texts, taken from the pinned commit, are in
 `licenses/native/blood/`.
 
 ## Libraries a Linux binary loads at run time

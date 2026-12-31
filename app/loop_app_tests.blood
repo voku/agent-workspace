@@ -479,7 +479,7 @@ test "aw app: a worker result reaches every window model and marks each one dirt
 /// The real worker thread between two windowless models: open a view, pump as the event loop would, and
 /// wait for the snapshot the worker fetched from `exe`.
 priv fn awa_case_worker(root: str, exe: str, want_cards: u64) -> bool
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, DmHostPostSys, std.test.Asserts }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, DmHostPostSys, std.test.Asserts, tls.Tls }
 {
     let mux: BtMux = BtMux.None
     defer bt_mux_release(move mux)
@@ -612,7 +612,7 @@ test "aw app: the worker thread fetches off the window thread and its snapshot r
 }
 
 priv fn awa_case_real_project(dir: str, cli: str) -> bool
-    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, DmHostPostSys, std.test.Asserts }
+    needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.Log, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks, DmHostPostSys, std.test.Asserts, tls.Tls }
     fails { std.sys.IoError }
 {
     let root: str = std.path.join(aw_absolute(dir), "demo")

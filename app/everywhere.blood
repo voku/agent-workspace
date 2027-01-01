@@ -257,19 +257,12 @@ priv fn aw_any_fits(text: str, query: str) -> bool {
 }
 
 priv fn aw_any_name_hit(n: AwNamed, root: str) -> AwAnyHit {
-    let (sign, title): (str, str) = match n.kind {
-        "class" => ("C", n.name.clone()),
-        "interface" => ("I", n.name.clone()),
-        "trait" => ("T", n.name.clone()),
-        "enum" => ("E", n.name.clone()),
-        "function" => ("f", "${n.name}()"),
-        "method" => ("m", "${n.name}()"),
-        "property" => ("p", "$$${n.name}"),
-        "class_constant" => ("c", n.name.clone()),
-        "enum_case" => ("e", n.name.clone()),
-        _ => ("?", n.name.clone()),
+    let title: str = match n.kind {
+        "function" | "method" => "${n.name}()",
+        "property" => "$$${n.name}",
+        _ => n.name.clone(),
     }
-    AwAnyHit { group: "Classes and names", title, note: n.owner.clone(), side: "${n.path}:${n.line}", sign, to: .Place(AwPlace { root: root.clone(), path: n.path.clone(), line: n.line }) }
+    AwAnyHit { group: "Classes and names", title, note: n.owner.clone(), side: "${n.path}:${n.line}", sign: aw_kind_mark(n.kind), to: .Place(AwPlace { root: root.clone(), path: n.path.clone(), line: n.line }) }
 }
 
 priv fn aw_any_file_hit(path: str, root: str, line: u64, group: str) -> AwAnyHit {

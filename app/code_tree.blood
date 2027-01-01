@@ -610,7 +610,10 @@ priv fn aw_draw_tree(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
 priv fn aw_kind_mark(kind: str) -> str {
     match kind {
         "class" => "C",
-        "interface" => "I",
+        "struct" => "S",
+        // A service of Blood says what its layers have to do, as an interface does.
+        "interface" | "service" => "I",
+        "layer" => "L",
         "trait" => "T",
         "enum" => "E",
         "enum_case" => "e",
@@ -618,13 +621,14 @@ priv fn aw_kind_mark(kind: str) -> str {
         "function" => "f",
         "property" => "p",
         "class_constant" | "constant" => "c",
+        "type_alias" => "t",
         _ => "·",
     }
 }
 
 priv fn aw_kind_ink(pal: ChPalette, kind: str) -> ui.Color {
     match kind {
-        "class" | "interface" | "trait" | "enum" => aw_chg_ink(pal, .Type),
+        "class" | "struct" | "interface" | "service" | "layer" | "trait" | "enum" | "type_alias" => aw_chg_ink(pal, .Type),
         "method" | "function" => aw_chg_ink(pal, .Function),
         "property" => aw_chg_ink(pal, .Variable),
         _ => aw_chg_ink(pal, .Constant),

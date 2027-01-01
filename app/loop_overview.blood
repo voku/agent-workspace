@@ -276,6 +276,10 @@ priv fn aw_draw_overview(m: BtWinModel, pal: ChPalette, panel_w: f32, h: f32, mu
                         v.text("hint", "Start the app inside a project, or pass --project <dir>.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
                     },
                     .Some(snap) => {
+                        if aw_trust_first(snap) {
+                            v.text("trust", "The tasks of this project appear once you trust it.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+                            return
+                        }
                         if snap.workflow.result is .Err(f) {
                             aw_failure_block(mut v, pal, "workflow", AW_SRC_WORKFLOW, snap.workflow.exit, snap.workflow.stderr, f)
                         }

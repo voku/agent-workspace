@@ -593,6 +593,7 @@ priv fn aw_board_failed_alike(snap: AwSnapshot) -> bool {
 }
 
 priv fn aw_banner_failures(snap: AwSnapshot, view: AwView, archive: bool) -> u64 {
+    if aw_trust_first(snap) { return 0u64 }
     let n: u64 = 0u64
     if !aw_body_tells_board(snap, view, archive) && !(view != .Board && aw_no_board_read(snap)) {
         if snap.summary.result is .Err(f) { if !aw_is_not_run(f) { n += 1u64 } }
@@ -602,6 +603,24 @@ priv fn aw_banner_failures(snap: AwSnapshot, view: AwView, archive: bool) -> u64
         if snap.workflow.result is .Err(f) { if !aw_is_not_run(f) { n += 1u64 } }
     }
     n
+}
+
+/// True when nothing was read because the only agent-loop of this computer came with the project, which is not trusted yet.
+/// That is a step for the person, not an error.
+priv fn aw_trust_first(snap: AwSnapshot) -> bool {
+    if snap.vendored_unused is .None { return false }
+    match snap.workflow.result {
+        .Err(f) => f.kind == .LaunchFailed,
+        .Ok(_) => false,
+    }
+}
+
+/// For the views that have no banner else: the step that comes first, with its button. False when there is none.
+priv fn aw_waits_for_trust(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>) -> bool {
+    let .Some(snap) = m.loop_snap else { return false }
+    if !aw_trust_first(snap) { return false }
+    aw_draw_banner(snap, pal, w, mut v, .Workflow)
+    true
 }
 
 priv fn aw_has_failures(snap: AwSnapshot) -> bool {
@@ -625,7 +644,8 @@ priv fn aw_draw_banner(snap: AwSnapshot, pal: ChPalette, w: f32, mut v: ui.View<
     let text_w: f32 = std.f32.max(120.0, w - AW_PAD * 2.0 - 24.0)
     let unreadable: u64 = if view == .Board { aw_unreadable_count(snap) } else { 0u64 }
     let failures: u64 = aw_banner_failures(snap, view, archive)
-    let elsewhere: bool = view != .Board && aw_no_board_read(snap)
+    let first: bool = aw_trust_first(snap)
+    let elsewhere: bool = view != .Board && !first && aw_no_board_read(snap)
     let board_in_body: bool = elsewhere || aw_body_tells_board(snap, view, archive)
     let alike: bool = aw_board_failed_alike(snap)
     if failures == 0u64 && unreadable == 0u64 && !elsewhere && (snap.vendored_unused is .None) { return }
@@ -636,7 +656,7 @@ priv fn aw_draw_banner(snap: AwSnapshot, pal: ChPalette, w: f32, mut v: ui.View<
                     ch_text_style(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_SEMIBOLD))
                 v.text("path", aw_fit(mut v, vendored, 11.5, ui.FACE_MONO, text_w * 1.9),
                     aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_MONO))
-                v.text("why", aw_fit(mut v, "An executable that came with the project runs only once you trust the project. Until then these views use ${aw_line(snap.executable)}.", 11.5, ui.FACE_REGULAR, text_w * 1.9),
+                v.text("why", aw_fit(mut v, "An executable that came with the project runs only once you trust the project. ${if first { "No other agent-loop was found, so these views stay empty until then." } else { "Until then these views use ${aw_line(snap.executable)}." }}", 11.5, ui.FACE_REGULAR, text_w * 1.9),
                     aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR))
                 v.row("act", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
                     draw_small_button(mut v, pal, "Trust this project", "Trust this project and use its vendored agent-loop", .AwTrustVendored)
@@ -1038,7 +1058,7 @@ priv fn aw_board_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f
             if waiting {
                 aw_waiting_state(m, mut v, pal, "board")
             } else if snap.bare {
-                aw_no_project(mut v, pal)
+                aw_no_project(m, mut v, pal)
             } else {
                 v.scroll("state", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.xy(AW_PAD + 12.0, 12.0) }) { mut v =>
                     let alike: bool = aw_board_failed_alike(snap)
@@ -1582,7 +1602,7 @@ priv fn aw_draw_view(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
         match m.loop_snap {
             .None => {
                 aw_draw_header(m, pal, mut v, view, "")
-                aw_no_project(mut v, pal)
+                aw_no_project(m, mut v, pal)
             },
             .Some(snap) => {
                 let detail_w: f32 = match m.loop_selected {
@@ -1609,17 +1629,21 @@ priv fn aw_draw_view(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: ui.Vi
                 let note: str = std.text.join(notes, " · ")
                 aw_draw_header(m, pal, mut v, view, note, width)
                 aw_draw_banner(snap, pal, width, mut v, view, archive)
-                aw_draw_filter(m, pal, width, mut v, view)
-                v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    if archive {
-                        aw_archive_body(m, snap, pal, main_w, mut v)
-                    } else if view == .Board {
-                        aw_board_body(m, snap, pal, main_w, mut v)
-                    } else {
-                        aw_workflow_body(m, snap, pal, main_w, mut v)
-                    }
-                    if m.loop_selected is .Some(id) {
-                        if detail_w > 0.0 { aw_draw_detail(m, snap, pal, id, detail_w, mut v) }
+                if aw_trust_first(snap) {
+                    v.spacer("rest", .Fill, .Fill)
+                } else {
+                    aw_draw_filter(m, pal, width, mut v, view)
+                    v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        if archive {
+                            aw_archive_body(m, snap, pal, main_w, mut v)
+                        } else if view == .Board {
+                            aw_board_body(m, snap, pal, main_w, mut v)
+                        } else {
+                            aw_workflow_body(m, snap, pal, main_w, mut v)
+                        }
+                        if m.loop_selected is .Some(id) {
+                            if detail_w > 0.0 { aw_draw_detail(m, snap, pal, id, detail_w, mut v) }
+                        }
                     }
                 }
             },

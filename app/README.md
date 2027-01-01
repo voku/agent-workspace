@@ -673,7 +673,7 @@ Approving a Proposal changes no file.
 
 ### Setting up a project
 
-Where no project is found, the views offer **Set up a project**. The app asks for the prefix of the cards, shows what
+Where no project is found, the views offer **Set up Agent Loop here**. The app asks for the prefix of the cards, shows what
 `setup scaffold` would create at the top of the Git repository, and creates it once you confirm. Outside a Git
 repository it creates nothing.
 

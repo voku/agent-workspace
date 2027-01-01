@@ -1124,7 +1124,7 @@ priv fn aw_run_to_end(program: str, dir: str, args: Vec<str>, timeout_ms: u64) -
             }
             .Ok(AwEnded { ok, text: aw_exit_text(aw_exit_of(o.status)), stdout: o.stdout.clone(), stderr: o.stderr.clone() })
         },
-        .Err(e) => .Err(if e.kind is .TimedOut { "" } else { "Could not run ${program}: ${std.sys.IoKind.message(e.kind)}." }),
+        .Err(e) => .Err(if e.kind is .TimedOut { "" } else { aw_not_started(program, program, e.kind) }),
     }
 }
 

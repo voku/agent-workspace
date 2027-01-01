@@ -231,15 +231,14 @@ priv fn aw_setup_settings(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, 
     }
 }
 
-/// Where there is no project yet.
-priv fn aw_setup_place(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette) {
-    if m.setup.dir.is_empty() {
-        aw_state(mut v, pal, "state", if m.loop_refresh_off { "Refresh is unavailable" } else { "Looking for a Git checkout…" }, "")
-        return
-    }
+/// What the Setup view and every view of the project show without one: where it would be created, and the button for it.
+priv fn aw_no_project(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette) {
+    let known: bool = !m.setup.dir.is_empty()
     v.col("state", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.all(24.0) }) { mut v =>
-        v.text("title", "No Agent Loop project here yet", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
-        let said: str = if m.setup.in_git {
+        v.text("title", "No Agent Loop project here", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
+        let said: str = if !known {
+            "Agent Loop keeps a project in the directory .agent-loop, and there is none here. Start the app inside a project or with --project <dir>. The terminal works as usual."
+        } else if m.setup.in_git {
             "Agent Loop keeps the cards, contracts and settings of a project in the directory .agent-loop. It would be created in ${aw_line(m.setup.dir)}."
         } else {
             "${aw_line(m.setup.dir)} is not in a Git checkout, and Agent Loop needs one. Go to your project in the terminal, or run git init there, and refresh."
@@ -247,9 +246,11 @@ priv fn aw_setup_place(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette) {
         v.col("wrap", ui.Box { w: .Fill, max_w: 520.0, align: .Center }) { mut v =>
             v.text("detail", said, v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: .Some(ch_quiet(pal)) }))
         }
-        v.row("go", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
-            draw_small_button(mut v, pal, "Refresh", "Look for a Git checkout again", .AwRefresh)
-            if m.setup.in_git { draw_small_button(mut v, pal, "Set up Agent Loop here…", "Set up Agent Loop in ${aw_line(m.setup.dir)}", .SetupHere) }
+        if known {
+            v.row("go", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                draw_small_button(mut v, pal, "Refresh", "Look for a Git checkout again", .AwRefresh)
+                if m.setup.in_git { draw_small_button(mut v, pal, "Set up Agent Loop here…", "Set up Agent Loop in ${aw_line(m.setup.dir)}", .SetupHere) }
+            }
         }
     }
 }
@@ -265,8 +266,10 @@ priv fn aw_draw_setup(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtMs
     let col_w: f32 = std.f32.min(AW_SETUP_W, std.f32.max(200.0, width - 2.0 * AW_PAD))
     v.col("aw_setup", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
         aw_draw_header(m, pal, mut v, .Setup, "", width)
-        if (m.loop_snap is .None) || ((m.setup.list is .None) && !m.setup.dir.is_empty()) {
-            aw_setup_place(m, mut v, pal)
+        if aw_waits_for_trust(m, pal, width, mut v) {
+            v.spacer("rest", .Fill, .Fill)
+        } else if (m.loop_snap is .None) || ((m.setup.list is .None) && !m.setup.dir.is_empty()) {
+            aw_no_project(m, mut v, pal)
         } else {
             aw_setup_problem(m, pal, mut v)
             v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_PAD } }) { mut v =>
@@ -283,18 +286,5 @@ priv fn aw_draw_setup(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtMs
             }
         }
         aw_draw_footer(m, pal, width, mut v, .Setup)
-    }
-}
-
-/// What a view of the project shows without one.
-priv fn aw_no_project(mut v: ui.View<BtMsg>, pal: ChPalette) {
-    v.col("state", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 8.0, pad: ui.Insets.all(24.0) }) { mut v =>
-        v.text("title", "No Agent Loop project here", aw_para(mut v, ch_ink(pal), 15.0, ui.FACE_SEMIBOLD))
-        v.col("wrap", ui.Box { w: .Fill, max_w: 520.0, align: .Center }) { mut v =>
-            v.text("detail", "Agent Loop keeps a project in the directory .agent-loop, and there is none here. Set one up, or start the app inside a project or with --project <dir>. The terminal works as usual.", v.style(ui.Style {
-                font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: .Some(ch_quiet(pal)),
-            }))
-        }
-        draw_small_button(mut v, pal, "Set up a project…", "Set up Agent Loop in a project", .SetView(.Setup))
     }
 }

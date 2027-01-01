@@ -496,25 +496,31 @@ priv fn aw_draw_evidence(m: BtWinModel, pal: ChPalette, w: f32, h: f32, mut v: u
     v.col("aw_evidence", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ch_bg(pal, 1.0)), clip_children: true }) }) { mut v =>
         aw_draw_header(m, pal, mut v, .Evidence, "")
         match m.loop_snap {
-            .None => aw_no_project(mut v, pal),
+            .None => aw_no_project(m, mut v, pal),
             .Some(snap) => {
                 aw_draw_banner(snap, pal, width, mut v, .Evidence)
-                let list_w: f32 = aw_ev_list_w(m, width)
-                v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    if list_w > 0.0 { aw_ev_task_list(m, snap, pal, mut v) }
-                    v.col("main", ui.Box { w: .Fixed { pt: width - list_w }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-                        match m.loop_selected {
-                            .Some(id) => {
-                                aw_ev_content(m, pal, id, width - list_w, mut v)
-                                aw_ev_asked(mut v, m, pal, width - list_w)
-                            },
-                            .None => aw_state(mut v, pal, "state", "No task selected", "Pick a task here, on the Board, in Workflow or in the Overview."),
-                        }
-                    }
-                }
+                if aw_trust_first(snap) {
+                    v.spacer("rest", .Fill, .Fill)
+                } else { aw_ev_body(m, snap, pal, width, mut v) }
             },
         }
         aw_draw_footer(m, pal, width, mut v, .Evidence)
+    }
+}
+
+priv fn aw_ev_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
+    let list_w: f32 = aw_ev_list_w(m, width)
+    v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        if list_w > 0.0 { aw_ev_task_list(m, snap, pal, mut v) }
+        v.col("main", ui.Box { w: .Fixed { pt: width - list_w }, h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            match m.loop_selected {
+                .Some(id) => {
+                    aw_ev_content(m, pal, id, width - list_w, mut v)
+                    aw_ev_asked(mut v, m, pal, width - list_w)
+                },
+                .None => aw_state(mut v, pal, "state", "No task selected", "Pick a task here, on the Board, in Workflow or in the Overview."),
+            }
+        }
     }
 }
 

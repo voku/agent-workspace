@@ -751,7 +751,7 @@ priv fn aw_show_view(
     app.wins[wi].model.dirty = true
     bt_sync_window_layout(mut app, win_id, mux, now_ns, false)
     if view is AwView.Learning { aw_ask_learning(mut app, wi, true) }
-    if view is AwView.Setup { aw_ask_setup(mut app.wins[wi].model) }
+    if (view is AwView.Setup) || (!(view is AwView.Terminal) && aw_without_project(app.wins[wi].model)) { aw_ask_setup(mut app.wins[wi].model) }
     if view is AwView.Code {
         // Without a file the view shows the list of files, so what is typed looks for one.
         if app.wins[wi].model.code.at.path.is_empty() { aw_code_focus(mut app.wins[wi].model, .Files) } else { aw_code_offer(mut app.wins[wi].model) }
@@ -870,15 +870,22 @@ priv fn aw_exec_trust(mut app: BtApp, win_id: u64, now_ns: u64) needs { std.sys.
     let _ = aw_request_refresh(mut app)
 }
 
+priv fn aw_without_project(m: BtWinModel) -> bool {
+    match m.loop_snap {
+        .Some(snap) => snap.bare,
+        .None => true,
+    }
+}
+
 /// Runs the Refresh command and says why when it cannot do anything.
 priv fn aw_exec_refresh(mut app: BtApp, win_id: u64, now_ns: u64) {
     app.aw.want_agents = true
     if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(wi) {
         if app.wins[wi].model.view is AwView.Code { aw_ask_code(mut app, wi, true, now_ns) }
-        if app.wins[wi].model.view is AwView.Setup {
-            aw_ask_setup(mut app.wins[wi].model)
-            if app.aw.project is .None { return }
-        }
+        // Without a project every view shows where one would be created.
+        let setup: bool = app.wins[wi].model.view is AwView.Setup
+        if setup || aw_without_project(app.wins[wi].model) { aw_ask_setup(mut app.wins[wi].model) }
+        if setup && (app.aw.project is .None) { return }
     }
     if !aw_request_refresh(mut app) {
         bt_set_toast(mut app, win_id, "No Agent Loop project here", now_ns)

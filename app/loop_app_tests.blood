@@ -243,8 +243,9 @@ test "aw app: messages, actions and the bar switcher change the view, and openin
         defer bt_consume_app(move app)
         assert app.wins[0].model.view == AwView.Terminal
 
-        // Without a project the view still opens; there is nothing to fetch.
+        // Without a project the view still opens; there is nothing to fetch, but the place where one could be.
         bt_handle_msg(mut app, 1u64, BtMsg.SetView(AwView.Board), mux, 5u64)
+        assert app.wins[0].model.setup.wanted
         assert app.wins[0].model.view == AwView.Board && app.wins[0].model.dirty
         assert !app.aw.want_fetch
         bt_exec_action(mut app, 1u64, BtAction.RefreshLoopData, mux, 6u64)

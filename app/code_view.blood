@@ -1233,12 +1233,20 @@ priv fn aw_code_said(m: BtWinModel) -> (str, AwTone) {
     }
 }
 
+/// The line of the caret and how many there are. A text that is written has one more row below its last line break, for
+/// the caret. It is a line only while the caret stands there.
+priv fn aw_code_place_said(m: BtWinModel) -> str {
+    let n: u64 = aw_code_rows_len(m)
+    if m.code.edit is .Some(e) {
+        if n > 1u64 && m.code.at.line < n && e.starts[e.starts.len() - 1u64] == e.doc.len() { n -= 1u64 }
+    }
+    if m.code.at.line > 0u64 && n > 0u64 { "Line ${m.code.at.line} of ${n}${aw_edit_column(m)}" } else if n == 1u64 { "1 line" } else { "${n} lines" }
+}
+
 priv fn aw_draw_code_status(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.View<BtMsg>) {
     aw_rule(mut v, "status_line", pal)
     v.row("status", ui.Box { w: .Fill, h: .Fixed { pt: AW_CODE_STATUS_H - 1.0 }, gap: 14.0, align: .Center, pad: ui.Insets.xy(AW_PAD + 2.0, 0.0) }) { mut v =>
-        let n: u64 = aw_code_rows_len(m)
-        let place: str = if m.code.at.line > 0u64 && n > 0u64 { "Line ${m.code.at.line} of ${n}${aw_edit_column(m)}" } else if n == 1u64 { "1 line" } else { "${n} lines" }
-        v.text("n", place, ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+        v.text("n", aw_code_place_said(m), ch_text_style(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
         if m.code.kept.len() > 0u64 {
             let e: AwPlace = AwPlace { root: m.code.kept[0].root.clone(), path: m.code.kept[0].path.clone(), line: 0u64 }
             let more: str = if m.code.kept.len() > 1u64 { " and ${m.code.kept.len() - 1u64} more" } else { "" }

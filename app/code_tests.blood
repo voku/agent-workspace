@@ -449,6 +449,36 @@ test "code: the fields stand there while they are used, and focus mode leaves th
     assert !aw_code_bare(m) && aw_code_bar_on(m)
 }
 
+test "code: the lines are counted the same way while a file is read and while it is written" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = ciot_temp_dir("code-count")?
+            defer { let _ = ciot_remove_tree(dir) }
+            assert awt_ok(awt_run("/bin/sh", ["-c", "printf 'one\\ntwo\\nthree\\n' > a.txt && printf 'one\\ntwo\\nthree' > b.txt"], dir)?)
+            for name in ["a.txt", "b.txt"] {
+                let m = edt_model(dir, name)
+                for line in [1u64, 3u64] {
+                    aw_edit_point(mut m, line - 1u64, 0.0, 1u32, false)
+                    std.test.assert_msg(aw_code_place_said(m) == "Line ${line} of 3, column 1", "${name}: ${aw_code_place_said(m)}")
+                }
+                // The caret can stand below the last line break, and there it is in line 4.
+                if name == "a.txt" {
+                    aw_edit_point(mut m, 3u64, 0.0, 1u32, false)
+                    std.test.assert_msg(aw_code_place_said(m) == "Line 4 of 4, column 1", aw_code_place_said(m))
+                }
+                aw_edit_point(mut m, 0u64, 0.0, 1u32, false)
+                // Text that waits to be saved is counted like this too.
+                aw_edit_text(mut m, "x", 1u64)
+                aw_edit_end(mut m)
+                std.test.assert_msg(aw_code_dirty(m) && aw_code_place_said(m) == "Line 1 of 3", "${name}, unsaved: ${aw_code_place_said(m)}")
+                aw_edit_back(mut m, false)
+                aw_edit_end(mut m)
+                std.test.assert_msg((m.code.edit is .None) && aw_code_place_said(m) == "Line 1 of 3", "${name}, read: ${aw_code_place_said(m)}")
+            }
+        } catch { _ => assert false }
+    }
+}
+
 test "code: what was looked for in one file does not follow into the next, but stays within the file" {
     let m = cdt_model()
     aw_code_focus(mut m, .Text)

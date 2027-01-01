@@ -662,7 +662,7 @@ priv fn aw_links_reason(reason: str) -> str {
         "no_map" => "This project has no map yet, so only the declarations are known. `agent-loop map build` makes one.",
         "file_not_in_map" => "The map does not have this file yet: calls in it are not linked, and its usages are not known.",
         "file_changed_since_map" => "This file changed after the map was built, so some names may be missing.",
-        "map_of_other_builder" => "Another version of agent-map built the map, so names and uses may be missing. `agent-loop map refresh` renews it.",
+        "map_of_other_builder" => "Another version of agent-map built the map, so names and uses may be missing. `agent-loop map build` renews it.",
         "loaded_files_only" => "Click a file name to open the file.",
         "structural_only_map" => "The map was built without types, so methods and properties are not linked.",
         _ => aw_line(reason),

@@ -120,11 +120,11 @@ priv fn aw_any_line(typed: str) -> (str, u64) {
 priv fn aw_names_query(typed: str) -> str {
     let (text, _): (str, u64) = aw_any_line(typed)
     let out: str = text.replace(" ", "")
-    if out.char_count() < AW_ANY_LEAST || out.starts_with("-") { return "" }
+    if out.char_count() < AW_ANY_LEAST || out.starts_with("-") || out.starts_with(".") { return "" }
     let any: bool = false
     for i in 0..out.len() {
         let b: u8 = out.byte(i)
-        let word: bool = std.text.is_ascii_alnum(b) || b >= 128u8 || b == '_' || b == '\\' || b == ':' || b == '$' || b == '-' || b == '>' || b == '(' || b == ')'
+        let word: bool = std.text.is_ascii_alnum(b) || b >= 128u8 || b == '_' || b == '\\' || b == ':' || b == '$' || b == '-' || b == '>' || b == '(' || b == ')' || b == '.'
         if !word { return "" }
         any = any || std.text.is_ascii_alnum(b) || b >= 128u8 || b == '_'
     }
@@ -180,8 +180,8 @@ priv fn aw_names_reason(reason: str, omitted: u64) -> str {
         "" => if omitted == 0u64 { "" } else { "More names fit. Type more to narrow it down." },
         "no_map" => "No names yet: `agent-loop map build` makes the map.",
         "empty_map" => "The map of this project is empty, so there are no names to find.",
-        "map_of_other_builder" => "Names may be missing: `agent-loop map refresh` renews the map.",
-        "too_many_files" => "Many names have changed since the map was made: `agent-loop map refresh` renews it.",
+        "map_of_other_builder" => "Names may be missing: `agent-loop map build` renews the map.",
+        "too_many_files" => "Many names have changed since the map was made: `agent-loop map build` renews it.",
         "structural_only_map" => "Properties are not in the map, and constants of PHP are not either.",
         _ => aw_line(reason),
     }
@@ -235,13 +235,13 @@ priv fn aw_names_now(m: BtWinModel) -> Vec<AwNamed> {
     out
 }
 
-/// `find` of `App\UserService::find()`.
+/// `find` of `App\UserService::find()` and of `UserService.find`.
 priv fn aw_last_name(text: str) -> str {
     let end: u64 = std.text.find_byte_in(text, 0u64, text.len(), '(')
     let from: u64 = 0u64
     for i in 0..end {
         let b: u8 = text.byte(i)
-        if b == '\\' || b == ':' || b == '>' || b == '$' { from = i + 1u64 }
+        if b == '\\' || b == ':' || b == '>' || b == '$' || b == '.' { from = i + 1u64 }
     }
     text[from..end].clone()
 }
@@ -636,10 +636,13 @@ priv fn aw_any_move(mut m: BtWinModel, key: i32) -> bool {
 /// The part of a title that was typed, as bytes.
 priv fn aw_any_mark(title: str, typed: str) -> Option<(u64, u64)> {
     let (text, _): (str, u64) = aw_any_line(typed)
-    let part: str = aw_fold(aw_last_name(aw_base_name(text)))
-    if part.is_empty() { return .None }
-    let at: u64 = aw_search_in(title, part) ?? return .None
-    .Some((at, at + part.len()))
+    let whole: str = aw_base_name(text)
+    // `order.go` is the name of a file, and `Order.Total` leads to a row that says `Total()`.
+    for part in [aw_fold(whole), aw_fold(aw_last_name(whole))] {
+        if part.is_empty() { continue }
+        if aw_search_in(title, part) is .Some(at) { return .Some((at, at + part.len())) }
+    }
+    .None
 }
 
 /// The letter PhpStorm has for a kind of name, or the symbol of anything else.

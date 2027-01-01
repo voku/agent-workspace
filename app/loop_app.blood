@@ -1140,6 +1140,31 @@ priv fn aw_answer_append(mut win: BtWin, extra: str) {
     win.model.dirty = true
 }
 
+/// A press in the text of a field: a second click takes the word, a third one the line, Shift marks up to it. With no
+/// clicks the pointer is on its way after a press, and everything between is marked.
+priv fn aw_answer_press(mut form: AwAnswerForm, at: u64, hit: u64, clicks: u32, extend: bool) {
+    if clicks == 0u32 {
+        let .Some((from, to)) = form.grip else { return }
+        if at != form.at { return }
+        form.fields[at].anchor = .Some(if hit < from { to } else { from })
+        aw_field_to(mut form.fields[at], if hit < from { hit } else if hit > to { hit } else { to }, true)
+        return
+    }
+    let more: bool = extend && form.at == at
+    form.at = at
+    if more || clicks == 1u32 {
+        aw_field_to(mut form.fields[at], hit, more)
+        let start: u64 = form.fields[at].anchor ?? hit
+        form.grip = .Some((start, start))
+        return
+    }
+    let (from, end) = aw_line_span(form.fields[at].value, hit)
+    let (a, b): (u64, u64) = if clicks == 2u32 { ui.edit_run(form.fields[at].value, from, end - from, hit - from) } else { (0u64, end - from) }
+    form.fields[at].anchor = .Some(from + a)
+    aw_field_to(mut form.fields[at], from + b, true)
+    form.grip = .Some((from + a, from + b))
+}
+
 /// A key that edits or leaves the field with the caret. `far` steps over words and `shift` turns Tab around.
 priv fn aw_answer_edit_key(mut form: AwAnswerForm, key: i32, far: bool, shift: bool) {
     if form.fields.is_empty() { return }
@@ -1148,12 +1173,12 @@ priv fn aw_answer_edit_key(mut form: AwAnswerForm, key: i32, far: bool, shift: b
     } else if key == ui.engine.HOST_KEY_TAB || key == ui.engine.HOST_KEY_ENTER {
         aw_answer_next(mut form, shift)
     } else if !form.sending {
-        if aw_field_key(mut form.fields[form.at], key, far) { form.error = "" }
+        if aw_field_key(mut form.fields[form.at], key, far, shift) { form.error = "" }
     }
 }
 
 /// Keys of the answer sheet. Enter alone never sends: a decision needs its button or Ctrl+Enter.
-priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) needs { std.sys.Fs } {
+priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) needs { ui.WindowHost, std.sys.Fs } {
     let .Some(wi) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
     let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
     let again: bool = (ev.mods & ui.engine.MOD_REPEAT) != 0u32
@@ -1171,7 +1196,29 @@ priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) need
     }
     let .Some(taken) = std.mem.replace(mut app.wins[wi].model.loop_answer, .None) else { return }
     let form: AwAnswerForm = move taken
-    aw_answer_edit_key(mut form, ev.a, mods.ctrl || mods.alt, mods.shift)
+    let bits: ui.Mods = ui.engine.mac_mods(ev.mods)
+    if form.sending || form.fields.is_empty() {
+        app.wins[wi].model.loop_answer = .Some(move form)
+        return
+    }
+    match ui.edit_key(aw_key_in(ev.a, bits.cmd), bits) {
+        .SelectAll => {
+            form.fields[form.at].anchor = .Some(0u64)
+            let n: u64 = form.fields[form.at].value.len()
+            aw_field_to(mut form.fields[form.at], n, true)
+        },
+        .Undo => if aw_field_undo(mut form.fields[form.at], false) { form.error = "" },
+        .Redo => if aw_field_undo(mut form.fields[form.at], true) { form.error = "" },
+        .Copy | .Cut => {
+            let (from, to) = aw_field_marked(form.fields[form.at])
+            // Nothing is cut that did not reach the clipboard.
+            if from < to && app.wins[wi].sh.clipboard_write(form.fields[form.at].value[from..to].clone()) && aw_key_in(ev.a, bits.cmd) is .Char { ch: 'x' } {
+                aw_field_put(mut form.fields[form.at], from, to, "", .None)
+            }
+        },
+        .Paste => if app.wins[wi].sh.clipboard_read() is .Some(clip) { aw_answer_type(mut form, clip) },
+        _ => aw_answer_edit_key(mut form, ev.a, mods.ctrl || mods.alt, mods.shift),
+    }
     app.wins[wi].model.loop_answer = .Some(move form)
     app.wins[wi].model.dirty = true
 }
@@ -1202,20 +1249,29 @@ priv fn aw_handle_view_msg(
             aw_send_from_sheet(mut app, win_id, true)
             return
         },
-        .AwAnswerPoint(at, from, to, x) => {
+        .AwAnswerPoint(at, from, to, x, drag) => {
             let host: u64 = app.wins[wi].sh.host_handle()
+            let clicks: u32 = app.wins[wi].model.press.clicks
+            let extend: bool = app.wins[wi].model.press.mods.shift
             let held: Option<AwAnswerForm> = std.mem.replace(mut app.wins[wi].model.loop_answer, .None)
             if move held is .Some(form) {
                 if !form.sending && at < form.fields.len() && from <= to && to <= form.fields[at].value.len() {
                     let row: ui.TextField = ui.TextField {}
                     row.set(form.fields[at].value[from..to])
                     row.layout(host, ui.FieldFont { size: AW_ANSWER_SIZE }, std.f32.max(1.0, x) + 10_000.0)
-                    form.at = at
-                    form.fields[at].caret = from + row.hit(x)
+                    aw_answer_press(mut form, at, from + row.hit(x), if drag { 0u32 } else { clicks }, extend)
                 }
                 app.wins[wi].model.loop_answer = .Some(move form)
             }
             app.wins[wi].model.dirty = true
+            return
+        },
+        .AwAnswerLoose => {
+            let held: Option<AwAnswerForm> = std.mem.replace(mut app.wins[wi].model.loop_answer, .None)
+            if move held is .Some(form) {
+                form.grip = .None
+                app.wins[wi].model.loop_answer = .Some(move form)
+            }
             return
         },
         .AwAnswerCancel => {

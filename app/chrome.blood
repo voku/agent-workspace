@@ -232,8 +232,11 @@ priv enum BtMsg {
     AwAnswerOpen(AwAnswer),
     /// Put the caret in this field of the sheet.
     AwAnswerField(u64),
-    /// Put the caret at this distance from the start of a drawn row: the field, and the bytes the row shows.
-    AwAnswerPoint(u64, u64, u64, f32),
+    /// A press, or the pointer on its way after one (`true`), at this distance from the start of a drawn row: the field,
+    /// and the bytes the row shows.
+    AwAnswerPoint(u64, u64, u64, f32, bool),
+    /// The press in a field is over.
+    AwAnswerLoose,
     /// Open the sheet that moves the selected card to this one of the lanes the board allows.
     AwCardMove(u64),
     AwCardNew,

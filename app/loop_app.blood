@@ -1201,7 +1201,8 @@ priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) need
         app.wins[wi].model.loop_answer = .Some(move form)
         return
     }
-    match ui.edit_key(aw_key_in(ev.a, bits.cmd), bits) {
+    let key: ui.EditKey = ui.edit_key(aw_key_in(ev.a, bits.cmd), bits)
+    match key {
         .SelectAll => {
             form.fields[form.at].anchor = .Some(0u64)
             let n: u64 = form.fields[form.at].value.len()
@@ -1212,7 +1213,7 @@ priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) need
         .Copy | .Cut => {
             let (from, to) = aw_field_marked(form.fields[form.at])
             // Nothing is cut that did not reach the clipboard.
-            if from < to && app.wins[wi].sh.clipboard_write(form.fields[form.at].value[from..to].clone()) && aw_key_in(ev.a, bits.cmd) is .Char { ch: 'x' } {
+            if from < to && app.wins[wi].sh.clipboard_write(form.fields[form.at].value[from..to].clone()) && key is .Cut {
                 aw_field_put(mut form.fields[form.at], from, to, "", .None)
             }
         },

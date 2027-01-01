@@ -162,7 +162,7 @@ test "commit: a checkout that fetches one branch says that it cannot count what 
             defer { let _ = ciot_remove_tree(dir) }
             let top: str = std.path.join(dir, "top")
             let _ = cmt_sh(dir, r#"git init -q --bare -b main there.git; git init -qb main first
-git -C first -c user.name=T -c user.email=t@example.org commit -qm One --allow-empty; git -C first push -q ../there.git main 2>/dev/null
+git -C first -c user.name=T -c user.email=t@example.org -c commit.gpgsign=false commit -qm One --allow-empty; git -C first push -q ../there.git main 2>/dev/null
 git clone -q --single-branch there.git top; cd top; git config user.name T; git config user.email t@example.org; git config commit.gpgsign false
 git switch -qc feature; printf 'two\n' > a.txt; git add a.txt; git commit -qm Two"#)?
             let .Some(to) = cmt_read(top).push else { assert false; return }

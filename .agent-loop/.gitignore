@@ -4,3 +4,4 @@
 /edit/
 *.lock
 /tool-inventory.json
+/explanations/

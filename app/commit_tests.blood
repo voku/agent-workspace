@@ -154,6 +154,43 @@ test "commit: a push goes where it was shown, and a refused one is left to confi
     }
 }
 
+test "commit: a checkout that fetches one branch says that it cannot count what is new on another" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("commit-single")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let top: str = std.path.join(dir, "top")
+            let _ = cmt_sh(dir, r#"git init -q --bare -b main there.git; git init -qb main first
+git -C first -c user.name=T -c user.email=t@example.org commit -qm One --allow-empty; git -C first push -q ../there.git main 2>/dev/null
+git clone -q --single-branch there.git top; cd top; git config user.name T; git config user.email t@example.org; git config commit.gpgsign false
+git switch -qc feature; printf 'two\n' > a.txt; git add a.txt; git commit -qm Two"#)?
+            let .Some(to) = cmt_read(top).push else { assert false; return }
+            assert !to.known && !to.recorded && to.ahead == 1u64 && aw_push_label(to) == "Push…"
+            // Also after the push nothing here says that it was made, so neither the button nor the sheet may claim it is missing.
+            for _ in 0u64..2u64 {
+                let .Some(sheet) = aw_push_form(cmt_read(top)) else { assert false; return }
+                std.test.assert_msg(sheet.effect.contains(" Two") && sheet.effect.contains("does not record") && !sheet.effect.contains("creates"), sheet.effect)
+                let sent = cmt_send(sheet, "", false)
+                std.test.assert_msg(sent.accepted, sent.message)
+            }
+            assert cmt_sh(dir, "git -C there.git log --format=%s feature")? == "Two\nOne"
+            // The branch it does fetch is counted as before.
+            let _ = cmt_sh(top, "git switch -q main; git merge -q feature")?
+            let .Some(main) = cmt_read(top).push else { assert false; return }
+            assert main.known && main.recorded && aw_push_label(main) == "Push 1 commit…"
+        } catch { e => std.test.fail_msg("${e}") }
+    }
+}
+
+test "commit: which branches a checkout records is what its remote is configured to fetch" {
+    let all: str = "+refs/heads/*:refs/remotes/origin/*"
+    assert aw_records(all, "refs/heads/a/b") && aw_records("refs/heads/a:refs/remotes/origin/a", "refs/heads/a")
+    assert !aw_records("+refs/heads/main:refs/remotes/origin/main", "refs/heads/main2") && !aw_records("", "refs/heads/a")
+    assert aw_records("+refs/heads/main:refs/remotes/origin/main\n+refs/heads/fix/*:refs/remotes/origin/fix/*", "refs/heads/fix/1")
+    assert !aw_records("+refs/heads/fix/*:refs/remotes/origin/fix/*", "refs/heads/main") && !aw_records("refs/heads/a", "refs/heads/a")
+}
+
 test "commit: the first commit of a repository, and one on no branch" {
     provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
         try {

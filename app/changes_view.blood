@@ -600,7 +600,7 @@ priv fn aw_draw_check(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, on: bool,
 
 priv fn aw_draw_push(mut v: ui.View<BtMsg>, pal: ChPalette, d: AwChanges) {
     if d.push is .Some(p) {
-        if p.ahead > 0u64 { draw_small_button(mut v, pal, "Push ${aw_count_commits(p.ahead)}…", "Push ${aw_count_commits(p.ahead)} to ${aw_push_name(p)}", .ChgPush) }
+        if p.ahead > 0u64 { draw_small_button(mut v, pal, aw_push_label(p), if p.recorded { "Push ${aw_count_commits(p.ahead)} to ${aw_push_name(p)}" } else { "Push to ${aw_push_name(p)}" }, .ChgPush) }
     }
 }
 

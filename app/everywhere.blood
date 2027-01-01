@@ -155,7 +155,10 @@ priv fn aw_decode_names(stdout: str, query: str) -> Result<(Vec<AwNamed>, str, u
             let name: str = awd_req_str(s, ctx, "name")?
             let owner: str = awd_str_or_empty(s, ctx, "owner")?
             if owner.is_empty() { owner = aw_name_space(awd_req_str(s, ctx, "id")?) }
-            out.push(AwNamed { kind: awd_req_str(s, ctx, "kind")?, name, owner, path: awd_req_str(s, ctx, "file")?, line: awd_req_u64(s, ctx, "line")? })
+            let path: str = awd_req_str(s, ctx, "file")?
+            // The class of a language without namespaces comes with its file, which stands beside it anyway.
+            if owner.starts_with("${path}#") { owner = owner[path.len() + 1u64..owner.len()].clone() }
+            out.push(AwNamed { kind: awd_req_str(s, ctx, "kind")?, name, owner, path, line: awd_req_u64(s, ctx, "line")? })
         }
         .Ok((out, awd_str_or_empty(root, "names", "reason")?, awd_req_u64(root, "names", "symbols_omitted")?))
     } catch {

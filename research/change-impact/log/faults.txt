@@ -1,0 +1,27 @@
+faults 93 
+E 194 
+faults with an affected caller 47 
+caught by a test 59 
+A ran 768 
+n A 1520 +0.0%
+miss A 2 
+n A1 240 -84.2%
+miss A1 139 
+n B 93 -93.9%
+miss B 194 
+n D_full 1474 -3.0%
+miss D_full 2 
+n D_rm 1441 -5.2%
+miss D_rm 3 
+n D_rmvw 1369 -9.9%
+miss D_rmvw 5 
+n D_rmvwxfc 680 -55.3%
+miss D_rmvwxfc 111 
+A ('AgentMapIndex::computeMapDigest', 'delete: $json = json_encode($data, JSON_UNESC', ['AgentMapIndexLookup::mapDigest'])
+A ('HybridSearch::structuralRanks', 'int 1+1', ['SearchIndexStore::readConsistently'])
+D_rm ('AgentMapIndex::computeMapDigest', 'delete: $json = json_encode($data, JSON_UNESC', ['AgentMapIndexLookup::mapDigest'])
+D_rm ('HybridSearch::structuralRanks', 'int 1+1', ['HybridSearch::search', 'SearchIndexStore::readConsistently'])
+D_rmvw ('AgentMapIndex::computeMapDigest', 'delete: $json = json_encode($data, JSON_UNESC', ['AgentMapIndexLookup::mapDigest'])
+D_rmvw ('TemporalHistoryStore::record', "swap: $delete = $this->pdo->prepare('DELETE F", ['TemporalCliApplication::run', 'TemporalCliApplication::observe'])
+D_rmvw ('HybridSearch::structuralRanks', 'int 1+1', ['HybridSearch::search', 'SearchIndexStore::readConsistently'])
+D_full ('HybridSearch::structuralRanks', 'int 1+1', ['HybridSearch::search', 'SearchIndexStore::readConsistently'])

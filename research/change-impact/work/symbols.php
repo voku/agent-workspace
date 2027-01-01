@@ -1,0 +1,31 @@
+<?php /** symbols.php VENDOR DIR : non-method symbols with a content hash, and which method (or symbol) refers to which project symbol */
+use PhpParser\Node; use PhpParser\Node\Expr; use PhpParser\Node\Stmt; require $argv[1] . '/autoload.php'; ini_set('memory_limit', '2G');
+$p = (new PhpParser\ParserFactory())->createForNewestSupportedVersion(); $F = new PhpParser\NodeFinder(); $pp = new PhpParser\PrettyPrinter\Standard(); $cls = [];
+foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($argv[2] . '/src', FilesystemIterator::SKIP_DOTS)) as $f) { if ($f->getExtension() !== 'php') continue; $ast = (new PhpParser\NodeTraverser(new PhpParser\NodeVisitor\NameResolver()))->traverse($p->parse(file_get_contents($f->getPathname()))); foreach ($F->findInstanceOf($ast, Stmt\ClassLike::class) as $c) if (isset($c->namespacedName)) $cls[$c->namespacedName->toString()] = $c; }
+$pr = static function ($n) use ($pp) { $n->setAttribute('comments', []); foreach ((new PhpParser\NodeFinder())->find([$n], static fn () => true) as $x) $x->setAttribute('comments', []); return $pp->prettyPrint([$n]); };
+$sup = []; $sym = []; $ref = [];
+foreach ($cls as $n => $c) { $s = []; if ($c instanceof Stmt\Class_ && $c->extends) $s[] = $c->extends->toString(); foreach ($c instanceof Stmt\Interface_ ? $c->extends : ($c->implements ?? []) as $i) $s[] = $i->toString(); $tr = []; foreach ($c->getTraitUses() as $u) foreach ($u->traits as $t) $tr[] = $t->toString(); $sup[$n] = [...$s, ...$tr]; $sym["head:$n"] = implode(',', $s) . '|' . implode(',', $tr) . '|' . ($c instanceof Stmt\Class_ ? $c->flags : $c::class); }
+$anc = static function (string $c) use (&$sup): array { $o = []; $q = [$c]; while ($q) { $x = array_shift($q); if (isset($o[$x])) continue; $o[$x] = true; array_push($q, ...($sup[$x] ?? [])); } return array_keys($o); };
+foreach ($cls as $n => $c) {
+    foreach ($c->stmts as $s) { if ($s instanceof Stmt\ClassConst) foreach ($s->consts as $k) $sym["const:$n::" . $k->name] = $pr($k->value); if ($s instanceof Stmt\EnumCase) $sym["const:$n::" . $s->name] = $s->expr ? $pr($s->expr) : 'case'; if ($s instanceof Stmt\Property) foreach ($s->props as $q) $sym["prop:$n::\$" . $q->name] = $s->flags . ($s->type ? $pr(new Stmt\Expression(new Expr\ConstFetch(new Node\Name(is_object($s->type) && method_exists($s->type, 'toString') ? $s->type->toString() : 'T'))))  : '') . '=' . ($q->default ? $pr($q->default) : ''); }
+}
+$res = static function (string $c, string $k) use ($anc, &$sym): ?string { foreach ($anc($c) as $x) if (isset($sym["const:$x::$k"])) return "const:$x::$k"; return null; };
+$scan = static function (string $src, string $own, array $nodes) use (&$ref, $F, $res, $cls, &$sym, $anc) {
+    $nm = static fn (Node\Name $x) => in_array(strtolower($x->toString()), ['self', 'static'], true) ? $own : (strtolower($x->toString()) === 'parent' ? ($anc($own)[1] ?? $own) : $x->toString()); $add = static function (string $k, ?string $t) use (&$ref, $src) { if ($t !== null) $ref[$src][$k][$t] = true; };
+    foreach ($F->find($nodes, static fn () => true) as $n) {
+        if ($n instanceof Expr\ClassConstFetch && $n->class instanceof Node\Name && $n->name instanceof Node\Identifier) { $c = $nm($n->class); if ($n->name->toString() === 'class') { if (isset($cls[$c]) && $c !== $own) $add('class_name', "type:$c"); } else $add(($cls[$c] ?? null) instanceof Stmt\Enum_ ? 'enum_case' : 'class_const', $res($c, $n->name->toString())); }
+        if ($n instanceof Expr\Instanceof_ && $n->class instanceof Node\Name && isset($cls[$nm($n->class)])) $add('instanceof', 'type:' . $nm($n->class));
+        if ($n instanceof Stmt\Catch_) foreach ($n->types as $t) if (isset($cls[$t->toString()])) $add('catch', 'type:' . $t->toString());
+        if ($n instanceof Expr\StaticPropertyFetch && $n->class instanceof Node\Name && $n->name instanceof Node\Identifier && isset($sym['prop:' . $nm($n->class) . '::$' . $n->name])) $add('static_prop', 'prop:' . $nm($n->class) . '::$' . $n->name);
+        if ($n instanceof Expr\PropertyFetch && $n->var instanceof Expr\Variable && $n->var->name === 'this' && $n->name instanceof Node\Identifier && isset($sym["prop:$own::\$" . $n->name])) $add('prop', "prop:$own::\$" . $n->name);
+        if ($n instanceof Expr\Array_ && count($n->items) === 2 && $n->items[1]?->value instanceof Node\Scalar\String_ && $n->items[0]->value instanceof Expr\Variable && $n->items[0]->value->name === 'this' && $cls[$own]->getMethod($n->items[1]->value->value)) $add('array_callable', "method:$own::" . $n->items[1]->value->value);
+        if (($n instanceof Expr\MethodCall || $n instanceof Expr\StaticCall) && $n->isFirstClassCallable() && $n->name instanceof Node\Identifier && ($n instanceof Expr\StaticCall ? $n->class instanceof Node\Name && isset($cls[$nm($n->class)]) : $n->var instanceof Expr\Variable && $n->var->name === 'this')) $add('callable_ref', 'method:' . ($n instanceof Expr\StaticCall ? $nm($n->class) : $own) . '::' . $n->name);
+        if ($n instanceof Expr\New_ && $n->class instanceof Node\Name && isset($cls[$nm($n->class)])) $add('new', 'type:' . $nm($n->class));
+        if ($n instanceof Expr\StaticCall && !$n->isFirstClassCallable() && $n->class instanceof Node\Name && isset($cls[$nm($n->class)]) && $n->name instanceof Node\Identifier) $add('static_call', 'method:' . $nm($n->class) . '::' . $n->name);
+        if ($n instanceof Expr\ConstFetch && defined($n->name->toString()) === false && !in_array(strtolower($n->name->toString()), ['true', 'false', 'null'], true)) $add('global_const', 'gconst:' . $n->name->toString());
+        if ($n instanceof Expr\Include_) $add('include', 'file:?');
+    }
+};
+foreach ($cls as $n => $c) foreach ($c->stmts as $s) { if ($s instanceof Stmt\ClassMethod) $scan("method:$n::" . $s->name, $n, [$s]); if ($s instanceof Stmt\ClassConst) foreach ($s->consts as $k) $scan("const:$n::" . $k->name, $n, [$k->value]); if ($s instanceof Stmt\Property) foreach ($s->props as $q) if ($q->default) $scan("prop:$n::\$" . $q->name, $n, [$q->default]); }
+foreach ($ref as &$r) foreach ($r as &$x) $x = array_keys($x); unset($r, $x);
+echo json_encode(['sym' => array_map(static fn ($v) => $v, $sym), 'ref' => $ref, 'sup' => $sup], JSON_UNESCAPED_SLASHES);

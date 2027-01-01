@@ -283,7 +283,6 @@ priv fn aw_handle_changes_msg(
         .ChgPush => aw_start_commit(mut app, win_id, true, mux, now_ns),
         .ChgTask(file) => aw_show_task_change(mut app, win_id, file, mux, now_ns),
         .ChgOpen(row) => if aw_chg_place(app.wins[wi].model, row) is .Some(to) { aw_open_place(mut app, win_id, to, mux, now_ns) },
-        .ChgEdit => if aw_chg_place(app.wins[wi].model, std.u64.MAX) is .Some(to) { aw_edit_file(mut app, win_id, to.root, to.path, to.line, mux, now_ns) },
         .ChgEdge(_) => {
             let _ = aw_chg_apply(mut app.wins[wi].model, msg)
             bt_sync_window_layout(mut app, win_id, mux, now_ns, false)

@@ -282,8 +282,10 @@ test "code: files named in the other views open there, and a click on an outdate
         assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, 0u32, mux, 8u64) && !app.wins[0].model.code.typing
         assert aw_code_key(mut app, 1u64, ui.engine.HOST_KEY_ESCAPE, 0u32, mux, 9u64)
         assert (app.wins[0].model.view is AwView.Evidence) && (aw_code_deadline_ns(app) is .None)
-        // From the Changes panel a line of the diff opens the file at that line.
+        // From the Changes panel a line of the diff opens the file at that line, and Open at its first change.
         app.wins[0].model.chg = chgt_model().chg.clone()
+        bt_handle_msg(mut app, 1u64, .ChgOpen(std.u64.MAX), mux, 10u64)
+        assert app.wins[0].model.code.at == AwPlace { root: "/work/shop", path: "src/Price.php", line: 10u64 }
         bt_handle_msg(mut app, 1u64, .ChgOpen(5u64), mux, 10u64)
         assert app.wins[0].model.code.at == AwPlace { root: "/work/shop", path: "src/Price.php", line: 11u64 }
     }

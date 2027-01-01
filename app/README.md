@@ -102,7 +102,7 @@ numbers leaves them out. An agent that waits in a terminal has its own hint in t
   width. The arrows go to the previous and next
   change, also across files. A block of three lines or more that only moved, also to another file or with another
   indentation, is blue instead of red and green, and its first line says where it went or came from. A click on that
-  shows the other place. A line that changed on the way stays red and green. A click on a line shows the file there in the Code view, **Open** opens it in your editor. Agent Loop's own records
+  shows the other place. A line that changed on the way stays red and green. **Open** and a click on a line show the file in the Code view, where you can edit it or open it in your own editor. Agent Loop's own records
   are listed after the code. What changes on disk shows within about half a second, and reading writes nothing, not even
   Git's index. **Commit…** and **Push…** are for a person (below).
 
@@ -794,7 +794,7 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 | `agent` | `""` | Command of the coding agent that **Start agent** runs, for example `claude --model opus`. The prompt is added as one argument. Empty means: a known one on `PATH`, and you choose when there are several. |
 | `commit_message` | `""` | Command for **Suggest** in the commit sheet. It runs in the checkout, reads the request on its standard input and prints the message, for example `llm -m my-model`. Empty means: Claude Code or Codex. |
 | `language_servers` | `[]` | Language servers that start with the first file of their kind, as endings and command: `["go: gopls", "py pyi: pylsp"]`. They come before the known ones, which start on a click. |
-| `editor` | `""` | Command that opens a file from the Code view or the Changes panel, for example `code` or `phpstorm`. Empty means `$VISUAL`, `$EDITOR`, then `vi`. A terminal editor opens in a tab. |
+| `editor` | `""` | Command that opens a file from the Code view, for example `code` or `phpstorm`. Empty means `$VISUAL`, `$EDITOR`, then `vi`. A terminal editor opens in a tab. |
 | `changes_split` | `false` | The Changes panel shows old and new lines side by side. The button **◫** in the panel changes it. |
 | `key_preset` | `"phpstorm"` | The editor whose shortcuts the views have: `phpstorm`, `vscode`, `eclipse`, `netbeans` or `sublime`. |
 | `loop_refresh_secs` | `5` | Seconds between refreshes while a view or the overview is open (without one, every 30 seconds for the numbers in the bar), and between reads of the list of agents. `0` turns the periodic refresh off (opening a view or the overview, and Refresh, still read). At most 3600. |

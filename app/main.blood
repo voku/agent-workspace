@@ -4924,7 +4924,7 @@ priv fn bt_handle_msg(
         .AwAgentGo(started) => aw_go_agent(mut app, win_id, started, mux, now_ns),
         .AwAgentNext => aw_go_next_agent(mut app, win_id, mux, now_ns),
         .AwPaneGo(pane) => aw_go_pane(mut app, win_id, pane, mux, now_ns),
-        .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgFollow(_) | .ChgSplit | .ChgEdge(_) | .ChgOpen(_) | .ChgEdit | .ChgTask(_) | .ChgPick(_) | .ChgPickAll(_) | .ChgSlide(_) | .ChgCommit | .ChgPush => {
+        .ChgToggle | .ChgRefresh | .ChgScope(_) | .ChgFile(_) | .ChgScroll(_, _) | .ChgFilesScroll(_) | .ChgStep(_) | .ChgFollow(_) | .ChgSplit | .ChgEdge(_) | .ChgOpen(_) | .ChgTask(_) | .ChgPick(_) | .ChgPickAll(_) | .ChgSlide(_) | .ChgCommit | .ChgPush => {
             aw_handle_changes_msg(mut app, win_id, msg, mux, now_ns)
         }
         .NoteOnRow(_) | .NoteOnLine(_) | .NoteDrop(_) | .NoteGo(_) | .NoteList | .NoteCheck | .NoteSend => aw_handle_note_msg(mut app, win_id, msg, mux, now_ns),

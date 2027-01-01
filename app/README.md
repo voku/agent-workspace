@@ -129,7 +129,7 @@ tasks match. In a window too narrow for all lanes, the lanes without a match giv
 Press **Shift twice**, as in PhpStorm, in any view and also while the terminal has the keyboard. Then type:
 
 - a class, method, property, constant or function: a part of its name, its capitals (`US` finds `UserService`), or a class
-  with its member (`UserService::find`);
+  with its member (`UserService::find`, `Order.Total`);
 - a file, with `:12` after it for a line;
 - a task or card, by its title or id;
 - an action of the app, such as `show board`, or a theme.

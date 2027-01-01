@@ -423,7 +423,7 @@ test "code: a map that is missing or outdated is said with the command of the ag
             let owner: str = std.path.join(dir, "owner")
             std.sys.write_text(owner, "#!/bin/sh\ncat answer.json\n")?
             assert awt_ok(awt_run("/bin/chmod", ["+x", owner.clone()], dir)?)
-            for (reason, want) in [("no_map", "Run `owner map build`: "), ("map_of_other_builder", "Run `owner map refresh`: ")] {
+            for (reason, want) in [("no_map", "Run `owner map build`: "), ("map_of_other_builder", "Run `owner map build`: ")] {
                 std.sys.write_text(std.path.join(dir, "answer.json"), CDT_LINKS.replace("file_changed_since_map", reason))?
                 let m = cdt_model()
                 m.code.lang.path = "src/P.php"

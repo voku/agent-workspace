@@ -86,12 +86,17 @@ test "everywhere: only two short presses of Shift alone open it" {
 
 test "everywhere: the owner is asked for names only, and its answer is checked" {
     assert aw_names_query(" User Serv ") == "UserServ" && aw_names_query("App\\Foo::bar()") == "App\\Foo::bar()" && aw_names_query("Foo:12") == "Foo" && aw_names_query("Prä") == "Prä"
-    for none in ["", "a", "src/Foo", "Foo.php", "--root=/x", "a;b", "'x'"] { std.test.assert_msg(aw_names_query(none).is_empty(), none) }
+    assert aw_names_query("Order.Total:12") == "Order.Total" && aw_last_name("shop.Order.Total()") == "Total"
+    assert aw_any_mark("Total()", "Order.Total") == .Some((0u64, 5u64)) && aw_any_mark("order.go", "shop/order.go") == .Some((0u64, 8u64)) && aw_any_mark("order.go", "Cart.find") == .None
+    for none in ["", "a", "src/Foo", ".env", "..", "--root=/x", "a;b", "'x'"] { std.test.assert_msg(aw_names_query(none).is_empty(), none) }
     assert aw_names_args("foo") == ["map", "symbols", "foo", "--limit=60", "--format=json"]
     let .Ok((names, reason, omitted)) = aw_decode_names(EVT_NAMES, "foo") else { assert false; return }
     assert names.len() == 3u64 && names[0].owner == "App\\Shop" && names[1].owner == "App\\Shop\\Foo" && names[1].line == 9u64
-    assert omitted == 2u64 && aw_names_reason(reason, omitted).contains("map refresh") && aw_names_reason("something new", 0u64) == "something new"
-    assert aw_names_query("::").is_empty() && aw_names_reason("too_many_files", 9u64, "vendor/bin/agent-loop").starts_with("Run `vendor/bin/agent-loop map refresh`") && aw_names_reason("no_map", 0u64, "/opt/agent-loop").starts_with("Run `/opt/agent-loop map build`")
+    let go: str = EVT_NAMES.replace("\"owner\":\"App\\\\Shop\\\\Foo\",\"file\":\"src/Foo.php\",\"line\":9", "\"owner\":\"shop/order.go#Order\",\"file\":\"shop/order.go\",\"line\":9")
+    let .Ok((gone, _, _)) = aw_decode_names(go, "foo") else { assert false; return }
+    assert gone[1].owner == "Order" && gone[1].path == "shop/order.go" && gone[2].owner == "App\\Shop\\Foo"
+    assert omitted == 2u64 && aw_names_reason(reason, omitted).contains("map build") && aw_names_reason("something new", 0u64) == "something new"
+    assert aw_names_query("::").is_empty() && aw_names_reason("too_many_files", 9u64, "vendor/bin/agent-loop").starts_with("Run `vendor/bin/agent-loop map build`") && aw_names_reason("no_map", 0u64, "/opt/agent-loop").starts_with("Run `/opt/agent-loop map build`")
     assert aw_names_reason("", 2u64).starts_with("More names fit") && aw_names_reason("", 0u64).is_empty()
     for (bad, query) in [(EVT_NAMES, "other"), (EVT_NAMES.replace("1.0", "2.0"), "foo"), (EVT_NAMES.replace("symbol_matches", "x"), "foo"), (EVT_NAMES.replace("\"line\":9", "\"line\":\"9\""), "foo"), ("[]", "foo"), ("oops", "foo")] {
         assert aw_decode_names(bad, query) is .Err(_)
@@ -102,7 +107,7 @@ test "everywhere: the owner is asked for names only, and its answer is checked" 
             defer { let _ = ciot_remove_tree(dir) }
             let owner: str = std.path.join(dir, "owner")
             std.sys.write_text(std.path.join(dir, "answer.json"), EVT_NAMES)?
-            for (script, count, said) in [("cat answer.json", 3u64, "Run `owner map refresh`: "), ("echo 'Unknown command: symbols' >&2; exit 1", 0u64, "too old"), ("echo 'broken map' >&2; exit 1", 0u64, "broken map"), ("echo '{}'", 0u64, "schema_version")] {
+            for (script, count, said) in [("cat answer.json", 3u64, "Run `owner map build`: "), ("echo 'Unknown command: symbols' >&2; exit 1", 0u64, "too old"), ("echo 'broken map' >&2; exit 1", 0u64, "broken map"), ("echo '{}'", 0u64, "schema_version")] {
                 std.sys.write_text(owner, "#!/bin/sh\n${script}\n")?
                 assert awt_ok(awt_run("/bin/chmod", ["+x", owner.clone()], dir)?)
                 let got = aw_code_answers(AwCodeReq { win_id: 1u64, root: dir.clone(), path: "", executable: owner.clone(), known: 0u64, links: false, books: [], names: "foo", hosts: [] })

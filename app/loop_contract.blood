@@ -464,7 +464,7 @@ priv fn aw_ev_reach(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, source
                 if r.map == "current" || r.map == "stale" {
                     v.text("mapped", "The map covers ${r.mapped} ${if r.mapped == 1u64 { "file" } else { "files" }}. A file it does not cover is not named.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
                 }
-                if r.map == "stale" { v.text("stale", "Files changed since the map was built. `${r.run} map refresh` brings it up to date.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
+                if r.map == "stale" { v.text("stale", "Files changed since the map was built. `${r.run} map build` brings it up to date.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
                 let unknown: Vec<str> = []
                 let unsure: bool = false
                 for i in 0..r.paths.len() {

@@ -517,6 +517,8 @@ agent-loop forbids it. In the Changes panel you do it yourself, after you saw wh
 list chooses all. **Commit…** (`Ctrl+K` in a view, `Ctrl+Alt+K` with Eclipse's keys) opens a sheet with the files, the branch, the new files that are left out
 and a field for the message. Enter starts a new line in it; **Commit** or `Ctrl+Enter` commits, **Commit and push** or
 `Ctrl+Shift+Enter` also pushes. **Push…** shows the commits the remote does not have and the branch they go to.
+A clone of one branch (`git clone --depth 1`) records nothing about the others, so for them the app shows no number and says that
+some of the commits may be there already.
 
 - What you saw is what is committed. The app reads the checkout once more; when a chosen file, the commit or the branch is
   another one by then, it commits nothing and says so. Something else you staged stays staged and is not part of it.

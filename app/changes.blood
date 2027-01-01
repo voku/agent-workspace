@@ -402,7 +402,7 @@ priv fn aw_read_since(req: AwChgReq, since: Option<AwTurnBase>, timeout_ms: u64)
     let notes: str = ""
     for i in 0..unread.len() { notes.push("${unread[i].rows[0].text}${unread[i].digest}") }
     let push: Option<AwPush> = aw_read_push(root, ref, head, timeout_ms)
-    if push is .Some(p) { notes.push("${p.remote}\n${p.branch}\n${p.known}${p.follows}${p.ahead}\n${std.text.join(p.commits, "\n")}") }
+    if push is .Some(p) { notes.push("${p.remote}\n${p.branch}\n${p.known}${p.recorded}${p.follows}${p.ahead}\n${std.text.join(p.commits, "\n")}") }
     let digest: u64 = std.hash.fnv1a("${root}\n${branch}\n${base}\n${from}\n${head}\n${ref}\n${std.text.join(filters, "\n")}\n${std.text.join(untracked, "\n")}\n${turn}\n${notes}\n${patch}${new_patches}") | 1u64
     if digest == req.known { return AwChanges { root, branch, base, files: [], error: "", digest, head, ref, push, shared, turn } }
     let files: Vec<AwChgFile> = aw_patch_files(patch)

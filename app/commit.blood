@@ -17,6 +17,8 @@ priv struct AwPush {
     branch: str,
     /// Whether this checkout has seen that branch.
     known: bool,
+    /// Whether this checkout fetches that branch. A clone of one branch does not, and then nothing here says what is there.
+    recorded: bool = true,
     /// Whether the local branch already follows one.
     follows: bool,
     ahead: u64,
@@ -49,6 +51,20 @@ priv fn aw_branch_name(ref: str) -> str {
     if ref.starts_with("refs/heads/") { ref[11u64..ref.len()].clone() } else { ref.clone() }
 }
 
+/// Whether one of a remote's fetch rules, a line each, keeps what is on `branch` in this checkout.
+priv fn aw_records(rules: str, branch: str) -> bool {
+    let lines = rules.split("\n")
+    for i in 0..lines.len() {
+        let sides = lines[i].split(":")
+        if sides.len() != 2u64 || sides[1].is_empty() { continue }
+        let from: str = if sides[0].starts_with("+") { sides[0][1u64..sides[0].len()].clone() } else { sides[0].clone() }
+        let ends = from.split("*")
+        if ends.len() == 1u64 && from == branch { return true }
+        if ends.len() == 2u64 && branch.len() >= ends[0].len() + ends[1].len() && branch.starts_with(ends[0]) && branch.ends_with(ends[1]) { return true }
+    }
+    false
+}
+
 /// Where a push of `ref` goes: what git is configured to, else the remote `origin` or the only one, and there the same
 /// name. `.None` without a remote.
 priv fn aw_read_push(root: str, ref: str, head: str, timeout_ms: u64) -> Option<AwPush> needs { std.sys.Process } {
@@ -67,6 +83,7 @@ priv fn aw_read_push(root: str, ref: str, head: str, timeout_ms: u64) -> Option<
     let branch: str = if parts[2].is_empty() || parts[0] == "." { ref.clone() } else { parts[2].clone() }
     let there: str = "refs/remotes/${remote}/${aw_branch_name(branch)}"
     let known: bool = !aw_git_line(root, ["rev-parse", "--verify", "-q", there.clone()], timeout_ms).is_empty()
+    let recorded: bool = known || aw_records(aw_git_line(root, ["config", "--get-all", "remote.${remote}.fetch"], timeout_ms), branch)
     let range: Vec<str> = if known { [head.clone(), "^${there}"] } else { [head.clone(), "--not", "--remotes=${remote}"] }
     let count: Vec<str> = ["rev-list", "--count"]
     for i in 0..range.len() { count.push(range[i].clone()) }
@@ -78,10 +95,12 @@ priv fn aw_read_push(root: str, ref: str, head: str, timeout_ms: u64) -> Option<
         let lines = aw_git_line(root, list, timeout_ms).split("\n")
         for i in 0..lines.len() { if !lines[i].is_empty() { commits.push(lines[i].clone()) } }
     }
-    .Some(AwPush { remote, branch, known, follows, ahead, commits })
+    .Some(AwPush { remote, branch, known, recorded, follows, ahead, commits })
 }
 
 priv fn aw_push_name(p: AwPush) -> str { aw_line("${p.remote}/${aw_branch_name(p.branch)}") }
+
+priv fn aw_push_label(p: AwPush) -> str { if p.recorded { "Push ${aw_count_commits(p.ahead)}…" } else { "Push…" } }
 
 /// A digest for each file of a patch, in its order. The patch names both contents in full, so an equal digest is an
 /// equal file, also for one whose lines git does not print.
@@ -381,7 +400,9 @@ priv fn aw_push_sheet(job: AwGitJob) -> AwAnswerForm {
             form.question = "${aw_branch_name(g.ref)} to ${aw_push_name(to)}"
             let text: str = std.text.join(to.commits, "\n")
             if to.ahead > to.commits.len() { text.push("\nand ${to.ahead - to.commits.len()} more") }
-            form.effect = "${text}\n\n${if to.known { "The remote refuses the push when it has commits that are not here. Nothing is overwritten." } else { "This checkout knows no such branch there yet; the push creates it." }}"
+            let safe: str = "The remote refuses the push when it has commits that are not here. Nothing is overwritten."
+            let there: str = if to.known { safe } else if to.recorded { "This checkout knows no such branch there yet; the push creates it." } else { "This checkout does not record what is on that branch, so some of these commits may be there already. ${safe}" }
+            form.effect = "${text}\n\n${there}"
         }
     }
     form

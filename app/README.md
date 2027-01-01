@@ -139,9 +139,13 @@ line searches the text in all files. While names are still looked up, `Enter` wa
 a line you chose yourself opens at once. Before you type, the list has the files you opened last and the tasks that need you.
 
 The names are what `agent-loop map symbols` prints, so they are those of the project's map, in the languages that **Setup** chose for
-it. The letter before a name is its kind: `C` class, `S` struct, `f` function and so on. In the Code view the search is for the checkout of the shown file, everywhere else for the project. The line at the
-bottom says when there is no map, when names may be missing, or when the installed Agent Loop does not know this command yet;
-everything else is found without it. The app only offers what is there: choosing a task shows it and changes nothing.
+it: PHP, TypeScript and JavaScript, Blood, Go, Python, Rust, Java and Kotlin. Go, Python, Rust, Java and Kotlin need Universal Ctags
+(`ctags`) on this computer, and **Setup** says when it is missing. A project adds another language with
+[`map.readers`](https://github.com/voku/agent-loop/blob/main/docs/reference/non-php-projects.md#a-language-that-is-not-in-the-list) in `.agent-loop/init.json`.
+
+The letter before a name is its kind: `C` class, `S` struct, `f` function and so on. In the Code view the search is for the checkout
+of the shown file, everywhere else for the project. The line at the bottom says when there is no map, when names may be missing, or
+when the installed Agent Loop does not know this command yet; everything else is found without it. The app only offers what is there: choosing a task shows it and changes nothing.
 
 Both presses have to be short and without another key between them, so capital letters do not open it. `Ctrl+Shift+P` with
 "Search Everywhere" opens it too, and a shortcut of your own can be set with `search_everywhere` in `[keys]`.

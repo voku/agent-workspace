@@ -118,6 +118,12 @@ priv fn aw_check_board(mut app: BtApp, wi: u64) {
 /// A sheet that only says something: every difference is for a person.
 priv fn aw_nothing_to_send(form: AwAnswerForm) -> bool { form.answer == .SyncBoard && form.effect.is_empty() }
 
+/// Which keys a sheet with fields has. A sheet with one field has no other one to change to.
+priv fn aw_sheet_keys(form: AwAnswerForm) -> str {
+    let tab: str = if form.fields.len() > 1u64 { "Tab changes the field. " } else { "" }
+    if form.fields[form.at].many_lines { "${tab}Enter starts a new line. Send with the button or Ctrl+Enter." } else { "${tab}Enter alone sends nothing: use the button or Ctrl+Enter." }
+}
+
 priv fn aw_draw_conflicts(mut v: ui.View<BtMsg>, pal: ChPalette, conflicts: Vec<AwSyncConflict>) {
     if conflicts.is_empty() { return }
     v.text("left", if conflicts.len() == 1u64 { "agent-loop leaves this one to a person:" } else { "agent-loop leaves these to a person:" }, aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_REGULAR))

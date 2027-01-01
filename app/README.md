@@ -80,7 +80,7 @@ numbers leaves them out. An agent that waits in a terminal has its own hint in t
   about it and what happened to it. One that waits for a person can be decided there (below).
 - **Code:** a whole file with syntax colours and, for PHP, links between files (below).
 - **Setup:** the settings of the project and its coding agents (below). It has no place in the switch: open it with the
-  **Setup** button of the Workflow, or "Set Up Agent Loop" in the command palette.
+  **Setup** button of the Workflow, or "Show Agent Loop Setup" in the command palette.
 - **Overview:** a toggleable left panel. At its top are the agents and which of them needs you
   ([below](#which-agent-needs-you)). Then it lists, from the same three JSON documents, tasks in
   `human_decision`, `blocked` and `runnable_or_repairable`, sessions nested on those tasks, and cards whose
@@ -682,7 +682,8 @@ In a project the Setup view shows:
   that keep it from publishing by itself (`setup sync-policy`).
 - **Settings:** every question of `setup wizard` with what it does, its value and where that comes from. Choose, or write
   the value in a sheet. What agent-loop recommends is a button and is never chosen for you. A changed setting is marked
-  and can be undone; nothing is written until **Review and save**.
+  and can be undone; nothing is written until **Review and save**. The checks that agent-loop found in `composer.json` and
+  `package.json` are listed without a choice, because it keeps none: what runs for every task is set in `contract.validation`.
 
 Before each of these writes agent-loop makes a preview, and the sheet shows it: every setting with its value before and
 after, or every file. Saving settings is bound to the digest of that preview, so agent-loop refuses when
@@ -748,7 +749,7 @@ place of `Ctrl`. New tab, split right and split down are `Cmd+T`, `Cmd+D` and `C
 | `Ctrl+Shift+F12` | Focus Mode | `toggle_focus_mode` |
 | none | Changes Side by Side | `toggle_split_changes` |
 | no key by default | Commit, Push | `commit`, `push` |
-| no key by default | Set Up Agent Loop | `show_setup` |
+| no key by default | Show Agent Loop Setup | `show_setup` |
 | no key by default | New Card | `new_card` |
 | `Shift`, `Shift` | Search everywhere | `search_everywhere` |
 | `/`, `Ctrl+Shift+F` (in Board, Workflow, Learning or Code) | Search; in Code, `Enter` and `Shift+Enter` go to the next and previous match | `start_search` |

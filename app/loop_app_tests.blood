@@ -215,6 +215,9 @@ test "aw app: the view actions have names, default chords on both platforms and 
         i += 1u64
     }
     assert found == 5u64
+    // The view is found by the name it has in its own title.
+    let setup = km_filter_palette(entries.view_of(), "setup")
+    assert setup.len() == 1u64 && entries[setup[0]].action == BtAction.ShowSetup
     let hits = km_filter_palette(entries.view_of(), "agent loop")
     assert hits.len() == 2u64
     let first: BtAction = entries[hits[0]].action

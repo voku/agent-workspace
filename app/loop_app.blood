@@ -1225,7 +1225,13 @@ priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) need
             }
         },
         .Paste => if app.wins[wi].sh.clipboard_read() is .Some(clip) { aw_answer_type(mut form, clip) },
-        _ => aw_answer_edit_key(mut form, ev.a, mods.ctrl || mods.alt, mods.shift),
+        _ => if ev.a == ui.engine.HOST_KEY_UP || ev.a == ui.engine.HOST_KEY_DOWN {
+            let room: f32 = aw_answer_room(app.wins[wi].model, form)
+            let to: u64 = aw_row_step(form.fields[form.at].value, aw_caret(form.fields[form.at]), ev.a == ui.engine.HOST_KEY_DOWN, room, { t => app.wins[wi].sh.measure_text(t, AW_ANSWER_SIZE, ui.FACE_REGULAR, "") })
+            aw_field_to(mut form.fields[form.at], to, mods.shift)
+        } else {
+            aw_answer_edit_key(mut form, ev.a, mods.ctrl || mods.alt, mods.shift)
+        },
     }
     app.wins[wi].model.loop_answer = .Some(move form)
     app.wins[wi].model.dirty = true

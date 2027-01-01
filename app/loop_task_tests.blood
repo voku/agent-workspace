@@ -316,15 +316,32 @@ test "aw card: an edit sends only what changed, and names an emptied field" {
 /// What the second field holds before its caret.
 priv fn awtt_before(form: AwAnswerForm) -> str { form.fields[1].value[0u64..form.fields[1].caret].clone() }
 
+priv fn awtt_row(mut form: AwAnswerForm, down: bool) {
+    form.fields[1].caret = aw_row_step(form.fields[1].value, form.fields[1].caret, down, 1000.0, { t => t.len().to_f32() })
+}
+
+test "aw sheet: Up and Down go by the drawn rows of a long line" {
+    // one two |three |four, an empty line, last
+    let text: str = "one two three four\n\nlast"
+    let step = [(1u64, true, 9u64), (9u64, true, 15u64), (15u64, true, 19u64), (19u64, true, 20u64), (21u64, true, 24u64), (21u64, false, 19u64), (18u64, false, 12u64), (12u64, false, 4u64), (4u64, false, 0u64)]
+    for i in 0..step.len() {
+        let (at, down, to) = step[i]
+        let got: u64 = aw_row_step(text, at, down, 8.0, { t => t.len().to_f32() })
+        std.test.assert_msg(got == to, "${at} went to ${got}, not to ${to}")
+    }
+    // At the end of a row that goes on, the caret stays in it: before the space it was broken at.
+    assert aw_row_step("a bbbbb ccccccc", 15u64, false, 8.0, { t => t.len().to_f32() }) == 7u64
+}
+
 test "aw sheet: the caret moves by character, word and line, and never splits a character" {
     let form = aw_new_card_form("", "")
     form.at = 1u64
     aw_answer_type(mut form, "añ👩‍💻b two\nx\nlast one")
     aw_answer_edit_key(mut form, ui.engine.HOST_KEY_LEFT, true, false)
     assert awtt_before(form).ends_with("last ")
-    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_UP, false, false)
+    awtt_row(mut form, false)
     assert awtt_before(form).ends_with("\nx")
-    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_UP, false, false)
+    awtt_row(mut form, false)
     assert awtt_before(form) == "a"
     aw_answer_edit_key(mut form, ui.engine.HOST_KEY_RIGHT, false, false)
     aw_answer_edit_key(mut form, ui.engine.HOST_KEY_RIGHT, false, false)
@@ -337,9 +354,9 @@ test "aw sheet: the caret moves by character, word and line, and never splits a 
     assert awtt_before(form) == "añ two"
     aw_answer_edit_key(mut form, ui.engine.HOST_KEY_BACKSPACE, true, false)
     assert awtt_before(form) == "añ " && form.fields[1].value == "añ \nx\nlast one"
-    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_DOWN, false, false)
-    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_DOWN, false, false)
-    aw_answer_edit_key(mut form, ui.engine.HOST_KEY_DOWN, false, false)
+    awtt_row(mut form, true)
+    awtt_row(mut form, true)
+    awtt_row(mut form, true)
     assert form.fields[1].caret == form.fields[1].value.len()
     aw_answer_edit_key(mut form, ui.engine.HOST_KEY_HOME, false, false)
     aw_answer_type(mut form, "the ")
@@ -615,9 +632,9 @@ test "aw owner work: a card is edited, and a task is paused, continued and aband
 test "aw sheet: a long line is broken after a space, a long word inside it, and every letter is on one row" {
     let v = ui.View.new<BtMsg>(16u64, 400.0, 200.0)
     let font: ui.Font = ui.Font.sized(AW_ANSWER_SIZE, ui.FACE_REGULAR)
-    assert aw_wrapped(mut v, "one two", 4000.0) == [(0u64, 7u64)] && aw_wrapped(mut v, "", 100.0) == [(0u64, 0u64)]
+    assert aw_wrapped("one two", 4000.0, { t => v.measure_text(t, font) }) == [(0u64, 7u64)] && aw_wrapped("", 100.0, { t => v.measure_text(t, font) }) == [(0u64, 0u64)]
     for text in ["one two three four five six seven eight nine ten eleven", "a https://example.org/ä/one/very/long/address/without/a/space b"] {
-        let rows: Vec<(u64, u64)> = aw_wrapped(mut v, text, 90.0)
+        let rows: Vec<(u64, u64)> = aw_wrapped(text, 90.0, { t => v.measure_text(t, font) })
         assert rows.len() > 3u64 && rows[0].0 == 0u64 && rows[rows.len() - 1u64].1 == text.len()
         for i in 0..rows.len() {
             let (from, to) = rows[i]

@@ -311,10 +311,8 @@ priv enum BtMsg {
     ChgSplit,
     /// The left edge was dragged to this x.
     ChgEdge(f32),
-    /// Show the selected file in the Code view at the line of this row.
+    /// Show the selected file in the Code view at the line of this row, without a row at its first change.
     ChgOpen(u64),
-    /// Open the selected file in the editor.
-    ChgEdit,
     /// Show the accepted change of the task in the Evidence view, at this file.
     ChgTask(u64),
     /// Takes a file into the next commit, or out of it.

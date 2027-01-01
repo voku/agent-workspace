@@ -629,7 +629,7 @@ priv fn aw_draw_chg_bar(m: BtWinModel, pal: ChPalette, f: AwChgFile, width: f32,
         ch_bar_button(mut v, "prev", pal, "arrow.up", "Previous change", .ChgStep(false), 24.0, 12.0, face, ch_quiet(pal))
         ch_bar_button(mut v, "next", pal, "arrow.down", "Next change", .ChgStep(true), 24.0, 12.0, face, ch_quiet(pal))
         if f.status != "D" && !f.status.is_empty() {
-            draw_small_button(mut v, pal, "Open", "Open ${aw_line(f.path)} in the editor", .ChgEdit)
+            draw_small_button(mut v, pal, "Open", "Open ${aw_line(f.path)} in the Code view", .ChgOpen(std.u64.MAX))
         }
     }
     ch_hairline_at(mut v, "bar_line", pal)

@@ -21,6 +21,14 @@ test "suggest: what is sent has the chosen lines and the guidance, and names no 
     assert aw_ask_change(job, files) is .None
 }
 
+test "suggest: the sections most of the last messages have are named, and no others" {
+    let messages: Vec<str> = ["A\n\nWHY: x\n\nEVIDENCE: y", "B\n\nWHY:\nlonger\nWHY: again\nRefs: #1", "C\n\nIt is plain. NOTE: no\nEVIDENCE: z\nHTTP is no section"]
+    assert aw_ask_sections(messages) == ["WHY", "EVIDENCE"] && aw_ask_sections([]).is_empty() && aw_ask_sections(["WHY: a title"]).is_empty()
+    messages.push("D\n\nEVIDENCE: a")
+    assert aw_ask_sections(messages) == ["EVIDENCE"]
+    assert aw_ask_text("", "", "A\n\nWHY: x\n\0", "").contains("refuse one without them: `WHY:`. Put") && !aw_ask_text("", "", "A\n\nbecause\n\0", "").contains("sections")
+}
+
 test "suggest: a huge file leaves room for the others" {
     let row = AwChgRow { kind: .Add, old_line: 0u64, new_line: 1u64, text: "0123456789", spans: [], hot_from: 0u64, hot_to: 0u64 }
     let big = AwChgFile { path: "big", status: "M", added: 1u64, removed: 0u64, rows: [row.clone() for _ in 0..20_000], digest: 1u64 }

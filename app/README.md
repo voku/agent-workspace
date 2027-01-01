@@ -538,6 +538,7 @@ so far, the last five messages for their style, and the project's `developer-com
 
 - The answer replaces the text in the field and `Ctrl+Z` brings yours back. Nothing is committed until you do it.
 - A change seldom says why it was made. Where the agent found no reason it writes `[why?]`, and the commit waits until you wrote one.
+- Sections that most of the last messages have, such as `WHY:`, are asked for, because a hook may refuse a message without them.
 - It uses `agent` from the [configuration](#configuration) when that is Claude Code or Codex, else the one of them that is installed. Each is
   called once in your home directory, Claude Code without tools and Codex in its read-only sandbox, under your own login. Codex was only tried without a login.
   For any other tool, name a command in `commit_message`. Without one of these there is no button.

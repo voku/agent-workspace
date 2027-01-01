@@ -393,15 +393,21 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
             },
             .Ok(r) => {
                 if !r.goal.is_empty() { v.text("goal", aw_line(r.goal), aw_para(mut v, ch_ink(pal), 14.0, ui.FACE_SEMIBOLD)) }
-                // What the change does to the code comes first. How the workflow got here is below it.
-                aw_ev_told(mut v, m, pal, data, false)
+                // What the change does to the code comes first. How the workflow got here is below it. Once the decision is
+                // made it is the other way round: what the agent wrote for it would hide what happens now.
+                let past: bool = aw_told_past(data)
+                if !past { aw_ev_told(mut v, m, pal, data, false) }
                 aw_ev_decision(mut v, m, pal, data)
-                aw_ev_told(mut v, m, pal, data, true)
+                if !past { aw_ev_told(mut v, m, pal, data, true) }
                 if data.diff is .Some(diff) { aw_ev_diff(mut v, pal, diff, inner, aw_is_completed(m.loop_snap, data.task_id)) }
                 if aw_ev_flow(mut v, pal, data.history, inner) {
                     aw_ev_around(mut v, pal, aw_ev_nodes(r))
                 } else {
                     aw_ev_graph(mut v, pal, aw_ev_nodes(r), inner)
+                }
+                if past {
+                    aw_ev_told(mut v, m, pal, data, false)
+                    aw_ev_told(mut v, m, pal, data, true)
                 }
                 if inner >= AW_EV_TWO_COLS_W {
                     let col_w: f32 = (inner - 12.0) / 2.0

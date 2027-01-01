@@ -231,7 +231,7 @@ priv fn aw_told_page(m: BtWinModel, task_id: str, e: AwExplained) -> Option<AwPa
 priv fn aw_ev_asked(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, width: f32) {
     let .Some(data) = aw_loaded_task(m) else { return }
     let .Some(e) = aw_explained_now(m) else { return }
-    if aw_told_page(m, data.task_id, e) is .None { return }
+    if aw_told_past(data) || (aw_told_page(m, data.task_id, e) is .None) { return }
     let .Ok(status) = data.status.result else { return }
     let .Some(decision) = status.decision else { return }
     let ask: str = aw_decision_ask(decision)
@@ -265,6 +265,17 @@ priv fn aw_ev_asked(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, width:
 priv fn aw_told_cut(p: AwPage) -> f32 {
     for i in 0..p.places.len() { if p.places[i].0 == AW_TOLD_REASONS { return p.places[i].1 } }
     p.h
+}
+
+/// True when what the agent explained was for a decision that is not open any more.
+priv fn aw_told_past(data: AwTaskData) -> bool {
+    match data.explained.result {
+        .Ok(found) => match found {
+            .Some(e) => !e.current,
+            .None => false,
+        },
+        .Err(_) => false,
+    }
 }
 
 /// What the agent explains: the change and what is open above the decision it is for, the `reasons` below it.

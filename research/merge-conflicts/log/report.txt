@@ -1,0 +1,55 @@
+ 1014 parallel
+  631 same file changed on both sides (B refuses)
+  321 git conflict
+  243 git conflict only in CHANGELOG
+  148 git conflict, all unnecessary
+
+changelog
+    522 both changed
+     44 fugue:order
+    179 fugue:other
+    299 fugue:same
+    137 git conflict needed
+    147 git conflict unnecessary
+    284 git:conflict
+     38 git:other
+    200 git:same
+    129 union:order
+    131 union:other
+    262 union:same
+    356 unnecessary if refused
+
+php
+    316 both changed
+      5 fugue:order
+     88 fugue:other
+    223 fugue:same
+     61 giraf:conflict
+      4 giraf:order
+     22 giraf:other
+    229 giraf:same
+     75 git conflict needed
+     13 git conflict unnecessary
+     88 git:conflict
+     13 git:other
+    215 git:same
+    228 unnecessary if refused
+
+added_or_deleted
+     16 both changed
+
+other
+    258 both changed
+      4 fugue:order
+     44 fugue:other
+    210 fugue:same
+     40 giraf:conflict
+      1 giraf:order
+      7 giraf:other
+    210 giraf:same
+     40 git conflict needed
+     10 git conflict unnecessary
+     50 git:conflict
+      4 git:other
+    204 git:same
+    214 unnecessary if refused

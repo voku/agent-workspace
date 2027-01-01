@@ -92,6 +92,9 @@ test "everywhere: the owner is asked for names only, and its answer is checked" 
     assert aw_names_args("foo") == ["map", "symbols", "foo", "--limit=60", "--format=json"]
     let .Ok((names, reason, omitted)) = aw_decode_names(EVT_NAMES, "foo") else { assert false; return }
     assert names.len() == 3u64 && names[0].owner == "App\\Shop" && names[1].owner == "App\\Shop\\Foo" && names[1].line == 9u64
+    let go: str = EVT_NAMES.replace("\"owner\":\"App\\\\Shop\\\\Foo\",\"file\":\"src/Foo.php\",\"line\":9", "\"owner\":\"shop/order.go#Order\",\"file\":\"shop/order.go\",\"line\":9")
+    let .Ok((gone, _, _)) = aw_decode_names(go, "foo") else { assert false; return }
+    assert gone[1].owner == "Order" && gone[1].path == "shop/order.go" && gone[2].owner == "App\\Shop\\Foo"
     assert omitted == 2u64 && aw_names_reason(reason, omitted).contains("map build") && aw_names_reason("something new", 0u64) == "something new"
     assert aw_names_query("::").is_empty() && aw_names_reason("too_many_files", 9u64).contains("map build")
     assert aw_names_reason("", 2u64).starts_with("More names fit") && aw_names_reason("", 0u64).is_empty()

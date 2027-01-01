@@ -39,6 +39,8 @@ The class decides the state and the next step of a Run from values alone. 341 fa
 
 `log/unseen.txt` lists 31 versions that no test can notice, 26 of them with a counterexample. Most swap the parts of a guard. The one that matters: `mutationAllowed()` needs an approved Contract **and** a current approval. If it took one of both, a Run with an invalid approval would be told to implement, and all tests would pass.
 
+A test for it was added the same day in agent-loop #2251: `RunPolicyEvaluatorTest` now notices all 19 faulty versions of `mutationAllowed()`. The numbers above are from before it.
+
 ## Real changes (`commits.php`)
 
 Of the last 40 commits on the class, 37 change an answer, as intended. One is called a refactoring, and the comparison confirms it. So "old equals new" is rarely the question. Two things in the repository already show a wanted change: `ContractDecisionTableTest` and `RunPolicyNextActionCensusTest`, which varies one value at a time.

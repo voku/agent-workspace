@@ -1073,7 +1073,7 @@ priv fn km_palette_entries_for(
     km_push_palette_cmd(mut out, bindings, platform, "Show Evidence", "View", .ShowEvidence)
     km_push_palette_cmd(mut out, bindings, platform, "Show Learning", "View", .ShowLearning)
     km_push_palette_cmd(mut out, bindings, platform, "Show Code", "View", .ShowCode)
-    km_push_palette_cmd(mut out, bindings, platform, "Set Up Agent Loop", "View", .ShowSetup)
+    km_push_palette_cmd(mut out, bindings, platform, "Show Agent Loop Setup", "View", .ShowSetup)
     km_push_palette_cmd(mut out, bindings, platform, "New Card", "Board", .NewCard)
     km_push_palette_cmd(mut out, bindings, platform, "Search Everywhere", "View", .SearchEverywhere)
     // No chord by default: Shift pressed twice opens it.

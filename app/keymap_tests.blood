@@ -318,7 +318,7 @@ test "km_to_windows_hotkey converts Win32 virtual key codes and maps Ctrl/Win to
 test "km_palette_entries_for includes all built-in themes and km_filter_palette matches multi-token queries" {
     let mac_entries = km_palette_entries_for(.MacOs, km_default(.MacOs))
     let other_entries = km_palette_entries_for(.Other, km_default(.Other))
-    // 34 upstream, plus Show Terminal, Show Board, Show Workflow, Show Evidence, Refresh Agent Loop Data, Toggle Overview, Go to Agent That Needs You, Search Everywhere, Set Up Agent Loop, New Card, the three of the Changes panel, Edit File, Save File and the two of the last output.
+    // 34 upstream, plus Show Terminal, Show Board, Show Workflow, Show Evidence, Refresh Agent Loop Data, Toggle Overview, Go to Agent That Needs You, Search Everywhere, Show Agent Loop Setup, New Card, the three of the Changes panel, Edit File, Save File and the two of the last output.
     assert mac_entries.len() == 75 + BT_THEME_NAMES.len()
     assert other_entries.len() == 75 + BT_THEME_NAMES.len()
     assert mac_entries[0u64].shortcut == "⌘T"

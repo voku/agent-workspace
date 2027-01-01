@@ -93,6 +93,8 @@ test "aw setup: a written value is a change, and one that is no JSON is refused 
     assert aw_setup_take_value(mut m, paths) == ""
     assert aw_setup_draft(m, "map.paths") == .Some(["src", "tests"])
     assert aw_setup_value_form(awst_question("git_actions.commit")?, .None) is .None
+    // One field has no other one that Tab could change to.
+    assert aw_sheet_keys(paths).starts_with("Enter starts a new line") && aw_sheet_keys(aw_new_card_form("", "")).starts_with("Tab changes the field. Enter alone")
 }
 
 test "aw setup: a command without confirmation is the preview, and a word cannot become an option" {
@@ -117,6 +119,21 @@ test "aw setup: a preview shows what would be written, also what goes, and never
     } catch { AwShape { message } => std.test.fail_msg(message) }
     let dry = aw_dry_run_plan("[DRY-RUN] sync skills: unchanged a -> /p/a\n[DRY-RUN] sync skills: install b -> /p/b\n[OK] synced 2 files\n[IMPORTANT] Mind this.\n", "/p")
     assert dry.lines == ["sync skills: install b -> b"] && dry.notes == ["Mind this."]
+    // The person's own file is not below one line for each skill.
+    let many = aw_dry_run_plan("[DRY-RUN] sync skills: install a -> /p/a\n[DRY-RUN] sync skills: install b -> /p/b\n[DRY-RUN] sync agents: install c -> /p/c\n[DRY-RUN] sync instructions: update AGENTS.md.\n", "/p")
+    assert many.lines == ["sync agents: install c -> c", "sync instructions: update AGENTS.md.", "sync skills: install a -> a", "sync skills: install b -> b"]
+}
+
+test "aw setup: what agent-loop keeps no answer for is shown, and is no setting" {
+    let kept: str = ",\"current\":null,\"current_source\":\"not_configured\"}"
+    assert AWS_LIST.contains(kept)
+    let m = awst_model()
+    assert awv_spoken(m).contains("php") && aw_setup_subtitle(m) == "7 settings"
+    m.setup.list = .Some(awtt_source<Vec<AwSetupQuestion>>(aw_decode_setup(AWS_LIST.replace(kept, ",\"note\":\"Names only.\",\"current\":null,\"current_source\":\"not_recorded\"}"))))
+    let said: str = awv_spoken(m)
+    assert said.contains("php") && said.contains("typescript") && said.contains("keeps no choice here") && !said.contains("recommendation for map.languages") && !said.contains("Names only.")
+    assert aw_setup_subtitle(m) == "6 settings"
+    assert aw_setup_value_form(aw_setup_questions(m)[0u64], .None) is .None
 }
 
 test "aw setup: the view names the settings, the state of an agent and what is not saved" {

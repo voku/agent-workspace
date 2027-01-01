@@ -4,6 +4,8 @@ namespace agent_workspace
 // its value, which is changed in place. The words are the owner's.
 
 priv const AW_SETUP_W: f32 = 860.0
+/// What the title, the two buttons and the gaps of the header take.
+priv const AW_SETUP_HEAD_W: f32 = 310.0
 priv const AW_SETUP_LABEL_BYTES: u64 = 400u64
 
 /// The card a setting belongs to, as a place in `AW_SETUP_GROUPS`.
@@ -63,7 +65,7 @@ priv fn aw_setup_options(mut v: ui.View<BtMsg>, pal: ChPalette, q: AwSetupQuesti
 
 /// The button that takes what the owner recommends, where that is something else than what is shown.
 priv fn aw_setup_advice(mut v: ui.View<BtMsg>, pal: ChPalette, q: AwSetupQuestion, ix: u64, shown: Option<Vec<str>>, w: f32) {
-    if q.kind == .Shown || q.kind == .Json || (q.advice is .None) || q.advice == shown { return }
+    if q.kind == .Shown || q.kind == .Found || q.kind == .Json || (q.advice is .None) || q.advice == shown { return }
     // Without a change, a recommendation that changes nothing is none.
     if q.advice is .Some(value) { if shown == q.now && aw_setup_same(q, value) { return } }
     let label: str = aw_fit(mut v, "Recommended: ${aw_setup_text(q.advice)}", 12.0, ui.FACE_MEDIUM, w * 0.32)
@@ -101,7 +103,7 @@ priv fn aw_setup_question(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, 
         v.describe_label(aw_line(q.id))
         v.text("prompt", ch_truncate_utf8(aw_line(q.prompt), AW_SETUP_LABEL_BYTES), aw_para(mut v, ch_ink(pal), 12.5, ui.FACE_MEDIUM))
         v.text("effect", aw_line(q.effect), aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
-        if !q.note.is_empty() { v.text("note", aw_line(q.note), aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR)) }
+        if !q.note.is_empty() && q.kind != .Found { v.text("note", aw_line(q.note), aw_para(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR)) }
         match q.kind {
             .One => {
                 let segments: Vec<SegOption> = []
@@ -111,6 +113,10 @@ priv fn aw_setup_question(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, 
                 v.row("one", ui.Box { w: .Fill, align: .Center }) { mut v => draw_segments(mut v, "seg", pal, segments.view_of()) }
             },
             .Many | .Ordered => aw_setup_options(mut v, pal, q, ix, had, w),
+            .Found => {
+                aw_lines(mut v, "found", std.text.join(q.options, "\n"), aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_MONO))
+                v.text("where", "Found in the project. agent-loop keeps no choice here: what it runs for every task is set in contract.validation.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
+            },
             _ => aw_setup_value(mut v, pal, q, ix, shown, w),
         }
         let clicked: bool = q.kind == .One || q.kind == .Many || q.kind == .Ordered
@@ -172,29 +178,26 @@ priv fn aw_setup_agent(mut v: ui.View<BtMsg>, pal: ChPalette, a: AwSetupAgent, i
     }
 }
 
-/// The changes that are not saved, and why the last preview had nothing to confirm.
-priv fn aw_setup_bar(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
-    let n: u64 = m.setup.drafts.len()
-    if n > 0u64 {
-        v.row("bar", ui.Box { w: .Fill, h: .Fixed { pt: 38.0 }, gap: 8.0, align: .Center, pad: ui.Insets.xy(AW_PAD + 2.0, 0.0) }) { mut v =>
-            v.text("n", "${aw_setup_count(n)} changed and not saved", ch_text_style(mut v, aw_tone_ink(pal, .Attention), 12.0, ui.FACE_MEDIUM))
-            v.space()
-            if !m.setup.checking {
-                draw_small_button(mut v, pal, "Discard", "Discard all changes of the settings", .SetupDiscard)
-                draw_small_button(mut v, pal, "Review and save…", "Show what agent-loop would write", .SetupSave)
-            }
-        }
+/// Why the last preview had nothing to confirm.
+priv fn aw_setup_problem(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
+    if m.setup.checking || m.setup.problem.is_empty() { return }
+    v.col("problem", ui.Box { w: .Fill, pad: ui.Insets { left: AW_PAD + 2.0, top: 0.0, right: AW_PAD + 2.0, bottom: 10.0 } }) { mut v =>
+        aw_lines(mut v, "t", m.setup.problem, aw_para(mut v, aw_tone_ink(pal, .Blocked), 12.0, ui.FACE_MEDIUM))
+        v.describe_live_polite()
     }
-    if m.setup.checking {
-        v.row("checking", ui.Box { w: .Fill, pad: ui.Insets.xy(AW_PAD + 2.0, 6.0) }) { mut v =>
-            v.text("t", "agent-loop checks what this would do…", ch_text_style(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR))
-            v.describe_live_polite()
-        }
-    } else if !m.setup.problem.is_empty() {
-        v.col("problem", ui.Box { w: .Fill, pad: ui.Insets { left: AW_PAD + 2.0, top: 0.0, right: AW_PAD + 2.0, bottom: 10.0 } }) { mut v =>
-            aw_lines(mut v, "t", m.setup.problem, aw_para(mut v, aw_tone_ink(pal, .Blocked), 12.0, ui.FACE_MEDIUM))
-            v.describe_live_polite()
-        }
+}
+
+/// The changes that are not saved, in the header: a row of its own would move what the person is about to click next.
+priv fn aw_setup_unsaved(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>, w: f32) {
+    let n: u64 = m.setup.drafts.len()
+    let said: str = if m.setup.checking { "agent-loop checks what this would do…" } else if n > 0u64 { "${aw_setup_count(n)} changed and not saved" } else { aw_setup_subtitle(m) }
+    let tone: ui.Color = if n > 0u64 && !m.setup.checking { aw_tone_ink(pal, .Attention) } else { ch_quiet(pal) }
+    v.text("sub", aw_fit(mut v, said, 12.0, ui.FACE_MEDIUM, std.f32.max(60.0, w - AW_SETUP_HEAD_W)), ch_text_style(mut v, tone, 12.0, ui.FACE_MEDIUM))
+    if m.setup.checking { v.describe_live_polite() }
+    v.space()
+    if n > 0u64 && !m.setup.checking {
+        draw_small_button(mut v, pal, "Discard", "Discard all changes of the settings", .SetupDiscard)
+        draw_small_button(mut v, pal, "Review and save…", "Show what agent-loop would write", .SetupSave)
     }
 }
 
@@ -252,7 +255,8 @@ priv fn aw_setup_place(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette) {
 }
 
 priv fn aw_setup_subtitle(m: BtWinModel) -> str {
-    let n: u64 = aw_setup_questions(m).len()
+    let n: u64 = 0u64
+    for q in aw_setup_questions(m) { if q.kind != .Found { n += 1u64 } }
     if n == 0u64 { "" } else { aw_setup_count(n) }
 }
 
@@ -264,7 +268,7 @@ priv fn aw_draw_setup(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtMs
         if (m.loop_snap is .None) || ((m.setup.list is .None) && !m.setup.dir.is_empty()) {
             aw_setup_place(m, mut v, pal)
         } else {
-            aw_setup_bar(m, pal, mut v)
+            aw_setup_problem(m, pal, mut v)
             v.scroll("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets { left: AW_PAD, top: 0.0, right: AW_PAD, bottom: AW_PAD } }) { mut v =>
                 v.col("page", ui.Box { w: .Fixed { pt: col_w }, gap: 10.0 }) { mut v =>
                     if !m.setup.agents.is_empty() {

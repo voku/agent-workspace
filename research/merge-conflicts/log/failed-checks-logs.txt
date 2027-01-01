@@ -1,0 +1,325 @@
+
+== agent-loop-runner 7481e2ae96
+   test (8.3) 2026-12-07T12:34:42Z
+       ArgumentCountError: Too few arguments to function voku\AgentLoop\Workflow\WorkflowLearningRecorder::assertObservationsDispositioned(), 3 passed in /home/runner/work/agent-loop-runner/agent-loop-runner/tests/Integration/Execution/A
+       ##[error]Process completed with exit code 2.
+
+== agent-loop 7005dde83f
+   build (Dockerfile.agent-ui, agent-ui-image-smoke) 2026-12-30T16:21:10Z
+       ##[error]Process completed with exit code 1.
+
+== agent-loop 0e9534775b
+   Agent-loop shapes itself 2026-12-28T16:34:06Z
+       ##[error]Process completed with exit code 1.
+
+== agent-loop 7742fe0e15
+   tests (8.5) 2026-12-25T13:07:10Z
+       ##[error]The "https://codeload.github.com/phpstan/phpstan/legacy.zip/bbf7021779e4d878e07921175373886dc8464944" file could not be downloaded (HTTP/2 429 )
+       ##[error]Process completed with exit code 100.
+
+== agent-loop 293a93e982
+   upgrade-resume 2026-12-21T23:27:01Z
+       ##[error]Process completed with exit code 1.
+
+== agent-loop 7929d7a8ca
+   Agent-loop shapes itself 2026-12-21T21:49:28Z
+       ##[error]Process completed with exit code 1.
+
+== agent-loop 0c4a3fab3d
+   tests (8.3) 2026-12-21T21:54:10Z
+       ....................................................[OK] workflow learn: no_durable_learning recorded for run:LEARN-FAILED-1:6cb6de5d48320735 at implementation sha256:294041568e8a662b8e4b353db7a3cab11b9d822f2a74f9c24ba26c9c81e9d5e
+       ##[error]Process completed with exit code 1.
+
+== agent-loop d199c0e93f
+   Package and accept (linux-aarch64) 2026-12-18T23:23:58Z
+         digest-mismatch: error
+         digest-mismatch: error
+         digest-mismatch: error
+         digest-mismatch: error
+       ##[error]Process completed with exit code 125.
+
+== agent-loop 8d7769975c
+   Package and accept (linux-aarch64) 2026-12-17T18:16:41Z
+         digest-mismatch: error
+         digest-mismatch: error
+         digest-mismatch: error
+         digest-mismatch: error
+       ##[error]Process completed with exit code 125.
+
+== agent-loop 97ec04ce83
+   Third-party notices 2026-12-17T12:54:15Z
+         digest-mismatch: error
+       ##[error]"./composer.lock" does not contain valid JSON
+       ##[error]Process completed with exit code 1.
+
+== agent-loop 7fc2afb550
+   tests (8.4) 2026-12-17T12:53:43Z
+       ##[error]"./composer.lock" does not contain valid JSON
+       ##[error]Process completed with exit code 1.
+
+== agent-loop 532ee7b8ac
+   tests (8.4) 2026-12-17T12:53:29Z
+       ##[error]"./composer.lock" does not contain valid JSON
+       ##[error]Process completed with exit code 1.
+
+== agent-loop c9c72b7362
+   guidance-dogfood 2026-12-17T12:53:19Z
+       ##[error]"./composer.lock" does not contain valid JSON
+       ##[error]Process completed with exit code 1.
+
+== agent-loop f6a65a9dcf
+   Build agent-loop.phar 2026-12-16T10:25:08Z
+       ##[error]Could not authenticate against github.com
+       ##[error]Process completed with exit code 100.
+
+== agent-loop 493bbaa2a2
+   Agent-loop shapes itself 2026-12-14T23:31:38Z
+       ##[error]Process completed with exit code 1.
+
+== agent-loop 82081b074c
+   Agent-loop shapes itself 2026-12-07T18:17:27Z
+       ##[error]Process completed with exit code 1.
+
+== agent-loop 80a42faa2e
+   Agent-loop shapes itself 2026-12-07T08:16:18Z
+       ##[error]Process completed with exit code 1.
+
+== agent-loop 71ffae6047
+   Agent-loop shapes itself 2026-12-06T19:52:28Z
+       ##[error]Process completed with exit code 1.
+
+== agent-loop c248bc7c00
+   Agent-loop shapes itself 2026-12-02T11:50:41Z
+       ##[error]Process completed with exit code 1.
+
+== agent-loop 4065b8681d
+   tests (8.5) 2026-11-29T20:27:04Z
+          1) tests/WorkflowHumanDecisionServiceTest.php
+       ##[error]Process completed with exit code 8.
+
+== agent-loop 024d07d117
+   Agent-loop shapes itself 2026-11-29T06:15:23Z
+       If an ambiguity would change the approved Goal, acceptance criteria, scope or non-goals, a public contract, a security or safety boundary, or destructive/irreversible behavior, the generated prompt must stop that decision and repo
+       .[OK] workflow learn: no_durable_learning recorded for run:LEARN-FAILED-1:3dadaaa276fd3ee1 at implementation sha256:294041568e8a662b8e4b353db7a3cab11b9d822f2a74f9c24ba26c9c81e9d5ea
+       Error: Session not found: NOPE-404
+       ##[error]Process completed with exit code 1.
+
+== agent-loop b93159111b
+   tests (8.3) 2026-11-07T18:51:45Z
+       Error: Session not found: NOPE-404
+       If an ambiguity would change the approved Goal, acceptance criteria, scope or non-goals, a public contract, a security or safety boundary, or destructive/irreversible behavior, the generated prompt must stop that decision and repo
+       ......[OK] workflow learn: no_durable_learning recorded for run:LEARN-FAILED-1:dc83e3a20e737d91 at implementation sha256:294041568e8a662b8e4b353db7a3cab11b9d822f2a74f9c24ba26c9c81e9d5ea
+       FAILURES!
+       ##[error]Process completed with exit code 1.
+
+== agent-loop 674380c1e9
+   tests (8.5) 2026-09-12T21:52:10Z
+       Process completed with exit code 1.
+       Call to static method PHPUnit\Framework\Assert::assertFalse() with false will always evaluate to false.
+       Call to static method PHPUnit\Framework\Assert::assertTrue() with false and 'rename-plan…' will always evaluate to false.
+
+== agent-loop ee4693de71
+   tests (8.3) 2026-09-12T06:04:34Z
+       Method voku\AgentLoop\Workflow\ControlPlanePresentationProjector::project() should return array{schema_version: '1.0', kind: 'control_plane', status: 'invalid_r
+       Method voku\AgentLoop\Workflow\ControlPlanePresentationProjector::project() should return array{schema_version: '1.0', kind: 'control_plane', status: 'invalid_r
+       Method voku\AgentLoop\Workflow\ControlPlanePresentationProjector::project() should return array{schema_version: '1.0', kind: 'control_plane', status: 'invalid_r
+
+== agent-workspace 518c835792
+   check, test, build, render (ubuntu-24.04) 2026-12-31T08:10:18Z
+       FAIL  AC-29  a project is created, set and prepared for an agent in the app, each only after its preview (see logs/41-AC-29.log)
+       ##[error]Process completed with exit code 1.
+
+== agent-loop-runner 7481e2ae96 test (8.3)
+    1) voku\AgentLoopRunner\Tests\Integration\Execution\AgentLoopGatewayEndToEndTest::testPassingReviewObservationFromTheMarkerReachesTheLearningDisposition
+    ArgumentCountError: Too few arguments to function voku\AgentLoop\Workflow\WorkflowLearningRecorder::assertObservationsDispositioned(), 3 passed in /home/runner/work/agent-loop-runner/agent-loop-runner/tests/Int
+    /home/runner/work/agent-loop-runner/agent-loop-runner/vendor/voku/agent-loop/src/Workflow/WorkflowLearningRecorder.php:171
+    /home/runner/work/agent-loop-runner/agent-loop-runner/tests/Integration/Execution/AgentLoopGatewayEndToEndTest.php:159
+    ERRORS!
+    Tests: 309, Assertions: 2244, Errors: 1.
+
+== agent-loop 7005dde83f agent-ui-image-smoke
+    ------
+    Dockerfile.agent-ui:1
+    --------------------
+       1 | >>> FROM public.ecr.aws/docker/library/composer:2.11.4@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e AS composer
+       2 |     
+       3 |     FROM public.ecr.aws/docker/library/php:8.6.1-cli-trixie@sha256:a0db6ef9e38b73a8f87ea30c1797bbb7425f4213488c98d43a25d989916b0a50
+    --------------------
+    ERROR: failed to build: failed to solve: public.ecr.aws/docker/library/composer:2.11.4@sha256:e9b7acaf51666397cca0df2e570b7e1bf01a3bb8154737244025b6e215baaa0e: failed to resolve source metadata for public.ecr.a
+    toomanyrequests: Data limit exceeded
+
+== agent-loop 8d7769975c linux-aarch64
+      PARITY_REPOSITORY: voku/agent-ui
+      PARITY_REF: 37d735a180e4b1c88977d0b4bf74b9fa7a50aeb4
+      ARCHIVE: /home/runner/work/_temp/archive/agent-loop-dev-8d7769975c71-linux-aarch64.tar.gz
+    ##[endgroup]
+    Unable to find image 'public.ecr.aws/docker/library/debian:bookworm-slim' locally
+    bookworm-slim: Pulling from docker/library/debian
+    docker: toomanyrequests: Rate exceeded
+    Run 'docker run --help' for more information
+
+== agent-loop d199c0e93f linux-aarch64
+      PARITY_REPOSITORY: voku/agent-ui
+      PARITY_REF: 37d735a180e4b1c88977d0b4bf74b9fa7a50aeb4
+      ARCHIVE: /home/runner/work/_temp/archive/agent-loop-dev-d199c0e93fa6-linux-aarch64.tar.gz
+    ##[endgroup]
+    Unable to find image 'public.ecr.aws/docker/library/debian:bookworm-slim' locally
+    bookworm-slim: Pulling from docker/library/debian
+    docker: toomanyrequests: Rate exceeded
+    Run 'docker run --help' for more information
+
+== agent-loop 7fc2afb550 agent-ui-image-smoke
+    ------
+    Dockerfile.agent-ui:1
+    --------------------
+       1 | >>> FROM public.ecr.aws/docker/library/composer:2.11.4@sha256:872f2298b722b665f5f3e6d8589d77fdc37f509da946e6835e59d08b86d0f9d6 AS composer
+       2 |     
+       3 |     FROM public.ecr.aws/docker/library/php:8.6.0-cli-trixie@sha256:9bc69093cdff73d2dcf12bc34f4c308b8496a27dc3e6a4d0c332877289c6bf13
+    --------------------
+    ERROR: failed to build: failed to solve: public.ecr.aws/docker/library/composer:2.11.4@sha256:872f2298b722b665f5f3e6d8589d77fdc37f509da946e6835e59d08b86d0f9d6: failed to resolve source metadata for public.ecr.a
+    toomanyrequests: Data limit exceeded
+
+== agent-workspace 518c835792 check, test
+    PASS  AC-27  the Code view shows a file and where its names lead, and reading it changes nothing
+    PASS  AC-28  a commit from the Changes panel holds the chosen files only, and names the task for which agent-loop forbids it
+    FAIL  AC-29  a project is created, set and prepared for an agent in the app, each only after its preview (see logs/41-AC-29.log)
+    PASS  AC-31  a note on a line is kept by agent-loop, and the problem an analyzer reports is on its line
+    PASS  AC-18  an approval bound to another digest is refused; the one bound to the shown Contract is recorded under the given name
+    PASS  AC-03  every test of the app passed, the upstream terminal tests included, and none was skipped (/home/runner/work/_temp/out/blood-test.log)
+    PASS  AC-01  the binary runs here, and compiler and packages are the ones pinned in blood-pins.env
+    46 passed, 1 failed, 0 skipped; table: /home/runner/work/_temp/out/acceptance/results.tsv
+
+== agent-loop 0e9534775b shapes itself
+    env:
+      CI_EXACT_HEAD: 0e9534775b780b6db72ec352bca018dc5f4757ab
+      SELF_SHAPE_HEAD_SHA: 0e9534775b780b6db72ec352bca018dc5f4757ab
+      SELF_SHAPE_GOAL: Cancel superseded PR CI and skip unrelated optional workflows
+      SELF_SHAPE_APPROVER: voku
+      SELF_SHAPE_PR_NUMBER: 2156
+    ##[endgroup]
+    released-changelog: the [0.24.10] section or an older one differs from tag 0.24.10.
+    Merging main can put entries of this branch there without a conflict. Move them under [Unreleased]; released sections must stay byte-identical.
+
+== agent-loop 293a93e982 upgrade-resume
+      COMPOSER_NO_INTERACTION: 1
+      COMPOSER_NO_AUDIT: 1
+    ##[endgroup]
+    [FAIL] release upgrade proof: Command failed with exit 1: /home/runner/work/_temp/agent-loop-release-upgrade/legal-resume/project/vendor/bin/agent-loop workflow approve UPGRADE-LEGAL-1 --by upgrade-fixture-huma
+    STDOUT:
+    STDERR:
+    [FAIL] workflow approve: --revision is required; re-read the current Contract revision before approving.
+
+== agent-loop 7929d7a8ca shapes itself
+    env:
+      CI_EXACT_HEAD: 7929d7a8ca22a842fca6d5a819c61b8be351bcaf
+      SELF_SHAPE_HEAD_SHA: 7929d7a8ca22a842fca6d5a819c61b8be351bcaf
+      SELF_SHAPE_GOAL: Add project-aware planning recommendations
+      SELF_SHAPE_APPROVER: voku
+      SELF_SHAPE_PR_NUMBER: 1981
+    ##[endgroup]
+    released-changelog: the [0.21.67] section or an older one differs from tag 0.21.67.
+    Move new entries under [Unreleased]; released sections must stay byte-identical to their tag.
+
+== agent-loop 0c4a3fab3d tests (8.3)
+    Triggered by:
+    * voku\AgentLoop\Tests\LifecycleRunRevisionMatrixTest::testEnterPreparesARunOnlyForTheCurrentApprovedRevision#closed older/retired
+      /home/runner/work/agent-loop/agent-loop/tests/LifecycleRunRevisionMatrixTest.php:275
+    OK, but there were issues!
+    Tests: 4695, Assertions: 48328, Warnings: 1, Skipped: 5.
+    Script paratest --functional --processes=8 --display-warnings --fail-on-warning handling the test event returned with error code 1
+    Script @test was called via ci
+
+== agent-loop 493bbaa2a2 shapes itself
+    env:
+      CI_EXACT_HEAD: 493bbaa2a2caee51c7ce05907857bd011ad6c443
+      SELF_SHAPE_HEAD_SHA: 493bbaa2a2caee51c7ce05907857bd011ad6c443
+      SELF_SHAPE_GOAL: feat(workflow): warn at plan time when validation will run on a tracked-files export
+      SELF_SHAPE_APPROVER: voku
+      SELF_SHAPE_PR_NUMBER: 1829
+    ##[endgroup]
+    released-changelog: the [0.21.43] section or an older one differs from tag 0.21.43.
+    Move new entries under [Unreleased]; released sections must stay byte-identical to their tag.
+
+== agent-loop 82081b074c shapes itself
+    env:
+      CI_EXACT_HEAD: 82081b074c85c36415a0b7406c60ce7a16e4b3d8
+      SELF_SHAPE_HEAD_SHA: 82081b074c85c36415a0b7406c60ce7a16e4b3d8
+      SELF_SHAPE_GOAL: test: build structural maps in setup-only lifecycle fixtures (#1588)
+      SELF_SHAPE_APPROVER: voku
+      SELF_SHAPE_PR_NUMBER: 1591
+    ##[endgroup]
+    released-changelog: the [0.21.17] section or an older one differs from tag 0.21.17.
+    Move new entries under [Unreleased]; released sections must stay byte-identical to their tag.
+
+== agent-loop 80a42faa2e shapes itself
+    env:
+      CI_EXACT_HEAD: 80a42faa2e5c495881afa9b195c792078f8c4532
+      SELF_SHAPE_HEAD_SHA: 80a42faa2e5c495881afa9b195c792078f8c4532
+      SELF_SHAPE_GOAL: feat(workflow): add read-only workflow status --all coordination view (#1406)
+      SELF_SHAPE_APPROVER: voku
+      SELF_SHAPE_PR_NUMBER: 1559
+    ##[endgroup]
+    released-changelog: the [0.21.13] section or an older one differs from tag 0.21.13.
+    Move new entries under [Unreleased]; released sections must stay byte-identical to their tag.
+
+== agent-loop 71ffae6047 shapes itself
+    env:
+      CI_EXACT_HEAD: 71ffae60475c6b9e96c4cc879479eaa4c95b32c3
+      SELF_SHAPE_HEAD_SHA: 71ffae60475c6b9e96c4cc879479eaa4c95b32c3
+      SELF_SHAPE_GOAL: fix(skills): pass the Run session to learn capture in the learning boundary
+      SELF_SHAPE_APPROVER: voku
+      SELF_SHAPE_PR_NUMBER: 1541
+    ##[endgroup]
+    released-changelog: the [0.21.12] section or an older one differs from tag 0.21.12.
+    Move new entries under [Unreleased]; released sections must stay byte-identical to their tag.
+
+== agent-loop c248bc7c00 shapes itself
+    env:
+      CI_EXACT_HEAD: c248bc7c00a6d07a9f195d12b02cf7ddc22222db
+      SELF_SHAPE_HEAD_SHA: c248bc7c00a6d07a9f195d12b02cf7ddc22222db
+      SELF_SHAPE_GOAL: fix(workflow): keep the Kanban card with the governed lifecycle (#1406)
+      SELF_SHAPE_APPROVER: voku
+      SELF_SHAPE_PR_NUMBER: 1408
+    ##[endgroup]
+    released-changelog: the [0.21.8] section or an older one differs from tag 0.21.8.
+    Move new entries under [Unreleased]; released sections must stay byte-identical to their tag.
+
+== agent-loop 4065b8681d tests (8.5)
+                         $service->approveContract($task, 'lars', 1);
+                     },
+          ----------- end diff -----------
+    Found 1 of 715 files that can be fixed in 8.023 seconds, 98.00 MB memory used
+    Script php-cs-fixer check --config=.php-cs-fixer.dist.php --diff --show-progress=none handling the cs event returned with error code 8
+    Script @cs was called via ci
+
+== agent-loop 024d07d117 tests (8.5)
+              line: 71
+              endLine: 112
+              symbol: "InitWizardCommand::run"
+              kind: method
+              snippet[1]: "public function run(array $tokens): int {"
+              attributes[0]:
+    Script phpstan analyse --configuration=phpstan.neon.dist --memory-limit=512M handling the phpstan event returned with error code 1
+    Script @phpstan was called via ci
+        suppressedDuplicateCount: 0
+
+== agent-loop b93159111b tests (8.3)
+    -'agent-loop map build --paths=app'
+    +'vendor/bin/agent-loop map build --paths=app'
+    /home/runner/work/agent-loop/agent-loop/tests/InitRecommendCommandTest.php:197
+    FAILURES!
+    Tests: 1911, Assertions: 12814, Failures: 2, Skipped: 2.
+    Script phpunit --display-warnings --fail-on-warning handling the test event returned with error code 1
+    Script @test was called via ci
+
+== agent-loop 674380c1e9 gates (8.3)
+
+== agent-loop ee4693de71 tests (8.4)
+
+== agent-loop 97ec04ce83 Third-party notices
+      "./composer.lock" does not contain valid JSON  
+      Parse error on line 1516:                      
+      ...+00:00"            "published-time": "2     
+      ---------------------^                         
+      Expected one of: 'EOF', '}', ':', ',', ']'     
+    install [--prefer-source] [--prefer-dist] [--prefer-install PREFER-INSTALL] [--dry-run] [--download-only] [--dev] [--no-suggest] [--no-dev] [--no-security-blocking] [--no-blocking] [--no-autoloader] [--no-progr

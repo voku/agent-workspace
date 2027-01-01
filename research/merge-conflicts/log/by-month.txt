@@ -1,0 +1,11 @@
+2026-03 {'parallel': 1}
+2026-04 {'parallel': 1}
+2026-05 {'parallel': 1}
+2026-06 {'parallel': 3, 'conflict': 1}
+2026-07 {'parallel': 2, 'conflict': 2}
+2026-08 {'parallel': 35, 'conflict': 6, 'only changelog': 1}
+2026-09 {'parallel': 59, 'conflict': 9, 'clean, changelog committed differently': 1, 'only changelog': 4}
+2026-10 {'parallel': 40, 'conflict': 10, 'only changelog': 4}
+2026-11 {'parallel': 187, 'conflict': 71, 'only changelog': 56, 'clean, changelog committed differently': 4}
+2026-12 {'parallel': 663, 'conflict': 218, 'only changelog': 174, 'clean, changelog committed differently': 22}
+2027-01 {'parallel': 22, 'clean, changelog committed differently': 1, 'conflict': 4, 'only changelog': 4}

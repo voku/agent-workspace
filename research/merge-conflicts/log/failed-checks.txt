@@ -1,0 +1,36 @@
+106 no checks known
+587 checks known
+30 failed a check
+7   passed on both parents
+18   not known for a parent
+5   already on a parent
+agent-loop-runner 7481e2ae96 passed on both parents | test (8.3): passed on both parents ; test (8.4): passed on both parents ; test (8.5): passed on both parents
+agent-loop 7005dde83f passed on both parents | build (Dockerfile.agent-ui, agent-ui-image-smoke): passed on both parents
+agent-loop 0e9534775b not known for a parent | Agent-loop shapes itself: not known for a parent
+agent-loop 7742fe0e15 passed on both parents | tests (8.5): passed on both parents
+agent-loop 293a93e982 not known for a parent | upgrade-resume: not known for a parent
+agent-loop 7929d7a8ca not known for a parent | Agent-loop shapes itself: not known for a parent
+agent-loop 0c4a3fab3d not known for a parent | tests (8.3): not known for a parent ; Agent-loop shapes itself: not known for a parent
+agent-loop d199c0e93f not known for a parent | Package and accept (linux-aarch64): not known for a parent
+agent-loop 8d7769975c passed on both parents | Package and accept (linux-aarch64): passed on both parents
+agent-loop 97ec04ce83 not known for a parent | Third-party notices: not known for a parent ; Build agent-loop.phar: not known for a parent ; PHPStan parity reference (Composer install): not known for a parent ; guidance-dogfood: already on a parent ; build (Dockerfile, agent-loop-image-smoke): already on a parent ; tests (8.4): already on a parent ; Installed release-set dog
+agent-loop 7fc2afb550 passed on both parents | tests (8.4): already on a parent ; Installed release-set dogfood: already on a parent ; build (Dockerfile.agent-ui, agent-ui-image-smoke): passed on both parents ; guidance-dogfood: already on a parent ; build (Dockerfile, agent-loop-image-smoke): already on a parent
+agent-loop 532ee7b8ac not known for a parent | tests (8.4): not known for a parent ; Installed release-set dogfood: already on a parent ; build (Dockerfile, agent-loop-image-smoke): not known for a parent ; guidance-dogfood: already on a parent
+agent-loop c9c72b7362 not known for a parent | guidance-dogfood: already on a parent ; Installed release-set dogfood: already on a parent ; tests (8.3): not known for a parent
+agent-loop f6a65a9dcf passed on both parents | Build agent-loop.phar: passed on both parents
+agent-loop 493bbaa2a2 not known for a parent | Agent-loop shapes itself: not known for a parent
+agent-loop 82081b074c not known for a parent | Agent-loop shapes itself: not known for a parent
+agent-loop 80a42faa2e not known for a parent | Agent-loop shapes itself: not known for a parent
+agent-loop 71ffae6047 not known for a parent | Agent-loop shapes itself: not known for a parent
+agent-loop c248bc7c00 not known for a parent | Agent-loop shapes itself: not known for a parent
+agent-loop 4065b8681d not known for a parent | tests (8.5): not known for a parent ; tests (8.3): already on a parent
+agent-loop 024d07d117 not known for a parent | Agent-loop shapes itself: not known for a parent ; tests (8.5): not known for a parent ; Deterministic slop review: not known for a parent
+agent-loop b93159111b not known for a parent | tests (8.3): not known for a parent
+agent-loop 9b83b30e27 already on a parent | tests (8.4): already on a parent
+agent-loop ad0b8d3727 already on a parent | tests (8.4): already on a parent ; Deterministic slop review: already on a parent ; Agent-loop shapes itself: already on a parent
+agent-loop 4bef5e5794 already on a parent | tests (8.3): already on a parent ; Deterministic slop review: already on a parent
+agent-loop b8c58e7d93 already on a parent | tests (8.5): already on a parent
+agent-loop 674380c1e9 not known for a parent | tests (8.5): not known for a parent ; tests (8.4): already on a parent ; Agent-loop shapes itself: not known for a parent ; gates (8.3): not known for a parent ; gates (8.5): not known for a parent ; gates (8.4): not known for a parent ; upgrade-resume: not known for a parent
+agent-loop ee4693de71 not known for a parent | tests (8.4): not known for a parent ; tests (8.3): already on a parent ; Agent-loop shapes itself: already on a parent
+agent-loop d0f8a3f419 already on a parent | Deterministic slop review: already on a parent
+agent-workspace 518c835792 passed on both parents | check, test, build, render (ubuntu-24.04): passed on both parents

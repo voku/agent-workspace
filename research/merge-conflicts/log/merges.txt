@@ -1,0 +1,15 @@
+agent-edit               {'merges': 89, 'ff': 82, 'concurrent': 7, 'clean': 4, 'conflict': 3}
+agent-graph              {'merges': 23, 'ff': 22, 'concurrent': 1, 'clean': 1}
+agent-kanban             {'merges': 64, 'ff': 60, 'concurrent': 4, 'clean': 2, 'conflict': 2}
+agent-learning           {'merges': 145, 'ff': 135, 'concurrent': 10, 'clean': 8, 'conflict': 2}
+agent-loop-runner        {'merges': 61, 'ff': 55, 'concurrent': 6, 'clean': 3, 'conflict': 3, 'clean_but_other_tree': 1}
+agent-loop               {'merges': 1548, 'ff': 728, 'concurrent': 820, 'clean': 551, 'clean_but_other_tree': 27, 'conflict': 269}
+agent-map                {'merges': 153, 'ff': 135, 'concurrent': 18, 'conflict': 9, 'clean': 9, 'clean_but_other_tree': 2}
+agent-recall-compiler    {'merges': 157, 'ff': 139, 'concurrent': 18, 'conflict': 2, 'clean': 16}
+agent-session            {'merges': 23, 'ff': 20, 'concurrent': 3, 'conflict': 2, 'clean': 1}
+agent-skills             {'merges': 92, 'ff': 77, 'concurrent': 15, 'conflict': 7, 'clean': 8}
+agent-ui                 {'merges': 248, 'ff': 205, 'concurrent': 43, 'clean': 25, 'conflict': 18}
+agent-workspace          {'merges': 118, 'ff': 49, 'concurrent': 69, 'clean': 65, 'conflict': 4}
+TOTAL {'merges': 2721, 'ff': 1707, 'concurrent': 1014, 'clean': 693, 'conflict': 321, 'clean_but_other_tree': 30}
+[('CHANGELOG', 282), ('.php', 90), ('.md', 28), ('composer', 17), ('.yml', 3), ('.blood', 3), ('', 2), ('.cjs', 2), ('.c4', 1), ('.json', 1)]
+[(('agent-loop', 'CHANGELOG.md'), 244), (('agent-ui', 'CHANGELOG.md'), 15), (('agent-loop', 'composer.lock'), 8), (('agent-map', 'CHANGELOG.md'), 8), (('agent-skills', 'CHANGELOG.md'), 6), (('agent-loop', 'src/Workflow/WorkflowPlanCommand.php'), 5), (('agent-loop', 'composer.json'), 4), (('agent-loop', 'src/Execution/ExecutionGateway.php'), 3), (('agent-loop', 'src/Dispatcher.php'), 3), (('agent-ui', 'composer.json'), 3), (('agent-edit', 'src/Cli/CliApplication.php'), 2), (('agent-edit', 'CHANGELOG.md'), 2), (('agent-learning', 'CHANGELOG.md'), 2), (('agent-loop-runner', 'composer.lock'), 2), (('agent-loop', 'docs/reference/non-php-projects.md'), 2), (('agent-loop', 'src/Workflow/HostFrontDoorCommand.php'), 2), (('agent-loop', 'src/Workflow/WorkflowApproveCommand.php'), 2), (('agent-loop', 'docs/translations.md'), 2), (('agent-loop', 'docs/execution-runner-boundary.md'), 2), (('agent-loop', 'src/Workflow/WorkflowDecisionCardFactory.php'), 2), (('agent-loop', 'src/Workflow/TaskContractStore.php'), 2), (('agent-loop', 'tests/TaskValidityTest.php'), 2), (('agent-loop', 'src/Run/RunManifestProjector.php'), 2), (('agent-loop', 'src/AgentLoopVerifier.php'), 2), (('agent-loop', 'tests/DispatcherResolutionTest.php'), 2)]

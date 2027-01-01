@@ -1,0 +1,227 @@
+[
+ [
+  "agent-loop",
+  "0.18.6",
+  "- **Breaking.** Package-shipped assets moved out of `docs/` and the repository root into `resources/`, so `docs/` is human explanation only and `resources/` is what the p"
+ ],
+ [
+  "agent-loop",
+  "0.18.6",
+  "- **Breaking.** The default asset source roots resolved from `.agent-loop/init.json` (`paths.skills_root`, `paths.subagents_root`, `paths.codex_hooks_root`, `paths.claude"
+ ],
+ [
+  "agent-loop",
+  "0.18.6",
+  "- Added `voku\\AgentLoop\\PackageResources` as the single owner of package-shipped resource locations. Setup, hook, prompt and review code resolve asset paths through it in"
+ ],
+ [
+  "agent-loop",
+  "0.18.6",
+  "- Human documentation moved to predictable category paths: `docs/agents/LIFECYCLE.md` -> `docs/workflow/lifecycle.md`, `docs/agents/INFO_Agents.md` -> `docs/reference/age"
+ ],
+ [
+  "agent-loop",
+  "0.18.6",
+  "- `agent-loop enter` text output now renders the exact candidate Contract revision and complete goal before its human approval command, matching the structured decision p"
+ ],
+ [
+  "agent-loop",
+  "0.18.6",
+  "- Require `voku/agent-learning ^0.14.2` so governed Runs with multi-segment ad-hoc task IDs can record Findings bound to their exact task and Session lineage without weak"
+ ],
+ [
+  "agent-loop",
+  "0.2.0",
+  "- Expanded portable guidance to cover RTK at the shell boundary, nested"
+ ],
+ [
+  "agent-loop",
+  "0.20.108",
+  "- `setup wizard` now runs one question at a time. `--interactive` asks in the terminal, in contract order, with the current value, the recommendation (each with its sourc"
+ ],
+ [
+  "agent-loop",
+  "0.20.108",
+  "- `workflow interaction --default-language=<BCP47>|inherit` sets a developer's own default presentation language for every host session, new ones included. It is stored w"
+ ],
+ [
+  "agent-loop",
+  "0.20.111",
+  "- A squash merge no longer turns a finished candidate into a recovery case. Before, `finish` after merging blocked whenever main also carried other work on an in-scope fi"
+ ],
+ [
+  "agent-loop",
+  "0.20.25",
+  "- Treat the package-owned Make include as the canonical agent workflow/asset surface in `init doctor`, and report deterministic integration conflicts when a host redeclar"
+ ],
+ [
+  "agent-loop",
+  "0.20.26",
+  "- Require `voku/agent-map ^0.17.0`, delegate bounded missing/stale Map preparation to `MapPreparationService::prepare()`, and delegate reconciliation of an already-existi"
+ ],
+ [
+  "agent-loop",
+  "0.20.26",
+  "- Require `voku/agent-recall-compiler ^0.21.0`, the released Recall line compatible with Map `^0.17.0`, and move candidate Recall fixtures to that floor so the pre-1.0 ha"
+ ],
+ [
+  "agent-loop",
+  "0.20.52",
+  "- Let `.agent-loop/init.json` persist multiple local `extra_skills_roots` as part of the owner-computed desired skill set. `install-assets`, default `sync-skills`, status"
+ ],
+ [
+  "agent-loop",
+  "0.20.52",
+  "- Align the installed engineering-skill dogfood with the pruned 15-skill `voku/agent-skills` catalog at immutable commit `4456571e12aa65ab3cbd48160e0f4657913d6627`, inclu"
+ ],
+ [
+  "agent-loop",
+  "0.20.98",
+  "- Reject Memory Proposals `02e8eb`, `0ecd79` and `cbcf82` (decision by voku) as superseded by those LearningNotes. The lessons stay valid; they are precedent, not active "
+ ],
+ [
+  "agent-loop",
+  "0.20.98",
+  "- Re-ground LearningNote `learning-note.2026-09-12.457001` against the current `tests/Dogfood/LearningNoteTwoRunDogfoodTest.php` and `tools/execution-contract-dogfood.php"
+ ],
+ [
+  "agent-loop",
+  "0.20.98",
+  "- Revalidate applied-pending Proposal `2026-08-20.c2a001` against `6c16f68` from scratch: the release-set dogfood job is still registered in `.github/workflows/ci.yml` an"
+ ],
+ [
+  "agent-loop",
+  "0.20.99",
+  "- Require `voku/agent-learning ^0.20.1`: the committed Proposal is now the canonical approval record, so `proposal-mark-applied` works from a fresh clone, where `history/"
+ ],
+ [
+  "agent-loop",
+  "0.20.99",
+  "- Learning backlog review (decision by voku, recorded by Claude Code). Each of the 50 validated findings was reviewed individually against `main`. 35 are closed: 34 archi"
+ ],
+ [
+  "agent-loop",
+  "0.20.99",
+  "- Two lessons are now enforced by tests instead of notes:"
+ ],
+ [
+  "agent-loop",
+  "0.20.99",
+  "- Complete applied-pending Proposal `2026-08-20.c2a001` with `proposal-mark-applied` against its 2026-11-19 revalidation evidence. Its release-set dogfood job and constra"
+ ],
+ [
+  "agent-map",
+  "0.26.25",
+  "- A map that another version of the mapping code built counts as stale. Before, `stale` said `OK` as long as no source file changed, and `refresh` said \"up to date\" as lo"
+ ],
+ [
+  "agent-map",
+  "0.4.0",
+  "- Add the initial hybrid search-index surface with canonical chunk identities and FTS-backed lexical search."
+ ],
+ [
+  "agent-map",
+  "0.4.1",
+  "- Load stop words from `voku/stop-words` instead of copying the package data into source. The package already caches its per-language arrays in process; keeping a second "
+ ],
+ [
+  "agent-map",
+  "0.5.0",
+  "- Add persisted code-search chunks, lexical search, and optional semantic vector projection."
+ ],
+ [
+  "agent-map",
+  "0.6.0",
+  "- Add incremental map freshness and changed-path inspection support."
+ ],
+ [
+  "agent-map",
+  "0.7.0",
+  "- Add typed map/search projection contracts for downstream consumers."
+ ],
+ [
+  "agent-map",
+  "0.8.0",
+  "- Add graph-backed impact traversal and source materialization contracts."
+ ],
+ [
+  "agent-map",
+  "0.9.0",
+  "- Add typed consumer accessors to `MapArtifactPaths` for the canonical index, relations, graph, search, temporal, source-cache, and lock artifacts."
+ ],
+ [
+  "agent-map",
+  "0.9.0",
+  "- Move the graph runtime behind `GraphIndexStore` so graph-specific storage and validation details remain owner-owned."
+ ],
+ [
+  "agent-ui",
+  "0.34.1",
+  "- Requires `voku/agent-loop` `^0.24.8` (was `^0.24.0`), `voku/agent-learning` `^0.27.4` (was `^0.27.2`) and `voku/agent-recall-compiler` `^0.31.7` (was `^0.31.4`). The UI"
+ ],
+ [
+  "agent-kanban",
+  "0.1.0",
+  "- add support for preferred card directory (`todo/cards`) over legacy"
+ ],
+ [
+  "agent-recall-compiler",
+  "0.0.2",
+  "- Clarify README behavior for compile-blocking conflicts, rejected-guidance contradictions, schema validation, invalid active rules, missing constraint validation command"
+ ],
+ [
+  "agent-recall-compiler",
+  "0.0.2",
+  "- Make `validation-plan.md` authoritative for selected constraints by listing required commands and rule identifiers."
+ ],
+ [
+  "agent-recall-compiler",
+  "0.3.0",
+  "- Add `meta.json` fields with schema version, compilation ID, task files, evaluated guidance, selection/exclusion reasons, selected constraint reasons, and output hashes."
+ ],
+ [
+  "agent-recall-compiler",
+  "0.3.0",
+  "- Add `recall-log.draft.json` editable guidance outcome rows and schema documentation."
+ ],
+ [
+  "agent-recall-compiler",
+  "0.3.0",
+  "- Add regression coverage for supplied/generated compilation IDs, evaluated-guidance ordering, event appends, duplicate retry safety, invalid outcome references, and reda"
+ ],
+ [
+  "agent-recall-compiler",
+  "0.3.0",
+  "- Generate `recall-log.draft.json` with empty usefulness buckets instead of pre-marking selected guidance as helpful."
+ ],
+ [
+  "agent-recall-compiler",
+  "0.3.0",
+  "- Require every selected rule in a logged outcome to be classified exactly once as `helpful`, `irrelevant`, or `harmful`."
+ ],
+ [
+  "agent-recall-compiler",
+  "0.3.0",
+  "- Reject outcome feedback for rules that were not selected for the session."
+ ],
+ [
+  "agent-recall-compiler",
+  "0.3.0",
+  "- Update consumer guidance to state that prompt selection is exposure only, not evidence of usefulness."
+ ],
+ [
+  "agent-recall-compiler",
+  "0.5.1",
+  "- Added `RecallRepository::loadRetiredProposalIds()` (reads `proposals/retired/*.json`, IDs only) and"
+ ],
+ [
+  "agent-recall-compiler",
+  "0.6.1",
+  "- `recall-log.draft.json` and `feedback-assessment.draft.json` are no longer recorded in a compiled `meta.json`'s `output_hashes`. Both files are designed to be hand-edit"
+ ],
+ [
+  "agent-recall-compiler",
+  "0.7.0",
+  "- Added explicit map-derived effective scope so path-scoped guidance and"
+ ]
+]

@@ -256,7 +256,7 @@ priv fn aw_pump_code(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.
             for i in 0..asked.len() {
                 if asked[i].names.is_empty() { continue }
                 if bt_find_win_idx(app.wins.view_of(), asked[i].win_id) is .Some(wi) {
-                    aw_any_take(mut app.wins[wi].model, AwNames { root: asked[i].root.clone(), query: asked[i].names.clone(), list: [], note: "Class names cannot be read in this run." })
+                    aw_any_take(mut app.wins[wi].model, AwNames { root: asked[i].root.clone(), query: asked[i].names.clone(), list: [], note: "Names cannot be read in this run." })
                     aw_any_arrive(mut app.wins[wi].model)
                 }
             }

@@ -1,0 +1,21 @@
+1958 different facts, 24s
+23886 different situations; 111 of them hold safe and unsafe renames, 1025 safe ones cannot be told apart
+4 types
+  today's planner                    accepts  14883 of  55549 safe ones ( 26.8 %), wrong   120
+  rule T, by hand                    accepts  49916 of  55549 safe ones ( 89.9 %), wrong  1785
+  rule GT, by hand, may rename more: accepts 46831 of the 55549 safe ones, 34168 of the 48372 others after adding methods, wrong 0
+5 types
+  today's planner                    accepts  11579 of  22868 safe ones ( 50.6 %), wrong   366
+  rule T, by hand                    accepts  21367 of  22868 safe ones ( 93.4 %), wrong   750
+  rule GT, by hand, may rename more: accepts 20997 of the 22868 safe ones, 10466 of the 13783 others after adding methods, wrong 0
+machine, learned from 1% of the programs with 4 types: 5 cases, 18 facts, 0s
+  learned from                       accepts    520 of    527 safe ones ( 98.7 %), wrong     0
+  4 types, never seen                accepts  53562 of  55022 safe ones ( 97.3 %), wrong   407
+  5 types, never seen                accepts  22397 of  22868 safe ones ( 97.9 %), wrong   323
+machine, learned from 10% of the programs with 4 types: 8 cases, 45 facts, 1s
+  learned from                       accepts   5354 of   5516 safe ones ( 97.1 %), wrong     0
+  4 types, never seen                accepts  48439 of  50033 safe ones ( 96.8 %), wrong    55
+  5 types, never seen                accepts  22217 of  22868 safe ones ( 97.2 %), wrong    83
+machine, learned from 100% of the programs with 4 types: 11 cases, 69 facts, 11s
+  learned from                       accepts  53735 of  55549 safe ones ( 96.7 %), wrong     0
+  5 types, never seen                accepts  22393 of  22868 safe ones ( 97.9 %), wrong    54

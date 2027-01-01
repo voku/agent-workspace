@@ -1,0 +1,5 @@
+smallest case 1000; never used for learning: 14628 renames, 5486 of them unsafe
+round 0: 4 cases, 21 facts; held back: safe ones accepted 94.2 %, wrong 3   23s
+round 1: 5 cases, 32 facts; held back: safe ones accepted 90.4 %, wrong 2   27s
+round 2: 5 cases, 34 facts; held back: safe ones accepted 91.2 %, wrong 2   32s
+round 3: 4 cases, 28 facts; held back: safe ones accepted 87.2 %, wrong 2   38s

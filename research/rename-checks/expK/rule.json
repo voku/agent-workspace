@@ -1,0 +1,93 @@
+[
+[
+"NOT a renamed -[uses any]-> not renamed trait with the method",
+"NOT a renamed abstract -[below]-> not renamed type with the method",
+"NOT a renamed -[below]-> not renamed type without it",
+"NOT a renamed -[above]-> not renamed type abstract m"
+],
+[
+"NOT a renamed -[uses any]-> not renamed trait with the method",
+"NOT a renamed abstract -[below]-> not renamed trait with the method",
+"NOT a renamed -[shares an object]-> not renamed type abstract m",
+"a renamed -[shares an object]-> not renamed type without it",
+"NOT a renamed abstract -[shares an object]-> not renamed type with the method",
+"a renamed -[shares an object]-> type with the method",
+"NOT a renamed protected -[parent]-> not renamed class with the method"
+],
+[
+"NOT a renamed -[uses any]-> trait with the method",
+"NOT a renamed -[itself]-> renamed type abstract m",
+"NOT a renamed -[shares an object]-> not renamed trait abstract m",
+"NOT a renamed -[used by]-> not renamed trait without it",
+"NOT a renamed protected -[above]-> renamed trait public m"
+],
+[
+"NOT a renamed -[uses any]-> not renamed trait with the method",
+"NOT a renamed abstract -[below]-> not renamed trait with the method",
+"NOT a renamed abstract -[shares an object]-> not renamed type with the method",
+"NOT a renamed trait -[shares an object]-> not renamed trait abstract m",
+"a renamed -[shares an object]-> not renamed trait without it"
+],
+[
+"NOT a renamed -[uses any]-> not renamed trait with the method",
+"NOT a renamed abstract -[below]-> not renamed trait with the method",
+"NOT a renamed abstract -[shares an object]-> not renamed type abstract m",
+"NOT a renamed trait, not abstract -[shares an object]-> trait abstract m",
+"a renamed -[shares an object]-> not renamed class with the method",
+"NOT a renamed -[used by]-> not renamed class with the method"
+],
+[
+"NOT a renamed -[uses any]-> not renamed trait with the method",
+"NOT a renamed abstract -[below]-> not renamed trait with the method",
+"NOT a renamed abstract -[shares an object]-> not renamed type with the method",
+"NOT a renamed -[shares an object]-> not renamed trait abstract m",
+"a renamed -[shares an object]-> not renamed abstract class",
+"NOT a renamed -[used by]-> not renamed trait abstract m",
+"a renamed -[shares an object]-> not renamed interface without it"
+],
+[
+"NOT a renamed -[uses any]-> not renamed trait with the method",
+"NOT a renamed abstract -[below]-> not renamed trait with the method",
+"NOT a renamed abstract -[shares an object]-> not renamed type with the method",
+"NOT a renamed -[shares an object]-> not renamed trait abstract m",
+"NOT a renamed -[used by]-> not renamed trait abstract m",
+"a renamed trait, not abstract -[below]-> not renamed trait without it",
+"NOT a renamed -[itself]-> renamed trait public m"
+],
+[
+"NOT a renamed -[uses any]-> not renamed trait with the method",
+"NOT a renamed abstract -[below]-> not renamed trait with the method",
+"a renamed -[shares an object]-> class with the method",
+"NOT a renamed trait, not abstract -[used by]-> not renamed trait without it",
+"NOT a renamed -[shares an object]-> renamed type with the method"
+],
+[
+"NOT a renamed -[shares an object]-> not renamed trait with a body",
+"NOT a renamed trait, not abstract -[above]-> not renamed trait with the method",
+"NOT a renamed abstract -[below]-> not renamed trait with the method",
+"NOT a renamed -[uses]-> not renamed trait abstract m",
+"NOT a renamed -[shares an object]-> not renamed type abstract m",
+"NOT a renamed -[uses]-> trait public m",
+"a renamed -[above]-> not renamed type without it",
+"NOT a renamed -[above]-> not renamed trait abstract m"
+],
+[
+"NOT a renamed -[shares an object]-> not renamed trait with a body",
+"NOT a renamed trait, not abstract -[above]-> not renamed trait with the method",
+"NOT a renamed abstract -[below]-> not renamed trait with the method",
+"NOT a renamed -[uses]-> not renamed trait abstract m",
+"NOT a renamed -[shares an object]-> not renamed type abstract m",
+"NOT a renamed trait -[uses]-> trait protected m",
+"NOT a renamed -[above]-> not renamed type private m",
+"a renamed abstract -[uses]-> trait with the method",
+"a renamed -[above]-> not renamed trait without it"
+],
+[
+"NOT a renamed -[uses any]-> not renamed trait with the method",
+"NOT a renamed abstract -[below]-> not renamed trait with the method",
+"NOT a renamed abstract -[shares an object]-> not renamed type with the method",
+"NOT a renamed trait, not abstract -[used by]-> not renamed type without it",
+"a renamed trait -[shares an object]-> type abstract m",
+"a renamed -[itself]-> renamed type with a body"
+]
+]

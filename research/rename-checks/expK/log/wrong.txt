@@ -1,0 +1,3 @@
+accepted 22447, wrong 54: {'W': 41, 'U': 13}; today's planner accepts 24 of these 54 too
+["P5x2y1204", {"I0": {"k": "interface", "ext": [], "m": []}, "T0": {"k": "trait", "use": [], "m": {"m": "priv"}}, "T1": {"k": "trait", "use": [], "m": {"m": "abs"}}, "T2": {"k": "trait", "use": ["T0", "T1"], "m": []}, "C0": {"k": "class", "abs": 1, "par": null, "imp": ["I0"], "use": ["T0"], "m": []}}, ["T0"], "W"]
+["P5x3y8082", {"I0": {"k": "interface", "ext": [], "m": {"m": "abs"}}, "I1": {"k": "interface", "ext": ["I0"], "m": []}, "I2": {"k": "interface", "ext": [], "m": {"m": "abs"}}, "I3": {"k": "interface", "ext": ["I1", "I2"], "m": []}, "C0": {"k": "class", "abs": 1, "par": null, "imp": ["I1"], "use": [], "m": []}}, ["I0"], "W"]

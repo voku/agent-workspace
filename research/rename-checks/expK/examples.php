@@ -1,0 +1,5 @@
+<?php // examples.php <dir>: one line per rename, with the program, the methods that today's planner wants to rename and the answer of PHP
+// <dir> holds the unpacked expG/raw/programs.tar.xz (programs/) and expI/raw/small.tar.xz (types-4.jsonl, types-5.jsonl). Writes ex4.jsonl and ex5.jsonl there.
+// A rename that several declarations of a program lead to is kept once.
+ini_set('memory_limit','8G'); $dir=$argv[1]; $P=[]; foreach(glob("$dir/programs/s*.ser") as $f) foreach(unserialize(file_get_contents($f)) as $k=>$d) $P[$k]=$d[0];
+foreach(['4','5'] as $t){ $h=fopen("$dir/ex$t.jsonl",'w'); $n=$miss=0; $seen=[]; foreach(file("$dir/types-$t.jsonl") as $l){ [$k,,$o]=json_decode($l,true); [$ns]=explode(':',$k); if(!isset($P[$ns])){ $miss++; continue; } [$st,$fam,$v]=explode(' ',$o['now']); $T=explode(' ',$o['T']); $G=explode(' ',$o['GT']); $key="$ns:$fam"; if(isset($seen[$key])) continue; $seen[$key]=1; fwrite($h,json_encode([$ns,$P[$ns],explode(',',$fam),$v,$st==='accepted'?1:0,$T[0]==='accepted'&&$T[1]===$fam?1:0,$G[0]==='accepted'?1:0,$G[2]])."\n"); $n++; } echo "$t types: $n different renames, $miss without a program\n"; }

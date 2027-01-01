@@ -643,18 +643,86 @@ test "aw sheet: a press in a field puts the caret at the letter, also behind a b
         let field = ui.key("bt_root").child("bt_cfm_overlay").child("anchor").child("shadow").child("card").child("body").child("field1")
         let .Some(first) = app.wins[0].scene.rect_of(field.index(1u64)) else { assert false; return }
         assert app.wins[0].scene.rect_of(field.index(2u64)) is .Some(_)
-        let .Some(.AwAnswerPoint(at, from, to, x)) = cdt_pointer(mut app, ui.engine.EV_DOWN, 0u32, first.x + first.w - 1.0, first.y + 5.0, 1_000u64) else { assert false; return }
+        let .Some(.AwAnswerPoint(at, from, to, x, false)) = cdt_pointer(mut app, ui.engine.EV_DOWN, 0u32, first.x + first.w - 1.0, first.y + 5.0, 1_000u64) else { assert false; return }
         // The row ends before the space it was broken at.
         assert at == 1u64 && from == 6u64 && to > 40u64 && to < 6u64 + long.len() && "First\n${long}".byte(to) == ' '
-        bt_handle_msg(mut app, 1u64, .AwAnswerPoint(at, from, to, x), mux, 1u64)
+        bt_handle_msg(mut app, 1u64, .AwAnswerPoint(at, from, to, x, false), mux, 1u64)
         let .Some(end) = app.wins[0].model.loop_answer else { assert false; return }
         assert end.at == 1u64 && end.fields[1].caret == to
-        bt_handle_msg(mut app, 1u64, .AwAnswerPoint(1u64, from, to, 0.0), mux, 1u64)
+        bt_handle_msg(mut app, 1u64, .AwAnswerPoint(1u64, from, to, 0.0, false), mux, 1u64)
         let .Some(start) = app.wins[0].model.loop_answer else { assert false; return }
         assert start.fields[1].caret == from
         // Bytes the text no longer has change nothing.
-        bt_handle_msg(mut app, 1u64, .AwAnswerPoint(1u64, 6u64, 9_000u64, 50.0), mux, 1u64)
+        bt_handle_msg(mut app, 1u64, .AwAnswerPoint(1u64, 6u64, 9_000u64, 50.0, false), mux, 1u64)
         let .Some(same) = app.wins[0].model.loop_answer else { assert false; return }
         assert same.fields[1].caret == from
     }
+}
+
+test "aw sheet: words typed, deleted or pasted over are undone one by one and redone" {
+    let f: AwField = aw_needed_field("Message", "", false)
+    for c in ["F", "i", "x", " ", "i", "t"] { assert aw_field_type(mut f, c) }
+    assert aw_field_undo(mut f, false) && f.value == "Fix " && f.caret == 4u64
+    assert aw_field_undo(mut f, false) && f.value.is_empty() && !aw_field_undo(mut f, false)
+    assert aw_field_undo(mut f, true) && aw_field_undo(mut f, true) && f.value == "Fix it" && !aw_field_undo(mut f, true)
+    // A row of deleting is one step, and after something new there is nothing to redo.
+    for _ in 0..3 { let _ = aw_field_key(mut f, ui.engine.HOST_KEY_BACKSPACE, false) }
+    assert f.value == "Fix" && aw_field_undo(mut f, false) && f.value == "Fix it"
+    assert aw_field_type(mut f, "!") && !aw_field_undo(mut f, true)
+    // What is marked is replaced, and comes back with one step.
+    f.anchor = .Some(0u64)
+    assert aw_field_type(mut f, "x") && f.value == "x" && (f.anchor is .None)
+    assert aw_field_undo(mut f, false) && f.value == "Fix it!"
+    f.anchor = .Some(4u64)
+    f.caret = f.value.len()
+    assert aw_field_key(mut f, ui.engine.HOST_KEY_BACKSPACE, false) && f.value == "Fix "
+    // A paste without a letter that can stand here takes nothing away.
+    f.anchor = .Some(0u64)
+    assert aw_field_type(mut f, "") && f.value == "Fix " && aw_field_marked(f) == (0u64, 4u64)
+}
+
+test "aw sheet: Shift marks with the keys, and an arrow alone goes to the end of what is marked" {
+    let f: AwField = aw_needed_field("Message", "Fix the ä here", false)
+    let _ = aw_field_key(mut f, ui.engine.HOST_KEY_LEFT, true, true)
+    let _ = aw_field_key(mut f, ui.engine.HOST_KEY_LEFT, false, true)
+    let _ = aw_field_key(mut f, ui.engine.HOST_KEY_LEFT, false, true)
+    let (from, to) = aw_field_marked(f)
+    assert f.value[from..to] == "ä here"
+    let _ = aw_field_key(mut f, ui.engine.HOST_KEY_LEFT, false)
+    assert f.caret == from && (f.anchor is .None)
+    let _ = aw_field_key(mut f, ui.engine.HOST_KEY_END, false, true)
+    let _ = aw_field_key(mut f, ui.engine.HOST_KEY_RIGHT, false)
+    assert f.caret == to && (f.anchor is .None)
+}
+
+priv fn awtt_marked(form: AwAnswerForm) -> str {
+    let (from, to) = aw_field_marked(form.fields[1])
+    form.fields[1].value[from..to].clone()
+}
+
+test "aw sheet: a press, a second and third one, Shift and the way of the pointer mark text" {
+    let form = aw_edit_form(awtt_card_of("DEMO-2")?, "")
+    form.fields[1].value = "First line\nand the second"
+    aw_answer_press(mut form, 1u64, 2u64, 1u32, false)
+    assert form.at == 1u64 && awtt_marked(form).is_empty() && form.fields[1].caret == 2u64
+    aw_answer_press(mut form, 1u64, 7u64, 0u32, false)
+    assert awtt_marked(form) == "rst l"
+    aw_answer_press(mut form, 1u64, 0u64, 0u32, false)
+    assert awtt_marked(form) == "Fi"
+    aw_answer_press(mut form, 1u64, 16u64, 2u32, false)
+    assert awtt_marked(form) == "the"
+    // From a word that was taken whole the marking grows to both sides.
+    aw_answer_press(mut form, 1u64, 11u64, 0u32, false)
+    assert awtt_marked(form) == "and the"
+    aw_answer_press(mut form, 1u64, 20u64, 0u32, false)
+    assert awtt_marked(form) == "the s"
+    aw_answer_press(mut form, 1u64, 3u64, 3u32, false)
+    assert awtt_marked(form) == "First line"
+    aw_answer_press(mut form, 1u64, 0u64, 1u32, false)
+    aw_answer_press(mut form, 1u64, 5u64, 1u32, true)
+    assert awtt_marked(form) == "First"
+    // Without a press the pointer marks nothing, and not in another field.
+    form.grip = .None
+    aw_answer_press(mut form, 1u64, 9u64, 0u32, false)
+    assert awtt_marked(form) == "First"
 }

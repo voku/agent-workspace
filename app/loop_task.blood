@@ -116,7 +116,22 @@ priv struct AwField {
     /// For a card or a Contract that is edited: the option of its command, and the value it has.
     option: str,
     was: str,
+    /// The other end of the marked text. `.None`: nothing is marked.
+    anchor: Option<u64> = .None,
+    /// What can be undone, the last step last, and what was undone.
+    past: Vec<AwFieldStep> = [],
+    later: Vec<AwFieldStep> = [],
+    run: AwFieldRun = .None,
 }
+
+/// The text of a field before a change, with its caret.
+priv struct AwFieldStep { value: str, caret: u64 }
+
+/// What the last change belongs to: letters typed in a row are undone by words, a row of deleting at once.
+@derive(Copy, Eq, Show)
+priv enum AwFieldRun { None, Typing, Deleting }
+
+priv const AW_FIELD_STEPS: u64 = 100u64
 
 /// How far a caret key reaches.
 @derive(Copy, Eq, Show)
@@ -149,6 +164,8 @@ priv struct AwAnswerForm {
     note: Option<AwNoteAt> = .None,
     /// For the board: the tasks it leaves to a person, each with the reason.
     conflicts: Vec<AwSyncConflict> = [],
+    /// While the button is down after a press in the text: what that press took, one place or a word or a line.
+    grip: Option<(u64, u64)> = .None,
 }
 
 priv struct AwAnswerReq {
@@ -565,19 +582,65 @@ priv fn aw_answer_missing(form: AwAnswerForm) -> str {
 priv fn aw_field_type(mut field: AwField, extra: str) -> bool {
     let many: bool = field.many_lines
     let text: str = extra.replace("\r\n", "\n").replace("\r", "\n").replace("\t", if many { "    " } else { " " })
-    let value: str = field.value.clone()
+    let (from, to) = aw_field_marked(field)
+    let held: u64 = field.value.len() - (to - from)
     let most: u64 = if many { AW_TEXT_MAX_BYTES } else { AW_FIELD_MAX_BYTES }
-    let room: u64 = if value.len() < most { most - value.len() } else { 0u64 }
+    let room: u64 = if held < most { most - held } else { 0u64 }
     let clean: str = ""
     let lines = text.split("\n")
     for i in 0..lines.len() {
         if i > 0u64 && clean.len() < room { clean.push(if many { "\n" } else { " " }) }
         clean.push(bt_sanitize_single_line(lines[i], room - clean.len()))
     }
-    let caret: u64 = aw_caret(field)
-    field.value = "${value[0u64..caret]}${clean}${value[caret..value.len()]}"
-    field.caret = caret + clean.len()
+    // Nothing that is marked goes away for a text that leaves nothing.
+    if clean.is_empty() { return text.is_empty() }
+    let letter: bool = ui.next_utf8_cluster(clean, 0u64, clean.len()) == clean.len() && clean != "\n"
+    aw_field_put(mut field, from, to, clean, if letter { .Typing } else { .None })
+    if clean == " " { field.run = .None }
     text.len() <= room
+}
+
+/// Start and end of the marked text, both at the caret when nothing is marked.
+priv fn aw_field_marked(field: AwField) -> (u64, u64) {
+    let caret: u64 = aw_caret(field)
+    let .Some(anchor) = field.anchor else { return (caret, caret) }
+    let other: u64 = ui.edit_snap(field.value, 0u64, field.value.len(), anchor)
+    if other < caret { (other, caret) } else { (caret, other) }
+}
+
+/// Replaces a part of the text, as a step that can be undone or as a part of the one that `run` continues.
+priv fn aw_field_put(mut field: AwField, from: u64, to: u64, text: str, run: AwFieldRun) {
+    if from == to && text.is_empty() { return }
+    let value: str = field.value.clone()
+    if run == .None || run != field.run || (field.anchor is .Some(_)) {
+        if field.past.len() >= AW_FIELD_STEPS { let _ = try { field.past.remove(0u64)? } catch { _ => return } }
+        field.past.push(AwFieldStep { value: value.clone(), caret: aw_caret(field) })
+    }
+    field.later = []
+    field.run = run
+    field.anchor = .None
+    field.value = "${value[0u64..from]}${text}${value[to..value.len()]}"
+    field.caret = from + text.len()
+}
+
+/// Takes the last step back, or with `again` the one that was taken back. Returns whether there was one.
+priv fn aw_field_undo(mut field: AwField, again: bool) -> bool {
+    let step: AwFieldStep = try { if again { field.later.pop()? } else { field.past.pop()? } } catch { _ => return false }
+    let now = AwFieldStep { value: field.value.clone(), caret: aw_caret(field) }
+    if again { field.past.push(now) } else { field.later.push(now) }
+    field.value = step.value.clone()
+    field.caret = step.caret
+    field.anchor = .None
+    field.run = .None
+    true
+}
+
+/// Takes the caret to `at`. With `mark` the text on the way is marked.
+priv fn aw_field_to(mut field: AwField, at: u64, mark: bool) {
+    let from: u64 = match field.anchor { .Some(a) => a, .None => aw_caret(field) }
+    field.caret = at
+    field.anchor = if mark && from != at { .Some(from) } else { .None }
+    field.run = .None
 }
 
 priv fn aw_answer_type(mut form: AwAnswerForm, extra: str) {
@@ -645,14 +708,17 @@ priv fn aw_caret_after(text: str, at: u64, step: AwCaretStep) -> u64 {
     }
 }
 
-/// Deletes from the caret to where `step` would take it.
+/// Deletes the marked text, or from the caret to where `step` would take it.
 priv fn aw_field_delete(mut field: AwField, step: AwCaretStep) {
-    let value: str = field.value.clone()
+    if field.anchor is .Some(_) {
+        let (from, to) = aw_field_marked(field)
+        aw_field_put(mut field, from, to, "", .None)
+        return
+    }
     let caret: u64 = aw_caret(field)
-    let other: u64 = aw_caret_after(value, caret, step)
+    let other: u64 = aw_caret_after(field.value, caret, step)
     let (from, to): (u64, u64) = if other < caret { (other, caret) } else { (caret, other) }
-    field.value = "${value[0u64..from]}${value[to..value.len()]}"
-    field.caret = from
+    aw_field_put(mut field, from, to, "", .Deleting)
 }
 
 /// Where a key takes the caret. `far` steps over words.
@@ -674,15 +740,18 @@ priv fn aw_key_step(key: i32, far: bool) -> Option<AwCaretStep> {
     }
 }
 
-/// A key that deletes in a field or moves its caret. Returns whether the text changed.
-priv fn aw_field_key(mut field: AwField, key: i32, far: bool) -> bool {
+/// A key that deletes in a field or moves its caret, and with `mark` marks on the way. Returns whether the text changed.
+priv fn aw_field_key(mut field: AwField, key: i32, far: bool, mark: bool = false) -> bool {
     let before: u64 = field.value.len()
     if key == ui.engine.HOST_KEY_BACKSPACE {
         aw_field_delete(mut field, if far { .WordLeft } else { .Left })
     } else if key == ui.engine.HOST_KEY_DELETE {
         aw_field_delete(mut field, if far { .WordRight } else { .Right })
     } else if aw_key_step(key, far) is .Some(step) {
-        field.caret = aw_caret_after(field.value, aw_caret(field), step)
+        let (from, to) = aw_field_marked(field)
+        // Left and Right go to the end of what was marked.
+        let at: u64 = if !mark && from != to && step == .Left { from } else if !mark && from != to && step == .Right { to } else { aw_caret_after(field.value, aw_caret(field), step) }
+        aw_field_to(mut field, at, mark)
     }
     field.value.len() != before
 }

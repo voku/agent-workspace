@@ -1,0 +1,30 @@
+{
+    "contract_revision": 1,
+    "contract_sha256": "sha256:ba15892569ea22ec1a68907d0004b8348c9eba2d5fe1d2e25a5d2c44d5d87fcf",
+    "implementation_snapshot": "sha256:a9af2c9e82131b163d436b62b8faa2cd11b2c4dc5b9cc6b8f6f4f0b501f8760d",
+    "kind": "run_verification_receipt",
+    "obligations": [
+        {
+            "command": "blood check app",
+            "duration_ms": null,
+            "executed_at": "2027-01-01T09:24:32+00:00",
+            "exit_code": 0,
+            "recorded_by": "agent-loop.finish.reused",
+            "status": "passed"
+        },
+        {
+            "command": "blood test app",
+            "duration_ms": null,
+            "executed_at": "2027-01-01T09:24:32+00:00",
+            "exit_code": 0,
+            "recorded_by": "agent-loop.finish.reused",
+            "status": "passed"
+        }
+    ],
+    "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+    "schema_version": "1.1",
+    "source_session_id": "2027-01-01-aw-7158470422369818353-r1-649b3e3f",
+    "task_id": "AW-7158470422369818353",
+    "verdict": "satisfied",
+    "verified_at": "2027-01-01T09:25:48+00:00"
+}

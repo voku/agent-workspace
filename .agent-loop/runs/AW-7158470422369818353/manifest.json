@@ -1,0 +1,209 @@
+{
+    "disagreements": [],
+    "mode": "governed",
+    "next_action": "none",
+    "next_action_invocation": null,
+    "next_action_kind": "none",
+    "references": {
+        "approval": {
+            "approval_carried_from_revision": null,
+            "approved_at": "2027-01-01T09:13:07+00:00",
+            "approved_by": "Lars Moelleken",
+            "authority_evidence": {
+                "status": "self_asserted"
+            },
+            "content_binding": {
+                "contract_sha256": "sha256:0451750f208794714ff54655abce0d17f5dd91fd0e65cfa4e18c2140558a5359",
+                "status": "verified"
+            },
+            "contract_revision": 1,
+            "observation_mode": "checked",
+            "owner": "agent-loop",
+            "recorded_by": "claude",
+            "source": {
+                "path": ".agent-loop/contracts/AW-7158470422369818353/contract.json",
+                "sha256": "sha256:ba15892569ea22ec1a68907d0004b8348c9eba2d5fe1d2e25a5d2c44d5d87fcf"
+            },
+            "state": "current"
+        },
+        "board": {
+            "card_id": "AW-7158470422369818353",
+            "configuration": {
+                "mode": "json",
+                "source": {
+                    "path": ".agent-loop/todo/kanban.config.json",
+                    "sha256": "sha256:c6f16acd804b62fc6f5eed0839528f1a6793f6c5e9a78a0ef96c569af3997cab"
+                }
+            },
+            "observation_mode": "checked",
+            "owner": "agent-kanban",
+            "state": "not_linked"
+        },
+        "closure": {
+            "amendment_action": "agent-loop workflow plan AW-7158470422369818353 --by <planner> --file <task-context-file> --goal <goal> --validation <command> --supersede",
+            "contract_revision": 1,
+            "implementation_snapshot": "sha256:a9af2c9e82131b163d436b62b8faa2cd11b2c4dc5b9cc6b8f6f4f0b501f8760d",
+            "observation_mode": "checked",
+            "owner": "agent-loop",
+            "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+            "source": {
+                "path": ".agent-loop/runs/AW-7158470422369818353/verification.json",
+                "sha256": "sha256:6364f304e530048218f7b04b534829b0053633790f3c12782d168b686e83ada2"
+            },
+            "state": "closed"
+        },
+        "contract": {
+            "acceptance_criteria": [
+                "For a text of three lines that ends with a line break, the status line says 'of 3' while the file is read and while it is written with the caret on one of these lines; before this change it says 'of 4' while it is written.",
+                "With the caret on the empty row after the last line break of that text, the status line says 'Line 4 of 4', so that the line is never greater than the count.",
+                "For a text of three lines without a line break at the end, the status line says 'of 3' in both cases."
+            ],
+            "content_sha256": "sha256:0451750f208794714ff54655abce0d17f5dd91fd0e65cfa4e18c2140558a5359",
+            "goal": "The status line of the Code view counts the lines of a file the same way while it is read and while it is written.",
+            "observation_mode": "checked",
+            "owner": "agent-loop",
+            "rejected_at": null,
+            "rejected_by": null,
+            "rejection_kind": null,
+            "rejection_reason": null,
+            "revision": 1,
+            "run_revision": 1,
+            "source": {
+                "path": ".agent-loop/contracts/AW-7158470422369818353/contract.json",
+                "sha256": "sha256:ba15892569ea22ec1a68907d0004b8348c9eba2d5fe1d2e25a5d2c44d5d87fcf"
+            },
+            "state": "approved"
+        },
+        "edit": {
+            "observation_mode": "checked",
+            "owner": "agent-loop",
+            "state": "none"
+        },
+        "execution_contract": {
+            "contract_revision": 1,
+            "contract_source": {
+                "path": ".agent-loop/contracts/AW-7158470422369818353/contract.json",
+                "sha256": "sha256:ba15892569ea22ec1a68907d0004b8348c9eba2d5fe1d2e25a5d2c44d5d87fcf"
+            },
+            "created_by": "claude",
+            "document": {
+                "path": ".agent-loop/recall/AW-7158470422369818353/execution-contract.md",
+                "sha256": "sha256:80994ec4f7a85387456182554056ce4b62920c3a931436265a0406d9d64c0c61"
+            },
+            "observation_mode": "checked",
+            "owner": "agent-loop",
+            "prompt_ids": [
+                "test-driven-development"
+            ],
+            "prompt_policy_sha256": "c64a721df8713c79a8cedef38828405f10f1630f5147107446ef5a59f5565c3b",
+            "recall_bundle_sha256": "5807eeaac57639637f36f9b69d67091564d1c7753d242c29ba4792ef36f4a257",
+            "required": true,
+            "source": {
+                "path": ".agent-loop/recall/AW-7158470422369818353/execution-contract.json",
+                "sha256": "sha256:207f92b6fbb414326254c50257766baacd0f624214f27cfc4e0061a7d9433f94"
+            },
+            "state": "ready"
+        },
+        "execution_plan": {
+            "digest": "sha256:7bed4fdcb7864f60ecdff09ea6fd0afeab9220bd0debe9f14f48b716c05f003d",
+            "observation_mode": "checked",
+            "owner": "agent-loop",
+            "path": ".agent-loop/runs/AW-7158470422369818353/execution-plan.json",
+            "pipeline": {
+                "state": "complete"
+            },
+            "profile": "surgical",
+            "source": "execution_plan",
+            "stages": [
+                "investigate",
+                "build",
+                "pre-review-validation",
+                "review",
+                "verify"
+            ],
+            "state": "prepared"
+        },
+        "learning": {
+            "decided_at": "2027-01-01T09:25:47+00:00",
+            "decided_by": "claude",
+            "decision": "no_durable_learning",
+            "observation_mode": "checked",
+            "owner": "agent-learning",
+            "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+            "source": {
+                "path": ".agent-loop/learning/history/run-learning/65e314a6a9abf3ecf508b3dcfedfe4e76d88c71ce976f540ef9c9ee0b067c4a8.json",
+                "sha256": "sha256:2ec867a4dc75aac82e9193cde62d1e3386ea2627d0113bfe03d5892f7fa64adb"
+            },
+            "state": "decided"
+        },
+        "map": {
+            "observation_mode": "checked",
+            "owner": "agent-map",
+            "path": ".agent-loop/map/php-symbols.json",
+            "state": "missing"
+        },
+        "outcome_lineage": {
+            "observation_mode": "checked",
+            "owner": "agent-learning",
+            "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+            "state": "run_bound"
+        },
+        "recall": {
+            "bundle_sha256": "5807eeaac57639637f36f9b69d67091564d1c7753d242c29ba4792ef36f4a257",
+            "compilation_id": "compilation.AW-7158470422369818353.2027-01-01-091307.1db2d3cf",
+            "observation_mode": "checked",
+            "owner": "agent-recall-compiler",
+            "snapshot_sha256": "c195b16f621e2b5eec2f307db61da656e482658e7bec30bf7e10765da66780e1",
+            "source": {
+                "path": ".agent-loop/recall/AW-7158470422369818353/meta.json",
+                "sha256": "sha256:9a453c4e776c623f0821d5bf0a09fb15fb4072e1577c8865cea99461cb763146"
+            },
+            "state": "compiled"
+        },
+        "review": {
+            "observation_mode": "checked",
+            "owner": "agent-recall-compiler",
+            "source": {
+                "path": ".agent-loop/recall/AW-7158470422369818353/reviews/AW-7158470422369818353.blindspots.json",
+                "sha256": "sha256:9fdc2e1b318d2c9b3086b94184e8cbd10f35f03b40c8b2cb7f0b63216587b0ab"
+            },
+            "state": "ok"
+        },
+        "search_index": {
+            "observation_mode": "checked",
+            "owner": "agent-map",
+            "path": ".agent-loop/map/search.sqlite",
+            "state": "unavailable"
+        },
+        "session": {
+            "base_commit": "bad6173a34efde06a5341c621fbb068203ab90fe",
+            "ephemeral": false,
+            "observation_mode": "checked",
+            "owner": "agent-session",
+            "session_id": "2027-01-01-aw-7158470422369818353-r1-649b3e3f",
+            "source": {
+                "path": ".agent-loop/sessions/2027-01-01-aw-7158470422369818353-r1-649b3e3f/session.json",
+                "sha256": "sha256:8ce3e220170df94f53f1639f4d21268f7841a58ec39becadace5140a4c636f24"
+            },
+            "state": "done",
+            "task_id": "AW-7158470422369818353"
+        },
+        "verification": {
+            "contract_revision": 1,
+            "implementation_snapshot": "sha256:a9af2c9e82131b163d436b62b8faa2cd11b2c4dc5b9cc6b8f6f4f0b501f8760d",
+            "observation_mode": "checked",
+            "owner": "agent-loop",
+            "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+            "source": {
+                "path": ".agent-loop/runs/AW-7158470422369818353/verification.json",
+                "sha256": "sha256:6364f304e530048218f7b04b534829b0053633790f3c12782d168b686e83ada2"
+            },
+            "source_session_id": "2027-01-01-aw-7158470422369818353-r1-649b3e3f",
+            "state": "passed"
+        }
+    },
+    "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+    "schema_version": "1.0",
+    "state": "complete",
+    "task_id": "AW-7158470422369818353"
+}

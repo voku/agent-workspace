@@ -1,0 +1,16 @@
+{
+    "attempt": 1,
+    "candidate_revision": "git-tree-v1:bad6173a34efde06a5341c621fbb068203ab90fe:00df3af9865f08dc15f36967ac7b384a52d7a074",
+    "contract_revision": 1,
+    "evidence_kind": "artifact",
+    "execution_plan_digest": "sha256:7bed4fdcb7864f60ecdff09ea6fd0afeab9220bd0debe9f14f48b716c05f003d",
+    "kind": "execution_evidence",
+    "recorded_at": "2027-01-01T09:24:31+00:00",
+    "reference": "execution-evidence:sha256:2dcfb68b7043ef33cdf04c795ab0a2bad7128e09a74158e573e9873fc718e464",
+    "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+    "schema_version": "1.0",
+    "source_digest": "sha256:9f923c3cb443d58480524dc3db2a3ba15d9598f36654c0608f9e12caeb69fef4",
+    "source_reference": "workspace-file:app/code_tests.blood",
+    "stage_id": "review",
+    "task_id": "AW-7158470422369818353"
+}

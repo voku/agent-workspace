@@ -1,0 +1,14 @@
+{
+    "contract_revision": 1,
+    "contract_source": {
+        "path": ".agent-loop/contracts/AW-7158470422369818353/contract.json",
+        "sha256": "sha256:ba15892569ea22ec1a68907d0004b8348c9eba2d5fe1d2e25a5d2c44d5d87fcf"
+    },
+    "kind": "governed_run",
+    "learning_root": ".agent-loop/learning",
+    "prepared_at": "2027-01-01T09:13:07+00:00",
+    "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+    "schema_version": "1.0",
+    "session_id": "2027-01-01-aw-7158470422369818353-r1-649b3e3f",
+    "task_id": "AW-7158470422369818353"
+}

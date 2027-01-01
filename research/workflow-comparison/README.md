@@ -2,7 +2,13 @@
 
 Measured on 2027-01-01 with `voku/agent-loop` at feadb8a6 and PHP 8.3.6 on 4 cores. Nothing here is built, run by CI or used by a package. The scripts are kept as they ran, with their absolute paths. No rules were written before the run, so this is an exploration and no passed or failed condition.
 
-**Result: no solver is needed, and a comparison of old and new has little to do here.** Running both versions on random inputs finds almost every difference within seconds. But of the last 40 changes of the central class only one was meant to change nothing. What the experiment did find are conditions that no test covers.
+**Result: compare on random inputs before bringing in a solver. That finds regressions cheaply, and it does not prove that two versions are equal.** Running both versions on random inputs showed 332 of 341 faulty versions, most of them within seconds. Four real differences stayed hidden from it and showed only on inputs of the tests, so "no difference found" is not "no difference". No solver was run, so nothing here says how well one would do.
+
+Of the last 40 changes of the central class only one was meant to change nothing, so the question comes up rarely here. The most useful outcome is another one: conditions that no test covered, one of them the approval check.
+
+**Decision:** no solver and no new infrastructure now. A proof is worth its cost when equality itself has to be shown, or when a concrete problem comes up that random comparison and the tests cannot settle.
+
+*Corrected on 2027-01-01: the first version said "no solver is needed", which the measurements do not show. The numbers are unchanged.*
 
 ## The algorithm from `openai/math` does not help
 
@@ -30,10 +36,10 @@ The class decides the state and the next step of a Run from values alone. 341 fa
 | One of both | 336 |
 
 - 30,000 random inputs already show 288, in 15 seconds for all versions. The others needed better inputs: whole sections changed together, and texts such as `recovered execution pipeline:` that had been missing.
-- Four versions were found only by the inputs of the tests. They need about seven matching values. This is the one place where a solver would have found more than chance.
+- Four versions were found only by the inputs of the tests. They need about seven matching values. Chance is bad at this. A solver works from the conditions themselves and might reach them; that was not tried.
 - Of the last five, four need a malformed command and one gives the same answers.
 - 310 is the most that the tests can notice. Whether they check the value is another question: of 185 versions that were run against the 17 fast test files, 49 survived, and for 28 of them the suite has an input that differs.
-- Two identical versions showed no difference in 200,000 inputs.
+- Two identical versions showed no difference in 200,000 inputs. This only shows that the comparison raises no false alarm.
 
 ### Conditions without a test
 
@@ -43,7 +49,7 @@ A test for it was added the same day in agent-loop #2251: `RunPolicyEvaluatorTes
 
 ## Real changes (`commits.php`)
 
-Of the last 40 commits on the class, 37 change an answer, as intended. One is called a refactoring, and the comparison confirms it. So "old equals new" is rarely the question. Two things in the repository already show a wanted change: `ContractDecisionTableTest` and `RunPolicyNextActionCensusTest`, which varies one value at a time.
+Of the last 40 commits on the class, 37 change an answer, as intended. One is called a refactoring, and the comparison found no difference in it. So "old equals new" is rarely the question. Two things in the repository already show a wanted change: `ContractDecisionTableTest` and `RunPolicyNextActionCensusTest`, which varies one value at a time.
 
 ## Names written with escapes (`escapes.php`)
 

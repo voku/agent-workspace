@@ -1,0 +1,40 @@
+37e92c75 2026-12-27 recorded   24, random     0 differ,    24 of them in state or kind | fix(workflow): name finish once all stages passed
+96afb192 2026-12-27 recorded   19, random     1 differ,     0 of them in state or kind | fix(finish): say why a declared check failed
+86f9a006 2026-12-25 recorded    2, random     1 differ,     3 of them in state or kind | fix(workflow): show a changed config in the commit and the working tree
+e6c612fd 2026-12-25 recorded    1, random     0 differ,     1 of them in state or kind | fix(workflow): ask whether to undo or keep a changed project config
+a4308c9f 2026-12-25 recorded   41, random    13 differ,    53 of them in state or kind | fix(approval): keep the project config out of approvals without a human
+0a6a847a 2026-12-22 recorded    0, random     0 differ,     0 of them in state or kind | refactor(run): read the pipeline reason in one place (#1868)
+20ec1a91 2026-12-22 recorded 2045, random     0 differ,     0 of them in state or kind | feat(workflow)!: go straight to the stage and close in one finish (#1868)
+c9e479c1 2026-12-22 recorded    7, random   116 differ,   123 of them in state or kind | fix(close): keep a task without its execution plan open (#1868)
+7e703084 2026-12-16 recorded  235, random   306 differ,     0 of them in state or kind | feat(workflow): bind Contract approval to the content that was shown
+14e06de2 2026-12-16 recorded   31, random  1005 differ,  1036 of them in state or kind | fix(policy): never name the task's own status as its next command
+d6827d4b 2026-12-14 recorded   18, random    74 differ,    92 of them in state or kind | feat(workflow): optional delegated approval of a task's first Contract revision
+4ea301ea 2026-12-10 recorded  387, random   309 differ,   696 of them in state or kind | feat(board): a named human's move pauses an open Run; other waiting cards go back to wor
+c8ca19c1 2026-12-09 recorded    6, random    10 differ,    16 of them in state or kind | fix(workflow): address interview review findings and consume Recall's developer-intervie
+ebb783fd 2026-12-09 recorded    6, random     5 differ,    11 of them in state or kind | feat(workflow): let the developer ask the agent during the interview round
+353cb8e4 2026-12-09 recorded   32, random    31 differ,    48 of them in state or kind | feat(workflow): add an opt-in developer interview round before Contract approval
+ba5fa741 2026-12-07 recorded    0, random     0 differ,     0 of them in state or kind | feat(learning): accept a reasoned no_durable_learning with review observations
+69e14562 2026-12-06 recorded    0, random     0 differ,     0 of them in state or kind | fix(finish): a pending Attention blocks fast-path auto-close whatever action leads (#148
+50ba7359 2026-12-06 recorded  176, random     2 differ,   178 of them in state or kind | fix(run): a pending human decision is not mutation-ready (#1482)
+f8f0ad21 2026-12-05 recorded 8028, random 12000 differ,   220 of them in state or kind | fix(workflow): present a stopped pipeline's Attention from enter and finish (#1480)
+6d89c799 2026-12-04 recorded  144, random  1641 differ,  1416 of them in state or kind | fix(workflow): stop enter and finish at a human decision when the board no longer wants 
+21b9a3bb 2026-11-29 recorded    1, random    26 differ,    27 of them in state or kind | feat(run): keep a VERIFY card without a Contract as completed through the Kanban archive
+00cfbb76 2026-11-29 recorded    2, random   168 differ,    71 of them in state or kind | fix(run): pick the VERIFY-without-Contract decision explicitly and name what it outranks
+4a97055d 2026-11-29 recorded    1, random   335 differ,   336 of them in state or kind | feat(workflow): freeze a closed Run at its recorded completion
+721e28f4 2026-11-29 recorded   37, random   115 differ,   152 of them in state or kind | feat(workflow): retire a rejected Contract without a Run (#1241)
+e38614fe 2026-11-29 recorded   30, random     0 differ,     0 of them in state or kind | fix(run): say a completed pipeline is complete instead of naming its stages again
+1d4a5c49 2026-11-29 recorded  798, random     0 differ,     0 of them in state or kind | feat(run): name the execution-plan stages finish requires in the post-approval host work
+18019626 2026-11-29 recorded    5, random   217 differ,   189 of them in state or kind | fix(run): do not re-plan a VERIFY card that has no Contract (#1156)
+271a52c8 2026-11-29 recorded   12, random    36 differ,     0 of them in state or kind | fix(workflow): give a standing: Learning decision its own learning_authority gate (#1252
+239c1b62 2026-11-29 recorded   91, random   196 differ,   287 of them in state or kind | fix(workflow): a Contract rejection stops autonomous re-planning (#1241)
+18795cf9 2026-11-28 recorded 1857, random     1 differ,  1839 of them in state or kind | fix(workflow): route incomplete review before report acknowledgment (#1218)
+c3e1b5ca 2026-11-21 recorded   49, random    37 differ,     0 of them in state or kind | fix: host-work wording for --revalidate; CodeRabbit findings on #1122
+8ae129fc 2026-11-21 recorded   44, random     3 differ,     0 of them in state or kind | fix(finish): --revalidate re-runs validation after an environmental failure
+47bd8179 2026-11-21 recorded    7, random    14 differ,     0 of them in state or kind | fix(observations): show review observations at the decision; refuse dropped findings
+faa104a5 2026-11-11 recorded    1, random   298 differ,   299 of them in state or kind | fix(board): synchronize Kanban lane with actual governed work start (#1023) (#1027)
+c722f0e0 2026-11-11 recorded  110, random   235 differ,   345 of them in state or kind | feat(workflow): typed human decision API for Contract rejection and Attention (#1019)
+d5d57a73 2026-10-28 recorded   88, random   136 differ,   224 of them in state or kind | fix(run): let approved successor Contracts leave retired lifecycle (#870)
+db3b87a3 2026-10-28 recorded  210, random   897 differ,  1107 of them in state or kind | feat(execution): cap review rounds at three and add workflow retire
+541b546c 2026-10-25 recorded   31, random     1 differ,    31 of them in state or kind | fix(execution): recover completed governed pipelines
+603c4af6 2026-10-24 recorded  428, random   852 differ,     0 of them in state or kind | Require reviewed Contract revision for approval
+e20f818b 2026-10-20 recorded   43, random     1 differ,    39 of them in state or kind | Make independent review the default close gate

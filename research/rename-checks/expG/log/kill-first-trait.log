@@ -1,0 +1,35 @@
+PHPUnit 12.5.52 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.6
+Configuration: /tmp/claude-0/s/784279712180/scratchpad/expG/f/first-trait/phpunit.xml
+
+...............................................................  63 / 249 ( 25%)
+............................................................... 126 / 249 ( 50%)
+......................................................Repairing 1 stale file(s) in /tmp/agent-map-relation-free-34c3353976bc/map.json before answering.
+.....S..S 189 / 249 ( 75%)
+........................................F
+
+Time: 03:39.537, Memory: 114.50 MB
+
+There was 1 failure:
+
+1) voku\AgentMap\Tests\TraitMemberTest::testANewNameMustNotBeOneThatATraitBrings
+Failed asserting that two arrays are identical.
+--- Expected
++++ Actual
+@@ @@
+     'DEEP' => 'blocked',
+     'FREE' => 'safe',
+     'Inner::MAX' => 'blocked',
+-    'Inner::PEER' => 'blocked',
++    'Inner::PEER' => 'safe',
+     'Inner::LIMIT' => 'blocked',
+     'Inner::NONE' => 'safe',
+     'Peer::BASE' => 'blocked',
+     'Heir::BASE' => 'blocked',
+ ]
+
+/tmp/claude-0/s/784279712180/scratchpad/expG/f/first-trait/tests/TraitMemberTest.php:621
+
+FAILURES!
+Tests: 230, Assertions: 1155, Failures: 1, Skipped: 2.

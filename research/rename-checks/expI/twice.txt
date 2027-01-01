@@ -1,0 +1,13 @@
+class twice in one file
+  plan: safe [], 2 edits, 0 warnings
+  before: new
+  after:  PHP Fatal error:  Uncaught Error: Call to undefined method A::zz() in /src/a.php:4
+Stack trace:
+#0 {main}
+  thrown in /src/a.php o
+class twice in two files
+  RuntimeException: Cannot use conflicted map symbol as edit target: A::m
+parent class twice in one file, child renamed
+  plan: blocked ["Rename family crosses an unindexed method contract: method:P::m"], 0 edits, 0 warnings
+  before: A.m
+  after:  -

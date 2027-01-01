@@ -1,0 +1,8 @@
+p21-left: exit 1 There was 1 failure: 1) voku\AgentMap\Tests\TraitMemberTest::testAMethodThatHidesOneOfATraitIsNotRenamedAwayFromIt 
+p7: exit 1 There was 1 failure: 1) voku\AgentMap\Tests\TraitMemberTest::testAMethodThatATraitCallsIsRenamedOnlyWhenTheCallReachesNothingElse 
+extends-class: exit 1 There was 1 failure: 1) voku\AgentMap\Tests\AnonymousClassRenameFamilyTest::testAMethodTheAnonymousClassInheritsIsACollision 
+control: exit 0 
+p21-right: exit 0 
+traits-of-traits: exit 1 There was 1 failure: 1) voku\AgentMap\Tests\TraitMemberTest::testAMethodThatHidesOneOfATraitIsNotRenamedAwayFromIt 
+first-trait: exit 1 There was 1 failure: 1) voku\AgentMap\Tests\TraitMemberTest::testANewNameMustNotBeOneThatATraitBrings 
+first-overrides: exit 1 There was 1 failure: 1) voku\AgentMap\Tests\TraitMemberTest::testAMethodFromElsewhereOverridesWhatTheClassPromises 

@@ -1,0 +1,2 @@
+old planner, base up to 3 types: 2984 renames, other status 0, other family 0; broken without the empty class 20, with it 20
+old planner, base up to 4 types: 10517 renames, other status 0, other family 0; broken without the empty class 180, with it 180

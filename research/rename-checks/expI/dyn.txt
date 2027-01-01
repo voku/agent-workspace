@@ -1,0 +1,7 @@
+receiver is the class itself                       review_required  before: ok  after: undefined method N\A::m()  dynamic receivers: 'N\\A'
+receiver is a child without its own method         safe             before: ok  after: undefined method N\B::m()  dynamic receivers: 'N\\B'
+the same, name from outside                        safe             before: ok  after: undefined method N\B::m()  dynamic receivers: 'N\\B'
+receiver is an interface without the method        safe             before: ok  after: undefined method N\A::m()  dynamic receivers: 'N\\I'
+receiver is a parent without the method            safe             before: ok  after: undefined method N\A::m()  dynamic receivers: 'N\\P'
+$this in the parent calls a method of the child    safe             before: ok  after: undefined method N\A::m()  dynamic receivers: '$this(N\\P)'
+receiver is object                                 safe             before: ok  after: undefined method N\A::m()  dynamic receivers: 'object'

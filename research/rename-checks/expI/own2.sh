@@ -1,0 +1,2 @@
+run(){ n=$1; p=$2; for i in $(seq 1 $p); do RP=rp9-$n.json php vtest10.php $n GTKABDCNM safe 100 41 1500 $i/$p vr/t10-$n-$i.json "" > vr/t10-$n-$i.log 2>&1 & done; wait; tail -n1 -q vr/t10-$n-?.log; }; run agent-edit 3; run agent-map 3
+IDS=ids9-agent-loop.json php rplan10.php agent-loop 2000 1 300 rp9n-agent-loop.json 0 | cut -c1-120; IDS=ids9-laravel.json php rplan10.php laravel 2000 1 300 rp9n-laravel.json 0 | cut -c1-120; IDS=ids9-carbon-full.json php rplan10.php carbon-full 2000 1 300 rp9n-carbon-full.json 0 | cut -c1-120; php final9.php; df -h /tmp | tail -1

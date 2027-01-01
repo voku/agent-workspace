@@ -1,0 +1,43 @@
+PHPUnit 12.5.52 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.6
+Configuration: /tmp/claude-0/s/784279712180/scratchpad/expG/f/p21-right/phpunit.xml
+
+.......................................................Repairing 1 stale file(s) in /tmp/agent-map-index-c3a07b8aa3ba/untrusted-map.json before answering.
+Method target not found: Demo\Leak::value
+........  63 / 820 (  7%)
+............................................................... 126 / 820 ( 15%)
+............................................................... 189 / 820 ( 23%)
+.............................................Source file does not exist: src/Missing.php
+Source file is outside of the project root: src/Link.php
+Source file is outside of the project root: /tmp/agent-map-file-links-60edc399c750-outside.php
+Source file is outside of the project root: ../agent-map-file-links-60edc399c750-outside.php
+Syntax error, unexpected '{', expecting T_STRING on line 2
+file-links reads PHP files and what a page loads (.html, .htm, .xhtml, .twig, .tpl, .php, .phtml, .vue, .svelte, .css, .scss, .less, .js, .jsx, .mjs, .cjs, .ts, .tsx, .mts, .cts): notes.md
+Source file does not exist: src
+.................. 252 / 820 ( 30%)
+............................................................... 315 / 820 ( 38%)
+............................................................... 378 / 820 ( 46%)
+.....................................................SS........ 441 / 820 ( 53%)
+....................Cannot refresh /tmp/agent-map-phpstan-refresh-2141a9cfada7/config-preservation-map.json without --phpstan-config: the map was built with the PHPStan configuration phpstan.neon. agent-map never selects a configuration on its own; select it explicitly with --phpstan-config=phpstan.neon if you trust it, or run a full build to change it.
+  agent-map refresh --root=/tmp/agent-map-phpstan-refresh-2141a9cfada7 --index=/tmp/agent-map-phpstan-refresh-2141a9cfada7/config-preservation-map.json --out=/tmp/agent-map-phpstan-refresh-2141a9cfada7/config-preservation-map.json --format=json --backend=phpstan --phpstan-config=phpstan.neon --phpstan-memory-limit=2G
+........................................... 504 / 820 ( 61%)
+..............................................................No indexed class, method, or function matches: NoSuchClass::noSuchMethod
+. 567 / 820 ( 69%)
+Repairing 1 stale file(s) in /tmp/agent-map-scope-cdf83ff10a29/map.json before answering.
+..........................................S.....S.S..S......... 630 / 820 ( 76%)
+...........S...............................SSS................. 693 / 820 ( 84%)
+....................................................Type a part of a name to look for.
+Type a part of a name to look for.
+Type a part of a name to look for.
+Type a part of a name to look for.
+No name is looked up by more than 200 bytes.
+........... 756 / 820 ( 92%)
+.............Temporal history database not found: /tmp/agent-map-missing-history-bb762fffaa43.sqlite. Run agent-map history observe first.
+............SSSSSS..SSSSSSS....SSS.SS............. 819 / 820 ( 99%)
+.                                                               820 / 820 (100%)
+
+Time: 05:37.918, Memory: 62.50 MB
+
+OK, but some tests were skipped!
+Tests: 820, Assertions: 8187, Skipped: 28.

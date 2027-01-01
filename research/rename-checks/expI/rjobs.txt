@@ -1,0 +1,15 @@
+/home/user/agent-workspace/packages/agent-map src,tests 400 1 150 real-agent-map.json 1
+/home/user/agent-workspace/packages/agent-loop src,tests 400 1 200 real-agent-loop.json 0
+/home/user/agent-workspace/packages/agent-ui src,tests 400 1 150 real-agent-ui.json 1
+/home/user/agent-workspace/packages/agent-learning src,tests 400 1 150 real-agent-learning.json 1
+/home/user/agent-workspace/packages/agent-kanban src,tests 400 1 100 real-agent-kanban.json 1
+/home/user/agent-workspace/packages/agent-recall-compiler src,tests 400 1 100 real-agent-recall-compiler.json 1
+/home/user/agent-workspace/packages/agent-edit src,tests 400 1 100 real-agent-edit.json 1
+/home/user/agent-workspace/packages/agent-session src,tests 400 1 100 real-agent-session.json 1
+../real/monolog src 700 1 150 real-monolog.json 1
+../real/phpunit src 400 1 200 real-phpunit.json 0
+../real/doctrine-orm src 400 1 200 real-doctrine-orm.json 0
+../real/twig src 400 1 150 real-twig.json 0
+../real/carbon src 400 1 200 real-carbon.json 0
+../real/phpmyadmin libraries 400 1 200 real-phpmyadmin.json 0
+../real/laravel src 400 1 300 real-laravel.json 0

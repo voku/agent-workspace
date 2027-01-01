@@ -1,0 +1,17 @@
+ 19:16:49 up  4:06,  0 user,  load average: 0.92, 0.98, 1.19
+project                  all files     md templ.       MB |  walk ms  scan ms first ms    found |   pre ms
+agent-ui                      566    210      0     0.94 |      6.3     80.4     86.9        4 |     26.1  handle
+agent-ui                      566    210      0     0.94 |      4.4     45.6     45.9        0 |     18.4  render
+agent-loop-runner             169     14      0     0.10 |      1.4      6.0     11.5        0 |      2.1  handle
+agent-loop-runner             169     14      0     0.10 |      1.2      5.6      6.6        0 |      2.3  render
+agent-loop                   1617    168      0     2.09 |     10.2     83.2     86.0        0 |     36.9  handle
+agent-loop                   1617    168      0     2.09 |      9.9     85.1     85.1        4 |     49.5  render
+agent-workspace              9767   1082      0     8.20 |     97.0    755.7   2372.6        9 |    328.1  handle
+agent-workspace              9767   1082      0     8.20 |     64.1    400.5    400.5       18 |    218.5  render
+carbon                       2057      5      0     0.03 |     10.2     12.6     13.1        0 |     10.4  handle
+carbon                       2057      5      0     0.03 |     10.1     11.5     10.7        0 |     10.5  render
+orm                          1714      8      0     0.17 |     10.8     21.5     21.5        0 |     20.4  handle
+orm                          1714      8      0     0.17 |     10.4     21.7     22.2        0 |     19.4  render
+monolog                       267     13      0     0.12 |      1.6      6.8      6.8        1 |      7.4  handle
+monolog                       267     13      0     0.12 |      1.6      7.1      7.5        0 |      6.5  render
+finished

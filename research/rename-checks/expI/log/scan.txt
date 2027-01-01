@@ -1,0 +1,35 @@
+ 19:06:05 up  3:55,  0 user,  load average: 0.27, 0.84, 1.44
+project                  all files     md templ.       MB |  walk ms  scan ms first ms    found |   pre ms
+monolog-full                  267     13      0     0.12 |      2.0      8.3      8.3        1 |      8.6  handle
+monolog-full                  267     13      0     0.12 |      2.1      9.4     10.0        0 |      4.1  render
+twig                          295      0      0     0.00 |      4.0      3.7      5.2        0 |      4.1  handle
+twig                          295      0      0     0.00 |      3.4      3.2      3.8        0 |      2.7  render
+phpunit                      1058      4      8     0.08 |      8.6     11.2     11.8        0 |     11.6  handle
+phpunit                      1058      4      8     0.08 |      7.8     10.7     11.0        0 |      8.1  render
+carbon-full                  2059      5      0     0.03 |     13.3     15.2     15.2        0 |     14.9  handle
+carbon-full                  2059      5      0     0.03 |     15.1     14.8     17.7        0 |     13.4  render
+doctrine-full                1833      8      0     0.17 |     14.2     25.9     27.2        0 |     25.2  handle
+doctrine-full                1833      8      0     0.17 |     13.9     24.4     26.9        0 |     13.9  render
+laravel                      1964     41     78     0.14 |     14.9     20.0     19.0        0 |     16.0  handle
+laravel                      1964     41     78     0.14 |     15.2     20.8     20.8        0 |     16.5  render
+symfony                      6468    163     65     1.75 |     50.9    118.6    118.6        6 |     96.8  handle
+symfony                      6468    163     65     1.75 |     84.9    228.1    120.4        9 |    158.6  render
+phpmyadmin                   2766      3    281     0.85 |     36.1     48.5     52.6        0 |     40.8  handle
+phpmyadmin                   2766      3    281     0.85 |     46.3     61.4     61.9        0 |     48.2  render
+agent-session                  79     17      0     0.06 |      0.7      6.6     10.2        0 |      0.8  handle
+agent-session                  79     17      0     0.06 |      0.9      7.3      5.5        0 |      4.4  render
+agent-kanban                  216     32      0     0.17 |      1.5     11.6     17.6        0 |      3.5  handle
+agent-kanban                  216     32      0     0.17 |      1.5     11.9     10.4        0 |      8.4  render
+agent-graph                    69      8      0     0.02 |      0.5      1.5      5.0        0 |      0.6  handle
+agent-graph                    69      8      0     0.02 |      0.5      1.5      1.5        0 |      0.8  render
+agent-skills                  223    162      0     0.46 |      1.9     27.8     53.2        3 |      6.4  handle
+agent-skills                  223    162      0     0.46 |      2.5     53.2     58.5        0 |      8.9  render
+agent-learning                469     52      0     0.31 |      4.9     31.1     31.1        0 |     15.7  handle
+agent-learning                469     52      0     0.31 |      3.2     17.3     17.4        0 |     10.2  render
+agent-recall-compiler         460     39      0     0.37 |      2.8     18.9     18.9        0 |     10.0  handle
+agent-recall-compiler         460     39      0     0.37 |      2.9     18.4     20.3        1 |     15.9  render
+agent-edit                    235     25      0     0.16 |      1.5      6.7      6.9        0 |      3.5  handle
+agent-edit                    235     25      0     0.16 |      1.6      6.4      6.6        0 |      3.3  render
+agent-map                     652     33      0     0.27 |      5.5     17.3     18.3        0 |     11.2  handle
+agent-map                     652     33      0     0.27 |      5.5     17.1     17.0        1 |     11.2  render
+agent-ui: other result

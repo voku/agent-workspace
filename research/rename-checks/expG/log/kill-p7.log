@@ -1,0 +1,27 @@
+PHPUnit 12.5.52 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.3.6
+Configuration: /tmp/claude-0/s/784279712180/scratchpad/expG/f/p7/phpunit.xml
+
+...............................................................  63 / 249 ( 25%)
+............................................................... 126 / 249 ( 50%)
+......................................................Repairing 1 stale file(s) in /tmp/agent-map-relation-free-284142afa187/map.json before answering.
+.....S..S 189 / 249 ( 75%)
+...................................F
+
+Time: 04:21.041, Memory: 116.50 MB
+
+There was 1 failure:
+
+1) voku\AgentMap\Tests\TraitMemberTest::testAMethodThatATraitCallsIsRenamedOnlyWhenTheCallReachesNothingElse
+Failed asserting that two strings are identical.
+--- Expected
++++ Actual
+@@ @@
+-'blocked'
++'safe'
+
+/tmp/claude-0/s/784279712180/scratchpad/expG/f/p7/tests/TraitMemberTest.php:415
+
+FAILURES!
+Tests: 225, Assertions: 1137, Failures: 1, Skipped: 2.

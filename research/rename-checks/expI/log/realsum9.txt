@@ -1,0 +1,39 @@
+project                methods planned |   safe review refused | newly safe / to review: GTKABDNM      GTKABDCNM    
+agent-edit                1357     900 |    808     12      80 |                          4 / 0         14 / 0       
+agent-kanban               827     827 |    785     12      30 |                          0 / 0         2 / 0        
+agent-learning            1592     900 |    844      0      56 |                          0 / 0         7 / 0        
+agent-loop               10311     489 |    427      5      57 |                          0 / 0         13 / 2       
+agent-map                 3242     900 |    764      1     135 |                          0 / 0         18 / 0       
+agent-recall-compiler     1666     900 |    820      0      80 |                          0 / 0         1 / 0        
+agent-session              259     259 |    241      0      18 |                          0 / 0         0 / 0        
+agent-ui                  1033     900 |    808      0      92 |                          0 / 0         2 / 0        
+laravel                  13542     596 |    198    283     115 |                          17 / 58       21 / 65      
+phpmyadmin                3502     850 |    673    111      66 |                          0 / 0         5 / 4        
+doctrine-orm              2398     900 |    598    226      76 |                          9 / 1         9 / 1        
+carbon-full               4758     807 |    587     70     150 |                          0 / 114       0 / 114      
+monolog-full              1521    1200 |    904    110     186 |                          3 / 26        6 / 110      
+phpunit                   3899     900 |    649    207      44 |                          0 / 0         2 / 0        
+twig                      1193     900 |    429    379      92 |                          7 / 3         13 / 8       
+{"safe":9535,"review_required":1416,"blocked":1277,"error":0,"GTKABDNM blocked":1035,"GTKABDNM safe":40,"GTKABDCNM blocked":860,"GTKABDCNM safe":113,"GTKABDCNM review_required":304,"GTKABDNM review_required":202}
+
+today: 1277 refused
+    606  47.5%  only reason   578  in 15 projects  contract outside the project
+    393  30.8%  only reason   347  in 14 projects  callable with this name
+    295  23.1%  only reason   256  in  6 projects  method of a trait
+     27   2.1%  only reason    27  in  5 projects  call reaches family and others
+      9   0.7%  only reason     6  in  2 projects  anonymous class of an outside type
+      6   0.5%  only reason     3  in  2 projects  would uncover a trait method
+      1   0.1%  only reason     1  in  1 projects  call with uncertain target
+
+still refused with GTKABDCNM: 860 refused
+    606  70.5%  only reason   599  in 15 projects  contract outside the project
+    200  23.3%  only reason   198  in 12 projects  callable with this name
+     29   3.4%  only reason    29  in  5 projects  call reaches family and others
+     10   1.2%  only reason    10  in  2 projects  trait without a class
+      9   1.0%  only reason     8  in  2 projects  anonymous class of an outside type
+      6   0.7%  only reason     2  in  2 projects  as / insteadof names it
+      4   0.5%  only reason     4  in  1 projects  call with uncertain target
+      2   0.2%  only reason     1  in  1 projects  doctrine\orm\persisters\sqlvaluevisitorimplementation is declared more than once in <file>
+      1   0.1%  only reason     0  in  1 projects  doctrine\orm\mapping\driver\loadmappingfileimplementation is declared more than once in <f
+      1   0.1%  only reason     0  in  1 projects  doctrine\orm\persistentcollectionimplementation is declared more than once in <file> the m
+      1   0.1%  only reason     1  in  1 projects  tests\carbon\fixtures\nolocaletranslator is declared more than once in <file> the map know

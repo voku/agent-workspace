@@ -1,0 +1,2 @@
+<?php // sets.php <out.ser> <plans...>: every family that a condition accepts, or that today's planner worked out for a refused rename
+ini_set('memory_limit','6G'); $o=[]; $n=$r=0; foreach(array_slice($argv,2) as $f) foreach(unserialize(file_get_contents($f)) as $k=>$h){ $ns=strstr($k,':',true); $r++; foreach($h as $q=>[$ok,$fam]) if($ok||$q==='now') $o["$ns:$fam"]=1; } file_put_contents($argv[1],serialize(array_keys($o))); echo "$r renames, ",count($o)," sets\n";

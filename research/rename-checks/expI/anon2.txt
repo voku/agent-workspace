@@ -1,0 +1,4 @@
+named child already has the new name               A::m  blocked    before A.m, after -
+anonymous child already has the new name           A::m  safe       before A.m, after B.zz
+static:: on a private method, child has its own    A::m  safe       before B.m, after A.m
+static:: on a private method, child has its own    B::m  safe       before B.m, after A.m

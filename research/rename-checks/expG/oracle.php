@@ -1,0 +1,5 @@
+<?php
+// oracle.php <part> <parts> <claims.ser> <out.ser>: PHP judges a program with a set of declarations renamed. key "ns:A,B" => null (does not load) or [same, owners of the old name]
+ini_set('memory_limit','4G'); [, $part,$parts,$in,$out]=$argv; require __DIR__.'/../expE/plan/small.php'; require __DIR__.'/obs.php'; ['prog'=>$prog,'claims'=>$claims]=unserialize(file_get_contents($in)); $t=microtime(true); $jobs=[]; $i=0; foreach($claims as $k) if($i++%$parts==$part){ [$ns,$f]=explode(':',$k); $jobs[$k]=[$ns,explode(',',$f)]; } gc_disable();
+$r=forked($jobs,function($k,$j)use($prog){ static $n=0; [$ns,$fam]=$j; [$m,$decl,$base]=$prog[$ns]; $own=$ns.'_'.implode('_',$fam); $code=textR($m,$own,$fam); eval(substr($code,5)); $types=array_keys(array_filter($m,fn($d)=>$d['k']!=='trait')); $a=reach($own,$types,array_map(fn($y)=>in_array($y,$fam,true)?'zz':'m',$decl)); return [$a==$base,owners($own,$m,$code,'m')]; });
+file_put_contents($out,serialize($r)); printf("part %d: %d judged, %d do not load, %d reach something else, %.0fs\n",$part,count($r),count(array_filter($r,fn($x)=>$x===null)),count(array_filter($r,fn($x)=>$x!==null&&!$x[0])),microtime(true)-$t);

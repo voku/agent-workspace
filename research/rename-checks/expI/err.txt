@@ -1,0 +1,24 @@
+closure bound to the class, self:: is another class
+  plan: review_required, 1 warnings
+  before: A.m
+  after:  PHP Fatal error:  Uncaught Error: Call to undefined method A::m() in /b.php:3
+Stack trace:
+#0 /b.php(3): A::{closure}()
+#1 /b.php(4): T::go()
+#2 {main}
+  thrown
+method that only __call knows
+  plan: review_required, 2 warnings
+  before: A.m
+  after:  PHP Fatal error:  Uncaught Error: Object of class A could not be converted to string in /b.php:3
+Stack trace:
+#0 {main}
+  thrown in /b.php on line 3
+untyped parameter
+  plan: review_required, 1 warnings
+  before: A.m
+  after:  PHP Fatal error:  Uncaught Error: Call to undefined method A::m() in /b.php:3
+Stack trace:
+#0 /b.php(4): f()
+#1 {main}
+  thrown in /b.php on line 3

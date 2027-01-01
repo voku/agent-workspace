@@ -1,0 +1,30 @@
+agent-edit            80  {"2 other code runs (foreign type ha":61,"3 the same (accepted as safe)":14,"4 still refused: callable with thi":5}
+agent-kanban          30  {"1 PHP refuses (contract of a forei":2,"2 other code runs (foreign type ha":26,"3 the same (accepted as safe)":2}
+agent-learning        56  {"2 other code runs (foreign type ha":49,"3 the same (accepted as safe)":7}
+agent-loop            57  {"2 other code runs (foreign type ha":36,"3 the same (accepted as safe)":13,"4 complete edits, but calls with u":2,"4 still refused: callable with thi":6}
+agent-map             135  {"1 PHP refuses (contract of a forei":15,"2 other code runs (foreign type ha":70,"3 the same (accepted as safe)":18,"4 still refused: call reaches fami":1,"4 still refused: callable with thi":31}
+agent-recall-compiler 80  {"2 other code runs (foreign type ha":59,"3 the same (accepted as safe)":1,"4 still refused: callable with thi":20}
+agent-session         18  {"2 other code runs (foreign type ha":18}
+agent-ui              92  {"2 other code runs (foreign type ha":87,"3 the same (accepted as safe)":2,"4 still refused: callable with thi":3}
+laravel               115  {"1 PHP refuses (contract of a forei":10,"3 the same (accepted as safe)":21,"4 complete edits, but calls with u":65,"4 foreign contract, not loadable h":1,"4 still refused: as / insteadof":2,"4 still refused: call reaches fami":3,"4 still refused: callable with thi":5,"4 still refused: trait without a c":8}
+phpmyadmin            66  {"1 PHP refuses (contract of a forei":8,"2 other code runs (foreign type ha":5,"3 the same (accepted as safe)":5,"4 complete edits, but calls with u":4,"4 still refused: call reaches fami":1,"4 still refused: callable with thi":43}
+doctrine-orm          76  {"1 PHP refuses (contract of a forei":47,"2 other code runs (foreign type ha":3,"3 the same (accepted as safe)":9,"4 complete edits, but calls with u":1,"4 foreign contract, not loadable h":13,"4 still refused: callable with thi":2,"4 still refused: doctrine\\orm\\pers":1}
+carbon-full           150  {"1 PHP refuses (contract of a forei":5,"2 other code runs (foreign type ha":10,"4 complete edits, but calls with u":114,"4 foreign contract, not loadable h":2,"4 still refused: anonymous class":3,"4 still refused: call reaches fami":6,"4 still refused: callable with thi":3,"4 still refused: tests\\carbon\\fixt":1,"4 still refused: trait without a c":2,"4 still refused: uncertain target":4}
+monolog-full          186  {"1 PHP refuses (contract of a forei":10,"2 other code runs (foreign type ha":37,"3 the same (accepted as safe)":6,"4 complete edits, but calls with u":110,"4 still refused: callable with thi":23}
+phpunit               44  {"1 PHP refuses (contract of a forei":23,"3 the same (accepted as safe)":2,"4 still refused: call reaches fami":18,"4 still refused: callable with thi":1}
+twig                  92  {"1 PHP refuses (contract of a forei":9,"3 the same (accepted as safe)":13,"4 complete edits, but calls with u":8,"4 still refused: anonymous class":5,"4 still refused: callable with thi":57}
+
+1277 refused renames
+  129  10.1%  in  9 projects  1 PHP refuses (contract of a foreign type is abstract)
+  461  36.1%  in 12 projects  2 other code runs (foreign type has its own method)
+  113   8.8%  in 13 projects  3 the same (accepted as safe)
+  304  23.8%  in  7 projects  4 complete edits, but calls with unknown name or receiver
+   16   1.3%  in  3 projects  4 foreign contract, not loadable here
+    8   0.6%  in  2 projects  4 still refused: anonymous class
+    2   0.2%  in  1 projects  4 still refused: as / insteadof
+   29   2.3%  in  5 projects  4 still refused: call reaches family and others
+  199  15.6%  in 12 projects  4 still refused: callable with this name
+    1   0.1%  in  1 projects  4 still refused: doctrine\orm\persisters\sqlvaluevisitorimplementation is dec
+    1   0.1%  in  1 projects  4 still refused: tests\carbon\fixtures\nolocaletranslator is declared more th
+   10   0.8%  in  2 projects  4 still refused: trait without a class
+    4   0.3%  in  1 projects  4 still refused: uncertain target

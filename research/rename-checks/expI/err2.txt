@@ -1,0 +1,9 @@
+closure bound to the class, self:: is another class
+  plan: safe, 0 warnings
+  before: A.m
+  after:  PHP Fatal error:  Uncaught Error: Call to undefined method A::this() in /b.php:3
+Stack trace:
+#0 /b.php(3): A::{closure}()
+#1 /b.php(4): T::go()
+#2 {main}
+  thr

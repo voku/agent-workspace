@@ -1,0 +1,12 @@
+protected method, name in the interface of an interface
+  plan: blocked ["Replacement name would collide with related method method:B::zz."]
+  before: A.m
+  after:  -
+same, interface directly
+  plan: blocked ["Replacement name would collide with related method method:B::zz.","Replacement name would collide with related method method:Top::zz."]
+  before: A.m
+  after:  -
+abstract class, interface of an interface, no child has the name
+  plan: safe []
+  before: loads
+  after:  PHP Fatal error:  Declaration of A::zz() must be compatible with Top::zz(int $a) in /b.php on line 4

@@ -1,0 +1,19 @@
+2984 renames with an empty class put into programs of up to 3 types, 87396 of 4 types
+p4-true-plan:54                                   1 alike | broken   754 + 42567 | relation differs: base <=3 types     0, base 4 types      0
+p6-drop-plan:62                                   2 alike | broken     0 +   127 | relation differs: base <=3 types     0, base 4 types      0
+p8-drop-plan:65                                   9 alike | broken    70 +  6474 | relation differs: base <=3 types     0, base 4 types      0
+p9-true-family:240                                2 alike | broken   240 +  6464 | relation differs: base <=3 types     0, base 4 types      0
+p10-true-family:245                               1 alike | broken   155 +  4801 | relation differs: base <=3 types     0, base 4 types      0
+p10-false-family:245                              1 alike | broken   133 +  3716 | relation differs: base <=3 types     0, base 4 types      0
+p18-drop-family:268                               1 alike | broken    41 +  1680 | relation differs: base <=3 types     0, base 4 types      0
+p21-left-uncoveredTraitMethodBlockers:375         1 alike | broken     0 +    11 | relation differs: base <=3 types     0, base 4 types      0
+p21-right-uncoveredTraitMethodBlockers:375        1 alike | broken     0 +     1 | relation differs: base <=3 types     0, base 4 types      0
+r-drop-extends-class-class                        1 alike | broken     0 +    12 | relation differs: base <=3 types     0, base 4 types      0
+r-first-uses_trait-class-trait                    1 alike | broken     0 +    83 | relation differs: base <=3 types     0, base 4 types    400
+r-drop-uses_trait-trait-trait                     1 alike | broken     0 +    10 | relation differs: base <=3 types     0, base 4 types      0
+r-drop-overrides-trait-interface                  1 alike | broken     1 +    72 | relation differs: base <=3 types     0, base 4 types      0
+r-first-overrides-trait-interface                 1 alike | broken     0 +     1 | relation differs: base <=3 types     0, base 4 types      0
+r-drop-overrides-class-interface                  1 alike | broken    81 +  3049 | relation differs: base <=3 types     0, base 4 types      0
+r-first-overrides-class-interface                 1 alike | broken     3 +   193 | relation differs: base <=3 types     0, base 4 types     96
+r-drop-overrides-class-class                      1 alike | broken   168 +  3802 | relation differs: base <=3 types     0, base 4 types      0
+versions with no broken plan: 54, the relation differs in: p11-right-family:252 (75/458), p12-false-family:252 (75/458)

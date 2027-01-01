@@ -1,0 +1,15 @@
+agent-loop 900 1 200 rp-agent-loop.json 0
+laravel 900 1 200 rp-laravel.json 0
+agent-map 900 1 150 rp-agent-map.json 1
+phpunit 900 1 150 rp-phpunit.json 1
+doctrine-orm 900 1 150 rp-doctrine-orm.json 1
+phpmyadmin 900 1 150 rp-phpmyadmin.json 0
+carbon 3000 1 150 rp-carbon.json 1
+agent-ui 900 1 100 rp-agent-ui.json 1
+agent-learning 900 1 100 rp-agent-learning.json 1
+agent-kanban 900 1 100 rp-agent-kanban.json 1
+agent-recall-compiler 900 1 100 rp-agent-recall-compiler.json 1
+agent-edit 900 1 100 rp-agent-edit.json 1
+agent-session 900 1 100 rp-agent-session.json 2
+twig 900 1 100 rp-twig.json 2
+monolog 2000 1 100 rp-monolog.json 1

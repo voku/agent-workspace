@@ -1,6 +1,6 @@
 # agent-workspace
 
-This repository has two parts: the PHP package workspace (everything up to "Native app" below) and the native app.
+This repository has two parts: the PHP package workspace (everything up to "Native app" below) and the native app. `research/` keeps finished measurements with their raw results: nothing builds, runs or uses it, and a result there is not changed afterwards.
 
 Local checkouts of the agent-loop packages, linked so that one API change can be made and tested across all of them. Each folder in `packages/` is its own Git repository and is ignored here. Read a package's own `AGENTS.md` before you change it: it says what that package owns.
 

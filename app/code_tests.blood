@@ -180,6 +180,38 @@ priv fn cdt_click(mut scene: ui.Scene<BtMsg>, mut m: BtWinModel, at: ui.Rect) {
     scene.input_with(mut m, .Up { x: at.x + 4.0, y: at.y + 6.0 }, bt_draw_window, bt_on_msg)
 }
 
+test "code: the pointer puts the caret where it is pressed, marks with a drag, and a double click starts to edit there" {
+    let m = cdt_model()
+    m.code.file = .Some(AwCodeFile { sum: aw_sha256(CDT_PHP), ..aw_code_file("/work/shop", "src/P.php", CDT_PHP) })
+    let scene = ui.Scene.open<BtMsg>(2048u64, m.win_w, m.win_h)
+    defer scene.close()
+    scene.prefer(.Instant)
+    let shell = ui.Window.headless(.Dark)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+    let code = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").child("aw_code").child("body").child("text").child("rows").child("code")
+    let .Some(line) = scene.rect_of(code.index(3u64)) else { assert false; return }
+    let x: f32 = line.x + line.w - 80.0
+    let y: f32 = line.y + 6.0
+    for _ in 0..2 {
+        scene.input_with(mut m, .Down { x, y }, bt_draw_window, bt_on_msg)
+        scene.input_with(mut m, .Up { x, y }, bt_draw_window, bt_on_msg)
+    }
+    std.test.assert_msg(m.pending_msgs.len() == 2u64 && m.pending_msgs[0] == .CodeLine(4u64) && m.pending_msgs[1] is .CodeWriteAt(3u64, _), "${m.pending_msgs}")
+    m.pending_msgs = []
+    assert aw_edit_begin(mut m).is_empty() && aw_editing(m)
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+    scene.input_with(mut m, .Down { x, y }, bt_draw_window, bt_on_msg)
+    m.code.held = true
+    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
+    scene.input_with(mut m, .Move { x: x + 40.0, y }, bt_draw_window, bt_on_msg)
+    scene.input_with(mut m, .Up { x: x + 40.0, y }, bt_draw_window, bt_on_msg)
+    std.test.assert_msg(m.pending_msgs.len() == 3u64 && m.pending_msgs[0] is .CodePress(3u64, _, _, false, false) && m.pending_msgs[1] is .CodePress(3u64, _, 0u32, true, false) && m.pending_msgs[2] == .CodeLoose, "${m.pending_msgs}")
+    // Beside the text a press takes the caret to the line.
+    m.pending_msgs = []
+    cdt_click(mut scene, mut m, line)
+    std.test.assert_msg(m.pending_msgs == [BtMsg.CodeLine(4u64), BtMsg.CodeLoose], "${m.pending_msgs}")
+}
+
 test "code: a click on a name, on a line and on a declaration asks for what stands there" {
     let m = cdt_model()
     let scene = ui.Scene.open<BtMsg>(2048u64, m.win_w, m.win_h)

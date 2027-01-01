@@ -1066,7 +1066,6 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
                 w: .Fill, h: .Fixed { pt: AW_CHG_ROW_H },
                 style: v.style(ui.Style { bg: .Some(if here { ui.Color.over_srgb(ground, ch_ink(pal), if pal.is_dark { 0.10 } else { 0.07 }) } else { ground }), clip_children: true }),
             }) { mut v =>
-                v.on_click(.CodeLine(i + 1u64))
                 v.describe_label("Line ${i + 1u64}: ${row.text}")
                 match marks[i - first] {
                     .Add => { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(num_w + 12.0, 0.0, 3.0, AW_CHG_ROW_H), fill: aw_chg_added_ink(pal).with_alpha(0.75), radius: 0.0 }) },
@@ -1101,11 +1100,14 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
         let cell: f32 = (ev.x - text_x) / adv + skip.to_f32()
         match ev.kind {
             .Wheel { dx, dy, .. } => ui.Reply.Send(BtMsg.CodeScroll(dy, dx)),
-            .Down { button, clicks } => if !(button is .Left) || ev.x < text_x - 4.0 {
+            // A row has no click of its own: it would take every press before the text gets it.
+            .Down { button, clicks } => if !(button is .Left) || (!on && row >= rows) {
                 ui.Reply.Pass
+            } else if ev.x < text_x - 4.0 || (!on && clicks != 2u32) {
+                ui.Reply.Send(BtMsg.CodeLine(if row < rows { row + 1u64 } else { rows }))
             } else if !on {
                 // A double click on the text starts to edit it, where a single one only reads.
-                if clicks == 2u32 { ui.Reply.Send(BtMsg.CodeWriteAt(row, cell)) } else { ui.Reply.Pass }
+                ui.Reply.Send(BtMsg.CodeWriteAt(row, cell))
             } else {
                 ui.Reply.Send(BtMsg.CodePress(row, cell, clicks, ev.mods.shift, ev.mods.cmd))
             },

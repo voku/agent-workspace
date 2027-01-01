@@ -147,6 +147,14 @@ test "line notes: the agent gets a fixed sentence with paths and never the text 
     assert !aw_notes_prompt("/work/shop", "agent-loop", "", 0u64, 1u64).contains("line-notes")
 }
 
+test "messages name the agent-loop that runs, so that the command works in the project" {
+    for (executable, root, want) in [
+        ("/work/shop/vendor/bin/agent-loop", "/work/shop", "vendor/bin/agent-loop"), ("/opt/app/agent-workspace-runtime/agent-loop", "/work/shop", "/opt/app/agent-workspace-runtime/agent-loop"),
+        ("/opt/my app/agent-loop", "/work/shop", "'/opt/my app/agent-loop'"), ("/work/shopping/agent-loop", "/work/shop", "/work/shopping/agent-loop"),
+        ("agent-loop", "/work/shop", "agent-loop"), ("tools/agent-loop", "/work/shop", "tools/agent-loop"), ("/usr/bin/agent-loop", "", "/usr/bin/agent-loop"),
+    ] { std.test.assert_msg(aw_typed_bin(executable, root) == want, aw_typed_bin(executable, root)) }
+}
+
 test "line notes: checks run only on a click, and once at a time" {
     provide { MultiPaneLayers } {
         let mux: BtMux = BtMux.None

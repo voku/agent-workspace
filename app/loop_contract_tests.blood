@@ -152,6 +152,9 @@ test "aw evidence: the Contract shows its changes, its reach and why the agent g
 test "aw evidence: what is not known about a Contract is never shown as nothing" {
     let missing = awct_shown("\"map\":\"current\"", "\"map\":\"missing\"")?
     assert missing.contains("has no map yet") && !missing.contains("The map names no file")
+    let other = awct_ok<AwReach>(aw_decode_reach(AWC_SCOPE.replace("\"map\":\"current\"", "\"map\":\"missing\""), "SUB-1"))?
+    other.run = "/opt/agent-loop"
+    assert aw_reach_head(other).0.contains("`/opt/agent-loop map build`")
     let odd = awct_shown("\"map\":\"current\"", "\"map\":\"half_built\"")?
     assert odd.contains("half_built")
     let outdated = awct_shown("\"recall\":\"available\"", "\"recall\":\"outdated\"")?

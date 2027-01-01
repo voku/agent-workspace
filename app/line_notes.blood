@@ -56,6 +56,8 @@ priv struct AwRemarks {
     error: str = "",
     /// This agent-loop does not have the command.
     too_old: bool = false,
+    /// The agent-loop that answered, as `aw_typed_bin` writes it.
+    run: str = "agent-loop",
 }
 
 /// Names a remark in a row of a patch.
@@ -240,6 +242,7 @@ priv fn aw_fetch_remarks(req: AwNotesReq, timeout_ms: u64) -> AwRemarks needs { 
         .Err(f) => aw_remarks_failed(f.message),
     }
     read.project = req.project_root.clone()
+    read.run = aw_typed_bin(req.executable, req.project_root)
     if !read.error.is_empty() { return read }
     for i in 0..req.workspaces.len() {
         match aw_run_read(req.executable, req.project_root, aw_check_args("list", req.workspaces[i]), timeout_ms) {
@@ -869,7 +872,7 @@ priv fn aw_draw_remark_list(m: BtWinModel, pal: ChPalette, h: f32, mut v: ui.Vie
                 if !check { ch_bar_button(mut v, "drop", pal, "xmark", "Remove this note", .NoteDrop(i), 22.0, 10.0, ch_bg(pal, 1.0), ch_quiet(pal)) }
             }
         }
-        if more > 0u64 { v.text("more", "${more} more. `agent-loop line-notes list` and `agent-loop analyzers list` print all of them.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)) }
+        if more > 0u64 { v.text("more", "${more} more. `${r.run} line-notes list` and `${r.run} analyzers list` print all of them.", aw_para(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR)) }
         if shown.is_empty() { v.text("none", "There is no note.", aw_para(mut v, ch_quiet(pal), 12.0, ui.FACE_REGULAR)) }
     }
 }

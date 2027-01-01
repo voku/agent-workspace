@@ -37,6 +37,7 @@ test "aw setup: a missing fact, another schema and an agent-loop that cannot wri
         assert refused.kind == .UnsupportedSchema && refused.message.contains("version ${other}; this app reads") && refused.message.contains("newer voku/agent-loop")
     }
     assert awct_err<Vec<AwSetupQuestion>>(aw_decode_setup(AWS_LIST.replace("\"consequence\"", "\"other\""))).message.contains("Update voku/agent-loop")
+    assert awct_err<Vec<AwSetupQuestion>>(aw_decode_setup(AWS_LIST.replace("\"consequence\"", "\"other\""), "/opt/agent-loop")).message.contains("`/opt/agent-loop setup wizard`")
     assert awct_err<Vec<AwSetupQuestion>>(aw_decode_setup("Question 1 of 20")).kind == .InvalidJson
     assert awct_err<AwSetupHost>(aw_decode_host(AWS_HOST, "codex")).message.contains("claude, not codex")
     assert awct_err<AwSetupHost>(aw_decode_host(AWS_HOST.replace("\"schema_version\":1", "\"schema_version\":2"), "claude")).kind == .UnsupportedSchema
@@ -153,7 +154,7 @@ test "aw setup: the view names the settings, the state of an agent and what is n
     aw_setup_keep(mut m, awst_question("git_actions.commit")?, ["denied"])
     let then: str = awv_spoken(m)
     assert then.contains("keep claude from pushing") && !then.contains("installing the workflow files") && then.contains("1 setting changed and not saved")
-    m.setup.list = .Some(aw_failed_source<Vec<AwSetupQuestion>>(aw_failure(.UnsupportedSchema, AW_SETUP_OLD)))
+    m.setup.list = .Some(aw_failed_source<Vec<AwSetupQuestion>>(aw_failure(.UnsupportedSchema, aw_setup_old("agent-loop"))))
     assert awv_spoken(m).contains("Update voku/agent-loop")
 }
 

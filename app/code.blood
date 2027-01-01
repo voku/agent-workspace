@@ -85,6 +85,8 @@ priv struct AwCodeLinks {
     open: Vec<AwCodePlace>,
     /// In the order of the text, without overlaps.
     spots: Vec<AwCodeSpot>,
+    /// The agent-loop that answered, as `aw_typed_bin` writes it.
+    run: str = "agent-loop",
 }
 
 /// The files of one checkout, sorted. `gen` is new with every list, so a click on an older one is not taken for a file
@@ -649,22 +651,27 @@ priv fn aw_fetch_links(root: str, executable: str, path: str, lines: Vec<str>, t
                 result: .Err(aw_failure(.UnsupportedSchema, "This agent-loop is too old for this file. Update voku/agent-map, or voku/agent-loop, which brings it.")),
             }
         } else {
-            aw_said_on_stderr<AwCodeLinks>(obs, aw_decode_links(obs.stdout, path, lines))
+            let read: Result<AwCodeLinks, AwFailure> = aw_decode_links(obs.stdout, path, lines)
+            aw_said_on_stderr<AwCodeLinks>(obs, match move read {
+                .Ok(l) => .Ok(AwCodeLinks { run: aw_typed_bin(executable, root), ..l }),
+                .Err(f) => .Err(f),
+            })
         },
         .Err(f) => aw_failed_source<AwCodeLinks>(f),
     }
 }
 
-/// Why names are missing, in words. A reason this app does not know is shown as it is.
-priv fn aw_links_reason(reason: str) -> str {
-    match reason {
+/// Why names are missing, in words. A reason this app does not know is shown as it is. A command stands first, because
+/// the line is cut at its end where the window is narrow.
+priv fn aw_links_reason(links: AwCodeLinks) -> str {
+    match links.reason {
         "" => "",
-        "no_map" => "This project has no map yet, so only the declarations are known. `agent-loop map build` makes one.",
+        "no_map" => "Run `${links.run} map build`: this project has no map yet, so only the declarations are known.",
         "file_not_in_map" => "The map does not have this file yet: calls in it are not linked, and its usages are not known.",
         "file_changed_since_map" => "This file changed after the map was built, so some names may be missing.",
-        "map_of_other_builder" => "Another version of agent-map built the map, so names and uses may be missing. `agent-loop map build` renews it.",
+        "map_of_other_builder" => "Run `${links.run} map build`: another version of agent-map built the map, so names and uses may be missing.",
         "loaded_files_only" => "Click a file name to open the file.",
         "structural_only_map" => "The map was built without types, so methods and properties are not linked.",
-        _ => aw_line(reason),
+        _ => aw_line(links.reason),
     }
 }

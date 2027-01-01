@@ -605,7 +605,7 @@ priv fn aw_code_show_uses(mut m: BtWinModel, ix: u64) {
     if ix >= links.decls.len() { return }
     let d = links.decls[ix]
     let n: u64 = d.uses.len() + d.uses_omitted
-    let note: str = if d.uses_omitted > 0u64 { "The first ${d.uses.len()} of them." } else if n == 0u64 && !links.reason.is_empty() { aw_links_reason(links.reason) } else { "" }
+    let note: str = if d.uses_omitted > 0u64 { "The first ${d.uses.len()} of them." } else if n == 0u64 && !links.reason.is_empty() { aw_links_reason(links) } else { "" }
     m.code.at.line = d.line
     aw_code_list(mut m, AwCodePlaces {
         title: "${aw_line(d.name)}: ${if n == 0u64 { "the map knows no use of it" } else if n == 1u64 { "used in one place" } else { "used in ${n} places" }}",
@@ -1214,10 +1214,10 @@ priv fn aw_code_said(m: BtWinModel) -> (str, AwTone) {
         .Ok(l) => if l.status == "complete" {
             ("Click a name to go to its declaration, a declaration to see where it is used.${aw_open_said(l.open)}", .Neutral)
         } else if l.reason == "loaded_files_only" {
-            ("${if l.links.is_empty() { "" } else { aw_links_reason(l.reason) }}${aw_open_said(l.open)}".trim().clone(), .Neutral)
+            ("${if l.links.is_empty() { "" } else { aw_links_reason(l) }}${aw_open_said(l.open)}".trim().clone(), .Neutral)
         } else {
             // Without a map it is so for every file, and nothing is wrong with this one.
-            (if l.reason.is_empty() { aw_line(l.status) } else { aw_links_reason(l.reason) }, if l.reason == "no_map" { .Neutral } else { .Attention })
+            (if l.reason.is_empty() { aw_line(l.status) } else { aw_links_reason(l) }, if l.reason == "no_map" { .Neutral } else { .Attention })
         },
     }
 }

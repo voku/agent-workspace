@@ -81,3 +81,19 @@ test "explained: while the decision stands below the explanation, its question a
     calm.told.key = "DEMO-2\nsha256:1 400"
     assert awv_spoken(calm).split(button).len() == 1u64
 }
+
+test "explained: what was written for an earlier decision stands below what happens now" {
+    for (status, first) in [("\"current\"", true), ("\"stale\"", false)] {
+        let data = awtt_data(awtt_status()?)?
+        let e: AwExplained = awtt_some(ext_read(EXT_JSON.replace("\"current\"", status))?, "an explanation")?
+        data.explained = awtt_source<Option<AwExplained>>(.Ok(.Some(e.clone())))
+        let m = awtt_model(data)
+        m.told.made = .Some(ext_page(e))
+        m.told.key = "DEMO-2\nsha256:1 400"
+        let said: str = awv_spoken(m)
+        let told: u64 = said.find("Written by the agent")?
+        std.test.assert_msg((told < said.find("Approve, asks for confirmation")?) == first, status)
+        // The box with the decision is at the top then, so its line at the bottom would only repeat it.
+        assert said.split("Approve, asks for confirmation").len() == (if first { 3u64 } else { 2u64 })
+    }
+}

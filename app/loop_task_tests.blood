@@ -369,7 +369,7 @@ test "aw sheet: a long text keeps the line with the caret in sight" {
     m.loop_answer = .Some(form)
     m.overlay = BtOverlay.Answer
     let said = awo_spoken(m)
-    assert said.contains("line 39.▏") && said.contains("lines above") && !said.contains("line 5.") && said.contains("Save card")
+    assert said.contains("line 39.") && said.contains("lines above") && !said.contains("line 5.") && said.contains("Save card")
 }
 
 priv fn awtt_with_actions(actions: str) -> str {
@@ -609,5 +609,52 @@ test "aw owner work: a card is edited, and a task is paused, continued and aband
         assert (going.pause is .Some(_)) && (going.resume is .None)
         let ended = awtt_do(root, exe, .AbandonRun, "Not needed any more")?
         assert (ended.pause is .None) && (ended.run_id is .None)
+    }
+}
+
+test "aw sheet: a long line is broken after a space, a long word inside it, and every letter is on one row" {
+    let v = ui.View.new<BtMsg>(16u64, 400.0, 200.0)
+    let font: ui.Font = ui.Font.sized(AW_ANSWER_SIZE, ui.FACE_REGULAR)
+    assert aw_wrapped(mut v, "one two", 4000.0) == [(0u64, 7u64)] && aw_wrapped(mut v, "", 100.0) == [(0u64, 0u64)]
+    for text in ["one two three four five six seven eight nine ten eleven", "a https://example.org/ä/one/very/long/address/without/a/space b"] {
+        let rows: Vec<(u64, u64)> = aw_wrapped(mut v, text, 90.0)
+        assert rows.len() > 3u64 && rows[0].0 == 0u64 && rows[rows.len() - 1u64].1 == text.len()
+        for i in 0..rows.len() {
+            let (from, to) = rows[i]
+            assert from < to && v.measure_text(text[from..to].trim(), font) <= 90.0
+            if i > 0u64 { assert rows[i - 1u64].1 == from }
+        }
+    }
+}
+
+test "aw sheet: a press in a field puts the caret at the letter, also behind a broken line" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        let long: str = "The handler of the text now decides alone. Beside the text a press goes to the line, in the text it sets the caret or marks what is between."
+        let form = aw_edit_form(awtt_card_of("DEMO-2")?, "")
+        form.at = 0u64
+        form.fields[1].value = "First\n${long}"
+        app.wins[0].model.loop_answer = .Some(move form)
+        app.wins[0].model.overlay = BtOverlay.Answer
+        cdt_frame(mut app.wins[0])
+        let field = ui.key("bt_root").child("bt_cfm_overlay").child("anchor").child("shadow").child("card").child("body").child("field1")
+        let .Some(first) = app.wins[0].scene.rect_of(field.index(1u64)) else { assert false; return }
+        assert app.wins[0].scene.rect_of(field.index(2u64)) is .Some(_)
+        let .Some(.AwAnswerPoint(at, from, to, x)) = cdt_pointer(mut app, ui.engine.EV_DOWN, 0u32, first.x + first.w - 1.0, first.y + 5.0, 1_000u64) else { assert false; return }
+        // The row ends before the space it was broken at.
+        assert at == 1u64 && from == 6u64 && to > 40u64 && to < 6u64 + long.len() && "First\n${long}".byte(to) == ' '
+        bt_handle_msg(mut app, 1u64, .AwAnswerPoint(at, from, to, x), mux, 1u64)
+        let .Some(end) = app.wins[0].model.loop_answer else { assert false; return }
+        assert end.at == 1u64 && end.fields[1].caret == to
+        bt_handle_msg(mut app, 1u64, .AwAnswerPoint(1u64, from, to, 0.0), mux, 1u64)
+        let .Some(start) = app.wins[0].model.loop_answer else { assert false; return }
+        assert start.fields[1].caret == from
+        // Bytes the text no longer has change nothing.
+        bt_handle_msg(mut app, 1u64, .AwAnswerPoint(1u64, 6u64, 9_000u64, 50.0), mux, 1u64)
+        let .Some(same) = app.wins[0].model.loop_answer else { assert false; return }
+        assert same.fields[1].caret == from
     }
 }

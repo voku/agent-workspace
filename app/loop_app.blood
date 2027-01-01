@@ -1202,6 +1202,22 @@ priv fn aw_handle_view_msg(
             aw_send_from_sheet(mut app, win_id, true)
             return
         },
+        .AwAnswerPoint(at, from, to, x) => {
+            let host: u64 = app.wins[wi].sh.host_handle()
+            let held: Option<AwAnswerForm> = std.mem.replace(mut app.wins[wi].model.loop_answer, .None)
+            if move held is .Some(form) {
+                if !form.sending && at < form.fields.len() && from <= to && to <= form.fields[at].value.len() {
+                    let row: ui.TextField = ui.TextField {}
+                    row.set(form.fields[at].value[from..to])
+                    row.layout(host, ui.FieldFont { size: AW_ANSWER_SIZE }, std.f32.max(1.0, x) + 10_000.0)
+                    form.at = at
+                    form.fields[at].caret = from + row.hit(x)
+                }
+                app.wins[wi].model.loop_answer = .Some(move form)
+            }
+            app.wins[wi].model.dirty = true
+            return
+        },
         .AwAnswerCancel => {
             aw_cancel_answer(mut app.wins[wi])
             return

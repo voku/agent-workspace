@@ -5306,6 +5306,11 @@ priv fn bt_scene_input(mut win: BtWin, ev: ui.engine.HostEvent, ptr_x: f32, ptr_
     if (ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP) && !bt_is_left_button(ev.mods) {
         return false
     }
+    if ev.kind == ui.engine.EV_DOWN {
+        let kind = win.model.press.times.record(vt.MouseButton.Left, ptr_x, ptr_y, ev.t_ns)
+        win.model.press.clicks = match kind { .Single => 1u32, .Double => 2u32, .Triple => 3u32 }
+        win.model.press.mods = ui.engine.mac_mods(ev.mods)
+    }
     if ui.engine.HostEvent.input(ev, ptr_x, ptr_y) is .Some(inp) {
         win.scene.input_with(mut win.model, inp, bt_draw_window, bt_on_msg)
         true

@@ -1092,6 +1092,8 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
         }
     }
     let held: bool = m.code.held
+    let clicks: u32 = m.press.clicks
+    let mods: ui.Mods = m.press.mods
     let rows: u64 = f.rows.len()
     let mask: ui.InputMask = if on { ui.InputMask.of(.Wheel).with(.Down).with(.Move).with(.Up).with(.Cancel) } else { ui.InputMask.of(.Wheel).with(.Down) }
     v.on_input_masked(mask, |move ev| {
@@ -1101,7 +1103,7 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
         match ev.kind {
             .Wheel { dx, dy, .. } => ui.Reply.Send(BtMsg.CodeScroll(dy, dx)),
             // A row has no click of its own: it would take every press before the text gets it.
-            .Down { button, clicks } => if !(button is .Left) || (!on && row >= rows) {
+            .Down { button, .. } => if !(button is .Left) || (!on && row >= rows) {
                 ui.Reply.Pass
             } else if ev.x < text_x - 4.0 || (!on && clicks != 2u32) {
                 ui.Reply.Send(BtMsg.CodeLine(if row < rows { row + 1u64 } else { rows }))
@@ -1109,7 +1111,7 @@ priv fn aw_draw_code_rows(m: BtWinModel, pal: ChPalette, f: AwCodeFile, width: f
                 // A double click on the text starts to edit it, where a single one only reads.
                 ui.Reply.Send(BtMsg.CodeWriteAt(row, cell))
             } else {
-                ui.Reply.Send(BtMsg.CodePress(row, cell, clicks, ev.mods.shift, ev.mods.cmd))
+                ui.Reply.Send(BtMsg.CodePress(row, cell, clicks, mods.shift, mods.cmd))
             },
             .Move => if held { ui.Reply.Send(BtMsg.CodePress(if row < rows { row } else { rows }, cell, 0u32, true, false)) } else { ui.Reply.Pass },
             .Up { .. } | .Cancel => ui.Reply.Send(BtMsg.CodeLoose),

@@ -1,0 +1,10 @@
+57 fixes; 8 with a test that passed at an earlier revision
+b42b6ee2 fix(search): never name a snapshot that the rows do not belong to | {('99de210e', 'pass', 'error')}
+155064fd fix(extract): keep declared types and PHPDoc types apart | {('7c7efbcb', 'pass', 'fail')}
+79f885e8 fix(refresh): apply recorded exclude rules to searches, not to named f | {('7bc755a9', 'pass', 'fail')}
+16b6d8b6 fix(rename): match unresolved same-name calls by name, PHP targets onl | {('79537bcd', 'pass', 'fail')}
+72af708e fix(refresh): preserve PHPStan configuration provenance (#237) | {('9b42de55', 'pass', 'fail')}
+e4b083e7 fix(prepare): compare resolved file identity for separate output; narr | {('04574be2', 'pass', 'fail')}
+d8933aca fix: render valid Markdown definition evidence | {('7710e6c8', 'pass', 'fail')}
+eb3f00a5 fix: preserve terminal nested SCIP definitions | {('7710e6c8', 'pass', 'fail')}
+errors or unresolved: []

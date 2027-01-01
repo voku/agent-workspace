@@ -1,0 +1,28 @@
+ok  comment+rename -> proven
+ok  early return -> proven
+ok  extract helper -> proven
+ok  constant for literal -> proven
+ok  changed constant value -> not proven: outcome differs or cannot be matched
+ok  loop temp -> proven
+ok  loop changed -> not proven: outcome differs or cannot be matched
+ok  loop break added -> not proven: outcome differs or cannot be matched
+ok  loop return vs helper return -> not proven: outcome differs or cannot be matched
+ok  condition 17 -> not proven: outcome differs or cannot be matched
+ok  conditions as guard chain -> proven
+ok  side effects reordered -> not proven: outcome differs or cannot be matched
+ok  exception message -> not proven: outcome differs or cannot be matched
+ok  state write dropped -> not proven: outcome differs or cannot be matched
+ok  new optional param, method itself -> not proven: interface
+ok  new optional param, caller -> proven
+ok  caller avoids the changed branch -> proven
+ok  caller hits the changed branch -> not proven: outcome differs or cannot be matched
+ok  missing key now guarded -> not proven: outcome differs or cannot be matched
+ok  continue inside try -> not proven: outcome differs or cannot be matched
+ok  strict vs loose -> not proven: outcome differs or cannot be matched
+ok  dropped call that may throw -> not proven: outcome differs or cannot be matched
+ok  static target inherited -> not proven: outcome differs or cannot be matched
+ok  callable reference -> proven
+ok  wrong callable reference -> not proven: outcome differs or cannot be matched
+ok  unset then read -> not proven: outcome differs or cannot be matched
+ok  new optional ctor-less override -> not proven: outcome differs or cannot be matched
+27 / 27

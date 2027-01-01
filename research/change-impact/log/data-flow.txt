@@ -1,0 +1,76 @@
+== level strict
+132 commits
+  A all callers              median  14.0 total  3965  vs A +0.0%
+  A direct callers           median   5.0 total  1526  vs A -61.5%
+  B                          median   2.0 total   840  vs A -78.8%
+  C                          median  12.0 total  3872  vs A -2.3%
+  D                          median 120.0 total 19644  vs A +395.4%
+  D within A                 median  13.5 total  3934  vs A -0.8%
+  without package upgrades: A 3027 D 17862 +490.1%
+  commits where D is smaller than A: 3
+  observed changed outcomes in unchanged methods 83 missed by D 0
+  why an unchanged method is in D: [('effect+exception+return', 4238), ('effect+exception+return+state', 3582), ('exception+return', 2973), ('exception+return+state', 2824), ('effect+exception', 1874), ('return', 1322), ('return+state', 519), ('exception', 337), ('effect+exception+state', 335), ('state', 284), ('by-ref+exception', 239), ('exception+state', 81)]
+  unsupported constructs: [('assign Expr_ConstFetch', 11)]
+  D outside A: 15710 | callees that receive changed values: 81466 | seconds median 7.8 max 26
+== level rm
+132 commits
+  A all callers              median  14.0 total  3965  vs A +0.0%
+  A direct callers           median   5.0 total  1526  vs A -61.5%
+  B                          median   2.0 total   840  vs A -78.8%
+  C                          median  12.0 total  3872  vs A -2.3%
+  D                          median  13.5 total  3822  vs A -3.6%
+  D within A                 median  13.5 total  3822  vs A -3.6%
+  without package upgrades: A 3027 D 2900 -4.2%
+  commits where D is smaller than A: 18
+  observed changed outcomes in unchanged methods 83 missed by D 0
+  why an unchanged method is in D: [('effect+exception+return', 1104), ('effect+exception+return+state', 521), ('exception+return+state', 327), ('effect+exception', 305), ('exception', 219), ('return', 202), ('exception+return', 190), ('effect', 45), ('effect+return', 44), ('effect+exception+state', 43), ('state', 26), ('exception+state', 20)]
+  unsupported constructs: [('assign Expr_ConstFetch', 6)]
+  D outside A: 0 | callees that receive changed values: 31879 | seconds median 2.5 max 22
+== level rmvw
+132 commits
+  A all callers              median  14.0 total  3965  vs A +0.0%
+  A direct callers           median   5.0 total  1526  vs A -61.5%
+  B                          median   2.0 total   840  vs A -78.8%
+  C                          median  12.0 total  3872  vs A -2.3%
+  D                          median  13.5 total  3750  vs A -5.4%
+  D within A                 median  13.5 total  3750  vs A -5.4%
+  without package upgrades: A 3027 D 2867 -5.3%
+  commits where D is smaller than A: 36
+  observed changed outcomes in unchanged methods 83 missed by D 0
+  why an unchanged method is in D: [('effect+return', 544), ('exception+return+state', 509), ('return', 419), ('exception+return', 334), ('exception', 262), ('effect+exception', 257), ('effect+exception+return', 240), ('effect+exception+return+state', 192), ('effect+return+state', 59), ('effect', 58), ('effect+exception+state', 37), ('exception+state', 34)]
+  unsupported constructs: [('assign Expr_ConstFetch', 6)]
+  D outside A: 0 | callees that receive changed values: 10542 | seconds median 2.0 max 23
+== level rmvwxfc
+132 commits
+  A all callers              median  14.0 total  3965  vs A +0.0%
+  A direct callers           median   5.0 total  1526  vs A -61.5%
+  B                          median   2.0 total   840  vs A -78.8%
+  C                          median  12.0 total  3872  vs A -2.3%
+  D                          median   8.0 total  2932  vs A -26.1%
+  D within A                 median   8.0 total  2932  vs A -26.1%
+  without package upgrades: A 3027 D 2163 -28.5%
+  commits where D is smaller than A: 118
+  observed changed outcomes in unchanged methods 83 missed by D 22
+     b42b6ee2 SearchIndexStore::openReadOnly
+     99de210e SearchIndexStore::openReadOnly
+     fdfc2d83 DiscoveryCliApplication::run
+     fdfc2d83 CliApplication::run
+     9f432e9a ClassRenamePlan::__construct
+     9f432e9a FunctionRenamePlan::__construct
+     9f432e9a MethodMovePlan::__construct
+     9f432e9a ClassMovePlan::__construct
+     9f432e9a ParameterRenamePlan::__construct
+     9f432e9a ClassConstantRemovalPlan::__construct
+     9f432e9a MethodScaffoldPlan::__construct
+     9f432e9a ClassConstantRenamePlan::__construct
+     9f432e9a ClassScaffoldPlan::__construct
+     9f432e9a MethodRemovalPlan::__construct
+     9f432e9a MethodCopyPlan::__construct
+     9f432e9a PropertyRemovalPlan::__construct
+     9f432e9a PropertyRenamePlan::__construct
+     9f432e9a MethodRenamePlan::__construct
+     1106d859 SearchReadinessInspector::inspect
+     1106d859 SearchReadinessInspector::readState
+  why an unchanged method is in D: [('effect', 683), ('return', 530), ('return+state', 452), ('state', 167), ('effect+return', 88), ('effect+state', 86), ('effect+return+state', 42), ('exception+return', 41), ('effect+exception+return', 24), ('effect+exception+state', 21), ('exception+return+state', 20), ('effect+exception', 16)]
+  unsupported constructs: [('assign Expr_ConstFetch', 6)]
+  D outside A: 0 | callees that receive changed values: 18642 | seconds median 1.9 max 14

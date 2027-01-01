@@ -1,0 +1,2 @@
+A on these commits 3954 | stop where all recorded inputs give the same outcome: 1956 -50.5% {'same': 500, 'unknown': 1563, 'differs': 146}
+20 random halves: size vs A -47.9% | missed changed outcomes 14% (from 6% to 20%; about 55 per half)

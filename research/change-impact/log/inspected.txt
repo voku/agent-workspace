@@ -1,0 +1,43 @@
+commits with a changed symbol 132
+  A_g   median  14.0 p90   88 total  3960  vs A_f -0.13%
+  A1_g  median   5.0 p90   30 total  1521  vs A_f -61.64%
+  B_g   median   2.0 p90   18 total   834  vs A_f -78.97%
+  A_f   median  14.0 p90   88 total  3965  vs A_f +0.00%
+  A1_f  median   5.0 p90   30 total  1526  vs A_f -61.51%
+  B_f   median   2.0 p90   18 total   840  vs A_f -78.81%
+  C     median  12.0 p90   88 total  3872  vs A_f -2.35%
+
+commits compared at run time 131 | test runs 14385
+{
+"methods whose outcome differs": 142,
+"of them unchanged": 83,
+"changed, executed": 298,
+"changed, executed, differs": 59,
+"hidden state only": 20,
+"A_f executed": 1891,
+"missed by A_g": 0,
+"missed by A1_g": 30,
+"missed by B_g": 57,
+"missed by A_f": 0,
+"missed by A1_f": 30,
+"missed by B_f": 57,
+"missed by C": 0
+}
+commits {"some outcome differs": 37, "reaches an unchanged method": 23, "missed by A_g": 0, "missed by A1_g": 10, "missed by B_g": 19, "missed by A_f": 0, "missed by A1_f": 10, "missed by B_f": 19, "missed by C": 0}
+missed by A_f:
+differs although C stopped before it: []
+hidden state, outside A_f: 16 [('SimplePhpParserSymbolExtractor::extract', 3), ('SimplePhpParserSymbolExtractor::runProcOpenParallel', 1), ('IndexReader::read', 1), ('AgentMapIndexLookup::mapDigest', 1), ('MapGraphIndex::generationRevision', 1), ('SearchIndexStore::migrateChunkKindConstraint', 1), ('SearchIndexStore::migrate', 1), ('AgentMapIndex::mapDigest', 1), ('PhpStanSemanticAnalyzer::analyse', 1), ('MapReconciler::structuralRelations', 1), ('PhpStanSemanticAnalyzer::overlayConfiguration', 1), ('DiagnosticEntry::create', 1)]
+old tests that fail after the commit: 10 commits, 18 tests; timeouts/old failures 121
+
+distance  to inspect  executed  outcome differs
+       0         733       367        59   16%
+       1        1025       531        53   10%
+       2         904       488        14   3%
+       3         548       262         8   3%
+       4         399       138         8   6%
+       5         165        51         0   0%
+       6          76        21         0   0%
+       7          50        15         0   0%
+       8          25         8         0   0%
+       9          29        10         0   0%
+executed callers, (some direct callee differs, caller differs): {(False, False): 1315, (True, False): 126, (True, True): 63, (False, True): 20}

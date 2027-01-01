@@ -1,0 +1,25 @@
+ok  plain return 
+ok  return ignored 
+ok  other key read 
+ok  added key, count vs read 
+ok  forwarding five levels 
+ok  branch decides 
+ok  new throw 
+ok  effect only 
+ok  state read elsewhere 
+ok  new optional parameter 
+ok  value object field 
+ok  list of objects 
+ok  loop break 
+ok  removed statement 
+ok  through a callback 
+ok  constant 
+ok  null check on a changed object 
+ok  by reference 
+ok  early return 
+ok  assigned before continue 
+ok  assigned before break and return 
+ok  assigned before a caught throw 
+ok  comment only 
+ok  new property with a default 
+24 / 24

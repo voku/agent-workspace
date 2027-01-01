@@ -577,33 +577,86 @@ priv fn aw_field_window(lines: u64, caret_line: u64, most: u64) -> (u64, u64) {
     (from, from + most)
 }
 
-priv fn aw_answer_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, field: AwField, on: bool, most: u64, msg: BtMsg) {
+priv const AW_ANSWER_SIZE: f32 = 13.0
+priv const AW_ANSWER_ROW_H: f32 = 20.0
+priv const AW_ANSWER_PAD: f32 = 9.0
+
+/// The bytes of each row that a line of a field takes in `room`: broken after a space, or inside a word that is too
+/// long for a row.
+priv fn aw_wrapped(mut v: ui.View<BtMsg>, line: str, room: f32) -> Vec<(u64, u64)> {
+    let font: ui.Font = ui.Font.sized(AW_ANSWER_SIZE, ui.FACE_REGULAR)
+    let n: u64 = line.len()
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0u64
+    while from < n && v.measure_text(line[from..n], font) > room {
+        // The longest piece that fits, by halving.
+        let fits: u64 = ui.next_utf8_cluster(line, from, n)
+        let over: u64 = n
+        while true {
+            let mid: u64 = ui.edit_snap(line, 0u64, n, (fits + over) / 2u64)
+            if mid <= fits || mid >= over { break }
+            if v.measure_text(line[from..mid], font) > room { over = mid } else { fits = mid }
+        }
+        let cut: u64 = fits
+        while cut > from && line.byte(cut - 1u64) != ' ' { cut -= 1u64 }
+        let to: u64 = if cut > from { cut } else { fits }
+        out.push((from, to))
+        from = to
+    }
+    out.push((from, n))
+    out
+}
+
+priv fn aw_answer_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, field: AwField, on: bool, most: u64, at: u64, room: f32) {
     v.text("${key}_label", field.label, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_MEDIUM))
     let st = v.style(ui.Style {
         bg: .Some(well_fill(pal, .Sheet)), corners: .Squircle, radius: 8.0, clip_children: true,
         border: .Some(if on { ch_accent(pal, 1.0) } else { rim_color(pal, 0.03, 0.14) }), border_w: if on { 1.5 } else { HAIRLINE_PT },
     })
-    v.col(key, ui.Box { w: .Fill, gap: 3.0, pad: ui.Insets.xy(10.0, 9.0), style: st }) { mut v =>
-        v.on_click(msg)
-        v.describe_label(field.label)
-        let ink = aw_para(mut v, ch_ink(pal), 13.0, ui.FACE_REGULAR)
-        let caret: u64 = aw_caret(field)
-        let text: str = field.value.clone()
-        let lines = text.split("\n")
-        let caret_line: u64 = aw_line_number(field.value, caret)
-        let (from, to) = aw_field_window(lines.len(), if on { caret_line } else { 0u64 }, most)
-        let quiet = aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)
-        if from > 0u64 { v.text("above", "… ${from} lines above", quiet) }
-        for i in from..to {
-            let line: str = dm_sanitize_line_bounded(lines[i], AW_TEXT_MAX_BYTES, false)
-            if on && i == caret_line {
-                let (start, _) = aw_line_span(field.value, caret)
-                line = "${dm_sanitize_line_bounded(field.value[start..caret], AW_TEXT_MAX_BYTES, false)}▏${dm_sanitize_line_bounded(lines[i][caret - start..lines[i].len()], AW_TEXT_MAX_BYTES, false)}"
-            }
-            v.text("l${i}", if line.is_empty() { " " } else { line }, ink)
+    let caret: u64 = aw_caret(field)
+    let text: str = field.value.clone()
+    let lines = text.split("\n")
+    let (from, to) = aw_field_window(lines.len(), if on { aw_line_number(field.value, caret) } else { 0u64 }, most)
+    // The bytes of each drawn row, and whether its line goes on in the next one.
+    let rows: Vec<(u64, u64, bool)> = []
+    let start: u64 = 0u64
+    for i in 0..to {
+        if i >= from {
+            let parts: Vec<(u64, u64)> = aw_wrapped(mut v, lines[i], room)
+            for r in 0..parts.len() { rows.push((start + parts[r].0, start + parts[r].1, r + 1u64 < parts.len())) }
         }
-        if to < lines.len() { v.text("below", "… ${lines.len() - to} lines below", quiet) }
+        start += lines[i].len() + 1u64
     }
+    let top: f32 = AW_ANSWER_PAD + if from > 0u64 { AW_ANSWER_ROW_H } else { 0.0 }
+    v.col(key, ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, AW_ANSWER_PAD), style: st }) { mut v =>
+        v.on_click(.AwAnswerField(at))
+        v.describe_label(field.label)
+        let ink = aw_para(mut v, ch_ink(pal), AW_ANSWER_SIZE, ui.FACE_REGULAR)
+        let quiet = aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)
+        let line: ui.Box = ui.Box { w: .Fill, h: .Fixed { pt: AW_ANSWER_ROW_H }, align: .Center }
+        if from > 0u64 { v.row("above", line) { mut v => v.text("t", "… ${from} lines above", quiet) } }
+        for i in 0..rows.len() {
+            let (begin, end, more) = rows[i]
+            v.row_ix(i, line) { mut v =>
+                if on && caret >= begin && (caret < end || (caret == end && !more)) {
+                    let x: f32 = v.measure_text(text[begin..caret], ui.Font.sized(AW_ANSWER_SIZE, ui.FACE_REGULAR))
+                    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 2.0, 1.5, AW_ANSWER_ROW_H - 4.0), fill: ch_ink(pal), radius: 0.75 })
+                }
+                v.text("t", dm_sanitize_line_bounded(text[begin..end], AW_TEXT_MAX_BYTES, false), ink)
+            }
+        }
+        if to < lines.len() { v.row("below", line) { mut v => v.text("t", "… ${lines.len() - to} lines below", quiet) } }
+    }
+    v.on_input_masked(ui.InputMask.of(.Down), |move ev| match ev.kind {
+        .Down { button, .. } => if button is .Left {
+            let down: u64 = std.f32.max(0.0, (ev.y - top) / AW_ANSWER_ROW_H).to_u64()
+            let (begin, end, more) = rows[if down < rows.len() { down } else { rows.len() - 1u64 }]
+            // Behind a row that goes on the caret stays in it, before the space the line was broken at.
+            let last: u64 = if more && end > begin + 1u64 && text.byte(end - 1u64) == ' ' { end - 1u64 } else { end }
+            ui.Reply.Send(BtMsg.AwAnswerPoint(at, begin, last, ev.x - 10.0))
+        } else { ui.Reply.Pass },
+        _ => ui.Reply.Pass,
+    })
 }
 
 priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
@@ -643,7 +696,7 @@ priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                         let binding: str = aw_answer_binding(form)
                         if !binding.is_empty() { aw_lines(mut v, "binding", binding, aw_para(mut v, ch_muted(pal), 10.5, ui.FACE_MONO)) }
                         for i in 0..form.fields.len() {
-                            aw_answer_field(mut v, pal, "field${i}", form.fields[i], form.at == i, text_lines, .AwAnswerField(i))
+                            aw_answer_field(mut v, pal, "field${i}", form.fields[i], form.at == i, text_lines, i, card_w - 64.0)
                         }
                         // Read while the sheet is open, because git answers before agent-loop does.
                         let warning: str = if form.answer != .Commit { "" } else {

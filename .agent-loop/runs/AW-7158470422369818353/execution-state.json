@@ -1,0 +1,197 @@
+{
+    "attention": null,
+    "candidate_revision": "git-tree-v1:bad6173a34efde06a5341c621fbb068203ab90fe:00df3af9865f08dc15f36967ac7b384a52d7a074",
+    "contract_revision": 1,
+    "current_attempt": 0,
+    "current_stage_id": null,
+    "execution_plan_digest": "sha256:7bed4fdcb7864f60ecdff09ea6fd0afeab9220bd0debe9f14f48b716c05f003d",
+    "history": [
+        {
+            "accepted_at": "2027-01-01T09:14:42+00:00",
+            "handoff": {
+                "accepted_at": "2027-01-01T09:14:42+00:00",
+                "artifact_references": [],
+                "candidate_revision": "bad6173a34efde06a5341c621fbb068203ab90fe",
+                "contract_revision": 1,
+                "execution_plan_digest": "sha256:7bed4fdcb7864f60ecdff09ea6fd0afeab9220bd0debe9f14f48b716c05f003d",
+                "from_stage": "investigate",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+                "schema_version": "1.0",
+                "task_id": "AW-7158470422369818353",
+                "to_stage": "build",
+                "validation_references": []
+            },
+            "result": {
+                "artifact_references": [],
+                "attempt": 1,
+                "candidate_revision": "bad6173a34efde06a5341c621fbb068203ab90fe",
+                "context_id": "3b323c71-ffcf-577e-8fc8-7915d6a2ee7d",
+                "contract_revision": 1,
+                "execution_plan_digest": "sha256:7bed4fdcb7864f60ecdff09ea6fd0afeab9220bd0debe9f14f48b716c05f003d",
+                "outcome": "completed",
+                "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+                "stage_id": "investigate",
+                "submission_id": "submission:investigate:1:d103ee3f",
+                "summary": "app/code_view.blood:1239 takes the count from aw_code_rows_len (:128), which counts the empty row that an AwEdit has after the last line break (starts in app/edit.blood). Seen in the running app: 21 of 21 while read, 21 of 22 while written. aw_code_rows_len also serves scrolling, number width and go to line (code_view :141 :153, code_tree :393 :423, edit_app :126) and must stay. m.code.edit stays after Done while the text is unsaved. Test helpers: edt_model, edt_read in app/edit_tests.blood:275.",
+                "task_id": "AW-7158470422369818353",
+                "validation_references": []
+            }
+        },
+        {
+            "accepted_at": "2027-01-01T09:21:18+00:00",
+            "handoff": {
+                "accepted_at": "2027-01-01T09:21:18+00:00",
+                "artifact_references": [],
+                "candidate_revision": "git-tree-v1:bad6173a34efde06a5341c621fbb068203ab90fe:00df3af9865f08dc15f36967ac7b384a52d7a074",
+                "contract_revision": 1,
+                "execution_plan_digest": "sha256:7bed4fdcb7864f60ecdff09ea6fd0afeab9220bd0debe9f14f48b716c05f003d",
+                "from_stage": "build",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+                "schema_version": "1.0",
+                "task_id": "AW-7158470422369818353",
+                "to_stage": "pre-review-validation",
+                "validation_references": []
+            },
+            "result": {
+                "artifact_references": [],
+                "attempt": 1,
+                "candidate_revision": "git-tree-v1:bad6173a34efde06a5341c621fbb068203ab90fe:00df3af9865f08dc15f36967ac7b384a52d7a074",
+                "context_id": "3b323c71-ffcf-577e-8fc8-7915d6a2ee7d",
+                "contract_revision": 1,
+                "execution_plan_digest": "sha256:7bed4fdcb7864f60ecdff09ea6fd0afeab9220bd0debe9f14f48b716c05f003d",
+                "outcome": "completed",
+                "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+                "stage_id": "build",
+                "submission_id": "submission:build:1:149d4437",
+                "summary": "app/code_view.blood: the text of the status line is now aw_code_place_said, which leaves out the empty row below the last line break of a text that is written, unless the caret is on it. aw_code_rows_len is unchanged. app/code_tests.blood: one test with and without a line break at the end, written, unsaved after Done, and read. Red first with 'Line 1 of 4'. Seen in the running app for a file of 21 lines: 21 of 21 read, 21 of 21 written, 22 of 22 on the empty row.",
+                "task_id": "AW-7158470422369818353",
+                "validation_references": []
+            }
+        },
+        {
+            "accepted_at": "2027-01-01T09:22:20+00:00",
+            "handoff": {
+                "accepted_at": "2027-01-01T09:22:20+00:00",
+                "artifact_references": [],
+                "candidate_revision": "git-tree-v1:bad6173a34efde06a5341c621fbb068203ab90fe:00df3af9865f08dc15f36967ac7b384a52d7a074",
+                "contract_revision": 1,
+                "execution_plan_digest": "sha256:7bed4fdcb7864f60ecdff09ea6fd0afeab9220bd0debe9f14f48b716c05f003d",
+                "from_stage": "pre-review-validation",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+                "schema_version": "1.0",
+                "task_id": "AW-7158470422369818353",
+                "to_stage": "review",
+                "validation_references": [
+                    "execution-evidence:sha256:2286e9015cc737482fe3035fe950e45dae7bb0cf85a0e7e7038babae5a0eb657",
+                    "execution-evidence:sha256:4ae106ba4624a473a2dd02c789bc288fcad7fe9e08d1aab7e69b489e1bd76abb"
+                ]
+            },
+            "result": {
+                "artifact_references": [],
+                "attempt": 1,
+                "candidate_revision": "git-tree-v1:bad6173a34efde06a5341c621fbb068203ab90fe:00df3af9865f08dc15f36967ac7b384a52d7a074",
+                "contract_revision": 1,
+                "execution_plan_digest": "sha256:7bed4fdcb7864f60ecdff09ea6fd0afeab9220bd0debe9f14f48b716c05f003d",
+                "outcome": "pass",
+                "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+                "stage_id": "pre-review-validation",
+                "submission_id": "deterministic:sha256:665abee16d72272d56335d8e30fe85365610e6dd877304d1006e9502cc077738",
+                "summary": "[OK] blood check app\n\n[OK] blood test app",
+                "task_id": "AW-7158470422369818353",
+                "validation_references": [
+                    "execution-evidence:sha256:2286e9015cc737482fe3035fe950e45dae7bb0cf85a0e7e7038babae5a0eb657",
+                    "execution-evidence:sha256:4ae106ba4624a473a2dd02c789bc288fcad7fe9e08d1aab7e69b489e1bd76abb"
+                ]
+            }
+        },
+        {
+            "accepted_at": "2027-01-01T09:24:31+00:00",
+            "handoff": {
+                "accepted_at": "2027-01-01T09:24:31+00:00",
+                "artifact_references": [
+                    "execution-evidence:sha256:2dcfb68b7043ef33cdf04c795ab0a2bad7128e09a74158e573e9873fc718e464",
+                    "execution-evidence:sha256:a165591b0a6dd33b88d5a00dbdec6526011f1b820d0160c5700443dd5716b2f3"
+                ],
+                "candidate_revision": "git-tree-v1:bad6173a34efde06a5341c621fbb068203ab90fe:00df3af9865f08dc15f36967ac7b384a52d7a074",
+                "contract_revision": 1,
+                "execution_plan_digest": "sha256:7bed4fdcb7864f60ecdff09ea6fd0afeab9220bd0debe9f14f48b716c05f003d",
+                "from_stage": "review",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+                "schema_version": "1.0",
+                "task_id": "AW-7158470422369818353",
+                "to_stage": "verify",
+                "validation_references": []
+            },
+            "result": {
+                "artifact_references": [
+                    "execution-evidence:sha256:2dcfb68b7043ef33cdf04c795ab0a2bad7128e09a74158e573e9873fc718e464",
+                    "execution-evidence:sha256:a165591b0a6dd33b88d5a00dbdec6526011f1b820d0160c5700443dd5716b2f3"
+                ],
+                "attempt": 1,
+                "candidate_revision": "git-tree-v1:bad6173a34efde06a5341c621fbb068203ab90fe:00df3af9865f08dc15f36967ac7b384a52d7a074",
+                "context_id": "a590760336a526a30",
+                "contract_revision": 1,
+                "execution_plan_digest": "sha256:7bed4fdcb7864f60ecdff09ea6fd0afeab9220bd0debe9f14f48b716c05f003d",
+                "outcome": "pass",
+                "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+                "stage_id": "review",
+                "submission_id": "submission:review:1:875be6a1",
+                "summary": "Complete raw diff reviewed; all three acceptance criteria hold. Probed in a scratch copy with CRLF, empty, only-line-break, lone-CR and no-final-break files, unsaved text after Done, undo, line jumps and switching files: read and write counts agree and the line never exceeds the count. The new test fails with 'of 4' when the subtraction is disabled and passes on the candidate. aw_code_rows_len and its other callers are unchanged. Not rerun: full blood test app; not viewed: the running app.",
+                "task_id": "AW-7158470422369818353",
+                "validation_references": []
+            }
+        },
+        {
+            "accepted_at": "2027-01-01T09:24:31+00:00",
+            "handoff": {
+                "accepted_at": "2027-01-01T09:24:31+00:00",
+                "artifact_references": [],
+                "candidate_revision": "git-tree-v1:bad6173a34efde06a5341c621fbb068203ab90fe:00df3af9865f08dc15f36967ac7b384a52d7a074",
+                "contract_revision": 1,
+                "execution_plan_digest": "sha256:7bed4fdcb7864f60ecdff09ea6fd0afeab9220bd0debe9f14f48b716c05f003d",
+                "from_stage": "verify",
+                "kind": "execution_handoff",
+                "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+                "schema_version": "1.0",
+                "task_id": "AW-7158470422369818353",
+                "to_stage": null,
+                "validation_references": [
+                    "execution-evidence:sha256:191bfd355886e4a3ca0826aa38c069ac27b00db3a0fd4c1fe00748d854e82def",
+                    "execution-evidence:sha256:de8f3b0cc6d2bbd4c087c3af581ec30ba2fdaa55311c83a2a4882602261338fe"
+                ]
+            },
+            "result": {
+                "artifact_references": [],
+                "attempt": 1,
+                "candidate_revision": "git-tree-v1:bad6173a34efde06a5341c621fbb068203ab90fe:00df3af9865f08dc15f36967ac7b384a52d7a074",
+                "consistency_references": [
+                    "execution-evidence:sha256:a52f7092d000ae6e39a5cad3550d1a4d5fc8053a254c1265a9f5f81e88421a0a"
+                ],
+                "contract_revision": 1,
+                "execution_plan_digest": "sha256:7bed4fdcb7864f60ecdff09ea6fd0afeab9220bd0debe9f14f48b716c05f003d",
+                "outcome": "pass",
+                "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+                "stage_id": "verify",
+                "submission_id": "deterministic:sha256:3142282caea0ab1050ecb8c66cd0ed6a7b6da34e2b23e662ad9b7c05f50802a6",
+                "summary": "agent-loop verify - cross-package consistency check\n\nScoped to task AW-7158470422369818353: unrelated task-local drift will not fail this run.\n\n[OK] package delegates: board, learn, map, recall, review, session, workflow commands all resolve to an installed package\n[SKIP] tasks: no directory at /tmp/claude-0/s/768976837625/scratchpad/lc/.agent-loop/tasks\n[OK] board: task AW-7158470422369818353 and board-wide policy verified (delegated to voku/agent-kanban)\n[OK] governed run: run:AW-7158470422369818353:a16c47019b86b86b binds active Session 2027-01-01-aw-7158470422369818353-r1-649b3e3f to approved Contract revision 1\n[OK] sessions: 1 session(s) parsed, 1 active and consistent\n[OK] learning root: validated /tmp/claude-0/s/768976837625/scratchpad/lc/.agent-loop/learning (1 finding(s), 0 proposal(s), outcome/decision history parsed)\n[OK] task scope: AW-7158470422369818353 has an exact task Markdown or durable Contract\n\n[OK] agent-loop verify: no drift detected.\n\n[REUSED] blood check app (pre-review-validation attempt 1 passed it on this candidate; execution-evidence:sha256:ab678bf005491de0210f2002a5df3c0e7bae9c3e72e2503ec7e8d38262dda32e)\n\n[REUSED] blood test app (pre-review-validation attempt 1 passed it on this candidate; execution-evidence:sha256:f584e39218b6e3fd4add1683d4ebfcf1f28c5be41cb471995172c1ecb7c5d0f9)",
+                "task_id": "AW-7158470422369818353",
+                "validation_references": [
+                    "execution-evidence:sha256:191bfd355886e4a3ca0826aa38c069ac27b00db3a0fd4c1fe00748d854e82def",
+                    "execution-evidence:sha256:de8f3b0cc6d2bbd4c087c3af581ec30ba2fdaa55311c83a2a4882602261338fe"
+                ]
+            }
+        }
+    ],
+    "kind": "governed_execution_state",
+    "last_attention_id": null,
+    "recovery_history": [],
+    "routed_review_attention_ids": [],
+    "routed_validation_attention_ids": [],
+    "run_id": "run:AW-7158470422369818353:a16c47019b86b86b",
+    "schema_version": "1.0",
+    "task_id": "AW-7158470422369818353"
+}

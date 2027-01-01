@@ -1,0 +1,13 @@
+{
+    "contract_revision": 1,
+    "contract_source": {
+        "path": ".agent-loop/contracts/AW-7158470422369818353/contract.json",
+        "sha256": "sha256:ba15892569ea22ec1a68907d0004b8348c9eba2d5fe1d2e25a5d2c44d5d87fcf"
+    },
+    "kind": "execution_profile_selection",
+    "profile": "surgical",
+    "schema_version": "1.0",
+    "selected_at": "2027-01-01T09:13:07+00:00",
+    "selected_by": "claude",
+    "task_id": "AW-7158470422369818353"
+}

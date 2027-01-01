@@ -445,8 +445,16 @@ priv struct AwAgentOut {
     in_sight: bool,
 }
 
+/// The last press of the left button. The scene gets a press without its keys and its time, so the window keeps them.
+priv struct AwPress {
+    times: ui.terminal.ClickTracker = ui.terminal.ClickTracker.new(),
+    clicks: u32 = 1u32,
+    mods: ui.Mods = ui.Mods {},
+}
+
 priv struct BtWinModel {
     win_id: u64,
+    press: AwPress = AwPress {},
     /// The place of the last output that was shown (`term_links.blood`).
     trail: AwTrail = AwTrail {},
     is_quick: bool,

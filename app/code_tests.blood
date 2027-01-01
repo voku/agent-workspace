@@ -180,36 +180,56 @@ priv fn cdt_click(mut scene: ui.Scene<BtMsg>, mut m: BtWinModel, at: ui.Rect) {
     scene.input_with(mut m, .Up { x: at.x + 4.0, y: at.y + 6.0 }, bt_draw_window, bt_on_msg)
 }
 
-test "code: the pointer puts the caret where it is pressed, marks with a drag, and a double click starts to edit there" {
-    let m = cdt_model()
-    m.code.file = .Some(AwCodeFile { sum: aw_sha256(CDT_PHP), ..aw_code_file("/work/shop", "src/P.php", CDT_PHP) })
-    let scene = ui.Scene.open<BtMsg>(2048u64, m.win_w, m.win_h)
-    defer scene.close()
-    scene.prefer(.Instant)
+priv fn cdt_frame(mut win: BtWin) {
     let shell = ui.Window.headless(.Dark)
-    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
-    let code = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").child("aw_code").child("body").child("text").child("rows").child("code")
-    let .Some(line) = scene.rect_of(code.index(3u64)) else { assert false; return }
-    let x: f32 = line.x + line.w - 80.0
-    let y: f32 = line.y + 6.0
-    for _ in 0..2 {
-        scene.input_with(mut m, .Down { x, y }, bt_draw_window, bt_on_msg)
-        scene.input_with(mut m, .Up { x, y }, bt_draw_window, bt_on_msg)
+    win.scene.input_with(mut win.model, .Resize { width: win.model.win_w, height: win.model.win_h }, bt_draw_window, bt_on_msg)
+    let _ = win.scene.step_with(win.model, mut shell, ui.OutlineText {}, bt_draw_window)
+}
+
+priv fn cdt_pointer(mut app: BtApp, kind: u32, mods: u32, x: f32, y: f32, t_ms: u64) -> Option<BtMsg> {
+    app.wins[0].model.pending_msgs = []
+    let ev = ui.engine.HostEvent { kind, mods, a: (x * 16.0).to_i32(), b: (y * 16.0).to_i32(), t_ns: t_ms * 1_000_000u64 }
+    assert bt_scene_input(mut app.wins[0], ev, x, y)
+    assert app.wins[0].model.pending_msgs.len() <= 1u64
+    if app.wins[0].model.pending_msgs.is_empty() { .None } else { .Some(app.wins[0].model.pending_msgs[0]) }
+}
+
+test "code: the pointer puts the caret where it is pressed, marks with a drag or Shift, and a double click starts to edit there" {
+    provide { MultiPaneLayers } {
+        let .Some(app) = ctt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.wins[0].model.code.file = .Some(AwCodeFile { sum: aw_sha256(CDT_PHP), ..aw_code_file("/work/shop", "src/P.php", CDT_PHP) })
+        cdt_frame(mut app.wins[0])
+        let code = ui.key("bt_root").child("bt_main").child("bt_ws_stack").child("bt_body").child("bt_main_stack").child("aw_code").child("body").child("text").child("rows").child("code")
+        let .Some(line) = app.wins[0].scene.rect_of(code.index(3u64)) else { assert false; return }
+        let x: f32 = line.x + line.w - 80.0
+        let y: f32 = line.y + 6.0
+        let down: u32 = ui.engine.EV_DOWN
+        let up: u32 = ui.engine.EV_UP
+        // While reading: a single press goes to the line, also a second one much later.
+        assert cdt_pointer(mut app, down, 0u32, x, y, 1_000u64) == .Some(BtMsg.CodeLine(4u64))
+        let _ = cdt_pointer(mut app, up, 0u32, x, y, 1_050u64)
+        assert cdt_pointer(mut app, down, 0u32, x, y, 9_000u64) == .Some(BtMsg.CodeLine(4u64))
+        let _ = cdt_pointer(mut app, up, 0u32, x, y, 9_050u64)
+        assert cdt_pointer(mut app, down, 0u32, x, y, 9_150u64) is .Some(.CodeWriteAt(3u64, _))
+        let _ = cdt_pointer(mut app, up, 0u32, x, y, 9_200u64)
+
+        assert aw_edit_begin(mut app.wins[0].model).is_empty() && aw_editing(app.wins[0].model)
+        cdt_frame(mut app.wins[0])
+        assert cdt_pointer(mut app, down, 0u32, x, y, 20_000u64) is .Some(.CodePress(3u64, _, 1u32, false, false))
+        app.wins[0].model.code.held = true
+        cdt_frame(mut app.wins[0])
+        assert cdt_pointer(mut app, ui.engine.EV_MOVE, 0u32, x + 40.0, y, 20_050u64) is .Some(.CodePress(3u64, _, 0u32, true, false))
+        assert cdt_pointer(mut app, up, 0u32, x + 40.0, y, 20_100u64) == .Some(BtMsg.CodeLoose)
+        app.wins[0].model.code.held = false
+        // Shift marks up to there, Ctrl (Cmd on macOS, the same bit) follows the name.
+        assert cdt_pointer(mut app, down, 2u32, x, y, 30_000u64) is .Some(.CodePress(3u64, _, 1u32, true, false))
+        let _ = cdt_pointer(mut app, up, 2u32, x, y, 30_050u64)
+        assert cdt_pointer(mut app, down, 1u32, x, y, 40_000u64) is .Some(.CodePress(3u64, _, 1u32, false, true))
+        let _ = cdt_pointer(mut app, up, 1u32, x, y, 40_050u64)
+        // Beside the text a press takes the caret to the line.
+        assert cdt_pointer(mut app, down, 0u32, line.x + 4.0, y, 50_000u64) == .Some(BtMsg.CodeLine(4u64))
     }
-    std.test.assert_msg(m.pending_msgs.len() == 2u64 && m.pending_msgs[0] == .CodeLine(4u64) && m.pending_msgs[1] is .CodeWriteAt(3u64, _), "${m.pending_msgs}")
-    m.pending_msgs = []
-    assert aw_edit_begin(mut m).is_empty() && aw_editing(m)
-    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
-    scene.input_with(mut m, .Down { x, y }, bt_draw_window, bt_on_msg)
-    m.code.held = true
-    let _ = scene.step_with(m, mut shell, ui.OutlineText {}, bt_draw_window)
-    scene.input_with(mut m, .Move { x: x + 40.0, y }, bt_draw_window, bt_on_msg)
-    scene.input_with(mut m, .Up { x: x + 40.0, y }, bt_draw_window, bt_on_msg)
-    std.test.assert_msg(m.pending_msgs.len() == 3u64 && m.pending_msgs[0] is .CodePress(3u64, _, _, false, false) && m.pending_msgs[1] is .CodePress(3u64, _, 0u32, true, false) && m.pending_msgs[2] == .CodeLoose, "${m.pending_msgs}")
-    // Beside the text a press takes the caret to the line.
-    m.pending_msgs = []
-    cdt_click(mut scene, mut m, line)
-    std.test.assert_msg(m.pending_msgs == [BtMsg.CodeLine(4u64), BtMsg.CodeLoose], "${m.pending_msgs}")
 }
 
 test "code: a click on a name, on a line and on a declaration asks for what stands there" {

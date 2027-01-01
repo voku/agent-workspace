@@ -134,6 +134,14 @@ priv fn aw_exit_of(status: std.sys.Exit) -> AwExit {
     }
 }
 
+/// Why a program did not start. Where no agent-loop was found at all, "no such file" does not say what to do.
+priv fn aw_not_started(executable: str, shown: str, kind: std.sys.IoKind) -> str {
+    if executable == AW_DEFAULT_BIN && (kind is .NotFound) {
+        return "agent-loop is not installed: there is none in this project, beside this app or on PATH. Install it in the project with `composer require --dev voku/agent-loop`, or name one as agent_loop_bin in the config."
+    }
+    "Could not run ${shown}: ${std.sys.IoKind.message(kind)}."
+}
+
 /// Runs one owner read command to completion. Fails with `LaunchFailed` or `TimedOut`; any exit code is an
 /// observation, not a failure. In a cancelled task scope the command is ended at once (it only reads) and
 /// reported as not run.
@@ -208,7 +216,7 @@ priv fn aw_run_read(
             }
             .Err(aw_failure(
                 .LaunchFailed,
-                "Could not run `${shown}` in ${project_root}: ${std.sys.IoKind.message(e.kind)}.",
+                aw_not_started(executable, "`${shown}` in ${project_root}", e.kind),
             ))
         },
     }

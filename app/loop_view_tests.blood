@@ -335,7 +335,13 @@ test "aw view: no project, not fetched, refreshing and an empty board are each s
     assert awv_board_spoken(m).contains("No board to show")
     plain.bare = true
     aw_set_snapshot(mut m, .Some(plain))
-    assert awv_board_spoken(m).contains("Set up Agent Loop in a project")
+    // Without knowing the place there is nothing to offer; with it the board has the button itself.
+    assert !awv_board_spoken(m).contains("Set up Agent Loop in")
+    m.setup.dir = "/work/plain"
+    m.setup.in_git = true
+    assert awv_board_spoken(m).contains("Set up Agent Loop in /work/plain")
+    m.setup.in_git = false
+    assert awv_board_spoken(m).contains("is not in a Git checkout") && !awv_board_spoken(m).contains("Set up Agent Loop in")
 
     aw_set_snapshot(mut m, .Some(aw_snapshot_not_run("/work/demo", "agent-loop")))
     let idle = awv_board_spoken(m)
@@ -859,4 +865,27 @@ test "aw view: New Card opens the board and its sheet" {
         let .Some(form) = app.wins[0].model.loop_answer else { assert false; return }
         assert form.answer == .NewCard && (app.wins[0].model.overlay is BtOverlay.Answer)
     }
+}
+
+test "aw view: without another agent-loop, trusting the project is a step and no error" {
+    let snap: AwSnapshot = aw_snapshot_not_run("/work/shop", "agent-loop")
+    snap.summary = aw_failed_source<AwBoardSummary>(aw_failure(.LaunchFailed, "No such file or directory"))
+    snap.cards = aw_failed_source<AwCardList>(aw_failure(.LaunchFailed, "No such file or directory"))
+    snap.workflow = aw_failed_source<AwWorkflow>(aw_failure(.LaunchFailed, "No such file or directory"))
+    let m = awv_model(1000.0, 600.0)
+    // No agent-loop at all stays an error.
+    aw_set_snapshot(mut m, .Some(snap.clone()))
+    assert !aw_trust_first(snap) && awv_board_spoken(m).contains("No such file or directory")
+    snap.vendored_unused = .Some("/work/shop/vendor/bin/agent-loop")
+    aw_set_snapshot(mut m, .Some(snap.clone()))
+    for view in [AwView.Board, AwView.Workflow, AwView.Evidence, AwView.Learning, AwView.Setup] {
+        m.view = view
+        let said: str = awv_spoken(m)
+        std.test.assert_msg(said.contains("stay empty until then") && said.contains("Trust this project") && !said.contains("No such file"), said)
+    }
+    // With another one the views use that, and its errors count.
+    snap.workflow = aw_failed_source<AwWorkflow>(aw_failure(.OwnerError, "broken"))
+    aw_set_snapshot(mut m, .Some(snap))
+    m.view = .Board
+    assert awv_spoken(m).contains("Until then these views use agent-loop.") && awv_spoken(m).contains("broken")
 }

@@ -243,6 +243,10 @@ priv fn awt_case_launch(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.C
 
     let none = aw_fetch_snapshot(root, "", .None, 5_000u64)
     assert awt_source_kind(none.summary) == .Some(.LaunchFailed)
+    // No agent-loop anywhere: what to do, not which file is missing.
+    let gone: str = aw_not_started(AW_DEFAULT_BIN, "`agent-loop x` in /p", .NotFound)
+    assert gone.contains("composer require --dev voku/agent-loop") && !gone.contains("No such file")
+    assert aw_not_started("git", "git", .NotFound) == "Could not run git: No such file or directory."
 }
 
 test "aw fetch: an executable that cannot be started fails every source visibly" {

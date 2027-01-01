@@ -140,9 +140,9 @@ test "search: keys choose a line, typing starts anew, and only an answer for the
     let _ = aw_code_field_key(mut m, ui.engine.HOST_KEY_ESCAPE, false, false)
     assert !aw_searching(m) && m.code.finder.field.value == "run"
     aw_code_focus(mut m, .Project)
-    assert m.code.whole && m.code.finder.at == 2u64
+    assert (m.code.finder.field.anchor is .Some(_)) && m.code.finder.at == 2u64
     aw_code_type(mut m, "x")
-    assert m.code.finder.field.value == "x" && !m.code.whole && !aw_search_now(m)
+    assert m.code.finder.field.value == "x" && (m.code.finder.field.anchor is .None) && !aw_search_now(m)
     // An arrow keeps the text, Backspace takes all of it.
     aw_code_focus(mut m, .Project)
     let _ = aw_code_field_key(mut m, ui.engine.HOST_KEY_LEFT, false, false)
@@ -160,7 +160,7 @@ test "search: it starts with the name chosen in the code, and marks the text in 
     let name: str = aw_code_name_text(m)
     assert !name.is_empty()
     aw_code_focus(mut m, .Project)
-    assert m.code.finder.field.value == name && m.code.whole
+    assert m.code.finder.field.value == name && (m.code.finder.field.anchor is .Some(_))
     m.code.finder.field.value = "make"
     let _ = aw_code_goto(mut m, AwPlace { root: "/work/shop", path: "src/Foo.php", line: 3u64 })
     aw_search_carry(mut m)
@@ -240,7 +240,7 @@ test "search: from this file to all files and back the typed text goes along" {
     aw_code_focus(mut m, .Text)
     aw_code_type(mut m, "run")
     let _ = aw_code_apply(mut m, .CodeFind(.Project))
-    assert aw_searching(m) && m.code.finder.field.value == "run" && m.code.whole && m.code.finder.ask
+    assert aw_searching(m) && m.code.finder.field.value == "run" && (m.code.finder.field.anchor is .Some(_)) && m.code.finder.ask
     aw_code_type(mut m, "stop")
     let _ = aw_code_apply(mut m, .CodeFind(.Text))
     assert m.code.typing && m.code.text.value == "stop"

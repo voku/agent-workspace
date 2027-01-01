@@ -47,7 +47,7 @@ priv fn aw_page_toggle(mut m: BtWinModel) {
     // Whatever stood in its place ends.
     m.code.past.shown = false
     m.code.authors.on = false
-    m.code.text.value = ""
+    aw_field_set(mut m.code.text, "")
     m.code.found = []
     m.code.page.line = std.u64.MAX
     if m.code.editing { aw_edit_end(mut m) }

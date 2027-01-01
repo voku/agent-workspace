@@ -265,8 +265,7 @@ priv fn aw_search_chosen(m: BtWinModel) -> Option<AwHitAt> {
 
 /// Marks the text in the file that was opened, so F3 goes on from there.
 priv fn aw_search_carry(mut m: BtWinModel) {
-    m.code.text.value = m.code.finder.field.value.clone()
-    m.code.text.caret = m.code.text.value.len()
+    aw_field_set(mut m.code.text, m.code.finder.field.value.clone())
     aw_code_search(mut m)
     aw_code_reveal_found(mut m)
 }

@@ -555,6 +555,7 @@ priv fn aw_code_key(
             if aw_search_chosen(app.wins[wi].model) is .Some(at) { aw_handle_code_msg(mut app, win_id, .CodeHit(at), mux, now_ns) }
             return true
         }
+        if aw_code_chord(mut app.wins[wi], key, bits) { return true }
         let root: str = aw_code_root(app.wins[wi].model)
         let new: str = aw_new_path(app.wins[wi].model)
         if aw_code_field_key(mut app.wins[wi].model, key, mods.ctrl || mods.alt, mods.shift) is .Some((path, line)) {
@@ -581,7 +582,7 @@ priv fn aw_code_key(
             app.wins[wi].model.code.pane = .Code
             app.wins[wi].model.dirty = true
         } else if !app.wins[wi].model.code.text.value.is_empty() {
-            app.wins[wi].model.code.text.value = ""
+            aw_field_set(mut app.wins[wi].model.code.text, "")
             app.wins[wi].model.code.found = []
             app.wins[wi].model.dirty = true
         } else if aw_editing(app.wins[wi].model) {

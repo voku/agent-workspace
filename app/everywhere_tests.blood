@@ -446,3 +446,47 @@ test "aw owner names: a part of a name finds its declaration" {
         assert names.list[0].name == "Callee" && names.list[0].path == "src/Callee.php" && names.list[0].line == 3u64
     }
 }
+
+/// The text of the search field that is tried: of a view's filter, of the Code view's three, or of search everywhere.
+priv fn evt_field(m: BtWinModel, which: u64) -> AwField {
+    if which == 0u64 { m.loop_filter.text.clone() } else if which == 1u64 { m.code.files.clone() } else if which == 2u64 { m.code.finder.field.clone() } else if which == 3u64 { m.code.text.clone() } else { m.any.field.clone() }
+}
+
+test "every search field marks, deletes and takes back like the fields of a sheet" {
+    provide { MultiPaneLayers } {
+        let mux: BtMux = BtMux.None
+        defer bt_mux_release(move mux)
+        let .Some(app) = dmtm_bt_app() else { assert false; return }
+        defer bt_consume_app(move app)
+        app.aw.project = .Some("/work/shop")
+        for which in 0u64..5u64 {
+            aw_set_snapshot(mut app.wins[0].model, .Some(evt_snapshot()))
+            app.wins[0].model.code = cdt_model().code.clone()
+            bt_handle_msg(mut app, 1u64, .SetView(if which == 0u64 { AwView.Board } else { AwView.Code }), mux, 2900u64)
+            if which == 0u64 {
+                aw_apply_msg(mut app.wins[0].model, .AwFilterFocus)
+            } else if which == 4u64 {
+                bt_exec_action(mut app, 1u64, BtAction.SearchEverywhere, mux, 3000u64)
+            } else {
+                aw_code_focus(mut app.wins[0].model, if which == 1u64 { AwFindMode.Files } else if which == 2u64 { AwFindMode.Project } else { AwFindMode.Text })
+            }
+            let type = "foo bar"
+            for i in 0u64..type.len() {
+                let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_TEXT, 0u32, 0i32, type.byte(i).to_i32()), "", mux, 4000u64)
+            }
+            std.test.assert_msg(evt_field(app.wins[0].model, which).value == "foo bar", "typed in ${which}: ${evt_field(app.wins[0].model, which).value}")
+            // (key, modifiers, the text after it). This window has no clipboard, so nothing may be cut in it.
+            for (key, mods, want) in [
+                (ui.engine.HOST_KEY_HOME, 2u32, "foo bar"), (120i32, 1u32, "foo bar"), (ui.engine.HOST_KEY_BACKSPACE, 0u32, ""), (122i32, 1u32, "foo bar"),
+                (97i32, 1u32, "foo bar"), (ui.engine.HOST_KEY_DELETE, 0u32, ""), (122i32, 1u32, "foo bar"),
+                (ui.engine.HOST_KEY_LEFT, 2u32, "foo bar"), (ui.engine.HOST_KEY_LEFT, 2u32, "foo bar"), (ui.engine.HOST_KEY_LEFT, 2u32, "foo bar"), (ui.engine.HOST_KEY_DELETE, 0u32, "foo "),
+                (122i32, 1u32, "foo bar"), (122i32, 3u32, "foo "),
+            ] {
+                let _ = bt_handle_host_event(mut app, 1u64, dmtm_host_event(ui.engine.EV_KEY, mods, key, 0i32), "", mux, 5000u64)
+                let now: str = evt_field(app.wins[0].model, which).value
+                std.test.assert_msg(now == want, "field ${which}, key ${key}: '${now}' and not '${want}'")
+            }
+            app.wins[0].model.overlay = BtOverlay.None
+        }
+    }
+}

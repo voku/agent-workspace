@@ -530,8 +530,7 @@ priv fn aw_toggle_everywhere(mut app: BtApp, win_id: u64, now_ns: u64) needs { u
     app.wins[wi].model.dirty = true
     if app.wins[wi].model.overlay is .None { return }
     app.wins[wi].model.palette_entries = aw_palette_for(app.keymap, app.wins[wi].model)
-    app.wins[wi].model.any.field.value = ""
-    app.wins[wi].model.any.field.caret = 0u64
+    aw_field_set(mut app.wins[wi].model.any.field, "")
     app.wins[wi].model.any.tab = .All
     // The map may have been built again since, so nothing is kept from the last time.
     app.wins[wi].model.any.names = .None
@@ -579,7 +578,7 @@ priv fn aw_handle_any_msg(
             aw_show_view(mut app, win_id, AwView.Code, mux, now_ns)
             let .Some(at_win) = bt_find_win_idx(app.wins.view_of(), win_id) else { return }
             aw_code_focus(mut app.wins[at_win].model, .Project)
-            app.wins[at_win].model.code.whole = true
+            aw_field_all(mut app.wins[at_win].model.code.finder.field)
             aw_code_type(mut app.wins[at_win].model, text)
         },
     }
@@ -612,8 +611,10 @@ priv fn aw_any_key(
         aw_any_show_tab(mut app.wins[wi].model, aw_any_next_tab(app.wins[wi].model.any.tab, mods.shift))
     } else if ev.a == ui.engine.HOST_KEY_SPACE {
         if !mods.ctrl && !mods.alt && !mods.super_key { aw_any_type(mut app.wins[wi].model, " ") }
+    } else if aw_field_chord(mut app.wins[wi].sh, mut app.wins[wi].model.any.field, ev.a, ev.mods) is .Some(changed) {
+        if changed { aw_any_changed(mut app.wins[wi].model) }
     } else if !aw_any_move(mut app.wins[wi].model, ev.a) {
-        if aw_field_key(mut app.wins[wi].model.any.field, ev.a, far) { aw_any_changed(mut app.wins[wi].model) }
+        if aw_field_key(mut app.wins[wi].model.any.field, ev.a, far, mods.shift) { aw_any_changed(mut app.wins[wi].model) }
     }
 }
 
@@ -734,19 +735,9 @@ priv fn aw_draw_any_field(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
             v.decorative()
             ch_symbol(mut v, "magnifyingglass", 18.0, 15.0, ch_muted(pal))
         }
-        let caret = ui.Box { w: .Fixed { pt: 1.5 }, h: .Fixed { pt: 19.0 }, style: v.style(ui.Style { bg: .Some(ch_accent(pal, 1.0)), corners: .Capsule }) }
-        v.row("field", ui.Box { w: .Fill, gap: 1.0, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        v.row("field", ui.Box { w: .Fill, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             v.describe_label(m.any.field.label)
-            let at: u64 = aw_caret(m.any.field)
-            let head: str = aw_fit_left(mut v, m.any.field.value[0u64..at].clone(), 16.0, std.f32.max(40.0, width - 130.0))
-            let ink = ch_text_style(mut v, ch_ink(pal), 16.0, ui.FACE_REGULAR)
-            if !head.is_empty() { v.text("head", head, ink) }
-            v.rect("caret", caret)
-            if at < m.any.field.value.len() { v.text("tail", m.any.field.value[at..m.any.field.value.len()].clone(), ink) }
-            if m.any.field.value.is_empty() {
-                v.decorative()
-                v.text("hint", if width >= 520.0 { "Class, method, file, task or action" } else { "Search everywhere" }, ch_text_style(mut v, ch_muted(pal), 16.0, ui.FACE_REGULAR))
-            }
+            aw_draw_field_line(mut v, pal, m.any.field, true, if width >= 520.0 { "Class, method, file, task or action" } else { "Search everywhere" }, 16.0, std.f32.max(40.0, width - 130.0))
         }
         if width >= 300.0 { draw_keycap(mut v, "esc", pal, "Esc", 20.0, 28.0, 10.5) }
     }

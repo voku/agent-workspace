@@ -2100,6 +2100,8 @@ priv struct BtApp {
     priv aw: AwAppState = AwAppState {},
     /// Running language servers (`lang_app.blood`).
     priv langs: Vec<AwLang> = [],
+    /// Questions for the message of a commit that are on their way.
+    priv asks: Vec<AwAsk> = [],
 }
 
 /// Records the first natural exit code of the initial `--cmd` pane (ignoring interactive shells
@@ -4915,7 +4917,7 @@ priv fn bt_handle_msg(
     match msg {
         .SetView(_) | .AwSelectCard(_) | .AwSelectTask(_) | .AwCloseDetail | .AwRefresh | .AwTrustVendored
         | .AwFilterFocus | .AwFilterShow(_) | .AwFilterClear | .AwShowBoard(_) | .AwShowDefaultBoard | .AwShowArchive(_) | .AwSelectArchived(_) | .AwCardArchive(_) | .AwCardRestore
-        | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerPoint(_, _, _, _, _) | .AwAnswerLoose | .AwAnswerSend | .AwAnswerCancel | .AwCommitPush | .AwCardMove(_) | .AwCardNew | .AwBoardSync | .AwBoardConflict(_) | .AwCardEdit | .AwStartAgent | .AwStartAgentWith(_) | .AwHistoryAll(_) | .AwReachAll(_) | .AwWhyAll(_)
+        | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerPoint(_, _, _, _, _) | .AwAnswerLoose | .AwAnswerSend | .AwAnswerCancel | .AwCommitPush | .AwSuggest | .AwCardMove(_) | .AwCardNew | .AwBoardSync | .AwBoardConflict(_) | .AwCardEdit | .AwStartAgent | .AwStartAgentWith(_) | .AwHistoryAll(_) | .AwReachAll(_) | .AwWhyAll(_)
         | .AwContractWrite | .AwLearnPick(_) | .AwLearnOnly(_) | .AwLearnTask(_) | .AwLearnDecide(_) | .AwLearnWhole => {
             aw_handle_view_msg(mut app, win_id, msg, mux, now_ns)
         }
@@ -6899,7 +6901,11 @@ priv fn bt_run_app_inner(
 }
 
 priv fn bt_consume_app(move app: BtApp) needs { ui.WindowHost, pty.PtySys, std.os.Libc, std.sys.Process } {
-    let BtApp { wins, inline_locals, hotkey_win_id, langs, .. } = move app
+    let BtApp { wins, inline_locals, hotkey_win_id, langs, asks, .. } = move app
+    for ask in move asks {
+        let AwAsk { child, .. } = move ask
+        std.sys.IoChild.abort(move child)
+    }
     for lang in move langs {
         let AwLang { child, .. } = move lang
         std.sys.IoChild.abort(move child)

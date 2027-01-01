@@ -531,6 +531,17 @@ some of the commits may be there already.
 - Git cannot ask you anything here. Settle a password, a passphrase or a new host key in a terminal once. Merging, amending and
   reverting are also done there.
 
+**Suggest** lets your coding agent write the message. It gets the changes of the chosen files as the panel shows them, what you wrote
+so far, the last five messages for their style, and the project's `developer-communication` skill when it is installed
+(`voku/agent-skills`, which comes with Agent Loop). The line beside the button names the agent before anything is sent. Lines such as
+`Co-Authored-By: …` are neither sent nor taken over, and of a large change only the first 60 KB are sent.
+
+- The answer replaces the text in the field and `Ctrl+Z` brings yours back. Nothing is committed until you do it.
+- A change seldom says why it was made. Where the agent found no reason it writes `[why?]`, and the commit waits until you wrote one.
+- It uses `agent` from the [configuration](#configuration) when that is Claude Code or Codex, else the one of them that is installed. Each is
+  called once in your home directory, Claude Code without tools and Codex in its read-only sandbox, under your own login. Codex was only tried without a login.
+  For any other tool, name a command in `commit_message`. Without one of these there is no button.
+
 ### Notes and problems on lines
 
 A click on a line number in the Changes panel or the Code view opens a sheet for a note to the agent. The note stands below its
@@ -773,6 +784,7 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 |---|---|---|
 | `agent_loop_bin` | `""` | Path of the `agent-loop` executable. Empty means: the project's `vendor/bin/agent-loop` once the project is trusted, else the installed bundle or `agent-loop` from `PATH`. See [Trusting a project's own agent-loop](#trusting-a-projects-own-agent-loop). |
 | `agent` | `""` | Command of the coding agent that **Start agent** runs, for example `claude --model opus`. The prompt is added as one argument. Empty means: a known one on `PATH`, and you choose when there are several. |
+| `commit_message` | `""` | Command for **Suggest** in the commit sheet. It runs in the checkout, reads the request on its standard input and prints the message, for example `llm -m my-model`. Empty means: Claude Code or Codex. |
 | `language_servers` | `[]` | Language servers that start with the first file of their kind, as endings and command: `["go: gopls", "py pyi: pylsp"]`. They come before the known ones, which start on a click. |
 | `editor` | `""` | Command that opens a file from the Code view or the Changes panel, for example `code` or `phpstorm`. Empty means `$VISUAL`, `$EDITOR`, then `vi`. A terminal editor opens in a tab. |
 | `changes_split` | `false` | The Changes panel shows old and new lines side by side. The button **◫** in the panel changes it. |
@@ -942,6 +954,7 @@ server than `agent-workspace`; the tests use it to stay away from real sessions.
 | `moved_code.blood` | Finding blocks that only moved, their label and the way to the other place |
 | `line_notes.blood` | Notes and problems on lines: decoding, reading and checking in the background, their rows, list and sheets |
 | `commit.blood` | Committing and pushing: what is chosen, the check against what was shown, the Git commands, their sheets |
+| `suggest.blood` | The suggested message of a commit: what is sent, the one call of the agent, its answer in the field |
 | `changes_app.blood` | The panel's reads in the background, its clicks and keys, opening the editor |
 | `persist.blood` | Persistent sessions: the state file format and its checks, the tmux command lines and calls |
 | `persist_app.blood` | Persistent sessions in the app: what closing does, saving the layout, restoring it |

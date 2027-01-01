@@ -1,0 +1,183 @@
+namespace agent_workspace
+
+priv fn sgt_job(files: Vec<AwChgFile>) -> AwGitJob {
+    AwGitJob {
+        root: "/r", ref: "refs/heads/main", head: "abc", push: .None,
+        files: [AwPicked { path: files[i].path.clone(), was: files[i].was.clone(), fresh: false, digest: files[i].digest } for i in 0..files.len()],
+    }
+}
+
+test "suggest: what is sent has the chosen lines and the guidance, and names no person" {
+    let files: Vec<AwChgFile> = aw_patch_files(CHGT_PATCH)
+    let job: AwGitJob = sgt_job(files)
+    let _ = try { job.files.pop()? } catch { _ => return }
+    let .Some(change) = aw_ask_change(job, files) else { assert false; return }
+    assert change.contains("R c d.txt (was a b.txt)\n") && change.contains("\n+") && change.contains("\n-") && !change.contains(files[files.len() - 1u64].path)
+    let text: str = aw_ask_text("Be short.", "it hung\nSigned-off-by: A <a@example.org>", "One\n\nWHY: two\n\nCo-Authored-By: B <b@example.org>\n\0\nThree\n\0", change)
+    assert text.contains("<guidance>\nBe short.\n") && text.contains("<written_so_far>\nit hung\n</") && text.contains("<recent_messages>\nOne\n\nWHY: two\n---\nThree\n</") && !text.contains("example.org")
+    assert !aw_ask_text("", " ", "", change).contains("<guidance>") && !aw_ask_text("", " ", "", change).contains("so_far>\n")
+    // A file that changed meanwhile is not the one that was shown.
+    job.files[0].digest += 1u64
+    assert aw_ask_change(job, files) is .None
+}
+
+test "suggest: a huge file leaves room for the others" {
+    let row = AwChgRow { kind: .Add, old_line: 0u64, new_line: 1u64, text: "0123456789", spans: [], hot_from: 0u64, hot_to: 0u64 }
+    let big = AwChgFile { path: "big", status: "M", added: 1u64, removed: 0u64, rows: [row.clone() for _ in 0..20_000], digest: 1u64 }
+    let small = AwChgFile { path: "small", status: "A", added: 1u64, removed: 0u64, rows: [row.clone()], digest: 2u64 }
+    let .Some(text) = aw_ask_change(sgt_job([big.clone(), small.clone()]), [big, small]) else { assert false; return }
+    assert text.len() < AW_ASK_MOST && text.contains("the rest of this file is left out\nA small\n+0123456789\n")
+}
+
+test "suggest: an answer loses its fence and its trailers, and nothing else" {
+    assert aw_ask_message("```text\nFix it\n\nWHY: it hung\nRefs: #12\n\nCo-Authored-By: X <x@example.org>\n```\n") == "Fix it\n\nWHY: it hung\nRefs: #12"
+    assert aw_ask_message("fix(app): x\n\nA-b is not a trailer") == "fix(app): x\n\nA-b is not a trailer"
+    assert aw_is_trailer("Claude-Session: https://x") && !aw_is_trailer("WHY: x") && !aw_is_trailer("x-y:z") && !aw_is_trailer("-: x") && !aw_is_trailer("")
+    assert aw_ask_complaint("starting\nNot logged in\n", "") == "Not logged in" && aw_ask_complaint("", "no") == "no"
+}
+
+priv fn sgt_name(h: Option<AwHelper>) -> str {
+    match h { .Some(x) => "${x.name} ${x.own}", .None => "none" }
+}
+
+test "suggest: the setting comes first, then the agent of the person, and no other one in its place" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = ciot_temp_dir("suggest-path")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let _ = cmt_sh(dir, "mkdir -p p/.claude/skills/developer-communication && printf 'Point first.\\n' > p/.claude/skills/developer-communication/SKILL.md; for n in claude codex gemini; do printf '#!/bin/sh\\n' > $$n; chmod +x $$n; done; mkdir l; ln -s ../claude l/claude")?
+            assert sgt_name(aw_ask_helper("my-tool 'a b'", "codex", dir)) == "my-tool true"
+            assert sgt_name(aw_ask_helper("", "", dir)) == "claude false" && sgt_name(aw_ask_helper("", "codex --model x", dir)) == "codex false"
+            // Installers create links.
+            assert sgt_name(aw_ask_helper("", std.path.join(dir, "l/claude"), "/nowhere")) == "claude false"
+            assert sgt_name(aw_ask_helper("", "gemini", dir)) == "none" && sgt_name(aw_ask_helper("", "", "/nowhere")) == "none"
+            assert aw_ask_guide(std.path.join(dir, "p"), "agent-loop") == "Point first." && aw_ask_guide(dir, "agent-loop").is_empty()
+        } catch { e => std.test.fail_msg("${e}") }
+    }
+}
+
+/// The layers of the window tests, with real programs.
+priv layer SgtLayers = {
+    ui.WindowHost,
+    pty.PtySys,
+    std.os.Libc,
+    std.sys.SystemEnv,
+    std.sys.SystemFs,
+    std.sys.SystemProcess,
+    std.sys.Net.Live,
+    std.sys.Poll.Test,
+    std.sys.Random.Fixed,
+    std.sys.TlsRoots.Empty,
+    tls.Disabled,
+    http.LiteralLookup,
+    ui.desktop.Host.Memory,
+    std.Log.Null,
+    std.sys.Clock.Live,
+}
+
+/// Takes steps until nothing is asked any more.
+priv fn sgt_wait(mut app: BtApp) needs { std.sys.Process, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let steps: u64 = 0u64
+    while !app.asks.is_empty() && steps < 1_000u64 {
+        aw_pump_asks(mut app, std.sys.Clock.now())
+        std.sys.Clock.sleep(std.time.millis(5i64))
+        steps += 1u64
+    }
+}
+
+test "suggest: the answer lands in the field, waits for its reason, is taken back by undo, and commits nothing" {
+    provide { SgtLayers } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("suggest")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let _ = cmt_sh(dir, CMT_REPO)?
+            let top: str = std.path.join(dir, "top")
+            let _ = cmt_sh(top, "printf 'two\\n' > a.txt")?
+            let mux: BtMux = BtMux.None
+            defer bt_mux_release(move mux)
+            let .Some(app) = dmtm_bt_app() else { assert false; return }
+            defer bt_consume_app(move app)
+            app.aw.worker = AwWorker.Running
+            app.cfg.commit_message = "sh -c 'cat > ../asked; echo busy >&2; printf \"Say two\\n\\n[why?]\\n\\nSigned-off-by: X <x@example.org>\\n\"'"
+            app.wins[0].model.chg.data = .Some(cmt_read(top))
+            app.wins[0].model.chg.draft = "my words"
+            aw_open_git_sheet(mut app, 0u64, false, 6u64)
+            // Without a click nothing runs.
+            aw_pump_asks(mut app, std.sys.Clock.now())
+            assert app.asks.is_empty()
+            bt_handle_msg(mut app, 1u64, .AwSuggest, mux, std.sys.Clock.now())
+            sgt_wait(mut app)
+            let .Some(form) = app.wins[0].model.loop_answer else { assert false; return }
+            std.test.assert_msg(form.fields[0].value == "Say two\n\n[why?]" && !form.asking, "${form.error} | ${form.fields[0].value}")
+            let (from, to) = aw_field_marked(form.fields[0])
+            assert form.fields[0].value[from..to] == "[why?]" && aw_answer_missing(form) == "Write the reason in place of [why?] first."
+            let asked: str = cmt_sh(dir, "cat asked")?
+            assert asked.contains("-one\n+two\n") && asked.contains("<written_so_far>\nmy words\n") && asked.contains("<recent_messages>\n")
+            bt_handle_msg(mut app, 1u64, .AwAnswerSend, mux, 8u64)
+            assert app.aw.answers.is_empty()
+            aw_answer_append(mut app.wins[0], "It was one.")
+            bt_handle_msg(mut app, 1u64, .AwAnswerSend, mux, 9u64)
+            assert app.aw.answers.len() == 1u64 && (app.aw.answers[0].git is .Some(job)) && job.message == "Say two\n\nIt was one."
+            assert cmt_sh(top, "git status --short")? == "M a.txt" || cmt_sh(top, "git status --short")? == " M a.txt"
+            let .Some(sent) = app.wins[0].model.loop_answer else { assert false; return }
+            assert aw_field_undo(mut sent.fields[0], false) && aw_field_undo(mut sent.fields[0], false) && sent.fields[0].value == "my words"
+        } catch { e => std.test.fail_msg("${e}") }
+    }
+}
+
+test "suggest: a stop, a closed sheet, more typing and a program that fails leave the text as it is" {
+    provide { SgtLayers } {
+        try {
+            if !awt_has_program("git") { return }
+            let dir: str = ciot_temp_dir("suggest-stop")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let _ = cmt_sh(dir, CMT_REPO)?
+            let top: str = std.path.join(dir, "top")
+            let _ = cmt_sh(top, "printf 'two\\n' > a.txt")?
+            let mux: BtMux = BtMux.None
+            defer bt_mux_release(move mux)
+            let .Some(app) = dmtm_bt_app() else { assert false; return }
+            defer bt_consume_app(move app)
+            app.wins[0].model.chg.data = .Some(cmt_read(top))
+            app.wins[0].model.chg.draft = "mine"
+            app.cfg.commit_message = "sleep 30"
+            aw_open_git_sheet(mut app, 0u64, false, 6u64)
+            let now: u64 = std.sys.Clock.now()
+            aw_pump_asks(mut app, now)
+            bt_handle_msg(mut app, 1u64, .AwSuggest, mux, now)
+            assert app.asks.len() == 1u64
+            bt_handle_msg(mut app, 1u64, .AwSuggest, mux, now)
+            aw_pump_asks(mut app, now)
+            assert app.asks.is_empty()
+            // Too slow.
+            bt_handle_msg(mut app, 1u64, .AwSuggest, mux, now)
+            aw_pump_asks(mut app, now + AW_ASK_TIMEOUT_NS)
+            let .Some(slow) = app.wins[0].model.loop_answer else { assert false; return }
+            assert slow.error == "sleep did not answer within 90 seconds." && !slow.asking && app.asks.is_empty()
+            // Closed.
+            bt_handle_msg(mut app, 1u64, .AwSuggest, mux, now)
+            bt_handle_msg(mut app, 1u64, .AwAnswerCancel, mux, now)
+            aw_pump_asks(mut app, now)
+            assert app.asks.is_empty() && app.wins[0].model.chg.draft == "mine"
+            // It fails, and does not even read the question.
+            app.cfg.commit_message = "sh -c 'echo Not logged in >&2; exit 1'"
+            aw_open_git_sheet(mut app, 0u64, false, 6u64)
+            aw_pump_asks(mut app, now)
+            bt_handle_msg(mut app, 1u64, .AwSuggest, mux, std.sys.Clock.now())
+            sgt_wait(mut app)
+            let .Some(failed) = app.wins[0].model.loop_answer else { assert false; return }
+            std.test.assert_msg(failed.error == "sh wrote no message: Not logged in" && failed.fields[0].value == "mine", failed.error)
+            // The person went on writing.
+            bt_handle_msg(mut app, 1u64, .AwAnswerCancel, mux, now)
+            app.cfg.commit_message = "echo Theirs"
+            aw_open_git_sheet(mut app, 0u64, false, 6u64)
+            aw_pump_asks(mut app, now)
+            bt_handle_msg(mut app, 1u64, .AwSuggest, mux, std.sys.Clock.now())
+            aw_answer_append(mut app.wins[0], "!")
+            sgt_wait(mut app)
+            let .Some(typed) = app.wins[0].model.loop_answer else { assert false; return }
+            assert typed.fields[0].value == "mine!" && typed.error.contains("left out")
+        } catch { e => std.test.fail_msg("${e}") }
+    }
+}

@@ -192,6 +192,7 @@ priv fn cfg_clone(cfg: BtConfig) -> BtConfig {
         agent_loop_bin: cfg.agent_loop_bin.clone(),
         editor: cfg.editor.clone(),
         agent: cfg.agent.clone(),
+        commit_message: cfg.commit_message.clone(),
         language_servers: cfg.language_servers.clone(),
         loop_refresh_secs: cfg.loop_refresh_secs,
         persist_sessions: cfg.persist_sessions,

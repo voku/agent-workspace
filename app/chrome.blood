@@ -294,6 +294,8 @@ priv enum BtMsg {
     AwAnswerCancel,
     /// The second button of a commit.
     AwCommitPush,
+    /// Let a coding agent write the message of a commit into its field, or stop it.
+    AwSuggest,
     // The Changes panel (`changes_view.blood`).
     ChgToggle,
     ChgRefresh,

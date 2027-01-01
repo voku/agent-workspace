@@ -383,6 +383,7 @@ priv fn aw_commit_form(d: AwChanges, picks: Vec<AwPick>, draft: str) -> Option<A
     let message: AwField = aw_needed_field("Message", draft, false)
     message.many_lines = true
     form.fields = [message]
+    form.hole = draft.contains(AW_WHY)
     .Some(form)
 }
 

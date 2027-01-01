@@ -166,6 +166,12 @@ priv struct AwAnswerForm {
     conflicts: Vec<AwSyncConflict> = [],
     /// While the button is down after a press in the text: what that press took, one place or a word or a line.
     grip: Option<(u64, u64)> = .None,
+    /// For a commit: who can write the message, whether that was looked up, and whether it is being written.
+    helper: Option<AwHelper> = .None,
+    looked: bool = false,
+    asking: bool = false,
+    /// The message came without its reason, and the person has to write it.
+    hole: bool = false,
 }
 
 priv struct AwAnswerReq {
@@ -572,6 +578,7 @@ priv fn aw_answer_missing(form: AwAnswerForm) -> str {
         let f = form.fields[i]
         if f.required && f.value.trim().is_empty() { return if f.is_name && form.answer != .NoteLine { "Say who decides first." } else { "Fill in “${f.label}” first." } }
     }
+    if form.hole && form.fields[0].value.contains(AW_WHY) { return "Write the reason in place of ${AW_WHY} first." }
     if form.answer == .EditCard && aw_edit_options(form).is_empty() { return "Nothing is changed yet." }
     if form.answer == .WriteContract && !aw_contract_changed(form) { return "Nothing is changed yet." }
     ""

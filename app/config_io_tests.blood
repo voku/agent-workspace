@@ -1029,8 +1029,8 @@ test "cfg_render_toml_filtered diffs defaults, lists all fields, clamps, and for
 
     let full: str = cfg_render_toml_filtered(cfg_default(), true, defs)
     let full_lines: Vec<str> = std.text.lines(full)
-    // 21 upstream, plus agent, agent_loop_bin, changes_split, editor, key_preset, language_servers, loop_refresh_secs and persist_sessions.
-    assert full_lines.len() == 29u64
+    // 21 upstream, plus agent, agent_loop_bin, changes_split, commit_message, editor, key_preset, language_servers, loop_refresh_secs and persist_sessions.
+    assert full_lines.len() == 30u64
     assert full.contains("theme = \"Blood Dark\"\n")
     assert full.contains("font_family = \"\"\n")
     assert full.contains("font_size = 13.0\n")

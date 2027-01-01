@@ -448,6 +448,12 @@ priv fn aw_next_deadline_ns(app: BtApp, now_ns: u64) -> Option<u64> {
             .None => .Some(due),
         }
     }
+    if aw_asks_deadline_ns(app) is .Some(due) {
+        next = match next {
+            .Some(n) => .Some(if due < n { due } else { n }),
+            .None => .Some(due),
+        }
+    }
     if aw_notes_deadline_ns(app) is .Some(due) {
         next = match next {
             .Some(n) => .Some(if due < n { due } else { n }),
@@ -637,6 +643,7 @@ priv fn aw_pump(mut app: BtApp, link: view AwLink, now_ns: u64) needs { ui.Windo
     aw_pump_code(mut app, link, now_ns)
     aw_pump_unsaved(mut app, now_ns)
     aw_pump_langs(mut app, now_ns)
+    aw_pump_asks(mut app, now_ns)
     aw_pump_agents(mut app, link, now_ns)
     aw_pump_notes(mut app, link, now_ns)
     aw_see_notices(mut app)
@@ -1244,6 +1251,10 @@ priv fn aw_handle_view_msg(
         },
         .AwAnswerSend => {
             aw_send_from_sheet(mut app, win_id)
+            return
+        },
+        .AwSuggest => {
+            aw_ask_click(mut app, win_id, now_ns)
             return
         },
         .AwCommitPush => {

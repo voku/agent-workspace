@@ -55,6 +55,8 @@ priv struct BtConfig {
     priv editor: str = "",
     /// Command of the coding agent that "Start agent" opens; empty means a known one on PATH, chosen by the person when there are several.
     priv agent: str = "",
+    /// Command that reads a question on its standard input and prints a commit message; empty means the coding agent.
+    priv commit_message: str = "",
     /// Language servers as `endings: command`, started without a click.
     priv language_servers: Vec<str> = [],
     /// Seconds between background reads while a Board or Workflow view is visible; 0 turns them off.
@@ -319,6 +321,10 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
         "agent" => match val {
             .Str(v) => cfg.agent = v.clone(),
             _ => warnings.push("invalid value for agent: expected string"),
+        },
+        "commit_message" => match val {
+            .Str(v) => cfg.commit_message = v.clone(),
+            _ => warnings.push("invalid value for commit_message: expected string"),
         },
         "loop_refresh_secs" => match val {
             .Int(n) => {
@@ -938,6 +944,7 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         agent_loop_bin,
         editor,
         agent,
+        commit_message,
         language_servers,
         loop_refresh_secs,
         persist_sessions,
@@ -970,6 +977,7 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
         agent_loop_bin: d_agent_loop_bin,
         editor: d_editor,
         agent: d_agent,
+        commit_message: d_commit_message,
         language_servers: d_language_servers,
         loop_refresh_secs: d_loop_refresh_secs,
         persist_sessions: d_persist_sessions,
@@ -1058,6 +1066,9 @@ priv fn cfg_render_toml_filtered(cfg: BtConfig, include_defaults: bool, defaults
     }
     if include_defaults || agent != d_agent {
         cfg_push_kv_str(mut out, "agent", agent)
+    }
+    if include_defaults || commit_message != d_commit_message {
+        cfg_push_kv_str(mut out, "commit_message", commit_message)
     }
     if include_defaults || language_servers != d_language_servers {
         cfg_push_list(mut out, "language_servers", language_servers.view_of())

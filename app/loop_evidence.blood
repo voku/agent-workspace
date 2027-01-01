@@ -708,6 +708,7 @@ priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                         for i in 0..form.fields.len() {
                             aw_answer_field(mut v, pal, "field${i}", form.fields[i], form.at == i, text_lines, i, card_w - 64.0, form.grip is .Some(_))
                         }
+                        if form.answer == .Commit && !form.sending { aw_draw_ask(mut v, pal, form) }
                         // Read while the sheet is open, because git answers before agent-loop does.
                         let warning: str = if form.answer != .Commit { "" } else {
                             match m.chg.data {

@@ -22,7 +22,8 @@ priv struct AwRevision { revision: i64, changes: Option<Vec<AwFieldChange>> }
 priv struct AwReachPath { path: str, files: u64, outside: u64, uncertain: bool }
 
 /// `mapped` is how many files the map covers; no other file can be named.
-priv struct AwReach { map: str, mapped: u64, revision: i64, paths: Vec<AwReachPath>, outside: Vec<str>, truncated: bool }
+/// `run` is the agent-loop that answered, as `aw_typed_bin` writes it.
+priv struct AwReach { map: str, mapped: u64, revision: i64, paths: Vec<AwReachPath>, outside: Vec<str>, truncated: bool, run: str = "agent-loop" }
 
 /// Something Recall took into the context or left out, and its reason.
 priv struct AwWhyItem { kind: str, what: str, why: str, source: str, selected: bool }
@@ -260,7 +261,13 @@ priv fn aw_fetch_contract(project_root: str, executable: str, task_id: str, has_
     }
     if !has_contract || too_old { return AwContractData { draft, reach: .None, why: .None } }
     let reach: AwSource<AwReach> = match aw_run_read(executable, project_root, aw_scope_args(task_id), timeout_ms) {
-        .Ok(obs) => aw_contract_source<AwReach>(obs, aw_decode_reach(obs.stdout, task_id)),
+        .Ok(obs) => {
+            let read: Result<AwReach, AwFailure> = aw_decode_reach(obs.stdout, task_id)
+            aw_contract_source<AwReach>(obs, match move read {
+                .Ok(r) => .Ok(AwReach { run: aw_typed_bin(executable, project_root), ..r }),
+                .Err(f) => .Err(f),
+            })
+        },
         .Err(f) => aw_failed_source<AwReach>(f),
     }
     let why: AwSource<AwWhy> = match aw_run_read(executable, project_root, aw_why_args(task_id), timeout_ms) {
@@ -435,7 +442,7 @@ priv fn aw_ev_write(mut v: ui.View<BtMsg>, pal: ChPalette, data: AwTaskData) {
 priv fn aw_reach_head(r: AwReach) -> (str, AwTone) {
     let known: u64 = 0u64
     for i in 0..r.paths.len() { if r.paths[i].files > 0u64 { known += 1u64 } }
-    if r.map == "missing" { return ("The project has no map yet, so nothing is known. Build it with `agent-loop map build`.", .Neutral) }
+    if r.map == "missing" { return ("The project has no map yet, so nothing is known. Build it with `${r.run} map build`.", .Neutral) }
     if r.map != "current" && r.map != "stale" { return ("The project map is ${aw_line(r.map)}, so nothing is known.", .Attention) }
     if known == 0u64 { return ("The map does not know who uses the files of this scope, so nothing is known about what depends on them.", .Neutral) }
     let n: u64 = r.outside.len()
@@ -457,7 +464,7 @@ priv fn aw_ev_reach(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, source
                 if r.map == "current" || r.map == "stale" {
                     v.text("mapped", "The map covers ${r.mapped} ${if r.mapped == 1u64 { "file" } else { "files" }}. A file it does not cover is not named.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR))
                 }
-                if r.map == "stale" { v.text("stale", "Files changed since the map was built. `agent-loop map refresh` brings it up to date.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
+                if r.map == "stale" { v.text("stale", "Files changed since the map was built. `${r.run} map refresh` brings it up to date.", aw_para(mut v, ch_muted(pal), 11.0, ui.FACE_REGULAR)) }
                 let unknown: Vec<str> = []
                 let unsure: bool = false
                 for i in 0..r.paths.len() {

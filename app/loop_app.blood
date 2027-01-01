@@ -975,6 +975,14 @@ priv fn aw_plain_path(path: str) -> str {
     if plain { path.clone() } else { awp_sh_quote(path) }
 }
 
+/// The agent-loop the app runs, as the person types it in the project: messages that name a command name this one, since
+/// a plain `agent-loop` is often none in the person's shell, or another version.
+priv fn aw_typed_bin(executable: str, root: str) -> str {
+    let inside: str = "${root}/"
+    if !root.is_empty() && executable.starts_with(inside) { return aw_plain_path(executable[inside.len()..executable.len()].clone()) }
+    aw_plain_path(executable)
+}
+
 /// What the agent is asked. It names the owner's entry point, not a next action: agent-loop tells the agent what
 /// to do, and every decision stays with the person.
 priv fn aw_agent_prompt(task_id: str, path: str) -> str {

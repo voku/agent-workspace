@@ -174,14 +174,15 @@ priv fn aw_name_space(id: str) -> str {
     if to > from { id[from..to].clone() } else { "" }
 }
 
-/// Why names are missing, in words. A reason this app does not know is shown as it is.
-priv fn aw_names_reason(reason: str, omitted: u64) -> str {
+/// Why names are missing, in words. A reason this app does not know is shown as it is. A command stands first, because
+/// the line is cut at its end. `run` is the agent-loop that answered, as `aw_typed_bin` writes it.
+priv fn aw_names_reason(reason: str, omitted: u64, run: str = "agent-loop") -> str {
     match reason {
         "" => if omitted == 0u64 { "" } else { "More names fit. Type more to narrow it down." },
-        "no_map" => "No names yet: `agent-loop map build` makes the map.",
+        "no_map" => "Run `${run} map build`: this project has no map yet, so there are no names.",
         "empty_map" => "The map of this project is empty, so there are no names to find.",
-        "map_of_other_builder" => "Names may be missing: `agent-loop map refresh` renews the map.",
-        "too_many_files" => "Many names have changed since the map was made: `agent-loop map refresh` renews it.",
+        "map_of_other_builder" => "Run `${run} map refresh`: another version of agent-map built the map, so names may be missing.",
+        "too_many_files" => "Run `${run} map refresh`: many names have changed since the map was made.",
         "structural_only_map" => "Properties are not in the map, and constants of PHP are not either.",
         _ => aw_line(reason),
     }
@@ -201,7 +202,7 @@ priv fn aw_fetch_names(root: str, executable: str, query: str, timeout_ms: u64) 
                 return none
             }
             match aw_decode_names(obs.stdout, query) {
-                .Ok((list, reason, omitted)) => AwNames { root: root.clone(), query: query.clone(), list, note: aw_names_reason(reason, omitted) },
+                .Ok((list, reason, omitted)) => AwNames { root: root.clone(), query: query.clone(), list, note: aw_names_reason(reason, omitted, aw_typed_bin(executable, root)) },
                 .Err(f) => {
                     none.note = "Names: ${f.message}"
                     none

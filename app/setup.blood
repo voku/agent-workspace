@@ -176,9 +176,10 @@ priv fn awd_setup_body(root: std.json.DocNode) -> Vec<AwSetupQuestion> fails { A
 
 /// `setup wizard` from before `setup apply` took its answers. It says nothing about that itself; the sentence on what a
 /// setting does came with it.
-priv const AW_SETUP_OLD: str = "This agent-loop can show its settings only in a terminal, with `agent-loop setup wizard`. Update voku/agent-loop to change them here."
+priv fn aw_setup_old(run: str) -> str { "This agent-loop can show its settings only in a terminal, with `${run} setup wizard`. Update voku/agent-loop to change them here." }
 
-priv fn aw_decode_setup(stdout: str) -> Result<Vec<AwSetupQuestion>, AwFailure> {
+/// `run` is the agent-loop that answered, as `aw_typed_bin` writes it.
+priv fn aw_decode_setup(stdout: str, run: str = "agent-loop") -> Result<Vec<AwSetupQuestion>, AwFailure> {
     let doc: std.json.Doc = match awd_parse(AW_SRC_SETUP, stdout) { .Ok(d) => d, .Err(f) => return .Err(f) }
     let root = doc.root()
     if !root.is_object() { return .Err(aw_failure(.UnexpectedShape, "${AW_SRC_SETUP} printed ${awd_kind_name(root)}, not a JSON object.")) }
@@ -196,7 +197,7 @@ priv fn aw_decode_setup(stdout: str) -> Result<Vec<AwSetupQuestion>, AwFailure> 
     if root.get("questions") is .Some(list) {
         if list.is_array() {
             let it = list.elems()
-            if it.next(list) is .Some(first) { if first.get("consequence") is .None { return .Err(aw_failure(.UnsupportedSchema, AW_SETUP_OLD)) } }
+            if it.next(list) is .Some(first) { if first.get("consequence") is .None { return .Err(aw_failure(.UnsupportedSchema, aw_setup_old(run))) } }
         }
     }
     try { .Ok(awd_setup_body(root)?) } catch {
@@ -253,7 +254,7 @@ priv fn aw_decode_host(stdout: str, agent: str) -> Result<AwSetupHost, AwFailure
 
 priv fn aw_fetch_setup(dir: str, executable: str, timeout_ms: u64) -> AwSource<Vec<AwSetupQuestion>> needs { std.sys.Process } {
     match aw_run_read(executable, dir, aw_setup_args(), timeout_ms) {
-        .Ok(obs) => aw_said_on_stderr<Vec<AwSetupQuestion>>(obs, aw_decode_setup(obs.stdout)),
+        .Ok(obs) => aw_said_on_stderr<Vec<AwSetupQuestion>>(obs, aw_decode_setup(obs.stdout, aw_typed_bin(executable, dir))),
         .Err(f) => aw_failed_source<Vec<AwSetupQuestion>>(f),
     }
 }

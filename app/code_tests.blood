@@ -415,6 +415,29 @@ test "code: an answer for another text than the app read is dropped" {
     }
 }
 
+test "code: a map that is missing or outdated is said with the command of the agent-loop that answered" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv } {
+        try {
+            let dir: str = ciot_temp_dir("code-run")?
+            defer { let _ = ciot_remove_tree(dir) }
+            let owner: str = std.path.join(dir, "owner")
+            std.sys.write_text(owner, "#!/bin/sh\ncat answer.json\n")?
+            assert awt_ok(awt_run("/bin/chmod", ["+x", owner.clone()], dir)?)
+            for (reason, want) in [("no_map", "Run `owner map build`: "), ("map_of_other_builder", "Run `owner map refresh`: ")] {
+                std.sys.write_text(std.path.join(dir, "answer.json"), CDT_LINKS.replace("file_changed_since_map", reason))?
+                let m = cdt_model()
+                m.code.lang.path = "src/P.php"
+                let digest: u64 = aw_code_file("/work/shop", "src/P.php", CDT_PHP).digest
+                let done = cdt_done()
+                done.links = .Some((digest, aw_fetch_links(dir, owner, "src/P.php", aw_raw_lines(CDT_PHP), 60_000u64)))
+                aw_code_take(mut m, move done)
+                let (said, _) = aw_code_said(m)
+                std.test.assert_msg(said.starts_with(want), said)
+            }
+        } catch { _ => assert false }
+    }
+}
+
 test "code: the quick window has no views, so a click there is not taken" {
     provide { MultiPaneLayers } {
         let mux: BtMux = BtMux.None

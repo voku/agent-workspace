@@ -135,7 +135,7 @@ priv const AW_FIELD_STEPS: u64 = 100u64
 
 /// How far a caret key reaches.
 @derive(Copy, Eq, Show)
-priv enum AwCaretStep { Left, Right, WordLeft, WordRight, Up, Down, LineStart, LineEnd }
+priv enum AwCaretStep { Left, Right, WordLeft, WordRight, LineStart, LineEnd }
 
 /// The card or the Learning record a command is about, as it was shown when the sheet opened. `to` is the lane of a move,
 /// the disposition of an archive or the new status of a record. `board` is empty
@@ -680,18 +680,6 @@ priv fn aw_line_number(text: str, at: u64) -> u64 {
     n
 }
 
-/// The place in the line `from..to` that has as many characters before it as `at` has in its own line.
-priv fn aw_same_column(text: str, at: u64, from: u64, to: u64) -> u64 {
-    let (start, _) = aw_line_span(text, at)
-    let walked: u64 = start
-    let out: u64 = from
-    while walked < at && out < to {
-        walked = ui.next_utf8_cluster(text, walked, at)
-        out = ui.next_utf8_cluster(text, out, to)
-    }
-    out
-}
-
 priv fn aw_caret_after(text: str, at: u64, step: AwCaretStep) -> u64 {
     let n: u64 = text.len()
     let (from, to) = aw_line_span(text, at)
@@ -702,16 +690,6 @@ priv fn aw_caret_after(text: str, at: u64, step: AwCaretStep) -> u64 {
         .WordRight => ui.edit_step(text, 0u64, n, at, true, .Word),
         .LineStart => from,
         .LineEnd => to,
-        .Up => {
-            if from == 0u64 { return 0u64 }
-            let (above, end) = aw_line_span(text, from - 1u64)
-            aw_same_column(text, at, above, end)
-        },
-        .Down => {
-            if to == n { return n }
-            let (below, end) = aw_line_span(text, to + 1u64)
-            aw_same_column(text, at, below, end)
-        },
     }
 }
 
@@ -728,19 +706,16 @@ priv fn aw_field_delete(mut field: AwField, step: AwCaretStep) {
     aw_field_put(mut field, from, to, "", .Deleting)
 }
 
-/// Where a key takes the caret. `far` steps over words.
+/// Where a key takes the caret. `far` steps over words. Up and Down count as the ends of a field with one line; in a
+/// sheet they go by the drawn rows (`aw_row_step`).
 priv fn aw_key_step(key: i32, far: bool) -> Option<AwCaretStep> {
     if key == ui.engine.HOST_KEY_LEFT {
         .Some(if far { .WordLeft } else { .Left })
     } else if key == ui.engine.HOST_KEY_RIGHT {
         .Some(if far { .WordRight } else { .Right })
-    } else if key == ui.engine.HOST_KEY_UP {
-        .Some(.Up)
-    } else if key == ui.engine.HOST_KEY_DOWN {
-        .Some(.Down)
-    } else if key == ui.engine.HOST_KEY_HOME {
+    } else if key == ui.engine.HOST_KEY_HOME || key == ui.engine.HOST_KEY_UP {
         .Some(.LineStart)
-    } else if key == ui.engine.HOST_KEY_END {
+    } else if key == ui.engine.HOST_KEY_END || key == ui.engine.HOST_KEY_DOWN {
         .Some(.LineEnd)
     } else {
         .None

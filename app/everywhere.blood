@@ -178,7 +178,7 @@ priv fn aw_name_space(id: str) -> str {
 priv fn aw_names_reason(reason: str, omitted: u64) -> str {
     match reason {
         "" => if omitted == 0u64 { "" } else { "More names fit. Type more to narrow it down." },
-        "no_map" => "No class names yet: `agent-loop map build` makes the map.",
+        "no_map" => "No names yet: `agent-loop map build` makes the map.",
         "empty_map" => "The map of this project is empty, so there are no names to find.",
         "map_of_other_builder" => "Names may be missing: `agent-loop map refresh` renews the map.",
         "too_many_files" => "Many names have changed since the map was made: `agent-loop map refresh` renews it.",
@@ -192,24 +192,24 @@ priv fn aw_fetch_names(root: str, executable: str, query: str, timeout_ms: u64) 
     match aw_run_read(executable, root, aw_names_args(query), timeout_ms) {
         .Ok(obs) => {
             if aw_links_too_old(obs) {
-                none.note = "This agent-loop is too old to find class names. Update voku/agent-map."
+                none.note = "This agent-loop is too old to find names. Update voku/agent-map."
                 return none
             }
             // The exit code says nothing the document does not say better, and an error leaves no document.
             if obs.stdout.trim().is_empty() && !obs.stderr.trim().is_empty() {
-                none.note = "Class names: ${aw_line(obs.stderr.trim())}"
+                none.note = "Names: ${aw_line(obs.stderr.trim())}"
                 return none
             }
             match aw_decode_names(obs.stdout, query) {
                 .Ok((list, reason, omitted)) => AwNames { root: root.clone(), query: query.clone(), list, note: aw_names_reason(reason, omitted) },
                 .Err(f) => {
-                    none.note = "Class names: ${f.message}"
+                    none.note = "Names: ${f.message}"
                     none
                 },
             }
         },
         .Err(f) => {
-            none.note = "Class names: ${f.message}"
+            none.note = "Names: ${f.message}"
             none
         },
     }
@@ -257,19 +257,12 @@ priv fn aw_any_fits(text: str, query: str) -> bool {
 }
 
 priv fn aw_any_name_hit(n: AwNamed, root: str) -> AwAnyHit {
-    let (sign, title): (str, str) = match n.kind {
-        "class" => ("C", n.name.clone()),
-        "interface" => ("I", n.name.clone()),
-        "trait" => ("T", n.name.clone()),
-        "enum" => ("E", n.name.clone()),
-        "function" => ("f", "${n.name}()"),
-        "method" => ("m", "${n.name}()"),
-        "property" => ("p", "$$${n.name}"),
-        "class_constant" => ("c", n.name.clone()),
-        "enum_case" => ("e", n.name.clone()),
-        _ => ("?", n.name.clone()),
+    let title: str = match n.kind {
+        "function" | "method" => "${n.name}()",
+        "property" => "$$${n.name}",
+        _ => n.name.clone(),
     }
-    AwAnyHit { group: "Classes and names", title, note: n.owner.clone(), side: "${n.path}:${n.line}", sign, to: .Place(AwPlace { root: root.clone(), path: n.path.clone(), line: n.line }) }
+    AwAnyHit { group: "Classes and names", title, note: n.owner.clone(), side: "${n.path}:${n.line}", sign: aw_kind_mark(n.kind), to: .Place(AwPlace { root: root.clone(), path: n.path.clone(), line: n.line }) }
 }
 
 priv fn aw_any_file_hit(path: str, root: str, line: u64, group: str) -> AwAnyHit {

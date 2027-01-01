@@ -114,6 +114,13 @@ test "everywhere: the owner is asked for names only, and its answer is checked" 
     }
 }
 
+test "everywhere: a declaration has the sign of its kind, in every language the map reads" {
+    for (kind, sign, title) in [("class", "C", "Feed"), ("struct", "S", "Feed"), ("service", "I", "Feed"), ("layer", "L", "Feed"), ("type_alias", "t", "Feed"), ("constant", "c", "Feed"), ("class_constant", "c", "Feed"), ("function", "f", "Feed()"), ("property", "p", "$$Feed"), ("something new", "·", "Feed")] {
+        let hit: AwAnyHit = aw_any_name_hit(AwNamed { kind: kind.clone(), name: "Feed", owner: "", path: "app/a.blood", line: 3u64 }, "/work")
+        std.test.assert_msg(hit.sign == sign && hit.title == title, "${kind}: ${hit.sign} ${hit.title}")
+    }
+}
+
 test "everywhere: names, files, tasks and actions stand together, best first" {
     let m = evt_model()
     aw_any_type(mut m, "foo")
@@ -332,7 +339,7 @@ test "everywhere: the owner is asked once for a text, not after closing, and aga
         aw_ask_names(mut app, 0u64)
         aw_any_show_tab(mut app.wins[0].model, .Names)
         assert !app.wins[0].model.any.ask && aw_any_waits(app.wins[0].model)
-        let failed: AwNames = AwNames { root: "/work/shop", query: "foo", list: [], note: "Class names: timed out" }
+        let failed: AwNames = AwNames { root: "/work/shop", query: "foo", list: [], note: "Names: timed out" }
         aw_any_take(mut app.wins[0].model, failed.clone())
         assert aw_any_said(app.wins[0].model).contains("timed out")
         aw_any_type(mut app.wins[0].model, "b")

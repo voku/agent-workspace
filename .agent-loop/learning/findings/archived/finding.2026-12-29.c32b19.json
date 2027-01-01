@@ -57,6 +57,9 @@
     "validated_conclusion": "Agent Loop needs a LanguageAdapter for index, edit targets and validation verdicts. Unknown languages must be a declared skip. Blood validation passes only when blood test ends with failed=0 and refused=0.",
     "confidence": "high",
     "validation_status": "validated",
-    "status": "validated",
-    "sensitivity": "internal"
+    "status": "archived",
+    "sensitivity": "internal",
+    "status_reason": "The language interface is in agent-loop 0.29.7: the map reads Blood and a project can name its own language. blood test ends with an error for a test that does not compile, so the check fails without a rule of its own. Renames and edits for Blood are still missing; the support for several languages is wanted before 1.0.",
+    "status_changed_by": "Lars Moelleken",
+    "status_changed_at": "2027-01-01T20:14:44+00:00"
 }

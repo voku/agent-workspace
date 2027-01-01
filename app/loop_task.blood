@@ -650,6 +650,47 @@ priv fn aw_field_to(mut field: AwField, at: u64, mark: bool) {
     field.run = .None
 }
 
+/// Marks the whole text, so that the next letter replaces it.
+priv fn aw_field_all(mut field: AwField) {
+    field.anchor = .Some(0u64)
+    let n: u64 = field.value.len()
+    aw_field_to(mut field, n, true)
+}
+
+/// Another text for the whole field, as a step that can be undone.
+priv fn aw_field_set(mut field: AwField, text: str) {
+    if field.value == text { field.caret = text.len() } else { aw_field_put(mut field, 0u64, field.value.len(), text, .None) }
+    field.anchor = .None
+}
+
+/// The keys that every field has: mark all, undo, redo, copy, cut and paste. `.None` for another key, else whether the
+/// text changed.
+priv fn aw_field_chord(mut sh: ui.Window, mut field: AwField, key: i32, bits: u32) -> Option<bool> needs { ui.WindowHost } {
+    let mods: ui.Mods = ui.engine.mac_mods(bits)
+    let chord: ui.EditKey = ui.edit_key(aw_key_in(key, mods.cmd), mods)
+    match chord {
+        .SelectAll => {
+            aw_field_all(mut field)
+            .Some(false)
+        },
+        .Undo => .Some(aw_field_undo(mut field, false)),
+        .Redo => .Some(aw_field_undo(mut field, true)),
+        .Copy | .Cut => {
+            let (from, to) = aw_field_marked(field)
+            // Nothing is cut that did not reach the clipboard.
+            let cut: bool = from < to && sh.clipboard_write(field.value[from..to].clone()) && chord is .Cut
+            if cut { aw_field_put(mut field, from, to, "", .None) }
+            .Some(cut)
+        },
+        .Paste => {
+            let .Some(clip) = sh.clipboard_read() else { return .Some(false) }
+            let _ = aw_field_type(mut field, clip)
+            .Some(true)
+        },
+        _ => .None,
+    }
+}
+
 priv fn aw_answer_type(mut form: AwAnswerForm, extra: str) {
     if form.sending || form.fields.is_empty() { return }
     let fits: bool = aw_field_type(mut form.fields[form.at], extra)

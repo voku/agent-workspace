@@ -250,8 +250,7 @@ priv fn aw_filter_first(m: BtWinModel) -> Option<str> {
 }
 
 priv fn aw_filter_clear(mut m: BtWinModel) {
-    m.loop_filter.text.value = ""
-    m.loop_filter.text.caret = 0u64
+    aw_field_set(mut m.loop_filter.text, "")
     m.loop_filter.show = .All
     m.learn.show = .All
     m.loop_filter.typing = false
@@ -271,10 +270,9 @@ priv fn aw_filter_type(mut m: BtWinModel, extra: str) {
 }
 
 /// A key while the search field has the caret. Enter opens the first match, Esc empties the field; both leave it.
-priv fn aw_filter_key(mut m: BtWinModel, key: i32, far: bool) {
+priv fn aw_filter_key(mut m: BtWinModel, key: i32, far: bool, mark: bool = false) {
     if key == ui.engine.HOST_KEY_ESCAPE {
-        m.loop_filter.text.value = ""
-        m.loop_filter.text.caret = 0u64
+        aw_field_set(mut m.loop_filter.text, "")
         m.loop_filter.typing = false
         aw_filter_apply(mut m)
     } else if key == ui.engine.HOST_KEY_ENTER {
@@ -293,7 +291,7 @@ priv fn aw_filter_key(mut m: BtWinModel, key: i32, far: bool) {
     } else if key == ui.engine.HOST_KEY_SPACE {
         aw_filter_type(mut m, " ")
     } else {
-        if aw_field_key(mut m.loop_filter.text, key, far) { aw_filter_apply(mut m) }
+        if aw_field_key(mut m.loop_filter.text, key, far, mark) { aw_filter_apply(mut m) }
         m.dirty = true
     }
 }
@@ -331,16 +329,30 @@ priv fn aw_filter_chip(mut v: ui.View<BtMsg>, pal: ChPalette, index: u64, label:
     }
 }
 
-/// The part of the search text that is drawn: its end up to the caret when the field is too narrow for all of it.
-priv fn aw_filter_shown(mut v: ui.View<BtMsg>, field: AwField, on: bool, room: f32) -> str {
-    let font: ui.Font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+/// The text of a field with one line, its caret and what is marked. One that is too long shows the part up to the caret.
+priv fn aw_draw_field_line(mut v: ui.View<BtMsg>, pal: ChPalette, field: AwField, on: bool, hint: str, size: f32, room: f32) {
+    let font: ui.Font = ui.Font.sized(size, ui.FACE_REGULAR)
     let caret: u64 = aw_caret(field)
-    let head: str = field.value[0u64..caret].clone()
-    let tail: str = field.value[caret..field.value.len()].clone()
     let from: u64 = 0u64
-    while on && from < head.len() && v.measure_text(head[from..head.len()], font) > room - 12.0 { from = ui.next_utf8_cluster(head, from, head.len()) }
-    let text: str = if on { "${head[from..head.len()]}▏${tail}" } else { field.value.clone() }
-    aw_fit(mut v, text, 12.0, ui.FACE_REGULAR, room)
+    while on && from < caret && v.measure_text(field.value[from..caret], font) > room - 6.0 { from = ui.next_utf8_cluster(field.value, from, caret) }
+    let h: f32 = (size * 1.5).round()
+    v.row("line", ui.Box { w: .Fixed { pt: room }, h: .Fixed { pt: h }, align: .Center, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        if on {
+            let (marked, marked_to) = aw_field_marked(field)
+            if marked < marked_to && marked_to > from {
+                let left: f32 = if marked > from { v.measure_text(field.value[from..marked], font) } else { 0.0 }
+                let right: f32 = std.f32.min(v.measure_text(field.value[from..marked_to], font), room)
+                let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(left, 0.0, right - left, h), fill: ch_accent(pal, 1.0).with_alpha(0.28), radius: 2.0 })
+            }
+            let x: f32 = if caret > from { v.measure_text(field.value[from..caret], font) } else { 0.0 }
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, 1.0, 1.5, h - 2.0), fill: ch_ink(pal), radius: 0.75 })
+        }
+        if field.value.is_empty() {
+            v.text("hint", aw_fit(mut v, hint, size, ui.FACE_REGULAR, room), ch_text_style(mut v, ch_muted(pal), size, ui.FACE_REGULAR))
+        } else {
+            v.text("t", aw_fit(mut v, field.value[from..field.value.len()].clone(), size, ui.FACE_REGULAR, room), ch_text_style(mut v, ch_ink(pal), size, ui.FACE_REGULAR))
+        }
+    }
 }
 
 /// True when the view shows the search field: its list was read, and has something or is being filtered.
@@ -391,9 +403,7 @@ priv fn aw_draw_filter(m: BtWinModel, pal: ChPalette, w: f32, mut v: ui.View<BtM
         }) { mut v =>
             v.on_click(.AwFilterFocus)
             v.describe_label("Filter ${what}")
-            let empty: bool = f.text.value.is_empty() && !f.typing
-            let text: str = if empty { "Filter ${what}, press /" } else { aw_filter_shown(mut v, f.text, f.typing, field_w - 20.0) }
-            v.text("t", text, ch_text_style(mut v, if empty { ch_muted(pal) } else { ch_ink(pal) }, 12.0, ui.FACE_REGULAR))
+            aw_draw_field_line(mut v, pal, f.text, f.typing, if f.typing { "" } else { "Filter ${what}, press /" }, 12.0, field_w - 20.0)
         }
         // Without the workflow status no quick filter is known, so none is offered.
         if view == .Learning {

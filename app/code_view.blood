@@ -45,8 +45,6 @@ priv struct AwCodeView {
     priv from: AwView = .Terminal,
     /// One of the fields has the caret.
     priv typing: bool = false,
-    /// All of its text is marked: what is typed next replaces it.
-    priv whole: bool = false,
     priv mode: AwFindMode = .Files,
     priv files: AwField = AwField { label: "Go to file", value: "", required: false, is_name: false, many_lines: false, caret: 0u64, option: "", was: "" },
     priv text: AwField = AwField { label: "Find in this file", value: "", required: false, is_name: false, many_lines: false, caret: 0u64, option: "", was: "" },
@@ -209,8 +207,7 @@ priv fn aw_code_place(mut m: BtWinModel, to: AwPlace) -> bool {
     m.code.past.shown = false
     m.code.pane = .Code
     m.code.name = .None
-    m.code.files.value = ""
-    m.code.files.caret = 0u64
+    aw_field_set(mut m.code.files, "")
     m.code.trail = ""
     m.dirty = true
     if !same {
@@ -220,8 +217,7 @@ priv fn aw_code_place(mut m: BtWinModel, to: AwPlace) -> bool {
         m.code.links = .None
         m.code.places = .None
         // What was looked for in the file before says nothing about this one.
-        m.code.text.value = ""
-        m.code.text.caret = 0u64
+        aw_field_set(mut m.code.text, "")
         m.code.found = []
         let seen: Vec<AwPlace> = if to.path.is_empty() { [] } else { [AwPlace { root: to.root.clone(), path: to.path.clone(), line: 0u64 }] }
         for i in 0..m.code.seen.len() {
@@ -444,21 +440,17 @@ priv fn aw_code_focus(mut m: BtWinModel, mode: AwFindMode) {
     m.code.mode = mode
     if mode is .Text { m.code.past.shown = false }
     if mode is .Files {
-        m.code.files.value = ""
-        m.code.files.caret = 0u64
-        m.code.whole = false
+        aw_field_set(mut m.code.files, "")
         aw_code_offer(mut m)
     } else {
         let name: str = if along.is_empty() { aw_code_name_text(m) } else { along }
         if mode is .Text {
-            if !name.is_empty() { m.code.text.value = name }
-            m.code.text.caret = m.code.text.value.len()
-            m.code.whole = !m.code.text.value.is_empty()
+            if !name.is_empty() { aw_field_set(mut m.code.text, name) }
+            aw_field_all(mut m.code.text)
             aw_code_search(mut m)
         } else {
-            if !name.is_empty() { m.code.finder.field.value = name }
-            m.code.finder.field.caret = m.code.finder.field.value.len()
-            m.code.whole = !m.code.finder.field.value.is_empty()
+            if !name.is_empty() { aw_field_set(mut m.code.finder.field, name) }
+            aw_field_all(mut m.code.finder.field)
             m.code.finder.ask = true
         }
     }
@@ -466,34 +458,39 @@ priv fn aw_code_focus(mut m: BtWinModel, mode: AwFindMode) {
     m.dirty = true
 }
 
-/// Clears a text that is marked as a whole, before something is typed.
-priv fn aw_code_unmark(mut m: BtWinModel, clear: bool) {
-    if m.code.whole && clear {
-        if m.code.mode is .Project {
-            m.code.finder.field.value = ""
-            m.code.finder.field.caret = 0u64
-        } else if m.code.mode is .Text {
-            m.code.text.value = ""
-            m.code.text.caret = 0u64
-        }
-    }
-    m.code.whole = false
-}
-
-priv fn aw_code_type(mut m: BtWinModel, extra: str) {
-    aw_code_unmark(mut m, true)
+/// The text of the field with the caret is another one.
+priv fn aw_code_typed(mut m: BtWinModel) {
     if m.code.mode is .Files {
-        let _ = aw_field_type(mut m.code.files, extra)
         aw_code_offer(mut m)
     } else if m.code.mode is .Project {
-        let _ = aw_field_type(mut m.code.finder.field, extra)
         m.code.finder.ask = true
     } else {
-        let _ = aw_field_type(mut m.code.text, extra)
         aw_code_search(mut m)
         if !m.code.text.value.is_empty() { aw_code_step(mut m, 0i64) }
     }
+}
+
+priv fn aw_code_type(mut m: BtWinModel, extra: str) {
+    let _ = match m.code.mode {
+        .Files => aw_field_type(mut m.code.files, extra),
+        .Project => aw_field_type(mut m.code.finder.field, extra),
+        .Text => aw_field_type(mut m.code.text, extra),
+    }
+    aw_code_typed(mut m)
     m.dirty = true
+}
+
+/// Mark all, undo, copy and so on in the field with the caret. False for another key.
+priv fn aw_code_chord(mut win: BtWin, key: i32, bits: u32) -> bool needs { ui.WindowHost } {
+    let got: Option<bool> = match win.model.code.mode {
+        .Files => aw_field_chord(mut win.sh, mut win.model.code.files, key, bits),
+        .Project => aw_field_chord(mut win.sh, mut win.model.code.finder.field, key, bits),
+        .Text => aw_field_chord(mut win.sh, mut win.model.code.text, key, bits),
+    }
+    let .Some(changed) = got else { return false }
+    if changed { aw_code_typed(mut win.model) }
+    win.model.dirty = true
+    true
 }
 
 /// A key while a field has the caret. Returns the file to open: `(path, line)`.
@@ -503,7 +500,7 @@ priv fn aw_code_field_key(mut m: BtWinModel, key: i32, far: bool, back: bool) ->
     if key == ui.engine.HOST_KEY_ESCAPE {
         m.code.typing = false
         if m.code.mode is .Text {
-            m.code.text.value = ""
+            aw_field_set(mut m.code.text, "")
             m.code.found = []
         }
         return .None
@@ -536,17 +533,11 @@ priv fn aw_code_field_key(mut m: BtWinModel, key: i32, far: bool, back: bool) ->
         return .None
     }
     if aw_searching(m) && aw_search_key(mut m, key) { return .None }
-    if m.code.whole && (key == ui.engine.HOST_KEY_BACKSPACE || key == ui.engine.HOST_KEY_DELETE) {
-        aw_code_unmark(mut m, true)
-        if m.code.mode is .Text { aw_code_search(mut m) } else { m.code.finder.ask = true }
-        return .None
-    }
-    aw_code_unmark(mut m, false)
     if files {
-        if aw_field_key(mut m.code.files, key, far) { aw_code_offer(mut m) }
+        if aw_field_key(mut m.code.files, key, far, back) { aw_code_offer(mut m) }
     } else if m.code.mode is .Project {
-        if aw_field_key(mut m.code.finder.field, key, far) { m.code.finder.ask = true }
-    } else if aw_field_key(mut m.code.text, key, far) {
+        if aw_field_key(mut m.code.finder.field, key, far, back) { m.code.finder.ask = true }
+    } else if aw_field_key(mut m.code.text, key, far, back) {
         aw_code_search(mut m)
     }
     .None
@@ -921,7 +912,7 @@ priv fn aw_draw_code_head(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.V
     }
 }
 
-priv fn aw_draw_code_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, field: AwField, on: bool, hint: str, w: f32, msg: BtMsg, whole: bool = false) {
+priv fn aw_draw_code_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, field: AwField, on: bool, hint: str, w: f32, msg: BtMsg) {
     v.row(key, ui.Box {
         w: .Fixed { pt: w }, h: .Fixed { pt: 26.0 }, align: .Center, pad: ui.Insets.xy(9.0, 0.0),
         style: v.style(ui.Style {
@@ -931,13 +922,7 @@ priv fn aw_draw_code_field(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, fiel
     }) { mut v =>
         v.on_click(msg)
         v.describe_label(field.label)
-        let empty: bool = field.value.is_empty() && !on
-        let text: str = if empty { aw_fit(mut v, hint, 12.0, ui.FACE_REGULAR, w - 20.0) } else { aw_filter_shown(mut v, field, on, w - 20.0) }
-        if on && whole && !field.value.is_empty() {
-            let wide: f32 = std.f32.min(v.measure_text(text, ui.Font.sized(12.0, ui.FACE_REGULAR)), w - 18.0)
-            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(8.0, 4.0, wide, 18.0), fill: ch_accent(pal, 1.0).with_alpha(0.28), radius: 3.0 })
-        }
-        v.text("t", text, ch_text_style(mut v, if empty { ch_muted(pal) } else { ch_ink(pal) }, 12.0, ui.FACE_REGULAR))
+        aw_draw_field_line(mut v, pal, field, on, if on { "" } else { hint }, 12.0, w - 20.0)
     }
 }
 
@@ -948,12 +933,12 @@ priv fn aw_draw_code_bar(m: BtWinModel, pal: ChPalette, width: f32, mut v: ui.Vi
         let every: bool = aw_searching(m)
         let narrow: bool = width < 520.0
         if !narrow || every {
-            aw_draw_code_field(mut v, pal, "every", m.code.finder.field, every, aw_with_key(m, "Find in all files", .Go(.AllFiles)), ch_clamp_f32(width * 0.24, 130.0, 260.0), .CodeFind(.Project), m.code.whole)
+            aw_draw_code_field(mut v, pal, "every", m.code.finder.field, every, aw_with_key(m, "Find in all files", .Go(.AllFiles)), ch_clamp_f32(width * 0.24, 130.0, 260.0), .CodeFind(.Project))
         }
         if narrow && every { return }
         if m.code.at.path.is_empty() { return }
         let text: bool = m.code.typing && (m.code.mode is .Text)
-        aw_draw_code_field(mut v, pal, "text", m.code.text, text, if aw_editing(m) { aw_with_key(m, "Find in this file", .Go(.Text)) } else { "Find in this file, press /" }, ch_clamp_f32(width * 0.2, 110.0, 200.0), .CodeFind(.Text), m.code.whole)
+        aw_draw_code_field(mut v, pal, "text", m.code.text, text, if aw_editing(m) { aw_with_key(m, "Find in this file", .Go(.Text)) } else { "Find in this file, press /" }, ch_clamp_f32(width * 0.2, 110.0, 200.0), .CodeFind(.Text))
         if !m.code.text.value.is_empty() {
             let n: u64 = m.code.found.len()
             v.text("found", if n == 0u64 { "No match" } else { "${m.code.found_at + 1u64} of ${n}${if n >= AW_CODE_FOUND { "+" } else { "" }}" }, ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))

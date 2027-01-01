@@ -635,7 +635,7 @@ In the Evidence view, a choice that the app can send has a button. It opens a sh
 effect, what the answer is bound to, a field for the reason or answer when one is needed, and the name to
 record. Nothing is sent before you press the button of the sheet or `Ctrl+Enter`; Enter alone sends nothing. The
 arrow keys, `Home`, `End` and `Delete` work in every field, with `Ctrl` by word and with `Shift` to mark text. Copy, cut, paste,
-undo and redo have their usual keys.
+undo and redo have their usual keys. The fields for searching and filtering have the same keys.
 
 When the agent has explained the change, that explanation stands first, and the question with its buttons stays in a line at the
 bottom until you answered. The effect of each choice is in the box below the explanation and in its sheet. Once the decision is

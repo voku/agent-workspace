@@ -1217,22 +1217,11 @@ priv fn aw_answer_key(mut app: BtApp, win_id: u64, ev: ui.engine.HostEvent) need
     }
     let key: ui.EditKey = ui.edit_key(aw_key_in(ev.a, bits.cmd), bits)
     match key {
-        .SelectAll => {
-            form.fields[form.at].anchor = .Some(0u64)
-            let n: u64 = form.fields[form.at].value.len()
-            aw_field_to(mut form.fields[form.at], n, true)
-        },
-        .Undo => if aw_field_undo(mut form.fields[form.at], false) { form.error = "" },
-        .Redo => if aw_field_undo(mut form.fields[form.at], true) { form.error = "" },
-        .Copy | .Cut => {
-            let (from, to) = aw_field_marked(form.fields[form.at])
-            // Nothing is cut that did not reach the clipboard.
-            if from < to && app.wins[wi].sh.clipboard_write(form.fields[form.at].value[from..to].clone()) && key is .Cut {
-                aw_field_put(mut form.fields[form.at], from, to, "", .None)
-            }
-        },
+        // A text that is too long is said at the sheet.
         .Paste => if app.wins[wi].sh.clipboard_read() is .Some(clip) { aw_answer_type(mut form, clip) },
-        _ => if ev.a == ui.engine.HOST_KEY_UP || ev.a == ui.engine.HOST_KEY_DOWN {
+        _ => if aw_field_chord(mut app.wins[wi].sh, mut form.fields[form.at], ev.a, ev.mods) is .Some(changed) {
+            if changed { form.error = "" }
+        } else if ev.a == ui.engine.HOST_KEY_UP || ev.a == ui.engine.HOST_KEY_DOWN {
             let room: f32 = aw_answer_room(app.wins[wi].model, form)
             let to: u64 = aw_row_step(form.fields[form.at].value, aw_caret(form.fields[form.at]), ev.a == ui.engine.HOST_KEY_DOWN, room, { t => app.wins[wi].sh.measure_text(t, AW_ANSWER_SIZE, ui.FACE_REGULAR, "") })
             aw_field_to(mut form.fields[form.at], to, mods.shift)
@@ -1482,7 +1471,12 @@ priv fn aw_handle_view_event(
     if ev.kind == ui.engine.EV_KEY && app.wins[wi].model.loop_filter.typing {
         let mods: vt.KeyMods = ui.terminal.mods_from_host_for(ev.mods, app.platform)
         let before: Option<str> = app.wins[wi].model.learn.chosen.clone()
-        aw_filter_key(mut app.wins[wi].model, ev.a, mods.ctrl || mods.alt)
+        if aw_field_chord(mut app.wins[wi].sh, mut app.wins[wi].model.loop_filter.text, ev.a, ev.mods) is .Some(changed) {
+            if changed { aw_filter_apply(mut app.wins[wi].model) }
+            app.wins[wi].model.dirty = true
+            return true
+        }
+        aw_filter_key(mut app.wins[wi].model, ev.a, mods.ctrl || mods.alt, mods.shift)
         if app.wins[wi].model.learn.chosen != before { aw_ask_learning(mut app, wi, false) }
         return true
     }

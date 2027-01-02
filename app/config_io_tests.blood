@@ -1047,7 +1047,7 @@ test "cfg_render_toml_filtered diffs defaults, lists all fields, clamps, and for
     assert full.contains("shell_integration = true\n")
     assert full.contains("confirm_close = true\n")
     assert full.contains("copy_on_select = false\n")
-    assert full.contains("clipboard_write = \"allow\"\n")
+    assert full.contains("clipboard_write = \"ask\"\n")
     assert full.contains("bell_visual = true\n")
     assert full.contains("bell_haptic = true\n")
     assert full.contains("cursor_blink = true\n")

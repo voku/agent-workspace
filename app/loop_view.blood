@@ -425,9 +425,8 @@ priv fn aw_kv_some(mut v: ui.View<BtMsg>, pal: ChPalette, key: str, label: str, 
     if !value.is_empty() { aw_kv(mut v, pal, key, label, value) }
 }
 
-/// A dividing line in a whole point of height. The line itself is half a point high, and at normal density Blood cuts the
-/// lower edge of a text that starts on half a pixel (anomalyco/blood#12244, fixed after v0.0.28) and draws a line of half
-/// a point only when it lies in the second half of its pixel (anomalyco/blood#6909).
+/// A dividing line in a whole point of height. The line itself is half a point high, and at normal density Blood draws it
+/// only when it lies in the second half of its pixel (anomalyco/blood#6909, still so in v0.0.30).
 priv fn aw_rule(mut v: ui.View<BtMsg>, key: str, pal: ChPalette) {
     v.col(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, justify: .End }) { mut v => ch_hairline_h(mut v, "line", pal, 0.9) }
 }

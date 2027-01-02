@@ -8,6 +8,8 @@ native app comes from others, and what a build of the native app contains or nee
 `app/` is adapted from `apps/bterm` of [anomalyco/blood](https://github.com/anomalyco/blood) at
 commit `b50cd0cb5dcf8ec8863dda5ceb5455635fd269f3`, and has been modified. The first commit that
 touches `app/` holds the upstream files unchanged, so `git log app/` shows every change made here.
+Changes that upstream made to these files up to commit `c28f09053cb2fdabfd3bd6ee6aa8222ad3614309`
+were merged later.
 Blood is under the MIT License:
 
 ```

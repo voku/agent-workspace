@@ -43,6 +43,17 @@ test "aw setup: a missing fact, another schema and an agent-loop that cannot wri
     assert awct_err<AwSetupHost>(aw_decode_host(AWS_HOST.replace("\"schema_version\":1", "\"schema_version\":2"), "claude")).kind == .UnsupportedSchema
 }
 
+test "aw setup: settings that agent-loop cannot read are named, not only shown as not set" {
+    let m = awst_model()
+    assert !awv_spoken(m).contains("cannot read")
+    let .Some(source) = m.setup.list.clone() else { assert false; return }
+    let .Ok(list) = source.result else { assert false; return }
+    list[0].source = "invalid_config"
+    m.setup.list = .Some(awtt_source<Vec<AwSetupQuestion>>(.Ok(list.clone())))
+    let said: str = awv_spoken(m)
+    std.test.assert_msg(said.contains("agent-loop cannot read 1 setting in .agent-loop/init.json") && said.contains("${list[0].id}: below as not set"), said)
+}
+
 test "aw setup: a click changes a choice, a set and an order, and the value the project has is no change" {
     let one = awst_question("git_actions.commit")?
     assert aw_setup_clicked(one, .Some(["ask"]), "denied") == ["denied"]

@@ -215,6 +215,16 @@ priv fn aw_setup_settings(m: BtWinModel, mut v: ui.View<BtMsg>, pal: ChPalette, 
             }
         },
         .Ok(list) => {
+            let unread: Vec<str> = []
+            for i in 0..list.len() { if list[i].source == "invalid_config" { unread.push(aw_line(list[i].id)) } }
+            if !unread.is_empty() {
+                v.col("invalid", aw_banner_box(mut v, pal, .Blocked)) { mut v =>
+                    let count: u64 = unread.len()
+                    unread.truncate(3u64)
+                    v.text("head", "agent-loop cannot read ${aw_setup_count(count)} in .agent-loop/init.json", ch_text_style(mut v, aw_tone_ink(pal, .Blocked), 12.0, ui.FACE_SEMIBOLD))
+                    v.text("what", "${std.text.join(unread, ", ")}${if count > 3u64 { " and ${count - 3u64} more" } else { "" }}: below as not set, although the file may hold a value. Correct the file before you save here.", aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR))
+                }
+            }
             for g in 0..AW_SETUP_GROUPS.len() {
                 let mine: Vec<u64> = []
                 for i in 0..list.len() { if aw_setup_group(list[i].id) == g { mine.push(i) } }

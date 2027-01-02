@@ -1312,6 +1312,10 @@ priv fn aw_handle_view_msg(
             aw_check_board(mut app, wi)
             return
         },
+        .AwFilesCheck => {
+            aw_check_files(mut app, wi)
+            return
+        },
         .AwBoardConflict(i) => {
             if app.wins[wi].model.loop_answer is .Some(form) {
                 if !form.sending && i < form.conflicts.len() {

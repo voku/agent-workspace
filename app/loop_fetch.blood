@@ -79,10 +79,17 @@ priv fn aw_is_bare(root: str) -> bool needs { std.sys.Fs } {
     aw_is_dir(root) && !aw_is_dir(std.path.join(root, AW_PROJECT_MARKER))
 }
 
-/// The project's own `vendor/bin/agent-loop`, when that file exists.
+/// Where a project can have its own agent-loop: installed with its other packages, or in the folder of its own that the
+/// README of agent-loop describes. The first one that is there counts.
+priv const AW_OWN_BINS: [str; 2] = ["vendor/bin/agent-loop", "tools/agent-loop/vendor/bin/agent-loop"]
+
+/// The project's own agent-loop, when that file exists.
 priv fn aw_vendored_bin(project_root: str) -> Option<str> needs { std.sys.Fs } {
-    let vendored: str = std.path.join(std.path.join(std.path.join(project_root, "vendor"), "bin"), AW_DEFAULT_BIN)
-    if aw_is_executable_file(vendored) { .Some(vendored) } else { .None }
+    for i in 0..AW_OWN_BINS.len() {
+        let own: str = std.path.join(project_root, AW_OWN_BINS[i])
+        if aw_is_executable_file(own) { return .Some(own) }
+    }
+    .None
 }
 
 /// The owner launcher staged beside `exe`, when that path is absolute and the launcher is executable.
@@ -122,8 +129,11 @@ priv fn aw_resolve_executable(config_bin: str, project_root: str, trust_vendored
 /// non-executable file is still named, even though it is not selected to run.
 priv fn aw_unused_vendored(config_bin: str, project_root: str, trust_vendored: bool) -> Option<str> needs { std.sys.Fs } {
     if !config_bin.trim().is_empty() || trust_vendored { return .None }
-    let vendored: str = std.path.join(std.path.join(std.path.join(project_root, "vendor"), "bin"), AW_DEFAULT_BIN)
-    if aw_is_file(vendored) { .Some(vendored) } else { .None }
+    for i in 0..AW_OWN_BINS.len() {
+        let own: str = std.path.join(project_root, AW_OWN_BINS[i])
+        if aw_is_file(own) { return .Some(own) }
+    }
+    .None
 }
 
 priv fn aw_exit_of(status: std.sys.Exit) -> AwExit {
@@ -137,7 +147,7 @@ priv fn aw_exit_of(status: std.sys.Exit) -> AwExit {
 /// Why a program did not start. Where no agent-loop was found at all, "no such file" does not say what to do.
 priv fn aw_not_started(executable: str, shown: str, kind: std.sys.IoKind) -> str {
     if executable == AW_DEFAULT_BIN && (kind is .NotFound) {
-        return "agent-loop is not installed: there is none in this project, beside this app or on PATH. Install it in the project with `composer require --dev voku/agent-loop`, or name one as agent_loop_bin in the config."
+        return "agent-loop is not installed: there is none beside this app or on PATH, and none in this project that you trust. https://github.com/voku/agent-loop says how to install it. Start the app with --project <dir> to be asked about one that came with the project, or name one as agent_loop_bin in the config."
     }
     "Could not run ${shown}: ${std.sys.IoKind.message(kind)}."
 }

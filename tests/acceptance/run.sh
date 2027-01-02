@@ -92,6 +92,9 @@ error_pixels() {
   echo "$(($(PS_FUZZ="1%" colour_pixels "$1" "rgb(74,60,65)") + $(PS_FUZZ="1%" colour_pixels "$1" "rgb(74,68,57)")))"
 }
 
+# How many pixels have the ink of the headline of an error, in the dark theme.
+headline_pixels() { PS_FUZZ="1%" colour_pixels "$1" "rgb(255,164,172)"; }
+
 # The owner's own answers, straight from the CLI, for the comparison.
 owner_json() {
   local dir="$1" prefix="$2" board="${3:-}"
@@ -432,11 +435,16 @@ ac09_shots() {
   local good red
   good="$(error_pixels "$OUT/screenshots/ac08-board-after-external-change.png")"
   echo "healthy board: $good pixels in the colour of an error block"
-  for name in garbage schema2 missing one-bad corrupted-kanban-config; do
+  for name in garbage schema2 missing one-bad; do
     red="$(error_pixels "$OUT/screenshots/ac09-$name-board.png")"
     echo "ac09-$name-board.png: $red"
     [ "$red" -gt 50000 ] && [ "$red" -gt $((good * 3)) ] || { echo "ac09-$name-board.png shows no error block"; return 1; }
   done
+  # The owner's own error about the board is told once, in place of the lanes: a red headline without a ground.
+  good="$(headline_pixels "$OUT/screenshots/ac08-board-after-external-change.png")"
+  red="$(headline_pixels "$OUT/screenshots/ac09-corrupted-kanban-config-board.png")"
+  echo "headline of an error: $red pixels, on the healthy board: $good"
+  [ "$red" -gt 2000 ] && [ "$red" -gt $((good * 3)) ] || { echo "ac09-corrupted-kanban-config-board.png shows no error"; return 1; }
 }
 check AC-09 "each failure renders its own error state (screenshots/ac09-*.png)" ac09_shots
 

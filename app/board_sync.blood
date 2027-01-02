@@ -24,7 +24,8 @@ priv fn aw_board_off(snap: AwSnapshot) -> u64 {
             for t in 0..wf.groups[g].tasks.len() {
                 let differs: bool = false
                 let list = wf.groups[g].tasks[t].disagreements
-                for i in 0..list.len() { if list[i].code.starts_with("board.") { differs = true } }
+                // A board that cannot be read says nothing about any card.
+                for i in 0..list.len() { if list[i].code.starts_with("board.") && list[i].code != "board.unreadable" { differs = true } }
                 if differs { n += 1u64 }
             }
         }

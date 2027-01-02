@@ -3682,6 +3682,21 @@ priv fn ch_settings_sidebar(pal: ChPalette, current: BtSettingsTab, mut v: ui.Vi
             }
         }
         v.spacer("foot_push", .Fill, .Fill)
+        // The settings of a project are agent-loop's and have a view of their own.
+        v.row("project", ui.Box {
+            h: .Fixed { pt: 32.0 }, gap: 9.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0),
+            style: v.style(ui.Style { corners: .Squircle, radius: 8.0, ..press_fills(pal, base, .Idle) }),
+        }) { mut v =>
+            v.on_click(BtMsg.SetView(.Setup))
+            v.describe(0u8, "Coding agents, checks and the other settings of Agent Loop in this project")
+            v.describe_label("Agent Loop setup")
+            ch_symbol(mut v, "gearshape", 18.0, 14.0, ch_muted(pal), true, .Some(ch_ink(pal)))
+            v.text("label", "Agent Loop setup", v.style(ui.Style {
+                color: .Some(ch_quiet(pal)), hover_color: .Some(ch_ink(pal)), inherit_hover: true,
+                font: ui.Font.sized(13.0, ui.FACE_REGULAR), text_trim: .Cap,
+            }))
+        }
+        v.spacer("foot_gap", .Fill, .Fixed { pt: 8.0 })
         v.col("footer", ui.Box { gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
             ch_hairline_h(mut v, "line", pal, 0.13)
             v.col("meta", ui.Box.col(2.0)) { mut v =>

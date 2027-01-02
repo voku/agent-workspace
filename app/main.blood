@@ -7183,6 +7183,10 @@ priv fn dm_run(parsed: DmArgs) -> u8
     }
     let use_full: bool = (parsed.mode is DmMode.Demo)
         || ((parsed.mode is DmMode.Local { .. }) && (parsed.screenshot is .None))
+    if aw_missing_project(parsed.project) is .Some(why) {
+        bt_write_fatal_stderr("agent-workspace: ${why}\n")
+        return 1u8
+    }
     if use_full {
         return bt_run_app(parsed)
     }

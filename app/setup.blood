@@ -472,7 +472,7 @@ priv fn aw_setup_count(n: u64) -> str { if n == 1u64 { "1 setting" } else { "${n
 priv fn aw_setup_done(job: AwSetupJob) -> str {
     match job.write {
         .Settings => "Saved ${aw_setup_count(job.count)} in .agent-loop/init.json. Agent Loop reads them once that file is committed.",
-        .Project => "Agent Loop is set up in ${aw_line(job.dir)}",
+        .Project => "Agent Loop is set up. Next, install the workflow for your coding agent here.",
         .Agent => "The workflow files of ${aw_line(job.word)} are installed. Start a fresh session of it.",
         .Board => "",
         .Files => "The saved files have the format of this version. Commit them on their own.",
@@ -888,6 +888,8 @@ priv fn aw_after_setup(mut app: BtApp, done: AwAnswerDone) {
     if job.write == .Project {
         app.aw.project = .Some(job.dir.clone())
         for i in 0..app.wins.len() { aw_set_snapshot(mut app.wins[i].model, .Some(aw_snapshot_not_run(job.dir, "", app.aw.board))) }
+        // The sheet was open over a view, so no terminal has to be laid out. No agent knows the workflow yet.
+        app.wins[wi].model.view = AwView.Setup
     }
     for i in 0..app.wins.len() { if app.wins[i].model.view is AwView.Setup { aw_ask_setup(mut app.wins[i].model) } }
 }

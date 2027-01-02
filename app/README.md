@@ -80,7 +80,8 @@ numbers leaves them out. An agent that waits in a terminal has its own hint in t
   about it and what happened to it. One that waits for a person can be decided there (below).
 - **Code:** a whole file with syntax colours and, for PHP, links between files (below).
 - **Setup:** the settings of the project and its coding agents (below). It has no place in the switch: open it with the
-  **Setup** button of the Workflow, or "Show Agent Loop Setup" in the command palette.
+  **Setup** button of the Workflow, **Agent Loop setup** in the settings of the app, or "Show Agent Loop Setup" in the
+  command palette. After a project was set up, it opens by itself: the next step is the workflow for your coding agent.
 - **Overview:** a toggleable left panel. At its top are the agents and which of them needs you
   ([below](#which-agent-needs-you)). Then it lists, from the same three JSON documents, tasks in
   `human_decision`, `blocked` and `runnable_or_repairable`, sessions nested on those tasks, and cards whose

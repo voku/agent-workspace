@@ -107,6 +107,17 @@ test "aw app: --project, --snapshot-json and the board and workflow headless mod
     assert help.contains("Without --project") && help.contains("above --dir")
 }
 
+test "aw app: a path that cannot work is named: a project that is not there, a home directory written as ~" {
+    provide { std.sys.SystemFs } {
+        assert aw_missing_project(.None) is .None && aw_missing_project(.Some("/")) is .None
+        assert aw_missing_project(.Some("/nope/shop")) == .Some("--project names /nope/shop, and there is no such directory")
+    }
+    for (path, want) in [("~/al/agent-loop", 1u64), ("/opt/al/agent-loop", 0u64)] {
+        let .Ok(load) = cfg_parse_toml("agent_loop_bin = \"${path}\"\n") else { assert false; return }
+        assert load.warnings.len() == want
+    }
+}
+
 test "aw app: agent_loop_bin and loop_refresh_secs parse, clamp, render and survive a clone" {
     let def: BtConfig = cfg_default()
     assert def.agent_loop_bin == "" && def.loop_refresh_secs == 5u64

@@ -74,7 +74,14 @@ priv fn aw_project_root(project_flag: Option<str>, start_dir: str) -> Option<str
     aw_find_project_root(start_dir)
 }
 
-/// Whether a directory named with `--project` has no Agent Loop yet. One that does not exist is an error of the owner.
+/// Why the directory named with `--project` cannot be a project: it is not there.
+priv fn aw_missing_project(project_flag: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    let .Some(named) = project_flag else { return .None }
+    let dir: str = aw_absolute(named)
+    if aw_is_dir(dir) { .None } else { .Some("--project names ${aw_line(dir)}, and there is no such directory") }
+}
+
+/// Whether a directory named with `--project` has no Agent Loop yet.
 priv fn aw_is_bare(root: str) -> bool needs { std.sys.Fs } {
     aw_is_dir(root) && !aw_is_dir(std.path.join(root, AW_PROJECT_MARKER))
 }

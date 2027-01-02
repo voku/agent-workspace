@@ -1250,6 +1250,10 @@ priv fn aw_handle_view_msg(
     now_ns: u64,
 ) needs { ui.WindowHost, ui.desktop.Host, pty.PtySys, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Process, std.Log, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls } {
     if msg is .SetView(view) {
+        if bt_find_win_idx(app.wins.view_of(), win_id) is .Some(at) {
+            // From the settings of the app to those of the project.
+            if app.wins[at].model.overlay is BtOverlay.Settings { app.wins[at].model.overlay = BtOverlay.None; app.wins[at].model.dirty = true }
+        }
         aw_show_view(mut app, win_id, view, mux, now_ns)
         return
     }
@@ -1609,6 +1613,10 @@ priv fn aw_run_snapshot_json(parsed: DmArgs, out_path: str) -> u8
     let start_dir: str = match parsed.cwd {
         .Some(d) => d.clone(),
         .None => "",
+    }
+    if aw_missing_project(parsed.project) is .Some(why) {
+        bt_write_fatal_stderr("agent-workspace: ${why}\n")
+        return 1u8
     }
     let .Some(root) = aw_project_root(parsed.project, start_dir) else {
         bt_write_fatal_stderr("agent-workspace: no Agent Loop project here: no .agent-loop directory in the working directory or above it, and no --project\n")

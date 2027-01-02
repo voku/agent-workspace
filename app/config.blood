@@ -299,7 +299,10 @@ priv fn cfg_apply_toml_entry(mut cfg: BtConfig, mut warnings: Vec<str>, key: str
             _ => warnings.push("invalid value for key_preset: expected string"),
         },
         "agent_loop_bin" => match val {
-            .Str(v) => cfg.agent_loop_bin = v.clone(),
+            .Str(v) => {
+                cfg.agent_loop_bin = v.clone()
+                if v.trim().starts_with("~") { warnings.push("agent_loop_bin: write the full path, `~` is not replaced") }
+            },
             _ => warnings.push("invalid value for agent_loop_bin: expected string"),
         },
         "language_servers" => match val {

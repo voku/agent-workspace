@@ -1,0 +1,28 @@
+422 fixes | 317 with new test methods | 297 where a new test passes with the fix and fails right before it
+   279 the test passes at none of the revisions looked at (1, 3, 10, 30, 100 and 250 steps back on main)
+   18 a revision that broke it was found
+tests in these: 783 | states right before the fix: {'fail': 655, 'error': 128}
+   1087010d broken by {"test": "testAnUnreadableContractIsRefusedWithTheJsonError", "distance": 1, "trail": [["9410d3c057acb3fa1493fd9a030db2cdb8bf7bc4", ["pass", "error"]], ["9d336b692e5a7a49aae9fcf1ee2f3420cb096242", ["pass"]]], "interference": false}
+   1ef8857d broken by {"test": "testAChangelogThatQuotesAMarkerDoesNotFailEveryFix", "distance": 1, "trail": [["14c64f6d88d6e8767491c4a74fc819174aeba8af", ["pass", "pass"]]], "interference": true}
+   1ef8857d broken by {"test": "testEarlierEntriesMakeNoRoomForCodeInAnIsolatedRun", "distance": 1, "trail": [["14c64f6d88d6e8767491c4a74fc819174aeba8af", ["pass", "pass"]]], "interference": true}
+   1ef8857d broken by {"test": "testEarlierRestylingOfAChangelogMakesNoRoomForCode", "distance": 1, "trail": [["14c64f6d88d6e8767491c4a74fc819174aeba8af", ["pass", "pass"]]], "interference": true}
+   345a2069 broken by {"test": "testADiagramThatThePageCannotDrawIsNotCalledShown", "distance": 1, "trail": [["1042f5bac1ec86e39c1066d5cbe23c9f9693f321", ["pass"]]], "interference": false}
+   36683128 broken by {"test": "testAClosedTaskStaysCompleteWhenItsBoardIsGone", "distance": 1, "trail": [["e3cdbbf7cb1854daff87028475337a9c1ec65630", ["pass", "fail"]], ["b00a6069859616910eca2d08b678e4261e416916", ["pass"]]], "interference": false}
+   3952e57b broken by {"test": "testATaskReviewerOverrideIsNotCarriedToASupersedingRevision", "distance": 250, "trail": [["346b2b3f56d3bb9082375998987fe6e561c5a88d", ["pass"]]], "interference": false}
+   4991944f broken by {"test": "testCompletedRunWithCardInVerifyLaneConvergesToNone", "distance": 1, "trail": [["980f75d37cd70ccc10a95642ed06f19b286eab24", ["pass"]]], "interference": false}
+   4a197ee1 broken by {"test": "testAClosedRunTakesNoFurtherAcknowledgement", "distance": 1, "trail": [["b852bd48d6de6d195bf4781300c9d2e74ee508a8", ["pass"]]], "interference": false}
+   4a197ee1 broken by {"test": "testARecordedJudgmentIsNoLongerOfferedAndADirectRepeatIsRefusedBeforeAnythingIsWritten", "distance": 1, "trail": [["b852bd48d6de6d195bf4781300c9d2e74ee508a8", ["pass"]]], "interference": false}
+   4a197ee1 broken by {"test": "testARepeatedLearningDecisionWithFindingInputsCreatesNoFinding", "distance": 1, "trail": [["b852bd48d6de6d195bf4781300c9d2e74ee508a8", ["pass"]]], "interference": false}
+   51d4ba0f broken by {"test": "testAQuotedPatternAndAPipeWithASpaceAreAccepted", "distance": 1, "trail": [["5ec9622121f0549d437e1572365de8f921acc8fd", ["pass"]]], "interference": false}
+   98e8eaa3 broken by {"test": "testThePlanStoreRefusesAnAdvisoryRequiredReviewerLikeAnUnknownOne", "distance": 10, "trail": [["f96e43cbf3f8d376d3f98303564de460462b61dc", ["pass", "fail"]], ["ff86932897a57945628d186f7ce5c38d5e3b6f1b", ["pass"]]], "interference": false}
+   99a397f4 broken by {"test": "testACorruptLearningDecisionOnAClosedRunIsReportedInsteadOfFailingTheProjection", "distance": 250, "trail": [["b46e604baec9582baaeb161c2b1f8a190ebe5ace", ["pass", "fail"]], ["4a97055ddc2311324bb8205bd7f057c6c1f17e26", ["pass"]]], "interference": fals
+   a6bb270e broken by {"test": "testAnOwnerCheckoutThatOnlyAwaitsAdoptionGetsNoHint", "distance": 3, "trail": [["b69bec9c4b2fe92c0a8e7ce24e80842c7734f65f", ["pass"]]], "interference": false}
+   b2cb8efc broken by {"test": "testAValidationCommandThatChangesTheCandidateGetsNoWorktreeHint", "distance": 250, "trail": [["3f68e506fe09e0108fe6310276d07649ff324627", ["pass", "fail"]], ["84fe71c4a8baeec28f748b848105a7867c04b871", ["pass"]]], "interference": false}
+   ced54efd broken by {"test": "testAFastPathRunWithReviewsIsNotCalledUnreviewed", "distance": 1, "trail": [["29046cf00bbabb608370be4dfa4161c0989ba6ec", ["pass"]]], "interference": false}
+   d5bc8b27 broken by {"test": "testAStoredCommitPolicyIsNotAskedAgain", "distance": 10, "trail": [["e59bbdab31b923b30b554edd448408032d596c7d", ["pass", "fail"]], ["de808bf125ca2ef27caa44d3c365acc52998b4ef", ["pass"]]], "interference": false}
+   e66ea0cb broken by {"test": "testFindingIdFinishReplacesALegacyUnboundDecision", "distance": 1, "trail": [["4a197ee19dcb17c2e7ac21a982065d27001905f1", ["pass"]]], "interference": false}
+   e66ea0cb broken by {"test": "testFinishLearningReplacesAnIdenticalLegacyUnboundDecision", "distance": 1, "trail": [["4a197ee19dcb17c2e7ac21a982065d27001905f1", ["pass"]]], "interference": false}
+   eaccd6bc broken by {"test": "testARequiredFieldTheCardAlreadyHasStillNamesTheClose", "distance": 1, "trail": [["f1fb819f282a1c17dedacf1f90dca78f2689f78e", ["pass"]]], "interference": false}
+   f1a84457 broken by {"test": "testAHardeningThatChangesNoFileKeepsTheReviewsBeforeIt", "distance": 1, "trail": [["b46b437dd76a7036675cb5edec629be18e62fe90", ["pass"]]], "interference": false}
+   f8340238 broken by {"test": "testOnceTheRunIsReadyToCloseTheRemoteCheckNoLongerBlocksFinish", "distance": 1, "trail": [["6d89c799b1a9e2545fb5bd6d2936281a8cb25971", ["pass"]]], "interference": false}
+   f8340238 broken by {"test": "testOtherHumanAuthoritySubjectsKeepTheirShape", "distance": 1, "trail": [["6d89c799b1a9e2545fb5bd6d2936281a8cb25971", ["pass"]]], "interference": false}

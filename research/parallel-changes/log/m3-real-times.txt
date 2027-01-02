@@ -1,0 +1,6 @@
+113 test files, 334 s; not passed here: 0 []
+files of the project that one test file opens: median 38 max 1023
+tests that read the Git data of the project itself: 0 | that list a directory of it: 26
+367 merges without a conflict since 2026-12-01, both sides with work
+to run again, average share of the test time: only the results of the branch are known 67 % | of main 66 % | of both 44 %
+median of both: 30 % | nothing to run: 148 | everything: 27 | a lock file or phpunit.xml changed: 143

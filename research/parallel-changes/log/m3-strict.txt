@@ -1,0 +1,4 @@
+With files that a test looked for and did not find counted as read:
+367 merges without a conflict since 2026-12-01, both sides with work
+to run again, average share of the test time: only the results of the branch are known 66 % | of main 65 % | of both 42 %
+median of both: 18 % | nothing to run: 148 | everything: 28 | a lock file or phpunit.xml changed: 143

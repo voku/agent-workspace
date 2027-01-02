@@ -1,0 +1,12 @@
+   state: incomplete | next: host_work | waits for: validation
+the test before the merge: exit 0
+--- finish
+   state: incomplete | next: command_template | waits for: review
+expected 'net;100' got 'net;119'
+the test after the merge: exit 1
+--- finish again
+   state: incomplete | next: command_template | waits for: review
+--- finish with the review acknowledged
+   state: complete | next: none | waits for: None
+expected 'net;100' got 'net;119'
+the test after the close: exit 1

@@ -1,0 +1,6 @@
+100 runs from 2026-12-31T12:29:36Z to 2027-01-02T10:54:10Z
+seconds            median  mean   longest
+middle job waits      274    302    896
+last job waits        454    455   1112
+whole run             631    670   1266
+longest job           168    246    547

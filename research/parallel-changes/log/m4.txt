@@ -1,0 +1,8 @@
+pair                                       alone ok  Git     PHPStan  tests of both  together
+1 rename / new caller                      yes       clean   reports  FAIL           broken
+2 removal / first user                     yes       clean   reports  FAIL           broken
+3 may return null / new user               yes       clean   reports  pass           broken
+4 other default / relies on it             yes       clean   silent   pass           broken
+5 looser guard / new transition            yes       clean   silent   FAIL           broken
+6 less cache cleared / new cached value    yes       clean   silent   pass           broken
+7 constant in another unit / new user      yes       clean   silent   pass           broken

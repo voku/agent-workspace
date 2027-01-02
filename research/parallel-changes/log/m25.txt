@@ -1,0 +1,22 @@
+1014 merges, 7013 versions of PHP files
+not parsed 0
+clean merges 693 | declarations in src changed on both sides 181
+  same file in src: 60 (33 % of these, 9 % of all clean merges)
+  same method, constant or property: 35 (19 % of these, 5 % of all clean merges)
+  one side names what the other changed: 121 (67 % of these, 17 % of all clean merges)
+  any of the last two: 124 (69 % of these, 18 % of all clean merges)
+lost, clean 1
+   agent-edit a36679be 1 ['MethodInsertionHardeningTest::testAnInsertionAtTheVeryEndOfTheFileIsLegalButOnePastItIsNot']
+lost, conflict 9
+   agent-kanban fe90a5ee 3 ['ExternalIssueBoardUpdate::attachmentFailures', 'ExternalIssueComparator::cardsByExternalKey', 'ExternalIssueDetails::attachmentFailure']
+   agent-loop 14c64f6d 2 ['QuickDefaultValidationTest::testQuickAddsNoChangelogThatGitDoesNotTrackOrThatIsNotTheOnlyOne', 'GitWorkTree::uncommittedLines']
+   agent-loop 9cf49457 23 ['ViewMermaid::message', 'ViewMermaid::optional', 'ViewMermaid::flowchart']
+   agent-loop 019f5a29 7 ['PipelineCandidateDriftTest::testAnUnreachableGovernedBaseNamesTheMissingCommitAndStillBlocksClose', 'PipelineCandidateDriftTest::testAnOutOfScopeEditInACandidateWorktreeNamesThosePathsInsteadOfARecoveryThatWouldFail', 'PipelineCandidateDriftTest::reviewTwice']
+   agent-loop 6257703c 7 ['PipelineCandidateDriftTest::testAnUnreachableGovernedBaseNamesTheMissingCommitAndStillBlocksClose', 'PipelineCandidateDriftTest::testAnOutOfScopeEditInACandidateWorktreeNamesThosePathsInsteadOfARecoveryThatWouldFail', 'WorkflowCloseReadinessInspector::missingBaseHint']
+   agent-loop 6750baa2 20 ['PostCommitRunnerTest::testEveryCheckRunsOnceAndAFailureIsReportedWithoutAFailingExit', 'GitHookConfig::rawEntries', 'InitSyncGitHooksPostCommitTest::testSyncLeavesAnUnmanagedPostCommitAloneWhenNoChecksAreDeclared']
+   agent-loop d93ea3b2 12 ['DispatcherTest::testMapBuildQueryAndDiscoverUseDispatcherRootDefaults', 'Dispatcher::dispatchLearn', 'DispatcherResolutionTest::testRecallCompileDoesNotDeriveOutputDirFromTraversalTaskId']
+   agent-loop 1626ef25 10 ['DispatcherResolutionTest::testSessionRecordFailsClearlyWhenMultipleNonActiveSessionsMatchTaskAndNoneIsActive', 'Dispatcher::extractOptionValue', 'DispatcherResolutionTest::testSessionRecordResolvesToTheOnlyActiveSessionAmongMultipleMatches']
+   agent-ui 9da83981 9 ['TaskAction::replanDecision', 'ContractReplanAfterRejectionTest::contractWith', 'ContractReplanAfterRejectionTest::testTheTickedDecisionCreatesAnUnapprovedCandidate']
+in the base, removed by neither side, not in the merge:
+   agent-loop 14c64f6d conflict 1 of these changed by a side 0 ['HostFrontDoorCommand::readFastPathScopeBaseline']
+   agent-ui 2403bad9 conflict 1 of these changed by a side 0 ['CliApplicationTest::testBinPassesComposerAutoloaderToRouter']

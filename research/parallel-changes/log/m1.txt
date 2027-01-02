@@ -1,0 +1,47 @@
+557 commits on src, 422 looked at
+# 20 done, 29s
+36683128 Close three gaps of the board record | testAClosedTaskStaysCompleteWhenItsBoardIsGone | broken by b00a6069 ['pass'] 
+# 40 done, 81s
+# 60 done, 121s
+# 80 done, 201s
+# 100 done, 350s
+ced54efd Claim no missing review where reviewers did review | testAFastPathRunWithReviewsIsNotCalledUnreviewed | broken by 29046cf0 ['pass'] 
+1ef8857d Count the lines of earlier changelog entries in the diff of the change | testEarlierRestylingOfAChangelogMakesNoRoomForCode | broken by 14c64f6d ['pass', 'pass'] INTERFERENCE
+1ef8857d Count the lines of earlier changelog entries in the diff of the change | testEarlierEntriesMakeNoRoomForCodeInAnIsolatedRun | broken by 14c64f6d ['pass', 'pass'] INTERFERENCE
+1ef8857d Count the lines of earlier changelog entries in the diff of the change | testAChangelogThatQuotesAMarkerDoesNotFailEveryFix | broken by 14c64f6d ['pass', 'pass'] INTERFERENCE
+f1a84457 Keep the reviews before a hardening in the current round | testAHardeningThatChangesNoFileKeepsTheReviewsBeforeIt | broken by b46b437d ['pass'] 
+# 120 done, 442s
+345a2069 fix(decision): say a diagram is shown only when the page draws it | testADiagramThatThePageCannotDrawIsNotCalledShown | broken by 1042f5ba ['pass'] 
+# 140 done, 535s
+# 160 done, 695s
+51d4ba0f fix(quick): judge the --verify pattern after the Contract check | testAQuotedPatternAndAPipeWithASpaceAreAccepted | broken by 5ec96221 ['pass'] 
+1087010d fix(quick): answer with the JSON error when the Contract cannot be read | testAnUnreadableContractIsRefusedWithTheJsonError | broken by 9d336b69 ['pass'] 
+# 180 done, 858s
+# 200 done, 858s
+# 220 done, 911s
+d5bc8b27 Follow the pipeline commit authority in the Git actions line | testAStoredCommitPolicyIsNotAskedAgain | broken by de808bf1 ['pass'] 
+# 240 done, 948s
+# 260 done, 997s
+# 280 done, 1021s
+# 300 done, 1095s
+# 320 done, 1125s
+99a397f4 fix(status): keep task ids, closed-run projections and cap messages truthful | testACorruptLearningDecisionOnAClosedRunIsReportedInsteadOfFailingTheP | broken by 4a97055d ['pass'] 
+# 340 done, 1186s
+98e8eaa3 fix(execution): refuse advisory reviewers as required reviewers | testThePlanStoreRefusesAnAdvisoryRequiredReviewerLikeAnUnknownOne | broken by ff869328 ['pass'] 
+# 360 done, 1280s
+3952e57b fix(review): keep reviewer overrides and required lenses honest (#1511) | testATaskReviewerOverrideIsNotCarriedToASupersedingRevision | broken by 346b2b3f ['pass'] 
+# 380 done, 1391s
+e66ea0cb fix(workflow): finish replaces a legacy unbound Learning decision on an open Run | testFinishLearningReplacesAnIdenticalLegacyUnboundDecision | broken by 4a197ee1 ['pass'] 
+e66ea0cb fix(workflow): finish replaces a legacy unbound Learning decision on an open Run | testFindingIdFinishReplacesALegacyUnboundDecision | broken by 4a197ee1 ['pass'] 
+4a197ee1 fix(workflow): the decision service records only pending judgments; finish answe | testARepeatedLearningDecisionWithFindingInputsCreatesNoFinding | broken by b852bd48 ['pass'] 
+4a197ee1 fix(workflow): the decision service records only pending judgments; finish answe | testAClosedRunTakesNoFurtherAcknowledgement | broken by b852bd48 ['pass'] 
+4a197ee1 fix(workflow): the decision service records only pending judgments; finish answe | testARecordedJudgmentIsNoLongerOfferedAndADirectRepeatIsRefusedBeforeA | broken by b852bd48 ['pass'] 
+f8340238 fix(workflow): keep the task-validity decision executable across every lifecycle | testOnceTheRunIsReadyToCloseTheRemoteCheckNoLongerBlocksFinish | broken by 6d89c799 ['pass'] 
+f8340238 fix(workflow): keep the task-validity decision executable across every lifecycle | testOtherHumanAuthoritySubjectsKeepTheirShape | broken by 6d89c799 ['pass'] 
+a6bb270e fix(pipeline): no workspace hint while the owner checkout awaits adoption | testAnOwnerCheckoutThatOnlyAwaitsAdoptionGetsNoHint | broken by b69bec9c ['pass'] 
+# 400 done, 1617s
+eaccd6bc fix(run): judge a closed Run's card with agent-kanban's verifier, not its config | testARequiredFieldTheCardAlreadyHasStillNamesTheClose | broken by f1fb819f ['pass'] 
+b2cb8efc fix(pipeline): route auto-verify mismatches and drop the hint on edits (#1416) | testAValidationCommandThatChangesTheCandidateGetsNoWorktreeHint | broken by 84fe71c4 ['pass'] 
+# 420 done, 1762s
+4991944f fix(workflow): end a completed card in VERIFY on boards without an archive (#140 | testCompletedRunWithCardInVerifyLaneConvergesToNone | broken by 980f75d3 ['pass'] 
+with new tests 317 | failed before the fix 297 | passed earlier 18 | interference 1 | 1811s

@@ -1178,7 +1178,7 @@ priv fn ch_symbol(
         // Keep icon-only actions legible on hosts without a symbols atlas.
         let glyph: str = match symbol {
             "plus" | "plus.square.on.square" | "plus.rectangle.on.rectangle" => "+",
-            "gearshape" => "⚙",
+            "gearshape" => "⚙\u{FE0E}",
             "xmark" | "xmark.square" | "xmark.rectangle" => "×",
             "arrow.clockwise" => "↻",
             "checkmark.circle.fill" | "checkmark" => "✓",

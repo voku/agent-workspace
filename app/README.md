@@ -802,7 +802,8 @@ given with `--config`. The file is reloaded when it changes. The keys added for 
 
 Shortcuts are set in a `[keys]` table, for example `"ctrl+shift+b" = "show_board"`. All other keys (theme,
 fonts, padding, opacity, scrollback, shell integration, clipboard, bell, quick terminal) are bterm's and can
-be changed in Settings.
+be changed in Settings. A program in a pane may put a text on your clipboard only while you use that pane, and
+the app asks first (`clipboard_write = "ask"`; also `"allow"` and `"deny"`). What you copy yourself is never asked about.
 
 ## Persistent sessions
 
@@ -878,10 +879,11 @@ scrollback and search position, and anything in the drop-down quick terminal, wh
 - There is no tmux prefix key, so `Ctrl+B` reaches the program and tmux's own windows, splits and detach
   keys do not exist. Use the app's tabs and splits.
 - The mouse wheel scrolls tmux's history (tmux copy mode; `q` or `Esc` leaves it). A drag selects in tmux
-  and copies into tmux's paste buffer; tmux also offers the text to the system clipboard, which the app
-  applies under `clipboard_write`. Hold `Shift` while dragging for the app's own selection. tmux draws on
-  the alternate screen, so the app's own scrollback and search only see what is on screen; lines that
-  scrolled away are in tmux's history.
+  and copies into tmux's paste buffer; tmux also offers the text to the system clipboard. The app
+  asks each time before it takes it, unless Settings or `clipboard_write = "allow"` say otherwise. Hold
+  `Shift` while dragging for the app's own selection, which asks nothing. tmux draws on the alternate
+  screen, so the app's own scrollback and search only see what is on screen; lines that scrolled away are
+  in tmux's history.
 - Focus reporting is on, and a notification that a program wraps for tmux (as Codex and Gemini CLI do) reaches the
   app. One that is not wrapped stays in tmux; the bell always arrives. tmux before 3.3 has no switch for this and passes it on.
 - `TERM` inside is tmux's default (`tmux-256color` with tmux 3.4), with true colour passed through.

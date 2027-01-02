@@ -1,5 +1,5 @@
 /// The native app (`app`) and Blood's own packages (`pkg`), which `bin/blood-setup` copies from the pinned Blood commit.
 Workspace {
     members: ["app", "pkg/**"]
-    toolchain: "0.0.28"
+    toolchain: "0.0.30"
 }

@@ -30,7 +30,7 @@ while (($id = fgets(STDIN)) !== false) {
                     $b = clone $m; $b->setAttribute('comments', []);
                     if ($m instanceof Node\Stmt\ClassMethod) { $this->d["m:$c::" . $m->name->name] = [md5($this->p->prettyPrint([$b])), strtolower($m->name->name) === '__construct' ? ["n:$s"] : ['m:' . strtolower($m->name->name)], $this->used($m)]; }
                     elseif ($m instanceof Node\Stmt\Property) { foreach ($m->props as $q) { $this->d["p:$c::" . $q->name->name] = [md5($this->p->prettyPrint([$b])), ['p:' . $q->name->name], $this->used($m)]; } }
-                    elseif ($m instanceof Node\Stmt\ClassConst) { foreach ($m->consts as $q) { $this->d["c:$c::" . $q->name->name] = [md5($this->p->prettyPrintExpr($q->value)), ["c:$s::" . $q->name->name, 'c:self::' . $q->name->name, 'c:static::' . $q->name->name], $this->used($m)]; } }
+                    elseif ($m instanceof Node\Stmt\ClassConst) { foreach ($m->consts as $q) { $this->d["c:$c::" . $q->name->name] = [md5($m->flags . '|' . ($m->type === null ? '' : $this->p->prettyPrint([$m->type])) . '|' . $this->p->prettyPrintExpr($q->value)), ["c:$s::" . $q->name->name, 'c:self::' . $q->name->name, 'c:static::' . $q->name->name], $this->used($m)]; } }
                     elseif ($m instanceof Node\Stmt\EnumCase) { $this->d["c:$c::" . $m->name->name] = [md5($m->expr ? $this->p->prettyPrintExpr($m->expr) : ''), ["c:$s::" . $m->name->name, 'c:self::' . $m->name->name], []]; }
                 }
             }

@@ -10,14 +10,13 @@ lost, clean 1
 lost, conflict 9
    agent-kanban fe90a5ee 3 ['ExternalIssueBoardUpdate::attachmentFailures', 'ExternalIssueComparator::cardsByExternalKey', 'ExternalIssueDetails::attachmentFailure']
    agent-loop 14c64f6d 2 ['QuickDefaultValidationTest::testQuickAddsNoChangelogThatGitDoesNotTrackOrThatIsNotTheOnlyOne', 'GitWorkTree::uncommittedLines']
-   agent-loop 9cf49457 23 ['Likec4ViewMermaidTest::testFlowControlBlocksBecomeTheirSequenceCounterparts', 'Likec4ViewMermaidTest::export', 'ViewMermaid::__construct']
-   agent-loop 019f5a29 7 ['PipelineCandidateDriftTest::testAnEditAtVerifyWithPendingAttentionWaitsForTheAttentionInsteadOfRecovery', 'PipelineCandidateDriftTest::testAnUnreachableGovernedBaseNamesTheMissingCommitAndStillBlocksClose', 'PipelineCandidateDriftTest::testAnOutOfScopeEditInACandidateWorktreeNamesThosePathsInsteadOfARecoveryThatWouldFail']
-   agent-loop 6257703c 7 ['PipelineCandidateDriftTest::testARecoveryFollowedByFreshBuildReviewsAndVerifyCompletesAndPassesTheReviewGate', 'PipelineCandidateDriftTest::testAnEditAtVerifyWithPendingAttentionWaitsForTheAttentionInsteadOfRecovery', 'PipelineCandidateDriftTest::testAnUnreachableGovernedBaseNamesTheMissingCommitAndStillBlocksClose']
-   agent-loop 6750baa2 20 ['PostCommitRunnerTest::testPostCommitChecksAreParsedSeparatelyFromPreCommitChecks', 'PostCommitRunner::reportNotRun', 'InitSyncGitHooksPostCommitTest::testDeclaredRepositorySyncInstallsAndRemovesTheWrapper']
-   agent-loop d93ea3b2 12 ['DispatcherTest::testMapBuildQueryAndDiscoverUseDispatcherRootDefaults', 'Dispatcher::defaultHistoryDatabase', 'Dispatcher::isSafeTaskId']
-   agent-loop 1626ef25 10 ['DispatcherResolutionTest::testSessionRecordResolvesToTheOnlyActiveSessionAmongMultipleMatches', 'DispatcherResolutionTest::testSessionRecordFailsClearlyWhenMultipleActiveSessionsMatchTask', 'DispatcherResolutionTest::testRecallCompileFollowUpClarifiesArtifactsAreNotAutoInjected']
-   agent-ui 9da83981 9 ['TaskAction::replanDecision', 'ContractReplanAfterRejectionTest::testAChangeRequestKeepsTheOrdinaryRevisePath', 'ContractReplanAfterRejectionTest::reviseBody']
-
-real	1m13.314s
-user	1m8.935s
-sys	0m2.276s
+   agent-loop 9cf49457 23 ['ViewMermaid::message', 'ViewMermaid::optional', 'ViewMermaid::flowchart']
+   agent-loop 019f5a29 7 ['PipelineCandidateDriftTest::testAnUnreachableGovernedBaseNamesTheMissingCommitAndStillBlocksClose', 'PipelineCandidateDriftTest::testAnOutOfScopeEditInACandidateWorktreeNamesThosePathsInsteadOfARecoveryThatWouldFail', 'PipelineCandidateDriftTest::reviewTwice']
+   agent-loop 6257703c 7 ['PipelineCandidateDriftTest::testAnUnreachableGovernedBaseNamesTheMissingCommitAndStillBlocksClose', 'PipelineCandidateDriftTest::testAnOutOfScopeEditInACandidateWorktreeNamesThosePathsInsteadOfARecoveryThatWouldFail', 'WorkflowCloseReadinessInspector::missingBaseHint']
+   agent-loop 6750baa2 20 ['PostCommitRunnerTest::testEveryCheckRunsOnceAndAFailureIsReportedWithoutAFailingExit', 'GitHookConfig::rawEntries', 'InitSyncGitHooksPostCommitTest::testSyncLeavesAnUnmanagedPostCommitAloneWhenNoChecksAreDeclared']
+   agent-loop d93ea3b2 12 ['DispatcherTest::testMapBuildQueryAndDiscoverUseDispatcherRootDefaults', 'Dispatcher::dispatchLearn', 'DispatcherResolutionTest::testRecallCompileDoesNotDeriveOutputDirFromTraversalTaskId']
+   agent-loop 1626ef25 10 ['DispatcherResolutionTest::testSessionRecordFailsClearlyWhenMultipleNonActiveSessionsMatchTaskAndNoneIsActive', 'Dispatcher::extractOptionValue', 'DispatcherResolutionTest::testSessionRecordResolvesToTheOnlyActiveSessionAmongMultipleMatches']
+   agent-ui 9da83981 9 ['TaskAction::replanDecision', 'ContractReplanAfterRejectionTest::contractWith', 'ContractReplanAfterRejectionTest::testTheTickedDecisionCreatesAnUnapprovedCandidate']
+in the base, removed by neither side, not in the merge:
+   agent-loop 14c64f6d conflict 1 of these changed by a side 0 ['HostFrontDoorCommand::readFastPathScopeBaseline']
+   agent-ui 2403bad9 conflict 1 of these changed by a side 0 ['CliApplicationTest::testBinPassesComposerAutoloaderToRouter']

@@ -21,7 +21,7 @@ for l in open("/home/user/agent-workspace/research/merge-conflicts/run/m-agent-l
     if not (m["ahead_a"] and m["ahead_b"] and m["clean"]): continue
     d=g("log","-1","--format=%as",m["merge"]).strip()
     if d<"2026-12-01": continue
-    FA={x for x in g("diff","--name-only",m["base"],m["a"]).split("\n") if x}; FB={x for x in g("diff","--name-only",m["base"],m["b"]).split("\n") if x}
+    FA={x for x in g("diff","--no-renames","--name-only",m["base"],m["a"]).split("\n") if x}; FB={x for x in g("diff","--no-renames","--name-only",m["base"],m["b"]).split("\n") if x}
     a=sum(t["seconds"] for t in T if hit(t,FA)); b=sum(t["seconds"] for t in T if hit(t,FB)); both=sum(t["seconds"] for t in T if hit(t,FA) and hit(t,FB))
     rows.append((a/S,b/S,both/S,len(FA),len(FB),bool((FA|FB)&EVERY)))
 n=len(rows); av=lambda i:100*sum(r[i] for r in rows)/n

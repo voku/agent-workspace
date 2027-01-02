@@ -1,4 +1,4 @@
-The ten merges that lack a method one side had added (log/m25.txt), read one by one on 2027-01-02.
+The eleven merges that lack a method that one parent has and the other side did not remove (log/m25.txt), read one by one on 2027-01-02.
 
 By accident
   agent-loop 019f5a29  2026-11-29  Two merge bases after an earlier "ours" merge: Git undid five files of #1301 without a word, tests included (#1497).
@@ -16,3 +16,4 @@ On purpose, or replaced by another version
 
 Not a loss
   agent-edit a36679be  2026-10-22  Two merge bases, the script looked at one. The other side had replaced the test.
+  agent-ui 2403bad9    2026-12-22  The author gave the test a new name in the same commit.

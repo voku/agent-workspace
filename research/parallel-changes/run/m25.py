@@ -1,4 +1,6 @@
-"""M2 (would a warning be raised) and M5 (did a merge lose something) over all merges with work on both sides."""
+"""M2 (would a warning be raised) and M5 (did a merge lose something) over all merges with work on both sides.
+M5 looks at what one side added, and at the end at methods that were in
+the base: the merge lacks one although neither side removed it."""
 import subprocess, json, glob, os, sys, threading, queue, re
 from collections import Counter
 W="/tmp/claude-0/s/784279712180/scratchpad/expM"; P="/home/user/agent-workspace/packages/"; L="/home/user/agent-workspace/research/merge-conflicts/run/"
@@ -67,7 +69,12 @@ for m,A,B,M in rows:
                     # moved to another file or class with the same name?
                     nm=k[1].split("::")[1]; moved=any(q[1].split("::")[-1]==nm for q in m1 if q[1].startswith("m:"))
                     lost.append([side,k[0],k[1],"moved" if moved else "gone"])
-    res.append(dict(repo=m["repo"],merge=m["merge"],clean=m["clean"],src=bool(csa and csb),samefile=bool(set(src(A))&set(src(B))),same=sorted(k[1] for k in csa&csb)[:5],
+    lost2=[]
+    for k in m0:
+        if k[1].startswith("m:") and k not in m1 and (k[0] not in A or k in a1) and (k[0] not in B or k in b1):
+            nm=k[1].split("::")[1]; moved=any(q[1].split("::")[-1]==nm for q in m1 if q[1].startswith("m:"))
+            lost2.append([k[0],k[1],"moved" if moved else "gone",k in ca or k in cb])
+    res.append(dict(lost2=lost2,repo=m["repo"],merge=m["merge"],clean=m["clean"],src=bool(csa and csb),samefile=bool(set(src(A))&set(src(B))),same=sorted(k[1] for k in csa&csb)[:5],
         names=sorted((wa&rb)|(wb&ra)|(wa&wb))[:12],direct=sorted((wa&rb)|(wb&ra))[:12],changed=(len(csa),len(csb)),lost=lost))
 json.dump(res,open(W+"/log/m25.json","w"))
 c=[r for r in res if r["clean"]]; s=[r for r in c if r["src"]]
@@ -77,3 +84,8 @@ for t,q in (("same file in src",lambda r:r["samefile"]),("same method, constant 
 for cl in (True,False):
     l=[r for r in res if r["clean"]==cl and any(x[3]=="gone" for x in r["lost"])]; print("lost,","clean" if cl else "conflict",len(l))
     for r in l: print("  ",r["repo"],r["merge"][:8],len([x for x in r["lost"] if x[3]=="gone"]),[x[2].split("\\")[-1] for x in r["lost"] if x[3]=="gone"][:3])
+
+print("in the base, removed by neither side, not in the merge:")
+for r in res:
+    l=[x for x in r["lost2"] if x[2]=="gone"]
+    if l: print("  ",r["repo"],r["merge"][:8],"clean" if r["clean"] else "conflict",len(l),"of these changed by a side",sum(x[3] for x in l),[x[1].split("\\")[-1] for x in l][:4])

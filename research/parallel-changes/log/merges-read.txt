@@ -1,0 +1,18 @@
+The ten merges that lack a method one side had added (log/m25.txt), read one by one on 2027-01-02.
+
+By accident
+  agent-loop 019f5a29  2026-11-29  Two merge bases after an earlier "ours" merge: Git undid five files of #1301 without a word, tests included (#1497).
+                                   Repaired 52 seconds later by c1b13e41, on the branch.
+  agent-loop d93ea3b2  2026-08-11  Conflict resolved with the other side's Dispatcher.php. Repaired 20 minutes later by d4336f89, on the branch.
+
+On purpose, or replaced by another version
+  agent-loop 6257703c  2026-11-29  Keeps main: the commits of #1294 had come in through #1301. The message says so. It is the cause of 019f5a29.
+  agent-loop 6750baa2  2026-11-29  Keeps main: #1268 was replaced by #1271. The message says so.
+  agent-loop 9cf49457  2026-12-14  Drops the closed pull request #1797. The message says so.
+  agent-loop 14c64f6d  2026-12-27  The merge commit also holds a fix by its author, who rewrote the method and its test. The fix had gaps, closed 8 minutes later (1ef8857d).
+  agent-loop 1626ef25  2026-06-29  Both sides had made the resolving of sessions safer (fab489a3, 8309e197). The version of main was kept.
+  agent-kanban fe90a5ee 2026-12-16 The merge commit also reworks the methods. The message says so.
+  agent-ui 9da83981    2026-11-29  Both sides had written the same fix within 20 minutes (87e86a0, 879e161). One was kept.
+
+Not a loss
+  agent-edit a36679be  2026-10-22  Two merge bases, the script looked at one. The other side had replaced the test.

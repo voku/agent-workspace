@@ -1,0 +1,2 @@
+real changes of an outcome, in recorded test files: 114 | the recording names a changed file: 114
+one side changed only Markdown, docs or records: 101 of 367 merges (28 %)

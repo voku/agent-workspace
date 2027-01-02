@@ -1,0 +1,14 @@
+2026-12-29 runs for pull requests 40 | runs on main 0
+2026-12-30 runs for pull requests 677 | runs on main 87
+2026-12-31 runs for pull requests 706 | runs on main 99
+2027-01-01 runs for pull requests 529 | runs on main 48
+67 merges in these days, 59 with the tree of the branch
+f21bfc5d main: 25 min in 2 runs | last head of the branch: 43 min in 14 runs, CI passed there: True
+50212012 main: 29 min in 3 runs | last head of the branch: 36 min in 12 runs, CI passed there: True
+53b8c8ea main: 32 min in 5 runs | last head of the branch: 40 min in 14 runs, CI passed there: True
+1a025e93 main: 24 min in 4 runs | last head of the branch: 39 min in 11 runs, CI passed there: True
+fc3ff84d main: 33 min in 4 runs | last head of the branch: 41 min in 15 runs, CI passed there: True
+8f651869 main: 23 min in 2 runs | last head of the branch: 29 min in 8 runs, CI passed there: True
+a4f750d6 main: 29 min in 4 runs | last head of the branch: 35 min in 13 runs, CI passed there: True
+a42f4e34 main: 34 min in 5 runs | last head of the branch: 42 min in 14 runs, CI passed there: True
+per merge on main 29 min; per run of a pull request 3.0 min; estimate for the four days: pull requests 5891 min, main 1920 min, of these with a tested tree 1691 min = 22 % of all

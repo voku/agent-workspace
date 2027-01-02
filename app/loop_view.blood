@@ -641,7 +641,16 @@ priv fn aw_unreadable_count(snap: AwSnapshot) -> u64 {
 /// latter in full in its body instead.
 priv fn aw_draw_banner(snap: AwSnapshot, pal: ChPalette, w: f32, mut v: ui.View<BtMsg>, view: AwView, archive: bool = false) {
     let text_w: f32 = std.f32.max(120.0, w - AW_PAD * 2.0 - 24.0)
-    let unreadable: u64 = if view == .Board { aw_unreadable_count(snap) } else { 0u64 }
+    // The body of the board says why it cannot be read. The same reason is not told a second time above it.
+    let told: str = if !aw_body_tells_board(snap, view, archive) { "" } else if aw_cards_failure(snap) is .Some(f) { f.message } else { "" }
+    let others: Vec<str> = []
+    if view == .Board { if snap.workflow.result is .Ok(wf) {
+        for i in 0..wf.unreadable_sources.len() {
+            let u = wf.unreadable_sources[i]
+            if u.error.is_empty() || !told.contains(u.error) { others.push("${u.source}: ${u.error}") }
+        }
+    } }
+    let unreadable: u64 = others.len()
     let failures: u64 = aw_banner_failures(snap, view, archive)
     let first: bool = aw_trust_first(snap)
     let elsewhere: bool = view != .Board && !first && aw_no_board_read(snap)
@@ -682,20 +691,17 @@ priv fn aw_draw_banner(snap: AwSnapshot, pal: ChPalette, w: f32, mut v: ui.View<
             }
         }
         if unreadable > 0u64 {
-            if snap.workflow.result is .Ok(wf) {
-                v.col("unreadable", aw_banner_box(mut v, pal, .Attention)) { mut v =>
-                    v.text("head", "agent-loop could not read everything; this board may be incomplete.",
-                        ch_text_style(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_SEMIBOLD))
-                    let shown: u64 = if unreadable > 3u64 { 3u64 } else { unreadable }
-                    for i in 0..shown {
-                        let u = wf.unreadable_sources[i]
-                        v.text("u${i}", aw_fit(mut v, "${u.source}: ${u.error}", 11.5, ui.FACE_REGULAR, text_w * 1.9),
-                            aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR))
-                    }
-                    if unreadable > shown {
-                        v.text("more", "+ ${unreadable - shown} more, listed in full in the Workflow view",
-                            ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
-                    }
+            v.col("unreadable", aw_banner_box(mut v, pal, .Attention)) { mut v =>
+                v.text("head", "agent-loop could not read everything; this board may be incomplete.",
+                    ch_text_style(mut v, aw_tone_ink(pal, .Attention), 11.5, ui.FACE_SEMIBOLD))
+                let shown: u64 = if unreadable > 3u64 { 3u64 } else { unreadable }
+                for i in 0..shown {
+                    v.text("u${i}", aw_fit(mut v, others[i], 11.5, ui.FACE_REGULAR, text_w * 1.9),
+                        aw_para(mut v, ch_ink(pal), 11.5, ui.FACE_REGULAR))
+                }
+                if unreadable > shown {
+                    v.text("more", "+ ${unreadable - shown} more, listed in full in the Workflow view",
+                        ch_text_style(mut v, ch_quiet(pal), 11.5, ui.FACE_REGULAR))
                 }
             }
         }
@@ -1069,6 +1075,11 @@ priv fn aw_board_body(m: BtWinModel, snap: AwSnapshot, pal: ChPalette, main_w: f
                     }
                     if snap.cards.result is .Err(f) {
                         if !alike { aw_failure_block(mut v, pal, "cards", AW_SRC_CARDS, snap.cards.exit, snap.cards.stderr, f) }
+                        if f.kind != .LaunchFailed {
+                            v.row("files", ui.Box { w: .Hug, gap: 8.0, align: .Center }) { mut v =>
+                                draw_small_button(mut v, pal, if m.setup.checking { "Checking…" } else { "Check the saved files…" }, "Ask agent-loop whether an earlier version saved these files, and what it would change", .AwFilesCheck)
+                            }
+                        }
                     }
                 }
             }

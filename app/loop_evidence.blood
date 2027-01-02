@@ -749,7 +749,7 @@ priv fn aw_draw_answer(m: BtWinModel, pal: ChPalette, mut v: ui.View<BtMsg>) {
                         let heading: str = match form.answer {
                             .EditCard => "Edit card",
                             .SetUpProject => "Set up Agent Loop",
-                            .InstallAgent => if form.label == "Install" { "Install the workflow files" } else { "Rules for the agent" },
+                            .InstallAgent => if form.label == "Install" { "Install the workflow files" } else if form.label == AW_MIGRATE { "Files of an earlier version" } else { "Rules for the agent" },
                             .SaveSetup => "Save the settings",
                             .SyncBoard => "Board and workflow",
                             _ => aw_line(form.label),

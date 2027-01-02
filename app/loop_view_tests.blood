@@ -867,6 +867,20 @@ test "aw view: New Card opens the board and its sheet" {
     }
 }
 
+test "aw view: a board that cannot be read gives its reason once, with the way to check its files, and no sync" {
+    let m = awv_model(1200.0, 700.0)
+    let snap: AwSnapshot = aw_snapshot_not_run("/work/shop", "agent-loop")
+    let why: str = "This board has the layout of an earlier version."
+    snap.summary = aw_failed_source<AwBoardSummary>(aw_failure(.OwnerError, "agent-kanban reported: ${why}"))
+    snap.cards = aw_failed_source<AwCardList>(aw_failure(.OwnerError, "agent-kanban reported: ${why}"))
+    snap.workflow = aw_said_on_stderr<AwWorkflow>(AwRunObs { stdout: "", stderr: "", exit: .Code(0u8), elapsed_ms: 0u64 }, aw_decode_workflow(r#"{"schema_version":"1.0","command":"workflow status","scope":"project","observed_at":"2026-12-30T10:00:00+00:00","counts":{"blocked":1},"groups":{"blocked":[{"task_id":"A-1","title":"T","run_id":null,"contract_revision":1,"board":null,"claim":null,"sessions":[],"state":"blocked","next_action_kind":"none","next_action":"none","blockers":[],"disagreements":[{"code":"board.unreadable","message":"m","owner":"agent-kanban"}],"human_decision":null,"error":null}]},"unreadable_sources":[{"source":"board","error":"This board has the layout of an earlier version."}]}"#))
+    aw_set_snapshot(mut m, .Some(snap.clone()))
+    assert aw_board_off(snap) == 0u64
+    let said: str = awv_board_spoken(m)
+    std.test.assert_msg(said.split(why).len() == 2u64, "told ${said.split(why).len()} times: ${said}")
+    std.test.assert_msg(said.contains("whether an earlier version saved these files") && !said.contains("Sync board"), said)
+}
+
 test "aw view: without another agent-loop, trusting the project is a step and no error" {
     let snap: AwSnapshot = aw_snapshot_not_run("/work/shop", "agent-loop")
     snap.summary = aw_failed_source<AwBoardSummary>(aw_failure(.LaunchFailed, "No such file or directory"))

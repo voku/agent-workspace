@@ -171,6 +171,12 @@ such tasks. It writes nothing yet: it shows what agent-loop would do, and what i
 
 **Sync board** in the sheet runs exactly the steps that were shown, and nothing when the board changed since then.
 
+### Files of an earlier version
+
+An update of agent-loop can need a new format of the board or of other saved files. Until then the board cannot be read. The
+Board says so and has **Check the saved files…**: agent-loop lists which files it would change and why, and **Update files**
+in the sheet runs `setup migrate`. Commit the result on its own. When the files are not the cause, the app says that too.
+
 ### The archive
 
 A board with an `archiveDirectory` has an **Archive** button in its header. It shows the archived cards in place of the
@@ -382,8 +388,8 @@ These commands, run with the project root as the working directory, without a sh
     agent-loop workflow status --all --details --format=json      # without --details up to agent-loop 0.28
     agent-loop board render --archived --format=json [--board=<id>]   # only while the archive is shown
 
-The executable is `agent_loop_bin` from the config if set, else `<project>/vendor/bin/agent-loop` if that
-file exists and the project is trusted (below), else a bundled owner launcher beside the Linux executable
+The executable is `agent_loop_bin` from the config if set, else `<project>/vendor/bin/agent-loop` or
+`<project>/tools/agent-loop/vendor/bin/agent-loop` if that file exists and the project is trusted (below), else a bundled owner launcher beside the Linux executable
 (if present), else `agent-loop` from `PATH`. Each command has 20 seconds.
 
 The Evidence view adds, for the selected task only:
@@ -700,7 +706,7 @@ the settings it says which one it found.
 
 ### Trusting a project's own agent-loop
 
-A project's `vendor/bin/agent-loop` is code that came with the project: opening a cloned repository must not
+A project's `vendor/bin/agent-loop`, or the one below `tools/agent-loop/`, is code that came with the project: opening a cloned repository must not
 execute it. Until you trust a project, the views use the installed bundle or `agent-loop` from `PATH` and show a notice naming the
 vendored executable that was not run, with a **Trust this project** button. Trusting is per project root and
 is remembered in `$XDG_STATE_HOME/agent-workspace/trusted-projects.json` (else under `~/.local/state`); from

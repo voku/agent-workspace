@@ -157,6 +157,16 @@ priv fn awt_case_executable(dir: str) needs { std.sys.Fs, std.sys.Process, std.t
     assert aw_resolve_executable("", root, false) == fallback
     assert aw_unused_vendored("", root, false) == .Some(vendored.clone())
     assert aw_unused_vendored("", root, true) is .None
+    // An install in a folder of its own counts the same, after the one of the project itself.
+    let apart: str = std.path.join(root, "tools/agent-loop/vendor/bin/agent-loop")
+    std.sys.Fs.make_dir_all(std.path.join(root, "tools/agent-loop/vendor/bin"))?
+    awt_write(apart, "#!/bin/sh\n")?
+    assert awt_ok(awt_run("chmod", ["+x", apart.clone()], root)?)
+    assert aw_resolve_executable("", root, true) == vendored
+    std.sys.Fs.remove(vendored)?
+    assert aw_resolve_executable("", root, true) == apart
+    assert aw_resolve_executable("", root, false) == fallback
+    assert aw_unused_vendored("", root, false) == .Some(apart.clone())
     // A configured executable is the user's own explicit choice, whatever the trust state.
     assert aw_resolve_executable(" /opt/al/bin/agent-loop ", root, false) == "/opt/al/bin/agent-loop"
     assert aw_resolve_executable("tools/agent-loop", root, false) == "tools/agent-loop"
@@ -245,7 +255,7 @@ priv fn awt_case_launch(dir: str) needs { std.sys.Fs, std.sys.Process, std.sys.C
     assert awt_source_kind(none.summary) == .Some(.LaunchFailed)
     // No agent-loop anywhere: what to do, not which file is missing.
     let gone: str = aw_not_started(AW_DEFAULT_BIN, "`agent-loop x` in /p", .NotFound)
-    assert gone.contains("composer require --dev voku/agent-loop") && !gone.contains("No such file")
+    assert gone.contains("says how to install it") && !gone.contains("No such file")
     assert aw_not_started("git", "git", .NotFound) == "Could not run git: No such file or directory."
 }
 

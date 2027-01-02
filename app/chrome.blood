@@ -242,6 +242,7 @@ priv enum BtMsg {
     AwCardNew,
     /// Asks agent-loop what bringing the board in line with the workflow would do.
     AwBoardSync,
+    AwFilesCheck,
     /// The conflict of that answer to look at.
     AwBoardConflict(u64),
     /// Open the sheet that changes the selected card.

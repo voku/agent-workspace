@@ -110,6 +110,30 @@ test "aw setup: a command without confirmation is the preview, and a word cannot
     }
 }
 
+priv fn awst_migrate(steps: str, conflicts: str) -> AwEnded {
+    AwEnded { ok: false, text: "exit code 1", stdout: "{\"type\":\"project-migration\",\"needed\":true,\"steps\":[${steps}],\"conflicts\":[${conflicts}]}", stderr: "" }
+}
+
+test "aw setup: files of an earlier version are listed before they change, and a conflict changes nothing" {
+    let job: AwSetupJob = AwSetupJob { write: .Files, dir: "/p", word: "" }
+    assert aw_setup_job_args(job, false) == ["setup", "migrate", "--check", "--format=json"] && aw_setup_job_args(job, true) == ["setup", "migrate"]
+    let step: str = r#"{"owner":"agent-kanban","kind":"rewrite-config","path":"todo/kanban.config.json","to":null,"reason":"old setting"},{"owner":"agent-kanban","kind":"move-card","path":"todo/A-1.md","to":"todo/cards/A-1.md","reason":"new place"}"#
+    // The exit code is 1 because there is something to do.
+    let .Ok(plan) = aw_files_plan(awst_migrate(step, "")) else { assert false; return }
+    assert plan.lines == ["todo/kanban.config.json: old setting", "todo/A-1.md → todo/cards/A-1.md: new place"]
+    let form: AwAnswerForm = aw_setup_plan_form(job, plan)
+    assert form.label == AW_MIGRATE && aw_setup_confirmed(form)
+    for (end, want) in [
+        (awst_migrate(step, r#"{"owner":"agent-kanban","reason":"A-1 is there twice."}"#), "A-1 is there twice."),
+        (awst_migrate("", ""), "The cause is another one."),
+        (AwEnded { ok: false, text: "exit code 1", stdout: "Usage:", stderr: "Unknown setup command: migrate" }, "Unknown setup command: migrate"),
+        (AwEnded { ok: true, text: "", stdout: "{}", stderr: "" }, "unexpected shape"),
+    ] {
+        let .Err(why) = aw_files_plan(end) else { assert false; return }
+        std.test.assert_msg(why.contains(want), why)
+    }
+}
+
 test "aw setup: a preview shows what would be written, also what goes, and never what already is" {
     let doc: std.json.Doc = match awd_parse(AW_SRC_APPLY, AWS_PLAN) { .Ok(d) => d, .Err(_) => { assert false; return } }
     try {

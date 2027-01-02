@@ -623,6 +623,28 @@ test "aw evidence: the graph and the history are shown, and a screen reader hear
     assert !narrow.contains("Pipeline of the current Run") && narrow.contains("investigate") && narrow.contains("Contract planned")
 }
 
+test "aw evidence: every open review of a round is current, also where the graph has no room" {
+    let r = awtt_report()?
+    let h = awht_history(awht_round(), "DEMO-3")?
+    let flow: AwFlow = awht_flow(awht_round(), "DEMO-3")?
+    let open: Vec<str> = []
+    for i in 0..flow.stages.len() {
+        if flow.stages[i].round {
+            flow.stages[i].status = "current"
+            open.push(flow.stages[i].id.clone())
+        }
+    }
+    h.flow = .Some(flow)
+    let history = awtt_source<AwHistory>(.Ok(h))
+    assert open.len() > 1u64
+    let nodes = aw_ev_nodes(r, history)
+    let seen: u64 = 0u64
+    for i in 0..nodes.len() {
+        if open.contains(nodes[i].name) { assert nodes[i].state == "current"; seen += 1u64 }
+    }
+    assert seen > 1u64
+}
+
 test "aw evidence: a failed history does not hide the report, and a gap in it is said" {
     let data = awtt_data(awtt_status()?)?
     data.history = awtt_source<AwHistory>(.Err(aw_failure(.UnsupportedSchema, "This agent-loop is too old.")))

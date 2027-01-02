@@ -82,7 +82,7 @@ test "explained: while the decision stands below the explanation, its question a
     assert awv_spoken(calm).split(button).len() == 1u64
 }
 
-test "explained: what was written for an earlier decision stands below what happens now" {
+test "explained: what was written for an earlier decision is folded away below what happens now" {
     for (status, first) in [("\"current\"", true), ("\"stale\"", false)] {
         let data = awtt_data(awtt_status()?)?
         let e: AwExplained = awtt_some(ext_read(EXT_JSON.replace("\"current\"", status))?, "an explanation")?
@@ -90,7 +90,13 @@ test "explained: what was written for an earlier decision stands below what happ
         let m = awtt_model(data)
         m.told.made = .Some(ext_page(e))
         m.told.key = "DEMO-2\nsha256:1 400"
+        if !first {
+            let folded: str = awv_spoken(m)
+            assert folded.contains("explained an earlier decision") && !folded.contains("Written by the agent") && !folded.contains("Twelve percent")
+            aw_apply_msg(mut m, .AwToldPast(true))
+        }
         let said: str = awv_spoken(m)
+        assert said.contains("Twelve percent") && said.contains("Hide what the agent explained") == !first
         let told: u64 = said.find("Written by the agent")?
         std.test.assert_msg((told < said.find("Approve, asks for confirmation")?) == first, status)
         // The box with the decision is at the top then, so its line at the bottom would only repeat it.

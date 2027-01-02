@@ -92,7 +92,7 @@ test "aw task: the report keeps outcomes, findings and rounds as agent-loop stat
     assert r.stages.len() == 6u64
     let last = awtt_some(aw_stage_result(r, "correctness-review"), "a review result")?
     assert last.outcome == "pass" && last.attempt == .Some(2u64)
-    let nodes = aw_ev_nodes(r)
+    let nodes = aw_ev_nodes(r, awtt_source<AwHistory>(.Err(aw_failure(.UnsupportedSchema, "old"))))
     assert nodes.len() == 9u64 && nodes[0u64].state == "approved"
     // This stage was cut from the fixture: a stage without a result says so and is not taken as passed.
     assert nodes[1u64].name == "investigate" && nodes[1u64].state == "no result" && nodes[1u64].tone == .Neutral

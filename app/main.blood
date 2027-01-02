@@ -4940,7 +4940,7 @@ priv fn bt_handle_msg(
     match msg {
         .SetView(_) | .AwSelectCard(_) | .AwSelectTask(_) | .AwCloseDetail | .AwRefresh | .AwTrustVendored
         | .AwFilterFocus | .AwFilterShow(_) | .AwFilterClear | .AwShowBoard(_) | .AwShowDefaultBoard | .AwShowArchive(_) | .AwSelectArchived(_) | .AwCardArchive(_) | .AwCardRestore
-        | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerPoint(_, _, _, _, _) | .AwAnswerLoose | .AwAnswerSend | .AwAnswerCancel | .AwCommitPush | .AwSuggest | .AwCardMove(_) | .AwCardNew | .AwBoardSync | .AwFilesCheck | .AwBoardConflict(_) | .AwCardEdit | .AwStartAgent | .AwStartAgentWith(_) | .AwHistoryAll(_) | .AwReachAll(_) | .AwWhyAll(_)
+        | .AwAnswerOpen(_) | .AwAnswerField(_) | .AwAnswerPoint(_, _, _, _, _) | .AwAnswerLoose | .AwAnswerSend | .AwAnswerCancel | .AwCommitPush | .AwSuggest | .AwCardMove(_) | .AwCardNew | .AwBoardSync | .AwFilesCheck | .AwBoardConflict(_) | .AwCardEdit | .AwStartAgent | .AwStartAgentWith(_) | .AwHistoryAll(_) | .AwToldPast(_) | .AwReachAll(_) | .AwWhyAll(_)
         | .AwContractWrite | .AwLearnPick(_) | .AwLearnOnly(_) | .AwLearnTask(_) | .AwLearnDecide(_) | .AwLearnWhole => {
             aw_handle_view_msg(mut app, win_id, msg, mux, now_ns)
         }

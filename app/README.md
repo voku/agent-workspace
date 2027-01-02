@@ -650,7 +650,7 @@ undo and redo have their usual keys. The fields for searching and filtering have
 
 When the agent has explained the change, that explanation stands first, and the question with its buttons stays in a line at the
 bottom until you answered. The effect of each choice is in the box below the explanation and in its sheet. Once the decision is
-made, the explanation stands below the steps of the current Run, so that you see first what happens now.
+made, the explanation is folded away below the steps of the current Run, and **Show** brings it back.
 
 | Decision | Choices with a button |
 |---|---|

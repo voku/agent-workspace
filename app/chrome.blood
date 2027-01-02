@@ -262,6 +262,8 @@ priv enum BtMsg {
     AwPaneGo(PaneId),
     /// List every event of the task's history, or only the newest.
     AwHistoryAll(bool),
+    /// Shows what the agent explained for an earlier decision, or folds it away.
+    AwToldPast(bool),
     AwReachAll(bool),
     AwWhyAll(bool),
     AwContractWrite,
@@ -538,6 +540,7 @@ priv struct BtWinModel {
     /// What the agent explains about that task, laid out as a page (`loop_explain.blood`).
     priv told: AwPageView = AwPageView {},
     priv loop_history_all: bool = false,
+    priv told_past_open: bool = false,
     priv loop_reach_all: bool = false,
     priv loop_why_all: bool = false,
     priv loop_answer: Option<AwAnswerForm> = .None,

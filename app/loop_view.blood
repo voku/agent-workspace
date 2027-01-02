@@ -172,6 +172,7 @@ priv fn aw_apply_msg(mut m: BtWinModel, msg: BtMsg) {
         },
         .AwCloseDetail => m.loop_selected = .None,
         .AwHistoryAll(on) => m.loop_history_all = on,
+        .AwToldPast(on) => m.told_past_open = on,
         .AwReachAll(on) => m.loop_reach_all = on,
         .AwWhyAll(on) => m.loop_why_all = on,
         .AwRefresh => m.loop_refresh_requested = true,

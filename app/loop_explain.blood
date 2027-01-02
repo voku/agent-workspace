@@ -292,6 +292,14 @@ priv fn aw_ev_told(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, data: A
         },
     }
     let .Some(p) = aw_told_page(m, data.task_id, e) else { return }
+    if !e.current && !m.told_past_open {
+        if reasons { return }
+        v.row("told_past", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+            v.text("whose", "The agent explained an earlier decision.", ch_text_style(mut v, ch_muted(pal), 11.5, ui.FACE_REGULAR))
+            draw_small_button(mut v, pal, "Show", "Show what the agent explained for an earlier decision", .AwToldPast(true))
+        }
+        return
+    }
     let cut: f32 = aw_told_cut(p)
     if reasons {
         if cut < p.h {
@@ -304,5 +312,6 @@ priv fn aw_ev_told(mut v: ui.View<BtMsg>, m: BtWinModel, pal: ChPalette, data: A
     v.col("told", aw_ev_card(mut v, pal)) { mut v =>
         v.text("whose", if e.current { "Written by the agent, not checked by agent-loop" } else { "Written by the agent for an earlier decision. ${aw_line(e.reason)}" }, aw_para(mut v, if e.current { ch_muted(pal) } else { aw_tone_ink(pal, .Attention) }, 11.0, ui.FACE_REGULAR))
         aw_draw_page_part(pal, p, 0.0, 0u64, p.w + 4.0, std.f32.min(cut, p.h + 4.0), 2.0, "What the agent explains", mut v)
+        if !e.current { v.row("fold", ui.Box { w: .Hug }) { mut v => draw_small_button(mut v, pal, "Hide", "Hide what the agent explained for an earlier decision", .AwToldPast(false)) } }
     }
 }

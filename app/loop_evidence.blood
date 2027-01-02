@@ -49,7 +49,16 @@ priv fn aw_stage_result(report: AwTaskReport, stage_id: str) -> Option<AwStageRe
     out
 }
 
-priv fn aw_ev_nodes(report: AwTaskReport) -> Vec<AwEvNode> {
+/// True when this stage waits for its result now. The report names one stage, and the history every open review of a round.
+priv fn aw_ev_open(report: AwTaskReport, flow: Option<AwFlow>, id: str) -> bool {
+    if report.current_stage == .Some(id.clone()) { return true }
+    let .Some(f) = flow else { return false }
+    for i in 0..f.stages.len() { if f.stages[i].id == id { return f.stages[i].status == "current" } }
+    false
+}
+
+priv fn aw_ev_nodes(report: AwTaskReport, history: AwSource<AwHistory>) -> Vec<AwEvNode> {
+    let flow: Option<AwFlow> = match history.result { .Ok(h) => h.flow.clone(), .Err(_) => .None }
     let out: Vec<AwEvNode> = []
     out.push(AwEvNode {
         name: "Contract",
@@ -62,7 +71,7 @@ priv fn aw_ev_nodes(report: AwTaskReport) -> Vec<AwEvNode> {
     })
     for i in 0..report.stages.len() {
         let id: str = report.stages[i].stage_id.clone()
-        if report.current_stage == .Some(id.clone()) {
+        if aw_ev_open(report, flow, id) {
             out.push(AwEvNode { name: id, state: "current", tone: .Attention, note: "" })
         } else {
             match aw_stage_result(report, id) {
@@ -401,9 +410,9 @@ priv fn aw_ev_content(m: BtWinModel, pal: ChPalette, id: str, width: f32, mut v:
                 if !past { aw_ev_told(mut v, m, pal, data, true) }
                 if data.diff is .Some(diff) { aw_ev_diff(mut v, pal, diff, inner, aw_is_completed(m.loop_snap, data.task_id)) }
                 if aw_ev_flow(mut v, pal, data.history, inner) {
-                    aw_ev_around(mut v, pal, aw_ev_nodes(r))
+                    aw_ev_around(mut v, pal, aw_ev_nodes(r, data.history))
                 } else {
-                    aw_ev_graph(mut v, pal, aw_ev_nodes(r), inner)
+                    aw_ev_graph(mut v, pal, aw_ev_nodes(r, data.history), inner)
                 }
                 if past {
                     aw_ev_told(mut v, m, pal, data, false)
